@@ -1,4 +1,13 @@
 <!DOCTYPE html>
+<!--
+  login.html バッチA2（2026-12-03）での変更点
+  - 新規登録フォームを追加（名前・メール・パスワード）。登録は招待（whitelist）がある場合のみ可（処理は js/auth.js の handleRegister）。
+  - 「パスワードをお忘れですか」リンクと再設定メール送信フォームを追加（handlePasswordReset）。
+  - hCaptcha ウィジェットを設置。トークンが無い間はログイン/登録/Google/Microsoft の各ボタンを押せない。
+    ※ これはクライアント側の抑止であり、トークンのサーバ側検証は未実装（将来課題。本格検証にはサーバが必要）。
+  - 入力欄に required / placeholder / autocomplete / ラベル（for）を整備。
+  - エラー表示に加えて、完了メッセージ用の info-message 欄を追加。
+-->
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
@@ -8,29 +17,36 @@
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+    <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
     <script src="js/firebase-config.js"></script>
     <script src="js/firebase-init.js"></script>
 </head>
-<body class="bg-blue-50 flex items-center justify-center h-screen">
+<body class="bg-blue-50 flex items-center justify-center min-h-screen py-8">
 
     <div class="bg-white p-8 rounded shadow-lg w-full max-w-md">
         <h1 class="text-3xl font-bold mb-6 text-center text-blue-600">GAKU-Board</h1>
 
-        <div id="error-message" class="bg-red-100 text-red-700 p-3 rounded mb-4 hidden"></div>
+        <div id="error-message" class="bg-red-100 text-red-700 p-3 rounded mb-4 hidden" role="alert"></div>
+        <div id="info-message" class="bg-green-100 text-green-700 p-3 rounded mb-4 hidden" role="status"></div>
 
-        <div class="space-y-4">
+        <!-- ===== ログイン ===== -->
+        <div id="login-section" class="space-y-4">
             <div>
-                <label class="block text-gray-700 text-sm font-bold mb-2">メールアドレス</label>
-                <input type="email" id="email" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
+                <label for="email" class="block text-gray-700 text-sm font-bold mb-2">メールアドレス</label>
+                <input type="email" id="email" required placeholder="例: taro@example.jp" autocomplete="email" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
             </div>
             <div>
-                <label class="block text-gray-700 text-sm font-bold mb-2">パスワード</label>
-                <input type="password" id="password" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
+                <label for="password" class="block text-gray-700 text-sm font-bold mb-2">パスワード</label>
+                <input type="password" id="password" required placeholder="パスワード" autocomplete="current-password" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
             </div>
 
-            <button onclick="handleLogin()" class="w-full bg-blue-600 text-white font-bold py-2 px-4 rounded hover:bg-blue-700 transition">
+            <button id="login-btn" data-captcha-gate disabled onclick="handleLogin()" class="w-full bg-blue-600 text-white font-bold py-2 px-4 rounded hover:bg-blue-700 transition disabled:opacity-50">
                 ログイン
             </button>
+
+            <div class="text-right">
+                <a href="#" onclick="toggleResetForm(event)" class="text-sm text-blue-600 hover:underline">パスワードをお忘れですか</a>
+            </div>
 
             <div class="relative flex py-2 items-center">
                 <div class="flex-grow border-t border-gray-300"></div>
@@ -38,16 +54,86 @@
                 <div class="flex-grow border-t border-gray-300"></div>
             </div>
 
-            <button onclick="handleGoogleLogin()" class="w-full bg-red-500 text-white font-bold py-2 px-4 rounded hover:bg-red-600 transition flex justify-center items-center">
+            <button id="google-btn" data-captcha-gate disabled onclick="handleGoogleLogin()" class="w-full bg-red-500 text-white font-bold py-2 px-4 rounded hover:bg-red-600 transition flex justify-center items-center disabled:opacity-50">
                 Googleでログイン
             </button>
-            <button onclick="handleMicrosoftLogin()" class="w-full bg-gray-800 text-white font-bold py-2 px-4 rounded hover:bg-gray-900 transition flex justify-center items-center">
+            <button id="microsoft-btn" data-captcha-gate disabled onclick="handleMicrosoftLogin()" class="w-full bg-gray-800 text-white font-bold py-2 px-4 rounded hover:bg-gray-900 transition flex justify-center items-center disabled:opacity-50">
                 Microsoftでログイン
+            </button>
+
+            <div class="text-center text-sm text-gray-600 pt-2">
+                招待を受けた方は
+                <a href="#" onclick="toggleAuthMode(event, true)" class="text-blue-600 hover:underline font-bold">新規登録はこちら</a>
+            </div>
+        </div>
+
+        <!-- ===== 新規登録（招待必須） ===== -->
+        <div id="register-section" class="space-y-4 hidden">
+            <p class="text-sm text-gray-600">管理者からの招待を受けた方のみ登録できます。招待されたメールアドレスで登録してください。</p>
+            <div>
+                <label for="reg-name" class="block text-gray-700 text-sm font-bold mb-2">名前 <span class="text-red-500">*</span></label>
+                <input type="text" id="reg-name" required placeholder="例: 山田 太郎" autocomplete="name" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
+            </div>
+            <div>
+                <label for="reg-email" class="block text-gray-700 text-sm font-bold mb-2">メールアドレス <span class="text-red-500">*</span></label>
+                <input type="email" id="reg-email" required placeholder="例: taro@example.jp" autocomplete="email" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
+            </div>
+            <div>
+                <label for="reg-password" class="block text-gray-700 text-sm font-bold mb-2">パスワード <span class="text-red-500">*</span></label>
+                <input type="password" id="reg-password" required placeholder="6文字以上" autocomplete="new-password" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
+            </div>
+
+            <button id="register-btn" data-captcha-gate disabled onclick="handleRegister()" class="w-full bg-green-600 text-white font-bold py-2 px-4 rounded hover:bg-green-700 transition disabled:opacity-50">
+                新規登録
+            </button>
+
+            <div class="text-center text-sm text-gray-600 pt-2">
+                既にアカウントをお持ちの方は
+                <a href="#" onclick="toggleAuthMode(event, false)" class="text-blue-600 hover:underline font-bold">ログインはこちら</a>
+            </div>
+        </div>
+
+        <!-- ===== hCaptcha（ログイン/登録 共通） ===== -->
+        <div class="flex flex-col items-center mt-6">
+            <div class="h-captcha" data-sitekey="d34aa11a-565c-48f4-aa7e-98dc9720cf46" data-callback="onCaptchaVerified" data-expired-callback="onCaptchaExpired" data-error-callback="onCaptchaExpired"></div>
+            <p class="text-xs text-gray-400 mt-2">ロボット認証を完了すると、ログイン・登録ボタンが押せるようになります。</p>
+        </div>
+
+        <!-- ===== パスワード再設定 ===== -->
+        <div id="reset-section" class="space-y-4 hidden mt-6 border-t pt-4">
+            <p class="text-sm text-gray-600">登録しているメールアドレスに、パスワード再設定用のメールを送信します。</p>
+            <div>
+                <label for="reset-email" class="block text-gray-700 text-sm font-bold mb-2">メールアドレス</label>
+                <input type="email" id="reset-email" placeholder="例: taro@example.jp" autocomplete="email" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
+            </div>
+            <button id="reset-btn" onclick="handlePasswordReset()" class="w-full bg-gray-600 text-white font-bold py-2 px-4 rounded hover:bg-gray-700 transition disabled:opacity-50">
+                再設定メールを送信
             </button>
         </div>
 
     </div>
 
+    <script>
+        // ログイン / 新規登録 の表示切り替え（UI のみ。認証処理は js/auth.js）
+        function toggleAuthMode(event, showRegister) {
+            if (event) event.preventDefault();
+            document.getElementById('login-section').classList.toggle('hidden', showRegister);
+            document.getElementById('register-section').classList.toggle('hidden', !showRegister);
+            if (typeof hideAuthError === 'function') hideAuthError();
+            if (typeof hideAuthInfo === 'function') hideAuthInfo();
+        }
+
+        // パスワード再設定フォームの表示切り替え
+        function toggleResetForm(event) {
+            if (event) event.preventDefault();
+            var section = document.getElementById('reset-section');
+            section.classList.toggle('hidden');
+            if (!section.classList.contains('hidden')) {
+                var loginEmail = document.getElementById('email').value;
+                if (loginEmail) document.getElementById('reset-email').value = loginEmail;
+            }
+        }
+    </script>
     <script src="js/auth.js"></script>
 </body>
 </html>
