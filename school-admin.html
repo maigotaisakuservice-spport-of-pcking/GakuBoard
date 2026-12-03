@@ -1,4 +1,14 @@
 <!DOCTYPE html>
+<!--
+  変更履歴 (バッチA3 / 2026-12-03):
+  - 「招待管理」タブ (content-invite) を追加した。
+    - 招待作成フォーム: whitelist コレクションに文書ID = メールアドレスで招待を作成する。
+      格納フィールドは email / role / tenantId / schoolId / classId (任意) / createdBy / createdAt のみで、氏名は格納しない。
+    - 招待一覧: 自校 (schoolId 一致) の招待を一覧表示し、未使用の招待を削除 (取り消し) できる。
+    - 作成・削除の結果は画面内に日本語で表示する (showInviteMessage)。
+  - switchTab の対象タブに 'invite' を追加し、タブ表示時に loadInviteClasses() / loadInvites() を呼ぶようにした。
+  - 既存機能 (クラス管理・ユーザー作成・部活動・ポータル・要確認・GAKU-Talk) への変更はない。
+-->
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
@@ -24,6 +34,7 @@
         <!-- Tabs -->
         <div class="flex border-b border-gray-300 mb-6">
             <button onclick="switchTab('manage')" id="tab-manage" class="px-6 py-2 bg-white border-t border-l border-r rounded-t text-green-700 font-bold">クラス・ユーザー管理</button>
+            <button onclick="switchTab('invite')" id="tab-invite" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white">招待管理</button>
             <button onclick="switchTab('clubs')" id="tab-clubs" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white">部活動管理</button>
             <button onclick="switchTab('portal')" id="tab-portal" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white">学習ポータル管理</button>
             <button onclick="switchTab('gakutalk')" id="tab-gakutalk" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white">GAKU-Talk管理</button>
@@ -115,6 +126,62 @@
                             </tr>
                         </thead>
                         <tbody id="users-list"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB: INVITE (Batch A3) -->
+        <div id="content-invite" class="hidden">
+            <!-- Create Invite Section -->
+            <div class="bg-white p-6 rounded shadow mb-8">
+                <h3 class="text-lg font-bold mb-4">招待作成 (先生・生徒)</h3>
+                <p class="text-sm text-gray-500 mb-4">招待したメールアドレスの本人だけが、初回ログイン時にその役割・所属でアカウントを有効化できます。招待には氏名などの個人情報は保存されません。</p>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-gray-700 text-sm font-bold mb-2">メールアドレス</label>
+                        <input type="email" id="invite-email" placeholder="student@example.com" class="w-full border p-2 rounded">
+                    </div>
+                    <div class="flex gap-4">
+                        <div class="w-1/2">
+                            <label class="block text-gray-700 text-sm font-bold mb-2">役割</label>
+                            <select id="invite-role" class="w-full border p-2 rounded">
+                                <option value="student">生徒</option>
+                                <option value="teacher">先生</option>
+                            </select>
+                        </div>
+                        <div class="w-1/2">
+                            <label class="block text-gray-700 text-sm font-bold mb-2">クラス (任意)</label>
+                            <select id="invite-class" class="w-full border p-2 rounded">
+                                <option value="">所属なし</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="col-span-1 md:col-span-2">
+                        <button onclick="createInvite()" class="bg-green-600 text-white px-6 py-2 rounded hover:bg-green-700 w-full">招待を作成</button>
+                    </div>
+                </div>
+                <p id="invite-message" class="text-sm mt-4 hidden"></p>
+            </div>
+
+            <!-- Invite List -->
+            <div class="bg-white p-6 rounded shadow mt-8">
+                <div class="flex justify-between items-center mb-4">
+                    <h3 class="text-lg font-bold">招待一覧 (未使用)</h3>
+                    <button onclick="loadInvites()" class="text-blue-500 underline text-sm">更新</button>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full text-sm">
+                        <thead class="bg-gray-100">
+                            <tr class="bg-gray-100">
+                                <th class="p-2 text-left">メールアドレス</th>
+                                <th class="p-2 text-left">役割</th>
+                                <th class="p-2 text-left">クラス</th>
+                                <th class="p-2 text-left">作成日時</th>
+                                <th class="p-2 text-left">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="invite-list"></tbody>
                     </table>
                 </div>
             </div>
@@ -282,7 +349,7 @@
 
         // Tab Switching
         function switchTab(tabId) {
-            ['manage', 'clubs', 'portal', 'alerts', 'gakutalk'].forEach(t => {
+            ['manage', 'invite', 'clubs', 'portal', 'alerts', 'gakutalk'].forEach(t => {
                 const el = document.getElementById(`content-${t}`);
                 if(el) el.classList.add('hidden');
                 const btn = document.getElementById(`tab-${t}`);
@@ -294,6 +361,7 @@
             activeBtn.classList.remove('bg-gray-200', 'text-gray-600');
             activeBtn.classList.add('bg-white', 'text-green-700', 'font-bold', 'border-t', 'border-l', 'border-r', 'rounded-t');
 
+            if(tabId === 'invite') { loadInviteClasses(); loadInvites(); }
             if(tabId === 'portal') loadSchoolPortalLinks();
             if(tabId === 'alerts') loadAlerts();
             if(tabId === 'gakutalk') loadGakuTalkGroups();
@@ -936,6 +1004,167 @@
             } catch(e) {
                 console.error(e);
                 alert("追加中にエラーが発生しました: " + e.message);
+            }
+        }
+
+        // --- NEW: Invite Management (Batch A3) ---
+        // 招待は whitelist コレクションに「文書ID = メールアドレス」で保存する。
+        // ルール v3 前提: school_admin は自校 (schoolId 一致) の招待のみ作成・閲覧・削除できる。
+        // 招待文書には氏名などの個人情報を入れない (フィールドは下記のものだけ)。
+
+        function showInviteMessage(text, isSuccess) {
+            const msg = document.getElementById('invite-message');
+            msg.textContent = text;
+            msg.className = 'text-sm mt-4 ' + (isSuccess ? 'text-green-600' : 'text-red-500');
+            msg.classList.remove('hidden');
+        }
+
+        async function loadInviteClasses() {
+            const select = document.getElementById('invite-class');
+            select.innerHTML = '<option value="">所属なし</option>';
+
+            // loadClasses() が済んでいればキャッシュを使い、無ければ自校のクラスを取得する
+            let classes = window.classListCache;
+            if (!classes) {
+                classes = [];
+                try {
+                    const snap = await db.collection('classes')
+                        .where('schoolId', '==', currentSchoolId)
+                        .where('type', '==', 'class')
+                        .get();
+                    snap.forEach(doc => {
+                        const data = doc.data();
+                        if (data.type === 'club') return;
+                        classes.push({ id: doc.id, name: data.name });
+                    });
+                } catch (e) {
+                    console.error(e);
+                }
+            }
+
+            classes.forEach(c => {
+                const opt = document.createElement('option');
+                opt.value = c.id;
+                opt.textContent = c.name;
+                select.appendChild(opt);
+            });
+        }
+
+        async function createInvite() {
+            const emailInput = document.getElementById('invite-email');
+            // メールアドレスは小文字に正規化する (Firebase Auth のメールアドレス照合に合わせる)
+            const email = emailInput.value.trim().toLowerCase();
+            const role = document.getElementById('invite-role').value;
+            const classId = document.getElementById('invite-class').value;
+
+            if (!email) return showInviteMessage('メールアドレスを入力してください', false);
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return showInviteMessage('メールアドレスの形式が正しくありません', false);
+            if (role !== 'student' && role !== 'teacher') return showInviteMessage('役割を選択してください', false);
+            if (!currentSchoolId || !currentTenantId || !auth.currentUser) return showInviteMessage('学校情報の読み込みが終わっていません。少し待ってから再度お試しください', false);
+
+            const inviteData = {
+                email: email,
+                role: role,
+                tenantId: currentTenantId,
+                schoolId: currentSchoolId,
+                createdBy: auth.currentUser.uid,
+                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            };
+            if (classId) inviteData.classId = classId;
+
+            try {
+                await db.collection('whitelist').doc(email).set(inviteData);
+                showInviteMessage(`招待を作成しました: ${email}`, true);
+                emailInput.value = '';
+                loadInvites();
+            } catch (e) {
+                console.error(e);
+                showInviteMessage('招待の作成に失敗しました: ' + e.message, false);
+            }
+        }
+
+        async function loadInvites() {
+            const tbody = document.getElementById('invite-list');
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4">読み込み中...</td></tr>';
+            try {
+                const snap = await db.collection('whitelist')
+                    .where('schoolId', '==', currentSchoolId)
+                    .get();
+
+                if (snap.empty) {
+                    tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-gray-500">招待はありません</td></tr>';
+                    return;
+                }
+
+                const invites = [];
+                snap.forEach(doc => invites.push({ id: doc.id, data: doc.data() }));
+                // 新しい順に並べる
+                invites.sort((a, b) => {
+                    const ta = a.data.createdAt ? a.data.createdAt.toMillis() : 0;
+                    const tb = b.data.createdAt ? b.data.createdAt.toMillis() : 0;
+                    return tb - ta;
+                });
+
+                tbody.innerHTML = '';
+                invites.forEach(({ id, data }) => {
+                    const roleLabel = data.role === 'teacher' ? '先生' : data.role === 'student' ? '生徒' : data.role;
+                    let className = '-';
+                    if (data.classId && window.classListCache) {
+                        const cls = window.classListCache.find(c => c.id === data.classId);
+                        if (cls) className = cls.name;
+                    }
+                    const createdAtText = data.createdAt ? data.createdAt.toDate().toLocaleString('ja-JP') : '-';
+
+                    const tr = document.createElement('tr');
+                    tr.className = 'border-b hover:bg-gray-50';
+
+                    const tdEmail = document.createElement('td');
+                    tdEmail.className = 'p-2 font-mono text-xs';
+                    tdEmail.textContent = data.email || id;
+
+                    const tdRole = document.createElement('td');
+                    tdRole.className = 'p-2 text-sm';
+                    tdRole.textContent = roleLabel;
+
+                    const tdClass = document.createElement('td');
+                    tdClass.className = 'p-2 text-sm';
+                    tdClass.textContent = className;
+
+                    const tdCreated = document.createElement('td');
+                    tdCreated.className = 'p-2 text-sm text-gray-500';
+                    tdCreated.textContent = createdAtText;
+
+                    const tdAction = document.createElement('td');
+                    tdAction.className = 'p-2';
+                    const deleteBtn = document.createElement('button');
+                    deleteBtn.className = 'text-red-500 text-xs border border-red-500 px-2 py-1 rounded hover:bg-red-50';
+                    deleteBtn.textContent = '削除 (取り消し)';
+                    // メールアドレスには引用符などが含まれ得るため、onclick 文字列ではなくイベントで渡す
+                    deleteBtn.addEventListener('click', () => deleteInvite(id));
+                    tdAction.appendChild(deleteBtn);
+
+                    tr.appendChild(tdEmail);
+                    tr.appendChild(tdRole);
+                    tr.appendChild(tdClass);
+                    tr.appendChild(tdCreated);
+                    tr.appendChild(tdAction);
+                    tbody.appendChild(tr);
+                });
+            } catch (e) {
+                console.error('Invite list load error:', e);
+                tbody.innerHTML = '<tr><td colspan="5" class="text-red-500 p-4">招待一覧の読み込みに失敗しました</td></tr>';
+            }
+        }
+
+        async function deleteInvite(email) {
+            if (!confirm(`招待を取り消しますか？\n対象: ${email}\n取り消すと、このメールアドレスでは初回ログインできなくなります。`)) return;
+            try {
+                await db.collection('whitelist').doc(email).delete();
+                showInviteMessage(`招待を取り消しました: ${email}`, true);
+                loadInvites();
+            } catch (e) {
+                console.error(e);
+                showInviteMessage('招待の取り消しに失敗しました: ' + e.message, false);
             }
         }
     </script>
