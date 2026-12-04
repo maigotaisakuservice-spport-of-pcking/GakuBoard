@@ -2,15 +2,19 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <title>画面共有 - GAKU-Board</title>
+    <title>画面共有 | GakuBoard</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="css/common.css">
+    <script src="js/dialog.js"></script>
     <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
     <script src="js/firebase-config.js"></script>
     <script src="js/firebase-init.js"></script>
+    <script src="js/escape.js"></script>
     <style>
         #fullscreen-viewer {
             position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
@@ -22,10 +26,10 @@
 </head>
 <body class="bg-gray-900 text-white h-screen flex flex-col">
 
-    <header class="p-4 bg-gray-800 flex justify-between items-center">
+    <header class="gb-header p-4 bg-gray-800 flex justify-between items-center">
         <div>
-            <h1 class="text-xl font-bold">GAKU-Board 画面共有</h1>
-            <p id="status" class="text-xs text-gray-400">接続待機中...</p>
+            <h1 class="text-xl font-bold">GakuBoard 画面共有</h1>
+            <p id="status" class="text-sm text-gray-200">接続待機中...</p>
         </div>
         <div id="controls" class="flex gap-2">
             <!-- Buttons injected by JS -->
@@ -51,7 +55,10 @@
     <script>
         const urlParams = new URLSearchParams(window.location.search);
         const classId = urlParams.get('classId');
-        const mode = urlParams.get('mode'); // 'teacher' or 'student'
+        // SECURITY (A5): ?mode=teacher is NOT trusted. Role is derived from the
+        // signed-in user's Firestore profile (users/{uid}.role) in
+        // onAuthStateChanged below; until then this page is a student.
+        let mode = 'student';
         const activityId = `screenshare_${classId}`;
 
         let peer = null;
@@ -60,13 +67,24 @@
         let isSharing = false;
 
         // Initialize
-        if (!classId || !mode) {
-            alert("URLパラメータが不足しています");
-            window.location.href = 'login.html';
+        if (!classId) {
+            (async () => {
+                await showDialog("URLパラメータが不足しています");
+                window.location.href = 'login.html';
+            })();
         }
 
-        auth.onAuthStateChanged(user => {
+        auth.onAuthStateChanged(async user => {
             if (user) {
+                // SECURITY (A5): derive role from Firestore profile, never from the URL.
+                try {
+                    const profileDoc = await db.collection('users').doc(user.uid).get();
+                    mode = (profileDoc.exists && profileDoc.data().role === 'teacher') ? 'teacher' : 'student';
+                } catch (e) {
+                    console.error('Failed to load user profile; falling back to student mode', e);
+                    mode = 'student';
+                }
+                if (mode === 'teacher') setupTeacherSessionCleanup();
                 initPeer(user.uid);
                 setupFirestoreListener();
                 setupUI();
@@ -104,7 +122,7 @@
 
         // Firestore Signaling for "Who is presenting?"
         function setupFirestoreListener() {
-            db.collection('activities').doc(activityId).onSnapshot(doc => {
+            db.collection('activities').doc(activityId).onSnapshot(async doc => {
                 if (!doc.exists) return;
                 const data = doc.data();
 
@@ -156,8 +174,9 @@
             });
         }
 
-        // Cleanup on teacher exit
-        if (mode === 'teacher') {
+        // Cleanup on teacher exit — registered only after the Firestore
+        // profile has confirmed the teacher role (see onAuthStateChanged).
+        function setupTeacherSessionCleanup() {
             window.addEventListener('beforeunload', () => {
                 // Update status to false, but keep doc (Persistent Room)
                 db.collection('activities').doc(activityId).update({ isPresenting: false });
@@ -180,10 +199,10 @@
                 `;
 
                 // Student listener for session end
-                db.collection('activities').doc(activityId).onSnapshot(doc => {
+                db.collection('activities').doc(activityId).onSnapshot(async doc => {
                     const data = doc.data();
                     if (!data || !data.isPresenting) {
-                         alert("先生が共有を終了しました");
+                         await showDialog("先生が共有を終了しました");
                          window.close();
                          // Or redirect back
                          window.location.href = 'student-dashboard.html';
@@ -204,7 +223,7 @@
                 if (doc.exists) {
                     const data = doc.data();
                     if (data.isPresenting && data.presenterPeerId && data.presenterPeerId !== peer.id) {
-                        if(!confirm("既に他の人が画面共有中です。\n\n強制的に終了させ、あなたが共有を開始しますか？")) {
+                        if(!await showConfirm("既に他の人が画面共有中です。\n\n強制的に終了させ、あなたが共有を開始しますか？")) {
                             return;
                         }
                         // Takeover: Logic continues below to overwrite
@@ -234,7 +253,7 @@
 
                 } catch (e) {
                     console.error(e);
-                    alert("共有に失敗しました");
+                    await showDialog("共有に失敗しました");
                 }
             }
         }
