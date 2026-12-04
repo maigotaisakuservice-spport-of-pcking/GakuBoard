@@ -3,13 +3,13 @@
 const urlParams = new URLSearchParams(window.location.search);
 const groupId = urlParams.get('groupId');
 const channelId = urlParams.get('channelId');
-const mode = urlParams.get('mode');
-
+// URLの ?mode= は信頼しない。役割はログイン中ユーザーの Firestore プロフィールから決める。
 let peer = null;
 let myStream = null;
 let myId = null;
 let userData = null;
-let isTeacher = mode === 'teacher';
+let currentUser = null;
+let isTeacher = false; // プロフィール読込後に確定する。読めなければ生徒扱い (最小権限)
 
 const peers = {}; // pid -> call
 let isMicOn = true;
@@ -23,9 +23,18 @@ let isSharing = false;
 
 auth.onAuthStateChanged(async user => {
     if (user) {
+        currentUser = user;
         const doc = await db.collection('users').doc(user.uid).get();
         if (doc.exists) {
             userData = doc.data();
+            isTeacher = userData.role === 'teacher' || userData.role === 'school_admin' || userData.role === 'tenant_admin' || userData.role === 'super_admin';
+            isCamOn = isTeacher;
+            init();
+        } else {
+            // プロフィールが読めない場合は生徒扱い (最小権限) で初期化する
+            userData = { name: '', role: 'student' };
+            isTeacher = false;
+            isCamOn = false;
             init();
         }
     } else { window.close(); }
@@ -116,7 +125,7 @@ function toggleMic() {
     isMicOn = !isMicOn;
     if(myStream) myStream.getAudioTracks().forEach(t => t.enabled = isMicOn);
     document.getElementById('btn-mic').classList.toggle('bg-red-600', !isMicOn);
-    document.getElementById('icon-mic').textContent = isMicOn ? '🎙️' : '🔇';
+    document.getElementById('icon-mic').innerHTML = isMicOn ? '<i class="fa-solid fa-microphone"></i>' : '<i class="fa-solid fa-microphone-slash"></i>';
     updatePresence({ isMicOn });
 }
 
@@ -127,14 +136,14 @@ async function toggleCam() {
             const videoStream = await navigator.mediaDevices.getUserMedia({ video: { width: 426, height: 240, frameRate: 15 } });
             const videoTrack = videoStream.getVideoTracks()[0];
             myStream.addTrack(videoTrack);
-        } catch(e) { isCamOn = false; return alert("カメラを起動できません"); }
+        } catch(e) { isCamOn = false; return showDialog("カメラを起動できません"); }
     } else {
         myStream.getVideoTracks().forEach(t => { t.stop(); myStream.removeTrack(t); });
     }
     replaceStream(myStream);
     document.getElementById('local-video').srcObject = myStream;
     document.getElementById('btn-cam').classList.toggle('bg-red-600', !isCamOn);
-    document.getElementById('icon-cam').textContent = isCamOn ? '📹' : '📵';
+    document.getElementById('icon-cam').innerHTML = isCamOn ? '<i class="fa-solid fa-video"></i>' : '<i class="fa-solid fa-video-slash"></i>';
     updatePresence({ isCameraOn: isCamOn });
 }
 
