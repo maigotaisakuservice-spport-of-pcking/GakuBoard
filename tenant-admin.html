@@ -6,23 +6,35 @@
     - 各ユーザーに「パスワードリセット」ボタンを追加した。押すと確認のうえ
       auth.sendPasswordResetEmail(そのユーザーのメールアドレス) で再設定メールを送信する。
       管理者が新しいパスワードを直接決める方式ではない (Firebase の仕様どおり、再設定は本人がメールから行う)。
+  - バッチA5/A6 (2026-12-04): 存在しなかった deleteUser(uid) を実装した。
+    ユーザー一覧と学校管理者モーダルの両方の「削除」ボタンから呼ばれる。
+    Firestore の users/{uid} 文書と、そのユーザーの daily_records (studentId 一致分) を削除する。
+    Firebase Authentication のログインアカウント自体はブラウザからは他人のものを削除できないため、
+    無効化/削除は Firebase Console で別途必要である旨を結果メッセージと画面注記で明示する。
+    あわせて js/escape.js を読み込み、一覧表示の innerHTML 埋め込みを escapeHtml でエスケープする。
   - 既存機能 (学校作成・学校一覧・テナントアプリ管理・AI/GAKU-Talk トグル) への変更はない。
 -->
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <title>テナント管理画面</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>テナント管理 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="css/common.css">
+    <script src="js/dialog.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
     <script src="js/firebase-config.js"></script>
     <script src="js/firebase-init.js"></script>
+    <script src="js/escape.js"></script>
     <script src="js/auth.js"></script>
     <script src="js/admin-utils.js"></script>
 </head>
 <body class="bg-gray-100 min-h-screen">
-    <nav class="bg-indigo-800 text-white p-4 flex justify-between items-center">
+    <nav class="gb-header bg-indigo-800 text-white p-4 flex justify-between items-center">
+        <span class="font-bold text-lg">GakuBoard</span>
         <h1 class="text-xl font-bold">テナント管理 (学校管理)</h1>
         <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
     </nav>
@@ -127,6 +139,7 @@
                     <button onclick="loadTenantUsers()" class="text-blue-500 underline text-sm">更新</button>
                 </div>
                 <p class="text-sm text-gray-500 mb-4">「パスワードリセット」を押すと、そのユーザー宛にパスワード再設定メールが送信されます。再設定は本人がメール内のリンクから行います (管理者がパスワードを直接決めることはできません)。</p>
+                <p class="text-sm text-red-600 mb-4">「削除」は Firestore 上のユーザーデータ (プロフィール文書と毎日の記録) を削除します。Firebase Authentication のログインアカウント自体はブラウザから他のユーザーのものを削除できないため、ログインを止めるには Firebase Console でそのアカウントを無効化/削除してください。</p>
                 <div class="overflow-x-auto">
                     <table class="min-w-full leading-normal">
                         <thead>
@@ -216,7 +229,7 @@
                 const userDoc = await db.collection('users').doc(user.uid).get();
                 if (userDoc.exists) {
                     if (userDoc.data().role !== 'tenant_admin' && userDoc.data().role !== 'super_admin') {
-                         alert('権限がありません');
+                         await showDialog('権限がありません');
                          window.location.href = 'login.html';
                          return;
                     }
@@ -283,7 +296,7 @@
                 }, { merge: true });
                 updateGakuTalkToggleUI(newState);
             } catch(e) {
-                alert("更新失敗: " + e.message);
+                await showDialog("更新失敗: " + e.message);
             }
         }
 
@@ -311,13 +324,13 @@
                 }, { merge: true });
                 updateAIToggleUI(newState);
             } catch(e) {
-                alert("更新失敗: " + e.message);
+                await showDialog("更新失敗: " + e.message);
             }
         }
 
         async function loadSchools() {
             const list = document.getElementById('school-list');
-            list.innerHTML = '';
+            list.innerHTML = '<tr><td colspan="5" class="gb-loading px-5 py-5 text-center text-gray-500">読み込み中...</td></tr>';
 
             const snap = await db.collection('schools').where('tenantId', '==', currentTenantId).get();
             snap.forEach(doc => {
@@ -331,16 +344,16 @@
 
                 tr.innerHTML = `
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
-                        <p class="text-gray-900 whitespace-no-wrap">${data.name}</p>
+                        <p class="text-gray-900 whitespace-no-wrap">${escapeHtml(data.name || '')}</p>
                     </td>
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
-                        <p class="text-gray-600 whitespace-no-wrap">${doc.id}</p>
+                        <p class="text-gray-600 whitespace-no-wrap">${escapeHtml(doc.id)}</p>
                     </td>
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                         ${statusText}
                     </td>
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
-                        <button onclick="viewSchoolAdmins('${doc.id}', '${data.name}')" class="bg-blue-500 text-white px-3 py-1 rounded text-xs hover:bg-blue-600">確認</button>
+                        <button onclick="viewSchoolAdmins('${doc.id}')" class="bg-blue-500 text-white px-3 py-1 rounded text-xs hover:bg-blue-600">確認</button>
                     </td>
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm flex gap-2">
                         <button onclick="toggleDailyRecord('${doc.id}', ${!isDailyRecordEnabled})" class="${toggleBtnColor} text-white px-3 py-1 rounded text-xs hover:opacity-80">${toggleBtnText}</button>
@@ -349,6 +362,9 @@
                 `;
                 list.appendChild(tr);
             });
+            if (snap.empty) {
+                list.innerHTML = '<tr><td colspan="5" class="gb-empty px-5 py-5 text-center text-gray-500">学校がありません</td></tr>';
+            }
         }
 
         // --- NEW: Tenant Users List & Password Reset (Batch A3) ---
@@ -370,7 +386,7 @@
         async function loadTenantUsers() {
             const tbody = document.getElementById('tenant-users-list');
             if (!tbody) return;
-            tbody.innerHTML = '<tr><td colspan="5" class="px-5 py-5 text-center text-gray-500">読み込み中...</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" class="gb-loading px-5 py-5 text-center text-gray-500">読み込み中...</td></tr>';
             try {
                 // 学校名の対応表を作る (失敗しても一覧自体は表示する)
                 const schoolNameMap = {};
@@ -388,7 +404,7 @@
 
                 tbody.innerHTML = '';
                 if (snap.empty) {
-                    tbody.innerHTML = '<tr><td colspan="5" class="px-5 py-5 text-center text-gray-500">ユーザーがいません</td></tr>';
+                    tbody.innerHTML = '<tr><td colspan="5" class="gb-empty px-5 py-5 text-center text-gray-500">ユーザーがいません</td></tr>';
                     return;
                 }
 
@@ -409,19 +425,20 @@
                     const tr = document.createElement('tr');
                     tr.innerHTML = `
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
-                            <p class="text-gray-900 whitespace-no-wrap">${data.name || '-'}</p>
+                            <p class="text-gray-900 whitespace-no-wrap">${escapeHtml(data.name || '-')}</p>
                         </td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
-                            <p class="text-gray-600 whitespace-no-wrap">${data.email || '-'}</p>
+                            <p class="text-gray-600 whitespace-no-wrap">${escapeHtml(data.email || '-')}</p>
                         </td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
-                            <p class="text-gray-900 whitespace-no-wrap">${roleLabelJa(data.role)}</p>
+                            <p class="text-gray-900 whitespace-no-wrap">${escapeHtml(roleLabelJa(data.role))}</p>
                         </td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
-                            <p class="text-gray-600 whitespace-no-wrap">${schoolName}</p>
+                            <p class="text-gray-600 whitespace-no-wrap">${escapeHtml(schoolName)}</p>
                         </td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                             <button onclick="sendPasswordResetForUser('${id}')" class="bg-blue-500 text-white px-3 py-1 rounded text-xs hover:bg-blue-600">パスワードリセット</button>
+                            <button onclick="deleteUser('${id}')" class="bg-red-500 text-white px-3 py-1 rounded text-xs hover:bg-red-600 ml-2">削除</button>
                         </td>
                     `;
                     tbody.appendChild(tr);
@@ -434,19 +451,88 @@
 
         async function sendPasswordResetForUser(uid) {
             const target = tenantUsersCache[uid];
-            if (!target || !target.email) return alert('対象ユーザーのメールアドレスが取得できませんでした');
+            if (!target || !target.email) return await showDialog('対象ユーザーのメールアドレスが取得できませんでした');
             const label = target.name ? `${target.name} (${target.email})` : target.email;
-            if (!confirm(`${label} 宛にパスワード再設定メールを送信しますか？`)) return;
+            if (!await showConfirm(`${label} 宛にパスワード再設定メールを送信しますか？`)) return;
             try {
                 await auth.sendPasswordResetEmail(target.email);
-                alert(`再設定メールを送信しました: ${target.email}`);
+                await showDialog(`再設定メールを送信しました: ${target.email}`);
             } catch (e) {
                 console.error(e);
-                alert('再設定メールの送信に失敗しました: ' + e.message);
+                await showDialog('再設定メールの送信に失敗しました: ' + e.message);
             }
         }
 
-        async function viewSchoolAdmins(schoolId, schoolName) {
+        // --- ユーザー削除 (バッチA5/A6) ---
+        // 学校管理者モーダルとテナント内ユーザー一覧の「削除」ボタンから呼ばれる。
+        // 削除できるのは Firestore 側のデータのみ:
+        //   - users/{uid} 文書本体
+        //   - daily_records のうち studentId が uid のもの
+        //     (firestore.rules で tenant_admin に daily_records の delete が許可されている)
+        // それ以外の所有データ (課題の提出物・アンケート回答・メッセージ等) は
+        // ルール上テナント管理者に削除権限が無いため、ここでは触らない。
+        // また Firebase Authentication のログインアカウント自体は、ブラウザの
+        // クライアント SDK からは「他のユーザー」のものを削除できない (削除できるのは
+        // ログイン中の本人のアカウントのみ)。無効化/削除は Firebase Console が必要で、
+        // その旨は結果メッセージでも管理者に明示する。
+        async function deleteUser(uid) {
+            if (!uid) return;
+            const target = tenantUsersCache[uid] || {};
+            let label = target.name || target.email || uid;
+            // キャッシュに無い場合は users 文書から表示名を引く
+            if (!target.name && !target.email) {
+                try {
+                    const doc = await db.collection('users').doc(uid).get();
+                    if (doc.exists) {
+                        const d = doc.data();
+                        label = d.name || d.email || uid;
+                        tenantUsersCache[uid] = { name: d.name || '', email: d.email || '' };
+                    }
+                } catch (e) { console.error('Delete target load error:', e); }
+            }
+
+            if (!await showConfirm(`ユーザー「${label}」を削除しますか？\n\nFirestore のプロフィール文書と、そのユーザーの「毎日の記録」が削除されます。\n※ Firebase Authentication のログインアカウント自体はこの画面からは削除できません。ログインを止めるには Firebase Console で無効化/削除してください。`)) return;
+
+            const failures = [];
+            let dailyDeleted = 0;
+            try {
+                // そのユーザーの所有データ (ルールで削除が許可されているもの)
+                try {
+                    const dailySnap = await db.collection('daily_records').where('studentId', '==', uid).get();
+                    for (const ddoc of dailySnap.docs) {
+                        await ddoc.ref.delete();
+                        dailyDeleted++;
+                    }
+                } catch (e) {
+                    console.error('daily_records delete error:', e);
+                    failures.push('毎日の記録: ' + e.message);
+                }
+
+                // プロフィール文書本体
+                await db.collection('users').doc(uid).delete();
+                delete tenantUsersCache[uid];
+
+                let msg = `ユーザーを削除しました: ${label}\n- プロフィール文書 (users/${uid}) を削除\n- 毎日の記録 ${dailyDeleted} 件を削除`;
+                if (failures.length) msg += `\n- 削除できなかったもの: ${failures.join(' / ')}`;
+                msg += `\n\n※ Firebase Authentication のログインアカウントは残っています。ログインを止めるには Firebase Console でこのユーザーを無効化/削除してください。`;
+                await showDialog(msg);
+            } catch (e) {
+                console.error('deleteUser error:', e);
+                await showDialog('ユーザーの削除に失敗しました: ' + e.message);
+            }
+
+            // 一覧を更新 (管理者モーダルが開いていれば閉じて古い表示を残さない)
+            document.getElementById('admin-modal').classList.add('hidden');
+            loadTenantUsers();
+        }
+
+        async function viewSchoolAdmins(schoolId) {
+            // 学校名は onclick の文字列引数で渡さず、Firestore から取得して textContent で表示する
+            let schoolName = schoolId;
+            try {
+                const schoolDoc = await db.collection('schools').doc(schoolId).get();
+                if (schoolDoc.exists && schoolDoc.data().name) schoolName = schoolDoc.data().name;
+            } catch (e) { console.error('School name load error:', e); }
             document.getElementById('modal-school-name').textContent = `${schoolName} の管理者`;
             document.getElementById('admin-modal').classList.remove('hidden');
             const container = document.getElementById('admin-list-container');
@@ -472,9 +558,10 @@
                     const d = doc.data();
                     const li = document.createElement('li');
                     li.className = "mb-2 text-sm";
+                    tenantUsersCache[doc.id] = { name: d.name || '', email: d.email || '' };
                     li.innerHTML = `
                         <div class="flex justify-between items-center">
-                            <span>${d.name} (${d.email})</span>
+                            <span>${escapeHtml(d.name || '')} (${escapeHtml(d.email || '')})</span>
                             <button onclick="deleteUser('${doc.id}')" class="text-red-500 text-xs hover:underline ml-2">削除</button>
                         </div>
                     `;
@@ -494,7 +581,7 @@
             const adminEmail = document.getElementById('admin-email').value;
             const adminPass = document.getElementById('admin-password').value;
 
-            if (!schoolName || !adminName || !adminEmail || !adminPass) return alert('全ての項目を入力してください');
+            if (!schoolName || !adminName || !adminEmail || !adminPass) return await showDialog('全ての項目を入力してください');
 
             try {
                 // Simplified features (removed google/teams/mexcbt)
@@ -509,16 +596,16 @@
                     tenantId: currentTenantId, schoolId: schoolRef.id
                 });
 
-                alert(`作成完了: ${adminEmail}`);
+                await showDialog(`作成完了: ${adminEmail}`);
                 document.getElementById('new-school-name').value = '';
                 loadSchools();
             } catch (e) {
-                alert('作成失敗: ' + e.message);
+                await showDialog('作成失敗: ' + e.message);
             }
         }
 
         async function deleteSchoolFull(id) {
-            if(!confirm("削除しますか？")) return;
+            if(!await showConfirm("削除しますか？")) return;
             await deleteSchoolAndData(db, id);
             loadSchools();
         }
@@ -531,7 +618,7 @@
                 loadSchools();
             } catch (e) {
                 console.error(e);
-                alert('更新失敗');
+                await showDialog('更新失敗');
             }
         }
 
@@ -556,8 +643,8 @@
                 div.className = "bg-gray-100 p-4 rounded flex flex-col items-center relative group";
                 const img = d.iconUrl || 'https://via.placeholder.com/64';
                 div.innerHTML = `
-                    <img src="${img}" class="w-16 h-16 rounded mb-2 object-cover">
-                    <span class="font-bold text-sm text-center truncate w-full">${d.title}</span>
+                    <img src="${escapeHtml(img)}" class="w-16 h-16 rounded mb-2 object-cover">
+                    <span class="font-bold text-sm text-center truncate w-full">${escapeHtml(d.title || '')}</span>
                     <button onclick="deletePortalLink('${doc.id}')" class="absolute top-1 right-1 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition">×</button>
                 `;
                 container.appendChild(div);
@@ -569,7 +656,7 @@
             const url = document.getElementById('portal-url').value;
             const iconUrl = document.getElementById('portal-icon').value;
 
-            if (!title || !url) return alert('タイトルとURLは必須です');
+            if (!title || !url) return await showDialog('タイトルとURLは必須です');
 
             try {
                 await db.collection('portal_links').add({
@@ -584,12 +671,12 @@
                 document.getElementById('portal-icon').value = '';
                 loadTenantPortalLinks();
             } catch(e) {
-                alert("追加失敗: " + e.message);
+                await showDialog("追加失敗: " + e.message);
             }
         }
 
         async function deletePortalLink(id) {
-            if(!confirm('削除しますか？')) return;
+            if(!await showConfirm('削除しますか？')) return;
             await db.collection('portal_links').doc(id).delete();
             loadTenantPortalLinks();
         }
@@ -599,7 +686,7 @@
             // Need a schoolId to simulate the environment. Pick the first school found.
             try {
                 const snap = await db.collection('schools').where('tenantId', '==', currentTenantId).limit(1).get();
-                if(snap.empty) return alert("学校が作成されていないためプレビューできません");
+                if(snap.empty) return await showDialog("学校が作成されていないためプレビューできません");
 
                 const schoolId = snap.docs[0].id;
                 const modal = document.getElementById('preview-modal');
@@ -607,7 +694,7 @@
                 frame.src = `student-dashboard.html?preview=true&schoolId=${schoolId}`;
                 modal.classList.remove('hidden');
             } catch(e) {
-                alert("プレビュー準備エラー: " + e.message);
+                await showDialog("プレビュー準備エラー: " + e.message);
             }
         }
 
@@ -616,5 +703,7 @@
             document.getElementById('preview-frame').src = '';
         }
     </script>
+<footer class="text-center text-gray-500 text-sm py-6">© <span class="gb-year"></span> GakuBoard</footer>
+    <script>document.querySelectorAll('.gb-year').forEach(function(el){ el.textContent = new Date().getFullYear(); });</script>
 </body>
 </html>
