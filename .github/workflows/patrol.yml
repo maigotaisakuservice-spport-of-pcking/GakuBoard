@@ -1,0 +1,74 @@
+name: patrol
+
+# GakuBoard 日次パトロール (バッチA6)
+# Firestore の users/{uid} プロフィールが無いまま24時間以上経った Firebase Auth
+# アカウントを検出する。仕様の詳細は tools/patrol/patrol.mjs の冒頭コメント参照。
+#
+# モード切替の設計:
+# - スケジュール実行のモードはリポジトリ変数 PATROL_MODE で決まる
+#   (Settings > Secrets and variables > Actions > Variables)。
+#   未設定のうちは 'report'（報告のみ・削除しない）で動く。
+# - 導入直後は report のまま数日様子見し、候補ログに誤検知が無いことを確認してから
+#   PATROL_MODE=delete を設定して、スケジュール実行でも削除を有効化すること。
+# - 手動実行 (workflow_dispatch) では入力 mode が最優先される（既定 report）。
+# - patrol.mjs 側も PATROL_MODE が 'delete' 以外なら絶対に削除しない二重の安全弁を持つ。
+#
+# 認証: Workload Identity Federation（鍵ファイルなし）。
+# サービスアカウント gakuboard-patrol はこのリポジトリからの借用だけに限定されている。
+#
+# 注意: 初回実行前に tools/patrol で `npm install` を実行して
+# package-lock.json を生成し、コミットしておくこと（npm ci は lockfile が必要）。
+
+on:
+  schedule:
+    # 毎日 21:30 UTC = 翌 06:30 JST
+    - cron: '30 21 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'report = 報告のみ / delete = 実際に削除する'
+        required: true
+        default: 'report'
+        type: choice
+        options:
+          - report
+          - delete
+
+permissions:
+  contents: read
+  id-token: write # Workload Identity Federation の OIDC トークン発行に必要
+
+# 同時実行を防ぐ（手動実行とスケジュールが重なっても直列化する）
+concurrency:
+  group: patrol
+  cancel-in-progress: false
+
+jobs:
+  patrol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: 'projects/503011631132/locations/global/workloadIdentityPools/github-pool/providers/github-provider'
+          service_account: 'gakuboard-patrol@gakuboard.iam.gserviceaccount.com'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        working-directory: tools/patrol
+        run: npm ci
+
+      - name: Run patrol
+        env:
+          # 手動実行では入力 mode、スケジュールではリポジトリ変数 PATROL_MODE、
+          # どちらも無ければ report。
+          PATROL_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || vars.PATROL_MODE || 'report' }}
+        run: node tools/patrol/patrol.mjs
