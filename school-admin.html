@@ -12,8 +12,12 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <title>学校管理画面</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>学校管理 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="css/common.css">
+    <script src="js/dialog.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
@@ -24,7 +28,8 @@
     <script src="js/ai-service.js"></script>
 </head>
 <body class="bg-gray-100 min-h-screen">
-    <nav class="bg-green-700 text-white p-4 flex justify-between items-center">
+    <nav class="gb-header bg-green-700 text-white p-4 flex justify-between items-center">
+        <span class="font-bold text-lg">GakuBoard</span>
         <h1 class="text-xl font-bold">学校管理 (クラス・ユーザー)</h1>
         <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
     </nav>
@@ -38,7 +43,7 @@
             <button onclick="switchTab('clubs')" id="tab-clubs" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white">部活動管理</button>
             <button onclick="switchTab('portal')" id="tab-portal" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white">学習ポータル管理</button>
             <button onclick="switchTab('gakutalk')" id="tab-gakutalk" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white">GAKU-Talk管理</button>
-            <button onclick="switchTab('alerts')" id="tab-alerts" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white text-red-600">⚠️ 要確認</button>
+            <button onclick="switchTab('alerts')" id="tab-alerts" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white text-red-600"><i class="fas fa-triangle-exclamation"></i> 要確認</button>
         </div>
 
         <div id="school-info" class="mb-8 p-4 bg-white rounded shadow">
@@ -240,7 +245,7 @@
                 <div class="flex justify-between items-center mb-4">
                     <h2 class="text-2xl font-bold text-red-700">要確認・体調不良者リスト</h2>
                     <button onclick="analyzeRiskWithAI()" id="btn-ai-analyze" class="bg-indigo-600 text-white px-4 py-2 rounded shadow hover:bg-indigo-700 flex items-center gap-2">
-                        <span>🧠</span> AIリスク分析 (SOS検知)
+                        <span><i class="fas fa-brain"></i></span> AIリスク分析 (SOS検知)
                     </button>
                 </div>
                 <p class="mb-4 text-sm text-gray-600">37.5℃以上、または気分が優れない生徒、および先生から通知された生徒が表示されます。(直近24時間)</p>
@@ -281,7 +286,7 @@
                 <div class="flex justify-between items-center mb-4">
                     <h2 class="text-2xl font-bold text-gray-800">学習ポータル設定 (全校共通)</h2>
                     <button onclick="openStudentPreview()" class="bg-purple-600 text-white px-4 py-2 rounded hover:bg-purple-700 flex items-center gap-2">
-                        <span>👁️</span> 生徒プレビュー
+                        <span><i class="fas fa-eye"></i></span> 生徒プレビュー
                     </button>
                 </div>
                 <p class="text-sm text-gray-500 mb-6">ここで追加したアプリ（リンク）は、学校内の全生徒のダッシュボードに表示されます。</p>
@@ -397,7 +402,7 @@
                 if (userDoc.exists) {
                     const data = userDoc.data();
                     if (data.role !== 'school_admin' && data.role !== 'tenant_admin' && data.role !== 'super_admin') {
-                         alert('権限がありません');
+                         await showDialog('権限がありません');
                          window.location.href = 'login.html';
                          return;
                     }
@@ -450,7 +455,7 @@
             const select = document.getElementById('user-class');
             const filterSelect = document.getElementById('filter-class');
 
-            list.innerHTML = '';
+            list.innerHTML = '<li class="gb-loading py-2 text-gray-500">読み込み中...</li>';
             select.innerHTML = '<option value="">所属なし</option>';
             filterSelect.innerHTML = '<option value="">全クラス</option>';
 
@@ -475,7 +480,7 @@
                         <span>${data.name}</span> <span class="text-gray-400 text-xs ml-2">${doc.id}</span>
                     </div>
                     <div class="flex gap-2">
-                        <button onclick="openClassSettings('${doc.id}', '${data.name}')" class="text-gray-500 hover:text-gray-700" title="設定"><i class="fas fa-cog"></i> ⚙️</button>
+                        <button onclick="openClassSettings('${doc.id}', '${data.name}')" class="text-gray-500 hover:text-gray-700" title="設定"><i class="fas fa-cog"></i></button>
                         <button onclick="deleteClassFull('${doc.id}')" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded hover:bg-red-50">削除 (全データ)</button>
                     </div>
                 `;
@@ -491,6 +496,9 @@
                 filterOpt.textContent = data.name;
                 filterSelect.appendChild(filterOpt);
             });
+            if (snap.empty) {
+                list.innerHTML = '<li class="gb-empty py-2 text-gray-500">クラスがありません</li>';
+            }
             window.classListCache = classes;
         }
 
@@ -509,20 +517,20 @@
                 loadClasses();
             } catch (e) {
                 console.error(e);
-                alert('作成失敗');
+                await showDialog('作成失敗');
             }
         }
 
         async function deleteClassFull(id) {
-            if(!confirm("警告: クラスを削除すると、所属する生徒全員とその記録データが削除されます。\n\n本当に削除しますか？")) return;
+            if(!await showConfirm("警告: クラスを削除すると、所属する生徒全員とその記録データが削除されます。\n\n本当に削除しますか？")) return;
             try {
                 await deleteClassAndData(db, id);
                 loadClasses();
                 loadUsers();
-                alert("クラスと関連データを削除しました。");
+                await showDialog("クラスと関連データを削除しました。");
             } catch(e) {
                 console.error(e);
-                alert("削除エラー: " + e.message);
+                await showDialog("削除エラー: " + e.message);
             }
         }
 
@@ -551,10 +559,10 @@
                 await db.collection('classes').doc(classId).update({
                     webhookUrl: webhookUrl
                 });
-                alert('設定を保存しました');
+                await showDialog('設定を保存しました');
                 document.getElementById('class-settings-modal').classList.add('hidden');
             } catch(e) {
-                alert('保存失敗: ' + e.message);
+                await showDialog('保存失敗: ' + e.message);
             }
         }
 
@@ -565,7 +573,7 @@
             const classId = document.getElementById('user-class').value;
             const pass = document.getElementById('user-password').value;
 
-            if (!name || !email || !pass) return alert('必須項目を入力してください');
+            if (!name || !email || !pass) return await showDialog('必須項目を入力してください');
 
             const additionalData = {
                 schoolId: currentSchoolId,
@@ -576,7 +584,7 @@
 
             try {
                 await createAccountDirectly(db, email, pass, name, role, additionalData);
-                alert(`ユーザーを作成しました。\nEmail: ${email}\nPass: ${pass}`);
+                await showDialog(`ユーザーを作成しました。\nEmail: ${email}\nPass: ${pass}`);
                 document.getElementById('user-name').value = '';
                 document.getElementById('user-email').value = '';
                 document.getElementById('user-password').value = '';
@@ -584,14 +592,14 @@
                 loadUsers();
             } catch (e) {
                 console.error(e);
-                alert('作成失敗: ' + e.message);
+                await showDialog('作成失敗: ' + e.message);
             }
         }
 
         async function loadUsers() {
             const tbody = document.getElementById('users-list');
             const filterClassId = document.getElementById('filter-class').value;
-            tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4">読み込み中...</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" class="gb-loading text-center py-4">読み込み中...</td></tr>';
             try {
                 // Ensure tenantId is included to satisfy security rules
                 let query = db.collection('users')
@@ -604,7 +612,7 @@
                 const snap = await query.limit(50).get();
                 tbody.innerHTML = '';
                 if (snap.empty) {
-                    tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-gray-500">ユーザーがいません</td></tr>';
+                    tbody.innerHTML = '<tr><td colspan="5" class="gb-empty text-center py-4 text-gray-500">ユーザーがいません</td></tr>';
                     return;
                 }
                 snap.forEach(doc => {
@@ -634,14 +642,14 @@
         }
 
         async function deleteUserFull(uid) {
-            if (uid === auth.currentUser.uid) return alert("自分自身を削除することはできません");
-            if(!confirm("ユーザーと、そのユーザーの記録データを完全に削除しますか？")) return;
+            if (uid === auth.currentUser.uid) return await showDialog("自分自身を削除することはできません");
+            if(!await showConfirm("ユーザーと、そのユーザーの記録データを完全に削除しますか？")) return;
             try {
                 await deleteUserAndData(db, uid);
                 loadUsers();
             } catch(e) {
                 console.error(e);
-                alert("削除失敗: " + e.message);
+                await showDialog("削除失敗: " + e.message);
             }
         }
 
@@ -678,7 +686,7 @@
             const url = document.getElementById('portal-url').value;
             const iconUrl = document.getElementById('portal-icon').value;
 
-            if (!title || !url) return alert('タイトルとURLは必須です');
+            if (!title || !url) return await showDialog('タイトルとURLは必須です');
 
             try {
                 await db.collection('portal_links').add({
@@ -693,12 +701,12 @@
                 document.getElementById('portal-icon').value = '';
                 loadSchoolPortalLinks();
             } catch(e) {
-                alert("追加失敗: " + e.message);
+                await showDialog("追加失敗: " + e.message);
             }
         }
 
         async function deletePortalLink(id) {
-            if(!confirm('削除しますか？')) return;
+            if(!await showConfirm('削除しますか？')) return;
             await db.collection('portal_links').doc(id).delete();
             loadSchoolPortalLinks();
         }
@@ -823,7 +831,7 @@
                 });
 
                 if(!textData) {
-                    alert("分析対象のコメントがありません");
+                    await showDialog("分析対象のコメントがありません");
                     return;
                 }
 
@@ -839,13 +847,13 @@
                 }
 
                 if(message === "AI分析結果:\n\n") message += "緊急性の高いSOSは検出されませんでした。";
-                alert(message);
+                await showDialog(message);
 
             } catch(e) {
-                alert("AI分析エラー: " + e.message);
+                await showDialog("AI分析エラー: " + e.message);
             } finally {
                 btn.disabled = false;
-                btn.textContent = "🧠 AIリスク分析 (SOS検知)";
+                btn.innerHTML = '<i class="fas fa-brain"></i> AIリスク分析 (SOS検知)';
             }
         }
 
@@ -894,7 +902,7 @@
                 document.getElementById('new-club-name').value = '';
                 loadClubs();
             } catch(e) {
-                alert("作成失敗: " + e.message);
+                await showDialog("作成失敗: " + e.message);
             }
         }
 
@@ -948,12 +956,12 @@
 
         async function addMembersToClub() {
             const clubId = document.getElementById('target-club-select').value;
-            if(!clubId) return alert("追加先の部活を選んでください");
+            if(!clubId) return await showDialog("追加先の部活を選んでください");
 
             const checks = document.querySelectorAll('.student-check:checked');
-            if(checks.length === 0) return alert("生徒を選んでください");
+            if(checks.length === 0) return await showDialog("生徒を選んでください");
 
-            if(!confirm(`${checks.length}人を部活に追加しますか？`)) return;
+            if(!await showConfirm(`${checks.length}人を部活に追加しますか？`)) return;
 
             // Check duplicates logic: fetch users first (inefficient but safe)
             // Or rely on arrayUnion. The issue was duplicate entries if object differs.
@@ -998,12 +1006,12 @@
 
             try {
                 await Promise.all(promises);
-                alert("追加しました (既に参加済みのユーザーはスキップされました)");
+                await showDialog("追加しました (既に参加済みのユーザーはスキップされました)");
                 // Clear checks
                 checks.forEach(c => c.checked = false);
             } catch(e) {
                 console.error(e);
-                alert("追加中にエラーが発生しました: " + e.message);
+                await showDialog("追加中にエラーが発生しました: " + e.message);
             }
         }
 
@@ -1157,7 +1165,7 @@
         }
 
         async function deleteInvite(email) {
-            if (!confirm(`招待を取り消しますか？\n対象: ${email}\n取り消すと、このメールアドレスでは初回ログインできなくなります。`)) return;
+            if (!await showConfirm(`招待を取り消しますか？\n対象: ${email}\n取り消すと、このメールアドレスでは初回ログインできなくなります。`)) return;
             try {
                 await db.collection('whitelist').doc(email).delete();
                 showInviteMessage(`招待を取り消しました: ${email}`, true);
@@ -1168,5 +1176,7 @@
             }
         }
     </script>
+<footer class="text-center text-gray-500 text-sm py-6">© <span class="gb-year"></span> GakuBoard</footer>
+    <script>document.querySelectorAll('.gb-year').forEach(function(el){ el.textContent = new Date().getFullYear(); });</script>
 </body>
 </html>
