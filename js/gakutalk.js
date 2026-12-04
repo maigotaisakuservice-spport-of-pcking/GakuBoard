@@ -1,3 +1,8 @@
+// escape.js 未読込ページでも安全側に倒すためのフォールバック (通常は js/escape.js が先に読まれる)
+if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
+    window.escapeHtml = function (v) { if (v === null || v === undefined) return ''; return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\//g, '&#x2F;'); };
+    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).trim(); return /^(https?:\/\/|\/|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
+}
 // js/gakutalk.js
 
 let currentUser = null;
@@ -17,7 +22,7 @@ auth.onAuthStateChanged(async user => {
             // Check Tenant Settings for GAKU-Talk
             const tenantDoc = await db.collection('tenants').doc(userData.tenantId).get();
             if(!tenantDoc.exists || tenantDoc.data().gakutalkEnabled !== true) {
-                alert("GAKU-Talkは現在ご利用いただけません（テナント管理者により無効化されています）");
+                await showDialog("GAKU-Talkは現在ご利用いただけません（テナント管理者により無効化されています）");
                 window.close();
                 return;
             }
@@ -86,7 +91,7 @@ function renderGroups(groups) {
         card.innerHTML = `
             <div>
                 <span class="text-xs font-bold px-2 py-1 rounded bg-indigo-50 text-indigo-600 mb-2 inline-block">${typeLabel}</span>
-                <h3 class="text-xl font-bold text-gray-800">${data.name}</h3>
+                <h3 class="text-xl font-bold text-gray-800">${escapeHtml(data.name)}</h3>
             </div>
             <div class="mt-4 flex justify-end">
                 <span class="text-indigo-600 font-bold text-sm flex items-center gap-1">参加する
@@ -192,7 +197,7 @@ async function createNewChannel() {
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
     } catch (e) {
-        alert("作成に失敗しました: " + e.message);
+        await showDialog("作成に失敗しました: " + e.message);
     }
 }
 
@@ -203,7 +208,7 @@ async function editChannel(id, oldName) {
 }
 
 async function deleteChannel(id) {
-    if (!confirm("チャネルを削除しますか？メッセージも全て削除されます。")) return;
+    if (!(await showConfirm("チャネルを削除しますか？メッセージも全て削除されます。"))) return;
     await db.collection('channels').doc(id).delete();
     // Note: In real app, should use functions to delete sub-collections
 }
@@ -284,6 +289,8 @@ async function sendMessage() {
     if (!text || !currentChannelId) return;
 
     input.value = '';
+    const sendBtn = document.getElementById('btn-send-message');
+    if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = '送信中...'; }
     try {
         await db.collection('channels').doc(currentChannelId).collection('messages').add({
             senderId: currentUser.uid,
@@ -293,12 +300,14 @@ async function sendMessage() {
         });
     } catch (e) {
         console.error(e);
+    } finally {
+        if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = '送信'; }
     }
 }
 
 // Meeting
 function startMeeting() {
     if (!currentChannelId) return;
-    const url = `meeting.html?groupId=${currentGroupId}&channelId=${currentChannelId}&mode=${userData.role === 'student' ? 'student' : 'teacher'}`;
+    const url = `meeting.html?groupId=${encodeURIComponent(currentGroupId)}&channelId=${encodeURIComponent(currentChannelId)}`;
     window.open(url, '_blank', 'width=1200,height=800');
 }
