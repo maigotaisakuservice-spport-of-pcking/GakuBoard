@@ -1,0 +1,1 @@
+{"dependencies":{"firebase-admin":"^13.10.0"},"description":"GakuBoard daily patrol: report (and optionally delete) Firebase Auth accounts that have no Firestore users/{uid} profile and are older than 24 hours.","engines":{"node":">=20"},"name":"gakuboard-patrol","private":true,"scripts":{"start":"node patrol.mjs"},"type":"module","version":"1.0.0"}
