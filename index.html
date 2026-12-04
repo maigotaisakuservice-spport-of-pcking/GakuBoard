@@ -3,29 +3,34 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GAKU-Board | 学校運営DXプラットフォーム</title>
+    <title>ホーム | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="css/common.css">
 </head>
 <body class="bg-gray-50 text-gray-800 font-sans">
+    <header class="gb-header">
+        <span class="gb-logo">GakuBoard</span>
+        <nav><a href="login.html">ログイン</a><a href="demo/index.html">デモ体験</a></nav>
+    </header>
     
     <!-- Hero -->
     <header class="bg-gradient-to-r from-blue-700 to-indigo-900 text-white pb-24 pt-12 relative overflow-hidden">
         <div class="container mx-auto px-4 text-center relative z-10">
-            <h1 class="text-5xl md:text-7xl font-extrabold mb-6 tracking-tight">GAKU-Board</h1>
+            <h1 class="text-5xl md:text-7xl font-extrabold mb-6 tracking-tight">GakuBoard</h1>
             <h2 class="text-2xl md:text-3xl font-light mb-8 opacity-90">アナログな学校運営を<br class="md:hidden">「共感」と「データ」でDXする。</h2>
             <p class="mb-10 text-blue-100 text-lg max-w-2xl mx-auto">生徒の毎日の記録、リアルタイムな授業支援、そして組織的な管理。<br>すべてを一つのプラットフォームで。</p>
 
             <div class="flex flex-col md:flex-row justify-center gap-6">
                 <!-- Login Button -->
                 <a href="login.html" class="group bg-white text-blue-800 font-bold py-4 px-8 rounded-full hover:bg-gray-100 transition shadow-lg flex items-center justify-center gap-2 transform hover:scale-105">
-                    <span>🔐</span> ログイン
+                    <span><i class="fa-solid fa-lock"></i></span> ログイン
                     <span class="text-xs font-normal text-gray-500 block">(生徒・先生・管理者)</span>
                 </a>
 
                 <!-- Demo Button -->
                 <a href="demo/index.html" class="group bg-yellow-400 text-yellow-900 font-bold py-4 px-8 rounded-full hover:bg-yellow-300 transition shadow-lg flex items-center justify-center gap-2 transform hover:scale-105">
-                    <span>🚀</span> デモを体験する
+                    <span><i class="fa-solid fa-rocket"></i></span> デモを体験する
                     <span class="text-xs font-normal text-yellow-800 block">(登録不要・即体験)</span>
                 </a>
             </div>
@@ -43,7 +48,7 @@
         <div class="container mx-auto px-6">
             <div class="text-center mb-16">
                 <span class="text-blue-600 font-bold tracking-widest uppercase text-sm">Features</span>
-                <h3 class="text-3xl md:text-4xl font-bold mt-2 text-gray-900">GAKU-Boardが提供する3つの価値</h3>
+                <h3 class="text-3xl md:text-4xl font-bold mt-2 text-gray-900">GakuBoardが提供する3つの価値</h3>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-3 gap-12">
@@ -102,16 +107,18 @@
     <footer class="bg-gray-900 text-white py-12 border-t border-gray-800">
         <div class="container mx-auto px-6 text-center">
             <div class="mb-6">
-                <h4 class="text-2xl font-bold mb-2">GAKU-Board</h4>
+                <h4 class="text-2xl font-bold mb-2">GakuBoard</h4>
                 <p class="text-gray-400 text-sm">Future School Management Platform</p>
             </div>
             <div class="flex justify-center gap-6 text-sm text-gray-400 mb-8">
                 <a href="login.html" class="hover:text-white transition">ログイン</a>
                 <a href="demo/index.html" class="hover:text-white transition">デモ体験</a>
             </div>
-            <p class="text-gray-600 text-xs">&copy; 2025 GAKU-Board Development Team. All rights reserved.</p>
+            <p class="text-gray-600 text-xs">&copy; <span id="footer-year">2026</span> GakuBoard Development Team. All rights reserved.</p>
         </div>
     </footer>
 
+<script>document.getElementById('footer-year').textContent = new Date().getFullYear();</script>
+    <script src="js/dialog.js"></script>
 </body>
 </html>
