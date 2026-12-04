@@ -3,8 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GAKU-Board ホワイトボード</title>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <title>ホワイトボード | GakuBoard</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="css/common.css">
+    <script src="js/dialog.js"></script>
 
     <!-- Firebase -->
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
@@ -13,6 +15,7 @@
     <script src="js/firebase-config.js"></script>
     <script src="js/firebase-init.js"></script>
     <script src="js/ai-service.js"></script>
+    <script src="js/escape.js"></script>
 
     <!-- PeerJS -->
     <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
@@ -46,8 +49,9 @@
 </head>
 <body>
 
-    <div class="toolbar">
+    <div class="toolbar gb-header">
         <div class="tool-group">
+            <span style="font-weight:bold;">GakuBoard</span>
             <button onclick="exitBoard()" class="btn-tool"><i class="fas fa-arrow-left"></i> 退出</button>
             <span id="roleDisplay" style="font-weight:bold; margin-top:5px;">Loading...</span>
             <span id="boardNameDisplay" class="ml-2 text-sm text-gray-300"></span>
@@ -129,7 +133,11 @@
         const classId = params.get('classId');
         const boardId = params.get('boardId');
         const boardName = params.get('name') || 'Whiteboard';
-        const mode = params.get('mode'); // 'teacher' or 'student'
+        // SECURITY (A5): ?mode=teacher is NOT trusted. Role is derived from the
+        // signed-in user's Firestore profile (users/{uid}.role) inside
+        // onAuthStateChanged below. Until/unless that profile says 'teacher',
+        // this page behaves as a student (least privilege).
+        let mode = 'student';
 
         // Canvas Setup
         const canvas = document.getElementById('whiteboard');
@@ -162,7 +170,7 @@
         // P2P State
         let peer;
         let connections = []; // Teacher: list of student conns. Student: [teacherConn]
-        let canDraw = (mode === 'teacher'); // Default permission
+        let canDraw = false; // Granted only after the Firestore profile confirms 'teacher' (or studentCanDraw is on)
 
         // Persistence (IndexedDB)
         const dbName = 'GakuBoardDB';
@@ -248,7 +256,17 @@
                 window.location.href = 'login.html';
                 return;
             }
-            if (!classId || !boardId) return alert("Class/Board ID missing");
+            if (!classId || !boardId) return await showDialog("Class/Board ID missing");
+
+            // SECURITY (A5): derive role from Firestore profile, never from the URL.
+            try {
+                const profileDoc = await firebase.firestore().collection('users').doc(user.uid).get();
+                mode = (profileDoc.exists && profileDoc.data().role === 'teacher') ? 'teacher' : 'student';
+            } catch (e) {
+                console.error('Failed to load user profile; falling back to student mode', e);
+                mode = 'student';
+            }
+            canDraw = (mode === 'teacher');
 
             document.getElementById('roleDisplay').textContent = mode === 'teacher' ? '先生モード' : '生徒モード';
             document.getElementById('boardNameDisplay').textContent = decodeURIComponent(boardName);
@@ -306,10 +324,10 @@
                     webhookUrl: url
                 }, { merge: true });
                 document.getElementById('settings-modal').style.display = 'none';
-                alert("クラス設定として保存しました。他の先生とも共有されます。");
+                await showDialog("クラス設定として保存しました。他の先生とも共有されます。");
             } catch(e) {
                 console.error(e);
-                alert("保存に失敗しました");
+                await showDialog("保存に失敗しました");
             }
         }
 
@@ -332,7 +350,7 @@
 
                      renderStudentList();
                 } catch(e) {
-                     list.innerHTML = "読み込みエラー: " + e.message;
+                     list.textContent = "読み込みエラー: " + e.message;
                 }
             }
         }
@@ -352,7 +370,7 @@
 
             cachedStudents.forEach(s => {
                 const div = document.createElement('div');
-                div.innerHTML = `<label><input type="checkbox" class="student-chk" value="${s.id}"> ${s.attendanceNumber || ''} ${s.name}</label>`;
+                div.innerHTML = `<label><input type="checkbox" class="student-chk" value="${escapeHtml(s.id)}"> ${escapeHtml(s.attendanceNumber || '')} ${escapeHtml(s.name || '')}</label>`;
                 list.appendChild(div);
             });
         }
@@ -377,11 +395,11 @@
             });
 
             document.getElementById('broadcast-modal').style.display = 'none';
-            alert("配信設定を更新しました" + (forceProject ? " (強制表示ON)" : ""));
+            await showDialog("配信設定を更新しました" + (forceProject ? " (強制表示ON)" : ""));
         }
 
         async function finishAndSend() {
-            if(!confirm("ホワイトボードを終了し、画像を保存・送信しますか？(全ページ)")) return;
+            if(!await showConfirm("ホワイトボードを終了し、画像を保存・送信しますか？(全ページ)")) return;
 
             document.getElementById('statusDisplay').textContent = "Saving...";
 
@@ -434,7 +452,7 @@
                                     "body": [
                                         {
                                             "type": "TextBlock",
-                                            "text": `[GAKU-Board] ホワイトボード「${decodeURIComponent(boardName)}」が終了しました`,
+                                            "text": `[GakuBoard] ホワイトボード「${decodeURIComponent(boardName)}」が終了しました`,
                                             "size": "Medium",
                                             "weight": "Bolder"
                                         },
@@ -458,10 +476,10 @@
                         body: JSON.stringify(payload)
                     });
 
-                    alert("Webhookへ送信しました");
+                    await showDialog("Webhookへ送信しました");
                 } catch(e) {
                     console.error(e);
-                    alert("Webhook送信に失敗しました");
+                    await showDialog("Webhook送信に失敗しました");
                 }
             }
 
@@ -555,9 +573,9 @@
 
             peer.on('open', () => {
                 // Get Host PeerID from Firestore
-                boardRef.onSnapshot(doc => {
+                boardRef.onSnapshot(async doc => {
                     if(!doc.exists) {
-                        alert("先生がボードを閉じました");
+                        await showDialog("先生がボードを閉じました");
                         window.close();
                         window.location.href = 'student-dashboard.html';
                         return;
