@@ -1,0 +1,133 @@
+/* css/common.css — GakuBoard 共通スタイル (Phase B Wave 2)
+   色は既存ページで実際に使われている Tailwind の blue/indigo 系から抽出:
+   blue-600 #2563eb / blue-700 #1d4ed8 / blue-800 #1e40af / blue-500 #3b82f6
+   blue-50 #eff6ff / indigo-600 #4f46e5 / gray-800 #1f2937 / gray-500 #6b7280
+   green-600 #059669 / red-600 #dc2626 / amber-500 #f59e0b */
+:root {
+    --gb-primary: #2563eb;
+    --gb-primary-dark: #1e40af;
+    --gb-success: #059669;
+    --gb-danger: #dc2626;
+    --gb-accent: #f59e0b;
+    --gb-bg: #eff6ff;
+    --gb-text: #1f2937;
+    --gb-muted: #6b7280;
+    --gb-border: #cbd5e1;
+}
+
+body {
+    font-size: 14px;
+    color: var(--gb-text);
+}
+
+/* 共通ヘッダーバー */
+.gb-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.75rem 1rem;
+    background: var(--gb-primary);
+    color: #fff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+}
+.gb-header a { color: #fff; text-decoration: none; }
+.gb-header .gb-logo { font-weight: bold; font-size: 1.125rem; letter-spacing: 0.02em; }
+.gb-header nav { display: flex; align-items: center; gap: 1rem; }
+
+/* ボタン */
+.gb-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.5rem 1rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--gb-border);
+    background: #fff;
+    color: var(--gb-text);
+    font-weight: bold;
+    font-size: 14px;
+    cursor: pointer;
+    transition: background 0.15s ease, opacity 0.15s ease;
+}
+.gb-btn:hover { background: var(--gb-bg); }
+.gb-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.gb-btn-primary { background: var(--gb-primary); border-color: var(--gb-primary); color: #fff; }
+.gb-btn-primary:hover { background: var(--gb-primary-dark); }
+.gb-btn-danger { background: var(--gb-danger); border-color: var(--gb-danger); color: #fff; }
+.gb-btn-danger:hover { opacity: 0.9; background: var(--gb-danger); }
+.gb-btn-ghost { background: transparent; border-color: transparent; color: #fff; }
+.gb-btn-ghost:hover { background: rgba(255, 255, 255, 0.15); }
+
+/* カード */
+.gb-card {
+    background: #fff;
+    border: 1px solid var(--gb-border);
+    border-radius: 0.75rem;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+    padding: 1.5rem;
+}
+
+/* 入力欄 */
+.gb-input {
+    width: 100%;
+    border: 1px solid var(--gb-border);
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    font-size: 14px;
+    color: var(--gb-text);
+    background: #fff;
+}
+.gb-input:focus { outline: none; border-color: var(--gb-primary); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.35); }
+
+/* ダイアログ (js/dialog.js が使用) */
+.gb-dialog-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.5);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    padding: 1rem;
+}
+.gb-dialog {
+    background: #fff;
+    color: var(--gb-text);
+    border-radius: 0.75rem;
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.25);
+    width: 100%;
+    max-width: 28rem;
+    padding: 1.5rem;
+}
+.gb-dialog-title { font-weight: bold; font-size: 1.125rem; margin-bottom: 0.75rem; color: var(--gb-text); }
+.gb-dialog-message { font-size: 14px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; color: var(--gb-text); }
+.gb-dialog-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem; }
+
+/* スピナー */
+.gb-spinner {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    border: 2px solid rgba(255, 255, 255, 0.4);
+    border-top-color: currentColor;
+    border-radius: 50%;
+    animation: gb-spin 0.7s linear infinite;
+    vertical-align: -0.125em;
+}
+@keyframes gb-spin { to { transform: rotate(360deg); } }
+
+/* 空状態 / 読み込み状態 */
+.gb-empty {
+    text-align: center;
+    color: var(--gb-muted);
+    font-size: 14px;
+    padding: 2rem 1rem;
+}
+.gb-loading {
+    text-align: center;
+    color: var(--gb-muted);
+    font-size: 14px;
+    padding: 2rem 1rem;
+}
