@@ -5,9 +5,15 @@
  */
 function generatePassword(length = 12) {
     const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+";
+    const n = charset.length;
+    // 剰余の偏りを避けるため、limit 以上のバイトは棄却する (rejection sampling)
+    const limit = 256 - (256 % n);
+    const buf = new Uint8Array(1);
     let retVal = "";
-    for (let i = 0, n = charset.length; i < length; ++i) {
-        retVal += charset.charAt(Math.floor(Math.random() * n));
+    while (retVal.length < length) {
+        crypto.getRandomValues(buf);
+        if (buf[0] >= limit) continue;
+        retVal += charset.charAt(buf[0] % n);
     }
     return retVal;
 }
