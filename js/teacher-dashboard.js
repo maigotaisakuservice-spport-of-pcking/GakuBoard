@@ -1,9 +1,25 @@
+// escape.js 未読込ページでも安全側に倒すためのフォールバック (通常は js/escape.js が先に読まれる)
+if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
+    window.escapeHtml = function (v) { if (v === null || v === undefined) return ''; return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\//g, '&#x2F;'); };
+    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).trim(); return /^(https?:\/\/|\/|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
+}
 // js/teacher-dashboard.js
 
 let currentUser = null;
 let currentClassId = null; // The currently selected context class ID
 let availableClasses = []; // List of all classes teacher belongs to
 let wbUnsubscribe = null;
+
+// ボタンの二重送信防止: 処理中は無効化して表示を切り替える
+async function withBusy(btn, busyText, fn) {
+    if (!btn) return fn();
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '';
+    const sp = document.createElement('span'); sp.className = 'gb-spinner'; btn.appendChild(sp);
+    btn.appendChild(document.createTextNode(' ' + busyText));
+    try { return await fn(); } finally { btn.disabled = false; btn.innerHTML = orig; }
+}
 
 // Init
 auth.onAuthStateChanged(async user => {
@@ -15,7 +31,7 @@ auth.onAuthStateChanged(async user => {
         if (doc.exists) {
             const data = doc.data();
             if (data.role !== 'teacher') {
-                alert('権限がありません');
+                await showDialog('権限がありません');
                 window.location.href = 'login.html';
                 return;
             }
@@ -152,17 +168,20 @@ async function loadAbsenteesWidget() {
     const snap = await db.collection('attendance').where('classId', '==', currentClassId).where('schoolId', '==', userDoc.data().schoolId).where('date', '==', dateStr).get();
     if(snap.empty) { container.innerHTML = '<p class="text-gray-500 text-sm text-center py-4 bg-gray-50 rounded-lg">欠席・遅刻の連絡はありません</p>'; return; }
     let html = '<h4 class="font-bold text-sm text-gray-600 mb-2">欠席・遅刻の連絡</h4><ul class="space-y-2">';
+    const reasons = [];
     snap.forEach(doc => {
         const d = doc.data();
         let badgeColor = d.type === 'absent' ? 'bg-red-500' : d.type === 'suspend' ? 'bg-purple-500' : 'bg-yellow-500';
-        html += `<li class="flex justify-between items-center bg-gray-50 p-3 rounded-lg border border-gray-100 cursor-pointer hover:bg-gray-100 transition" onclick="alert('理由: ${d.reason || 'なし'}')"><span class="font-bold text-sm">${d.studentName}</span><span class="${badgeColor} text-white text-xs px-2 py-1 rounded-full font-bold">${d.type === 'absent' ? '欠席' : d.type === 'suspend' ? '出席停止' : '遅刻'}</span></li>`;
+        reasons.push(d.reason || 'なし');
+        html += `<li data-reason-idx="${reasons.length - 1}" class="absentee-item flex justify-between items-center bg-gray-50 p-3 rounded-lg border border-gray-100 cursor-pointer hover:bg-gray-100 transition"><span class="font-bold text-sm">${escapeHtml(d.studentName)}</span><span class="${badgeColor} text-white text-xs px-2 py-1 rounded-full font-bold">${d.type === 'absent' ? '欠席' : d.type === 'suspend' ? '出席停止' : '遅刻'}</span></li>`;
     });
     html += '</ul>'; container.innerHTML = html;
+    container.querySelectorAll('.absentee-item').forEach(li => { li.addEventListener('click', () => showDialog('理由: ' + reasons[Number(li.dataset.reasonIdx)])); });
 }
 
-function launchActivity(type) {
-    if (!currentClassId) return alert("クラス設定エラー");
-    window.open(`${type}.html?classId=${currentClassId}&mode=teacher`, '_blank');
+async function launchActivity(type) {
+    if (!currentClassId) return showDialog("クラス設定エラー");
+    window.open(`${type}.html?classId=${encodeURIComponent(currentClassId)}`, '_blank');
 }
 
 // --- WHITEBOARDS ---
@@ -176,18 +195,18 @@ function loadWhiteboards() {
         snap.forEach(doc => {
             const data = doc.data();
             const div = document.createElement('div'); div.className = "flex justify-between items-center bg-indigo-50 p-2 rounded-lg border border-indigo-100";
-            div.innerHTML = `<span class="text-sm font-bold text-indigo-800 truncate flex-grow mr-2">${data.name}</span><button onclick="joinWhiteboard('${doc.id}', '${data.name}')" class="text-xs bg-white border border-indigo-300 px-2 py-1 rounded text-indigo-600 hover:bg-indigo-100 transition">開く</button>`;
+            div.innerHTML = `<span class="text-sm font-bold text-indigo-800 truncate flex-grow mr-2">${escapeHtml(data.name)}</span><button onclick="joinWhiteboard('${doc.id}')" class="text-xs bg-white border border-indigo-300 px-2 py-1 rounded text-indigo-600 hover:bg-indigo-100 transition">開く</button>`;
             list.appendChild(div);
         });
     });
 }
-function createWhiteboard() {
+async function createWhiteboard() {
     const nameInput = document.getElementById('new-wb-name');
-    if (!nameInput.value) return alert("名前を入力してください");
-    joinWhiteboard('wb_' + Math.random().toString(36).substr(2, 9), nameInput.value);
+    if (!nameInput.value) return showDialog("名前を入力してください");
+    joinWhiteboard('wb_' + (function(){ const b = new Uint8Array(16); crypto.getRandomValues(b); return Array.from(b, x => x.toString(16).padStart(2, '0')).join(''); })(), nameInput.value);
     nameInput.value = '';
 }
-function joinWhiteboard(boardId, name) { window.open(`whiteboard.html?classId=${currentClassId}&boardId=${boardId}&name=${encodeURIComponent(name)}&mode=teacher`, '_blank'); }
+async function joinWhiteboard(boardId, name) { if (name === undefined) { try { const s = await db.collection('classes').doc(currentClassId).collection('active_boards').doc(boardId).get(); name = s.exists ? (s.data().name || '') : ''; } catch (e) { name = ''; } } window.open(`whiteboard.html?classId=${encodeURIComponent(currentClassId)}&boardId=${encodeURIComponent(boardId)}&name=${encodeURIComponent(name)}`, '_blank'); }
 
 // --- MATERIALS ---
 async function loadMaterials() {
@@ -198,36 +217,41 @@ async function loadMaterials() {
     snap.forEach(doc => {
         const d = doc.data();
         const div = document.createElement('div'); div.className = "flex justify-between items-center bg-gray-50 p-3 rounded-lg border border-gray-100 group";
-        div.innerHTML = `<div class="flex items-center gap-3"><span class="text-xl">📄</span><a href="${d.url}" target="_blank" class="text-sm font-bold text-indigo-600 hover:underline truncate max-w-xs">${d.title}</a></div><button onclick="deleteMaterial('${doc.id}')" class="text-red-400 hover:text-red-600 opacity-0 group-hover:opacity-100 transition">&times;</button>`;
+        div.innerHTML = `<div class="flex items-center gap-3"><span class="text-xl"><i class="fa-solid fa-file"></i></span><a href="${sanitizeUrl(d.url)}" target="_blank" rel="noopener" class="text-sm font-bold text-indigo-600 hover:underline truncate max-w-xs">${escapeHtml(d.title)}</a></div><button onclick="deleteMaterial('${doc.id}')" class="text-red-400 hover:text-red-600 opacity-0 group-hover:opacity-100 transition">&times;</button>`;
         list.appendChild(div);
     });
 }
 async function addMaterial() {
     const title = document.getElementById('mat-title').value; const url = document.getElementById('mat-url').value;
-    if(!title || !url) return alert("入力してください");
-    await db.collection('materials').add({ classId: currentClassId, title, url, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+    if(!title || !url) return showDialog("入力してください");
+    await withBusy(document.getElementById('btn-add-material'), '追加中...', async () => {
+        await db.collection('materials').add({ classId: currentClassId, title, url, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+    });
     document.getElementById('mat-title').value = ''; document.getElementById('mat-url').value = ''; loadMaterials();
 }
-async function deleteMaterial(id) { if(confirm("削除しますか？")) { await db.collection('materials').doc(id).delete(); loadMaterials(); } }
+async function deleteMaterial(id) { if(await showConfirm("削除しますか？")) { await db.collection('materials').doc(id).delete(); loadMaterials(); } }
 
 // --- PORTAL ---
 async function loadPortalLinks() {
     const container = document.getElementById('portal-list-edit'); container.innerHTML = '';
     const snap = await db.collection('portal_links').where('classId', '==', currentClassId).get();
+    if (snap.empty) { container.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">リンクが登録されていません</p>'; return; }
     snap.forEach(doc => {
         const d = doc.data();
         const div = document.createElement('div'); div.className = "bg-gray-50 p-3 rounded-lg flex flex-col items-center relative group border";
-        div.innerHTML = `<img src="${d.iconUrl || 'https://via.placeholder.com/64'}" class="w-12 h-12 rounded mb-2 object-cover"><span class="font-bold text-xs text-center truncate w-full">${d.title}</span><button onclick="deletePortalLink('${doc.id}')" class="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition shadow">×</button>`;
+        div.innerHTML = `<img src="${sanitizeUrl(d.iconUrl || 'https://via.placeholder.com/64')}" class="w-12 h-12 rounded mb-2 object-cover"><span class="font-bold text-xs text-center truncate w-full">${escapeHtml(d.title)}</span><button onclick="deletePortalLink('${doc.id}')" class="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition shadow">×</button>`;
         container.appendChild(div);
     });
 }
 async function addPortalLink() {
     const title = document.getElementById('link-title').value; const url = document.getElementById('link-url').value; const iconUrl = document.getElementById('link-icon').value;
-    if (!title || !url) return alert('必須項目を入力してください');
-    await db.collection('portal_links').add({ classId: currentClassId, title, url, iconUrl, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+    if (!title || !url) return showDialog('必須項目を入力してください');
+    await withBusy(document.getElementById('btn-add-portal'), '追加中...', async () => {
+        await db.collection('portal_links').add({ classId: currentClassId, title, url, iconUrl, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+    });
     document.getElementById('link-title').value = ''; document.getElementById('link-url').value = ''; document.getElementById('link-icon').value = ''; loadPortalLinks();
 }
-async function deletePortalLink(id) { if(confirm('削除しますか？')) { await db.collection('portal_links').doc(id).delete(); loadPortalLinks(); } }
+async function deletePortalLink(id) { if(await showConfirm('削除しますか？')) { await db.collection('portal_links').doc(id).delete(); loadPortalLinks(); } }
 
 // --- ASSIGNMENTS ---
 async function loadAssignments() {
@@ -238,18 +262,21 @@ async function loadAssignments() {
     snap.forEach(doc => {
         const d = doc.data();
         const div = document.createElement('div'); div.className = "bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex flex-col justify-between";
-        div.innerHTML = `<div><h3 class="font-bold text-lg text-gray-800 mb-2">${d.title}</h3><p class="text-sm text-gray-500 mb-4 truncate">${d.description || ''}</p><div class="text-xs text-red-500 font-bold mb-4">期限: ${d.dueDate ? new Date(d.dueDate).toLocaleString() : 'なし'}</div></div><div class="flex gap-2"><button onclick="viewSubmissions('${doc.id}', '${d.title}')" class="flex-grow bg-indigo-50 text-indigo-700 py-2 rounded-lg font-bold hover:bg-indigo-100 transition">提出物を確認</button><button onclick="deleteAssignment('${doc.id}')" class="bg-gray-100 text-gray-400 p-2 rounded-lg hover:text-red-600 transition">🗑️</button></div>`;
+        div.innerHTML = `<div><h3 class="font-bold text-lg text-gray-800 mb-2">${escapeHtml(d.title)}</h3><p class="text-sm text-gray-500 mb-4 truncate">${escapeHtml(d.description || '')}</p><div class="text-xs text-red-500 font-bold mb-4">期限: ${escapeHtml(d.dueDate ? new Date(d.dueDate).toLocaleString() : 'なし')}</div></div><div class="flex gap-2"><button onclick="viewSubmissions('${doc.id}')" class="flex-grow bg-indigo-50 text-indigo-700 py-2 rounded-lg font-bold hover:bg-indigo-100 transition">提出物を確認</button><button onclick="deleteAssignment('${doc.id}')" class="bg-gray-100 text-gray-400 p-2 rounded-lg hover:text-red-600 transition"><i class="fa-solid fa-trash"></i></button></div>`;
         list.appendChild(div);
     });
 }
 async function createAssignment() {
     const title = document.getElementById('new-assign-title').value; const description = document.getElementById('new-assign-desc').value; const dueDate = document.getElementById('new-assign-due').value;
-    if(!title) return alert("タイトルは必須です");
-    await db.collection('assignments').add({ classId: currentClassId, title, description, dueDate, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+    if(!title) return showDialog("タイトルは必須です");
+    await withBusy(document.getElementById('btn-create-assignment'), '作成中...', async () => {
+        await db.collection('assignments').add({ classId: currentClassId, title, description, dueDate, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+    });
     closeModals(); loadAssignments();
 }
-async function deleteAssignment(id) { if(confirm("この課題を削除しますか？")) { await db.collection('assignments').doc(id).delete(); loadAssignments(); } }
+async function deleteAssignment(id) { if(await showConfirm("この課題を削除しますか？")) { await db.collection('assignments').doc(id).delete(); loadAssignments(); } }
 async function viewSubmissions(assignId, title) {
+    if (title === undefined) { try { const s = await db.collection('assignments').doc(assignId).get(); title = s.exists ? (s.data().title || '') : ''; } catch (e) { title = ''; } }
     document.getElementById('view-assignment-title').textContent = title;
     const list = document.getElementById('submission-list-body'); list.innerHTML = '<tr><td colspan="4" class="p-4 text-center">読み込み中...</td></tr>';
     document.getElementById('submission-viewer').classList.remove('hidden');
@@ -259,13 +286,13 @@ async function viewSubmissions(assignId, title) {
     snap.forEach(doc => {
         const d = doc.data(); const date = d.createdAt ? d.createdAt.toDate().toLocaleString() : '-';
         const tr = document.createElement('tr');
-        tr.innerHTML = `<td class="p-3 font-bold">${d.studentName}</td><td class="p-3"><a href="${d.url}" target="_blank" class="text-blue-600 underline">開く</a></td><td class="p-3 text-xs text-gray-400">${date}</td><td class="p-3 text-center"><input type="text" placeholder="評価" id="grade-${doc.id}" value="${d.feedback || ''}" class="border rounded px-2 py-1 text-xs w-24"><button onclick="saveFeedback('${assignId}', '${doc.id}')" class="bg-indigo-600 text-white text-xs px-2 py-1 rounded ml-1">保存</button></td>`;
+        tr.innerHTML = `<td class="p-3 font-bold">${escapeHtml(d.studentName)}</td><td class="p-3"><a href="${sanitizeUrl(d.url)}" target="_blank" rel="noopener" class="text-blue-600 underline">開く</a></td><td class="p-3 text-xs text-gray-400">${escapeHtml(date)}</td><td class="p-3 text-center"><input type="text" placeholder="評価" id="grade-${doc.id}" value="${escapeHtml(d.feedback || '')}" class="border rounded px-2 py-1 text-xs w-24"><button onclick="saveFeedback('${assignId}', '${doc.id}')" class="bg-indigo-600 text-white text-xs px-2 py-1 rounded ml-1">保存</button></td>`;
         list.appendChild(tr);
     });
 }
 async function saveFeedback(assignId, subId) {
     const val = document.getElementById(`grade-${subId}`).value;
-    await db.collection('assignments').doc(assignId).collection('submissions').doc(subId).update({ feedback: val }); alert("保存しました");
+    await db.collection('assignments').doc(assignId).collection('submissions').doc(subId).update({ feedback: val }); await showDialog("保存しました");
 }
 function hideSubmissions() { document.getElementById('submission-viewer').classList.add('hidden'); }
 
@@ -278,23 +305,26 @@ async function loadSurveys() {
     snap.forEach(doc => {
         const d = doc.data();
         const div = document.createElement('div'); div.className = "bg-white p-6 rounded-xl shadow-sm border border-gray-100";
-        div.innerHTML = `<h3 class="font-bold text-lg mb-2">${d.title}</h3><p class="text-sm text-gray-500 mb-4">${d.description || ''}</p><div class="flex gap-2"><button onclick="viewSurveyResults('${doc.id}', '${d.title}')" class="flex-grow bg-blue-50 text-blue-700 py-2 rounded-lg font-bold hover:bg-blue-100 transition">集計結果</button><button onclick="deleteSurvey('${doc.id}')" class="bg-gray-100 text-gray-400 p-2 rounded-lg hover:text-red-600">🗑️</button></div>`;
+        div.innerHTML = `<h3 class="font-bold text-lg mb-2">${escapeHtml(d.title)}</h3><p class="text-sm text-gray-500 mb-4">${escapeHtml(d.description || '')}</p><div class="flex gap-2"><button onclick="viewSurveyResults('${doc.id}')" class="flex-grow bg-blue-50 text-blue-700 py-2 rounded-lg font-bold hover:bg-blue-100 transition">集計結果</button><button onclick="deleteSurvey('${doc.id}')" class="bg-gray-100 text-gray-400 p-2 rounded-lg hover:text-red-600"><i class="fa-solid fa-trash"></i></button></div>`;
         list.appendChild(div);
     });
 }
 async function createSurvey() {
     const title = document.getElementById('new-survey-title').value; const description = document.getElementById('new-survey-desc').value;
     const options = Array.from(document.querySelectorAll('.survey-opt-input')).map(i => i.value).filter(v => v);
-    if(!title || options.length < 2) return alert("タイトルと2つ以上の選択肢が必要です");
-    await db.collection('surveys').add({ classId: currentClassId, title, description, options, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+    if(!title || options.length < 2) return showDialog("タイトルと2つ以上の選択肢が必要です");
+    await withBusy(document.getElementById('btn-create-survey'), '作成中...', async () => {
+        await db.collection('surveys').add({ classId: currentClassId, title, description, options, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+    });
     closeModals(); loadSurveys();
 }
-async function deleteSurvey(id) { if(confirm("削除しますか？")) { await db.collection('surveys').doc(id).delete(); loadSurveys(); } }
+async function deleteSurvey(id) { if(await showConfirm("削除しますか？")) { await db.collection('surveys').doc(id).delete(); loadSurveys(); } }
 async function viewSurveyResults(surveyId, title) {
+    if (title === undefined) { try { const s = await db.collection('surveys').doc(surveyId).get(); title = s.exists ? (s.data().title || '') : ''; } catch (e) { title = ''; } }
     const snap = await db.collection('surveys').doc(surveyId).collection('responses').get();
     const counts = {}; snap.forEach(doc => { const choice = doc.data().choice; counts[choice] = (counts[choice] || 0) + 1; });
     let resStr = `【${title}】の集計結果 (${snap.size}件)\n\n`; for(const key in counts) { resStr += `${key}: ${counts[key]}票\n`; }
-    alert(resStr || "まだ回答がありません");
+    await showDialog(resStr || "まだ回答がありません");
 }
 
 // --- DAILY RECORDS (Health SOS) ---
@@ -319,24 +349,25 @@ async function loadDailyRecords() {
             const notifyBtn = !d.adminNotified ? `<button onclick="notifyAdmin('${doc.id}')" class="bg-red-600 text-white text-xs px-2 py-1 rounded hover:bg-red-700 ml-2">管理者に通知</button>` : '';
             tooltip = `<div class="hidden group-hover:block absolute top-0 left-0 w-full h-full bg-white bg-opacity-95 flex items-center justify-center space-x-4 z-10 p-2 shadow-inner"><span class="font-bold text-red-600">⚠️ 要対応: 保健室へ誘導してください</span>${notifyBtn}${notifiedText}</div>`;
         }
-        tr.innerHTML = `${tooltip}<td class="p-3 font-bold">${d.studentName || '不明'}</td><td class="p-3 text-2xl">${d.mood === 'good' ? '😊' : d.mood === 'bad' ? '😫' : '😐'}</td><td class="p-3 ${d.temperature > 37.5 ? 'text-red-600 font-bold' : ''}">${d.temperature}℃</td><td class="p-3 text-gray-600 truncate max-w-xs">${d.comment || ''}</td><td class="p-3 text-xs text-gray-400">${time}</td>`;
+        tr.innerHTML = `${tooltip}<td class="p-3 font-bold">${escapeHtml(d.studentName || '不明')}</td><td class="p-3 text-2xl">${d.mood === 'good' ? '😊' : d.mood === 'bad' ? '😫' : '😐'}</td><td class="p-3 ${d.temperature > 37.5 ? 'text-red-600 font-bold' : ''}">${escapeHtml(d.temperature)}℃</td><td class="p-3 text-gray-600 truncate max-w-xs">${escapeHtml(d.comment || '')}</td><td class="p-3 text-xs text-gray-400">${escapeHtml(time)}</td>`;
         list.appendChild(tr);
     });
 }
 async function notifyAdmin(recordId) {
-    if(!confirm("管理者にこの生徒の体調不良を通知しますか？")) return;
-    try { await db.collection('daily_records').doc(recordId).update({ adminNotified: true, notifiedAt: firebase.firestore.FieldValue.serverTimestamp() }); loadDailyRecords(); alert("管理者に通知しました"); }
-    catch(e) { alert("通知に失敗しました"); }
+    if(!(await showConfirm("管理者にこの生徒の体調不良を通知しますか？"))) return;
+    try { await db.collection('daily_records').doc(recordId).update({ adminNotified: true, notifiedAt: firebase.firestore.FieldValue.serverTimestamp() }); loadDailyRecords(); await showDialog("管理者に通知しました"); }
+    catch(e) { await showDialog("通知に失敗しました"); }
 }
 
 // --- ANNOUNCEMENTS ---
 async function loadAnnouncements() {
     const div = document.getElementById('announce-history'); div.innerHTML = '';
     const snap = await db.collection('announcements').where('classId', '==', currentClassId).orderBy('createdAt', 'desc').limit(10).get();
+    if (snap.empty) { div.innerHTML = '<p class="gb-empty">お知らせはありません</p>'; return; }
     snap.forEach(doc => {
         const d = doc.data(); const date = d.createdAt ? d.createdAt.toDate().toLocaleDateString() : '';
         const card = document.createElement('div'); card.className = "border p-4 rounded-xl bg-white shadow-sm";
-        card.innerHTML = `<div class="flex justify-between mb-2"><span class="font-bold text-lg">${d.title}</span><span class="text-xs text-gray-500">${date}</span></div><p class="text-sm text-gray-700 whitespace-pre-wrap">${d.body}</p>`;
+        card.innerHTML = `<div class="flex justify-between mb-2"><span class="font-bold text-lg">${escapeHtml(d.title)}</span><span class="text-xs text-gray-500">${escapeHtml(date)}</span></div><p class="text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(d.body)}</p>`;
         div.appendChild(card);
     });
 }
@@ -344,14 +375,16 @@ async function draftAnnouncementWithAI() {
     const userDoc = await db.collection('users').doc(currentUser.uid).get();
     const topic = prompt("トピックを入力:"); if (!topic) return;
     const btn = document.getElementById('btn-ai-draft'); btn.textContent = "AI生成中..."; btn.disabled = true;
-    try { const draft = await AIService.draftAnnouncement(userDoc.data().tenantId, topic); document.getElementById('announce-body').value = draft; } catch(e) { alert("AI生成エラー"); }
-    finally { btn.textContent = "🤖 AI下書き"; btn.disabled = false; }
+    try { const draft = await AIService.draftAnnouncement(userDoc.data().tenantId, topic); document.getElementById('announce-body').value = draft; } catch(e) { await showDialog("AI生成エラー"); }
+    finally { btn.innerHTML = '<i class="fa-solid fa-robot"></i> AI下書き'; btn.disabled = false; }
 }
 async function postAnnouncement() {
     const title = document.getElementById('announce-title').value; const body = document.getElementById('announce-body').value;
-    if(!title || !body) return alert("入力してください");
-    await db.collection('announcements').add({ classId: currentClassId, title, body, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
-    document.getElementById('announce-title').value = ''; document.getElementById('announce-body').value = ''; alert("送信しました"); loadAnnouncements();
+    if(!title || !body) return showDialog("入力してください");
+    await withBusy(document.getElementById('btn-post-announce'), '送信中...', async () => {
+        await db.collection('announcements').add({ classId: currentClassId, title, body, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+    });
+    document.getElementById('announce-title').value = ''; document.getElementById('announce-body').value = ''; await showDialog("送信しました"); loadAnnouncements();
 }
 
 // --- STUDENT LIST (UX Restore) ---
@@ -374,19 +407,20 @@ async function loadStudentList() {
     students.forEach(s => {
         const count = absentCounts[s.id] || 0; const clubs = s.affiliations ? s.affiliations.map(a => clubMap[a.classId]).filter(n => n).join(', ') : '-';
         const tr = document.createElement('tr'); tr.className = "border-b hover:bg-gray-50 transition";
-        tr.innerHTML = `<td class="p-3 text-center">${s.attendanceNumber || '-'}</td><td class="p-3 font-bold">${s.name}</td><td class="p-3 text-sm text-gray-600">${clubs}</td><td class="p-3 text-center text-xs text-gray-400 font-bold">${count > 0 ? count + '回' : '-'}</td><td class="p-3 text-center"><button onclick="editStudent('${s.id}', '${s.name}', '${s.attendanceNumber||''}')" class="bg-gray-100 px-3 py-1 rounded text-xs hover:bg-gray-200 transition">編集</button></td>`;
+        tr.innerHTML = `<td class="p-3 text-center">${escapeHtml(s.attendanceNumber || '-')}</td><td class="p-3 font-bold">${escapeHtml(s.name)}</td><td class="p-3 text-sm text-gray-600">${escapeHtml(clubs)}</td><td class="p-3 text-center text-xs text-gray-400 font-bold">${count > 0 ? count + '回' : '-'}</td><td class="p-3 text-center"><button onclick="editStudent('${s.id}')" class="bg-gray-100 px-3 py-1 rounded text-xs hover:bg-gray-200 transition">編集</button></td>`;
         tbody.appendChild(tr);
     });
 }
-function editStudent(uid, name, currentNum) {
+async function editStudent(uid, name, currentNum) {
+    if (name === undefined) { try { const s = await db.collection('users').doc(uid).get(); if (s.exists) { name = s.data().name || ''; currentNum = s.data().attendanceNumber || ''; } } catch (e) { name = ''; currentNum = ''; } }
     const modalId = 'edit-student-modal'; if(document.getElementById(modalId)) document.getElementById(modalId).remove();
     const div = document.createElement('div'); div.id = modalId; div.className = "fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center z-50";
-    div.innerHTML = `<div class="bg-white rounded p-6 w-96"><h3 class="font-bold text-lg mb-4">${name} の編集</h3><label class="block text-sm font-bold mb-1">出席番号</label><input type="number" id="edit-num" value="${currentNum}" class="border p-2 w-full mb-4 rounded"><p class="text-xs text-red-500 mb-4">※ 学年・クラスの変更は、学校管理画面または本人のプロフィール設定から行ってください。</p><div class="flex justify-end gap-2"><button onclick="document.getElementById('${modalId}').remove()" class="bg-gray-300 px-4 py-2 rounded">キャンセル</button><button id="btn-save-student" class="bg-blue-600 text-white px-4 py-2 rounded">保存</button></div></div>`;
+    div.innerHTML = `<div class="bg-white rounded p-6 w-96"><h3 class="font-bold text-lg mb-4">${escapeHtml(name)} の編集</h3><label class="block text-sm font-bold mb-1">出席番号</label><input type="number" id="edit-num" value="${escapeHtml(currentNum)}" class="border p-2 w-full mb-4 rounded"><p class="text-xs text-red-500 mb-4">※ 学年・クラスの変更は、学校管理画面または本人のプロフィール設定から行ってください。</p><div class="flex justify-end gap-2"><button onclick="document.getElementById('${modalId}').remove()" class="bg-gray-300 px-4 py-2 rounded">キャンセル</button><button id="btn-save-student" class="bg-blue-600 text-white px-4 py-2 rounded">保存</button></div></div>`;
     document.body.appendChild(div);
     document.getElementById('btn-save-student').onclick = async () => {
         const newNum = document.getElementById('edit-num').value;
-        try { await db.collection('users').doc(uid).update({ attendanceNumber: parseInt(newNum) }); alert("更新しました"); document.getElementById(modalId).remove(); loadStudentList(); }
-        catch(e) { alert("更新失敗"); }
+        try { await db.collection('users').doc(uid).update({ attendanceNumber: parseInt(newNum) }); await showDialog("更新しました"); document.getElementById(modalId).remove(); loadStudentList(); }
+        catch(e) { await showDialog("更新失敗"); }
     };
 }
 
