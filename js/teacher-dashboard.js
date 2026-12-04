@@ -22,6 +22,8 @@ async function withBusy(btn, busyText, fn) {
 }
 
 // Init
+// Phase C: Firebase 初期化 (モジュール) の完了後に登録する
+window.__firebaseReady.then(() => {
 auth.onAuthStateChanged(async user => {
     if (user) {
         currentUser = user;
@@ -78,6 +80,7 @@ auth.onAuthStateChanged(async user => {
     } else {
         window.location.href = 'login.html';
     }
+});
 });
 
 async function loadAffiliatedClasses(userData) {

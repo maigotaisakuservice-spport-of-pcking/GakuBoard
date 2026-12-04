@@ -21,6 +21,8 @@ let isSharing = false;
 // All students start with camera OFF.
 // Only the Teacher and those with camera explicitly ON send video.
 
+// Phase C: Firebase 初期化 (モジュール) の完了後に登録する
+window.__firebaseReady.then(() => {
 auth.onAuthStateChanged(async user => {
     if (user) {
         currentUser = user;
@@ -38,6 +40,7 @@ auth.onAuthStateChanged(async user => {
             init();
         }
     } else { window.close(); }
+});
 });
 
 async function init() {

@@ -17,14 +17,14 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="css/common.css">
     <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+    <script src="js/firebase-ready.js"></script>
     <script src="js/firebase-config.js"></script>
-    <!-- Phase C (modular migration) is prepared locally in js/firebase-init.js
-         but NOT deployed yet: all pages share this init file, so the swap
-         ships only when every page is migrated together. -->
-    <script src="js/firebase-init.js"></script>
+    <!-- Phase C: modular SDK 10.12.2 + compat-shaped facade (js/firebase-init.js).
+         Module scripts run after HTML parsing; any code that needs auth/db
+         before that waits on window.__firebaseReady (js/firebase-ready.js).
+         login.html / js/auth.js use auth/db/firebase only inside functions
+         and event handlers, so no page code changes were needed here. -->
+    <script type="module" src="js/firebase-init.js"></script>
 </head>
 <body class="bg-blue-50 flex items-center justify-center min-h-screen py-8">
     <header class="gb-header" style="position:absolute;top:0;left:0;right:0;">

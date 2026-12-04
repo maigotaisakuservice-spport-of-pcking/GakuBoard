@@ -18,11 +18,9 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="css/common.css">
     <script src="js/dialog.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+    <script src="js/firebase-ready.js"></script>
     <script src="js/firebase-config.js"></script>
-    <script src="js/firebase-init.js"></script>
+    <script type="module" src="js/firebase-init.js"></script>
     <script src="js/auth.js"></script>
     <script src="js/admin-utils.js"></script>
     <script src="js/ai-service.js"></script>
@@ -396,6 +394,8 @@
             });
         }
 
+        // Phase C: Firebase 初期化 (モジュール) の完了後に登録する
+        window.__firebaseReady.then(() => {
         auth.onAuthStateChanged(async user => {
             if (user) {
                 const userDoc = await db.collection('users').doc(user.uid).get();
@@ -428,6 +428,7 @@
             } else {
                 window.location.href = 'login.html';
             }
+        });
         });
 
         // ... Existing functions (togglePasswordGen, loadSchoolInfo, loadClasses, createClass, etc.) ...
