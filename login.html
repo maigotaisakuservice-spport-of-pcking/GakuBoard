@@ -11,20 +11,29 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <title>GAKU-Board - ログイン</title>
+    <title>ログイン | GakuBoard</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="css/common.css">
+    <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
-    <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
     <script src="js/firebase-config.js"></script>
+    <!-- Phase C (modular migration) is prepared locally in js/firebase-init.js
+         but NOT deployed yet: all pages share this init file, so the swap
+         ships only when every page is migrated together. -->
     <script src="js/firebase-init.js"></script>
 </head>
 <body class="bg-blue-50 flex items-center justify-center min-h-screen py-8">
+    <header class="gb-header" style="position:absolute;top:0;left:0;right:0;">
+        <span class="gb-logo">GakuBoard</span>
+        <nav><a href="index.html">トップへ戻る</a></nav>
+    </header>
 
     <div class="bg-white p-8 rounded shadow-lg w-full max-w-md">
-        <h1 class="text-3xl font-bold mb-6 text-center text-blue-600">GAKU-Board</h1>
+        <h1 class="text-3xl font-bold mb-6 text-center text-blue-600">GakuBoard</h1>
 
         <div id="error-message" class="bg-red-100 text-red-700 p-3 rounded mb-4 hidden" role="alert"></div>
         <div id="info-message" class="bg-green-100 text-green-700 p-3 rounded mb-4 hidden" role="status"></div>
@@ -134,6 +143,7 @@
             }
         }
     </script>
+    <script src="js/dialog.js"></script>
     <script src="js/auth.js"></script>
 </body>
 </html>
