@@ -1,4 +1,13 @@
 <!DOCTYPE html>
+<!--
+  変更履歴 (バッチA3 / 2026-12-03):
+  - 「テナント内ユーザー一覧」セクションを追加した (従来この画面にユーザー一覧は無かったため新設)。
+    - 自テナント (tenantId 一致) のユーザーを名前・メール・役割・学校で一覧表示する (loadTenantUsers)。
+    - 各ユーザーに「パスワードリセット」ボタンを追加した。押すと確認のうえ
+      auth.sendPasswordResetEmail(そのユーザーのメールアドレス) で再設定メールを送信する。
+      管理者が新しいパスワードを直接決める方式ではない (Firebase の仕様どおり、再設定は本人がメールから行う)。
+  - 既存機能 (学校作成・学校一覧・テナントアプリ管理・AI/GAKU-Talk トグル) への変更はない。
+-->
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
@@ -110,6 +119,29 @@
                     </table>
                 </div>
             </div>
+
+            <!-- Tenant Users List (Batch A3: password reset) -->
+            <div class="bg-white p-6 rounded shadow mb-8">
+                <div class="flex justify-between items-center mb-4">
+                    <h3 class="text-lg font-bold">テナント内ユーザー一覧</h3>
+                    <button onclick="loadTenantUsers()" class="text-blue-500 underline text-sm">更新</button>
+                </div>
+                <p class="text-sm text-gray-500 mb-4">「パスワードリセット」を押すと、そのユーザー宛にパスワード再設定メールが送信されます。再設定は本人がメール内のリンクから行います (管理者がパスワードを直接決めることはできません)。</p>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full leading-normal">
+                        <thead>
+                            <tr>
+                                <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">名前</th>
+                                <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">メールアドレス</th>
+                                <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">役割</th>
+                                <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">学校</th>
+                                <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tenant-users-list"></tbody>
+                    </table>
+                </div>
+            </div>
         </div>
 
         <!-- School Admin View Modal -->
@@ -191,6 +223,7 @@
                     currentTenantId = userDoc.data().tenantId;
                     loadTenantInfo();
                     loadSchools();
+                    loadTenantUsers();
                 }
             } else {
                 window.location.href = 'login.html';
@@ -316,6 +349,101 @@
                 `;
                 list.appendChild(tr);
             });
+        }
+
+        // --- NEW: Tenant Users List & Password Reset (Batch A3) ---
+        // uid をキーにメールアドレス等を保持し、ボタンの onclick から参照する
+        // (メールアドレスを onclick の文字列に埋め込むと引用符で壊れる場合があるため)。
+        const tenantUsersCache = {};
+
+        function roleLabelJa(role) {
+            switch (role) {
+                case 'student': return '生徒';
+                case 'teacher': return '先生';
+                case 'school_admin': return '学校管理者';
+                case 'tenant_admin': return 'テナント管理者';
+                case 'super_admin': return 'スーパー管理者';
+                default: return role || '-';
+            }
+        }
+
+        async function loadTenantUsers() {
+            const tbody = document.getElementById('tenant-users-list');
+            if (!tbody) return;
+            tbody.innerHTML = '<tr><td colspan="5" class="px-5 py-5 text-center text-gray-500">読み込み中...</td></tr>';
+            try {
+                // 学校名の対応表を作る (失敗しても一覧自体は表示する)
+                const schoolNameMap = {};
+                try {
+                    const schoolSnap = await db.collection('schools').where('tenantId', '==', currentTenantId).get();
+                    schoolSnap.forEach(sdoc => { schoolNameMap[sdoc.id] = sdoc.data().name; });
+                } catch (e) {
+                    console.error('School name map load error:', e);
+                }
+
+                const snap = await db.collection('users')
+                    .where('tenantId', '==', currentTenantId)
+                    .limit(200)
+                    .get();
+
+                tbody.innerHTML = '';
+                if (snap.empty) {
+                    tbody.innerHTML = '<tr><td colspan="5" class="px-5 py-5 text-center text-gray-500">ユーザーがいません</td></tr>';
+                    return;
+                }
+
+                const users = [];
+                snap.forEach(doc => users.push({ id: doc.id, data: doc.data() }));
+                // 役割 → 名前の順で並べる
+                users.sort((a, b) => {
+                    const ra = a.data.role || '', rb = b.data.role || '';
+                    if (ra !== rb) return ra < rb ? -1 : 1;
+                    const na = a.data.name || '', nb = b.data.name || '';
+                    return na < nb ? -1 : na > nb ? 1 : 0;
+                });
+
+                users.forEach(({ id, data }) => {
+                    tenantUsersCache[id] = { name: data.name || '', email: data.email || '' };
+                    const schoolName = data.schoolId ? (schoolNameMap[data.schoolId] || data.schoolId) : '-';
+
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `
+                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
+                            <p class="text-gray-900 whitespace-no-wrap">${data.name || '-'}</p>
+                        </td>
+                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
+                            <p class="text-gray-600 whitespace-no-wrap">${data.email || '-'}</p>
+                        </td>
+                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
+                            <p class="text-gray-900 whitespace-no-wrap">${roleLabelJa(data.role)}</p>
+                        </td>
+                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
+                            <p class="text-gray-600 whitespace-no-wrap">${schoolName}</p>
+                        </td>
+                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
+                            <button onclick="sendPasswordResetForUser('${id}')" class="bg-blue-500 text-white px-3 py-1 rounded text-xs hover:bg-blue-600">パスワードリセット</button>
+                        </td>
+                    `;
+                    tbody.appendChild(tr);
+                });
+            } catch (e) {
+                console.error('Tenant user list load error:', e);
+                tbody.innerHTML = '<tr><td colspan="5" class="px-5 py-5 text-red-500">ユーザー一覧の読み込みに失敗しました</td></tr>';
+            }
+        }
+
+        async function sendPasswordResetForUser(uid) {
+            const target = tenantUsersCache[uid];
+            if (!target || !target.email) return alert('対象ユーザーのメールアドレスが取得できませんでした');
+            const label = target.name ? `${target.name} (${target.email})` : target.email;
+            if (!confirm(`${label} 宛にパスワード再設定メールを送信しますか？`)) return;
+            try {
+                await auth.sendPasswordResetEmail(target.email);
+                alert(`再設定メールを送信しました: ${target.email}`);
+            } catch (e) {
+                console.error(e);
+                alert('再設定メールの送信に失敗しました: ' + e.message);
+            }
         }
 
         async function viewSchoolAdmins(schoolId, schoolName) {
