@@ -28,9 +28,6 @@ const isPreview = urlParams.get('preview') === 'true';
 const previewClassId = urlParams.get('classId');
 const previewSchoolId = urlParams.get('schoolId');
 
-// Phase C: Firebase 初期化 (モジュール) の完了後に初期化・登録する
-// (プレビュー初期化も db を使うため、両分岐とも完了を待つ)
-window.__firebaseReady.then(() => {
 if (isPreview) {
     currentUser = { uid: 'preview_user', email: 'preview@student.com' };
     const mockData = {
@@ -62,7 +59,6 @@ if (isPreview) {
         }
     });
 }
-});
 
 async function initDashboard(data) {
     userData = data;

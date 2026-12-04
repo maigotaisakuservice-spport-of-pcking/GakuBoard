@@ -9,9 +9,11 @@
     <script src="js/dialog.js"></script>
 
     <!-- Firebase -->
-    <script src="js/firebase-ready.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
     <script src="js/firebase-config.js"></script>
-    <script type="module" src="js/firebase-init.js"></script>
+    <script src="js/firebase-init.js"></script>
     <script src="js/ai-service.js"></script>
     <script src="js/escape.js"></script>
 
@@ -249,8 +251,6 @@
         // ------------------
         // Auth & Init
         // ------------------
-        // Phase C: Firebase 初期化 (モジュール) の完了後に登録する
-        window.__firebaseReady.then(() => {
         auth.onAuthStateChanged(async user => {
             if (!user) {
                 window.location.href = 'login.html';
@@ -310,7 +310,6 @@
                 initStudent(user);
                 document.getElementById('aiPenBtn').remove();
             }
-        });
         });
 
         function openSettings() {
