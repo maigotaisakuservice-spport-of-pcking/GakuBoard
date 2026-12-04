@@ -2,9 +2,11 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <title>GAKU-Talk</title>
+    <title>GakuTalk | GakuBoard</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="css/common.css">
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
@@ -18,14 +20,14 @@
 <body class="bg-gray-100 h-screen flex flex-col overflow-hidden">
 
     <!-- Navbar -->
-    <nav class="bg-indigo-700 text-white p-4 flex justify-between items-center shadow-md z-10">
+    <nav class="gb-header z-10">
         <div class="flex items-center gap-4">
             <button onclick="goBack()" class="hover:bg-indigo-600 p-2 rounded-full transition">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="10 19l-7-7m0 0l7-7m-7 7h18" />
                 </svg>
             </button>
-            <h1 class="text-xl font-bold">GAKU-Talk</h1>
+            <h1 class="text-xl font-bold">GakuTalk</h1>
         </div>
         <div id="user-info" class="text-sm font-medium"></div>
     </nav>
@@ -74,7 +76,7 @@
                     </div>
                     <div class="flex items-center gap-2">
                         <button id="btn-start-meeting" onclick="startMeeting()" class="bg-green-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-green-700 flex items-center gap-2 shadow-sm transition">
-                            <span>📹</span> 会議を開始
+                            <span><i class="fa-solid fa-video"></i></span> 会議を開始
                         </button>
                     </div>
                 </header>
@@ -87,13 +89,14 @@
                 <div class="p-4 border-t bg-white">
                     <div class="flex gap-2">
                         <input type="text" id="msg-input" placeholder="メッセージを入力..." class="flex-grow border rounded-xl px-4 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-inner">
-                        <button onclick="sendMessage()" class="bg-indigo-600 text-white px-6 py-2 rounded-xl font-bold hover:bg-indigo-700 shadow-md transition">送信</button>
+                        <button onclick="sendMessage()" id="btn-send-message" class="bg-indigo-600 text-white px-6 py-2 rounded-xl font-bold hover:bg-indigo-700 shadow-md transition">送信</button>
                     </div>
                 </div>
             </div>
         </div>
     </main>
 
+    <script src="js/dialog.js"></script>
     <script src="js/gakutalk.js"></script>
     <script>
         function goBack() {
