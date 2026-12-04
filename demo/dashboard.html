@@ -2,10 +2,18 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <title>デモ: ダッシュボード</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ダッシュボード（デモ） | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="../css/common.css">
+    <script src="../js/dialog.js"></script>
 </head>
 <body class="bg-gray-100 min-h-screen p-8">
+    <header class="gb-header max-w-4xl mx-auto mb-6 flex justify-between items-center bg-indigo-800 text-white p-4 rounded">
+        <span class="font-bold text-lg">GakuBoard</span>
+        <nav><a href="index.html" class="underline">デモ一覧に戻る</a></nav>
+    </header>
 
     <div class="max-w-4xl mx-auto">
         <div class="bg-white rounded-xl shadow-lg overflow-hidden mb-8">
@@ -23,7 +31,7 @@
                             <p class="font-bold">元気です！</p>
                             <p class="text-sm text-gray-500">体温: 36.5℃</p>
                         </div>
-                        <span class="ml-auto text-green-600 font-bold">送信済み ✅</span>
+                        <span class="ml-auto text-green-600 font-bold">送信済み <i class="fas fa-check-circle"></i></span>
                     </div>
                 </div>
 
@@ -32,12 +40,24 @@
                     <h3 class="font-bold text-lg mb-2">学習アプリ</h3>
                     <div class="grid grid-cols-4 gap-4">
                         <div class="bg-gray-50 p-4 rounded text-center">
-                            <div class="w-12 h-12 bg-blue-500 rounded mx-auto mb-2"></div>
-                            <span class="text-xs font-bold">ドリル</span>
+                            <div class="w-12 h-12 bg-blue-500 rounded mx-auto mb-2 flex items-center justify-center text-white text-xl"><i class="fas fa-pencil-alt"></i></div>
+                            <span class="text-sm font-bold block">ドリル</span>
+                            <span class="text-sm text-gray-600 block">計算や漢字の練習問題に取り組みます</span>
                         </div>
                         <div class="bg-gray-50 p-4 rounded text-center">
-                            <div class="w-12 h-12 bg-green-500 rounded mx-auto mb-2"></div>
-                            <span class="text-xs font-bold">辞書</span>
+                            <div class="w-12 h-12 bg-green-500 rounded mx-auto mb-2 flex items-center justify-center text-white text-xl"><i class="fas fa-book-open"></i></div>
+                            <span class="text-sm font-bold block">辞書</span>
+                            <span class="text-sm text-gray-600 block">言葉の意味をすぐに調べられます</span>
+                        </div>
+                        <div class="bg-gray-50 p-4 rounded text-center">
+                            <div class="w-12 h-12 bg-indigo-500 rounded mx-auto mb-2 flex items-center justify-center text-white text-xl"><i class="fas fa-calculator"></i></div>
+                            <span class="text-sm font-bold block">計算</span>
+                            <span class="text-sm text-gray-600 block">計算の練習と検算に使えます</span>
+                        </div>
+                        <div class="bg-gray-50 p-4 rounded text-center">
+                            <div class="w-12 h-12 bg-yellow-500 rounded mx-auto mb-2 flex items-center justify-center text-white text-xl"><i class="fas fa-book"></i></div>
+                            <span class="text-sm font-bold block">読書</span>
+                            <span class="text-sm text-gray-600 block">本を読んで記録をつけられます</span>
                         </div>
                     </div>
                 </div>
@@ -92,5 +112,7 @@
             <a href="index.html" class="bg-gray-500 text-white px-6 py-2 rounded hover:bg-gray-600">デモ一覧に戻る</a>
         </div>
     </div>
+<footer class="text-center text-gray-500 text-sm py-6">© <span class="gb-year"></span> GakuBoard</footer>
+    <script>document.querySelectorAll('.gb-year').forEach(function(el){ el.textContent = new Date().getFullYear(); });</script>
 </body>
 </html>

@@ -2,8 +2,12 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <title>スーパー管理者画面</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>スーパー管理 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="css/common.css">
+    <script src="js/dialog.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
@@ -13,8 +17,9 @@
     <script src="js/admin-utils.js"></script> <!-- Admin Utils -->
 </head>
 <body class="bg-gray-100 min-h-screen">
-    <nav class="bg-blue-800 text-white p-4 flex justify-between items-center">
-        <h1 class="text-xl font-bold">GAKU-Board スーパー管理</h1>
+    <nav class="gb-header bg-blue-800 text-white p-4 flex justify-between items-center">
+        <span class="font-bold text-lg">GakuBoard</span>
+        <h1 class="text-xl font-bold">GakuBoard スーパー管理</h1>
         <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
     </nav>
 
@@ -153,9 +158,9 @@
             if (!user) {
                 window.location.href = 'login.html';
             } else {
-                db.collection('users').doc(user.uid).get().then(doc => {
+                db.collection('users').doc(user.uid).get().then(async doc => {
                     if(!doc.exists || doc.data().role !== 'super_admin') {
-                        alert('権限がありません');
+                        await showDialog('権限がありません');
                         window.location.href = 'login.html';
                     } else {
                         loadTenants();
@@ -180,7 +185,7 @@
         async function loadTenants() {
             const list = document.getElementById('tenant-list');
             const select = document.getElementById('tenant-select');
-            list.innerHTML = '';
+            list.innerHTML = '<li class="gb-loading py-4 text-gray-500">読み込み中...</li>';
             select.innerHTML = '<option value="">テナントを選択</option>';
 
             const snap = await db.collection('tenants').get();
@@ -205,6 +210,9 @@
                 opt.textContent = data.name;
                 select.appendChild(opt);
             });
+            if (snap.empty) {
+                list.innerHTML = '<li class="gb-empty py-4 text-gray-500">テナントがありません</li>';
+            }
         }
 
         async function createTenantWithAdmin() {
@@ -214,10 +222,10 @@
             const adminPass = document.getElementById('admin-password').value;
 
             if (!tenantName || !adminName || !adminEmail || !adminPass) {
-                return alert('全ての項目を入力してください');
+                return await showDialog('全ての項目を入力してください');
             }
 
-            if(!confirm(`テナント: ${tenantName}\n管理者: ${adminEmail}\n\n作成しますか？`)) return;
+            if(!await showConfirm(`テナント: ${tenantName}\n管理者: ${adminEmail}\n\n作成しますか？`)) return;
 
             try {
                 // 1. Create Tenant Doc
@@ -236,7 +244,7 @@
                     { tenantId: tenantRef.id }
                 );
 
-                alert(`テナントと管理者を作成しました。\nEmail: ${adminEmail}\nPass: ${adminPass}`);
+                await showDialog(`テナントと管理者を作成しました。\nEmail: ${adminEmail}\nPass: ${adminPass}`);
 
                 // Reset form
                 document.getElementById('new-tenant-name').value = '';
@@ -250,21 +258,21 @@
 
             } catch (e) {
                 console.error(e);
-                alert('作成失敗: ' + e.message);
+                await showDialog('作成失敗: ' + e.message);
             }
         }
 
         async function deleteTenantFull(id) {
-            if(!confirm("警告: テナントを削除すると、紐づく学校、クラス、ユーザー、記録など全てのデータが削除されます。\n\n本当に削除しますか？")) return;
+            if(!await showConfirm("警告: テナントを削除すると、紐づく学校、クラス、ユーザー、記録など全てのデータが削除されます。\n\n本当に削除しますか？")) return;
 
             try {
                 await deleteTenantAndData(db, id);
-                alert("テナントと関連データを全て削除しました。");
+                await showDialog("テナントと関連データを全て削除しました。");
                 loadTenants();
                 loadTenantAdmins();
             } catch (e) {
                 console.error(e);
-                alert("削除中にエラーが発生しました: " + e.message);
+                await showDialog("削除中にエラーが発生しました: " + e.message);
             }
         }
 
@@ -274,7 +282,7 @@
             const email = document.getElementById('direct-admin-email').value;
             const pass = document.getElementById('direct-admin-password').value;
 
-            if (!tenantId || !name || !email || !pass) return alert('全ての項目を入力してください');
+            if (!tenantId || !name || !email || !pass) return await showDialog('全ての項目を入力してください');
 
             try {
                 await createAccountDirectly(
@@ -285,27 +293,27 @@
                     'tenant_admin',
                     { tenantId: tenantId }
                 );
-                alert(`管理者を追加しました。\nEmail: ${email}\nPass: ${pass}`);
+                await showDialog(`管理者を追加しました。\nEmail: ${email}\nPass: ${pass}`);
                 document.getElementById('direct-admin-name').value = '';
                 document.getElementById('direct-admin-email').value = '';
                 document.getElementById('direct-admin-password').value = '';
                 loadTenantAdmins();
             } catch (e) {
                 console.error(e);
-                alert('追加失敗: ' + e.message);
+                await showDialog('追加失敗: ' + e.message);
             }
         }
 
         async function loadTenantAdmins() {
             const list = document.getElementById('admin-list');
-            list.innerHTML = '<tr><td colspan="4" class="p-4 text-center">読み込み中...</td></tr>';
+            list.innerHTML = '<tr><td colspan="4" class="gb-loading p-4 text-center">読み込み中...</td></tr>';
 
             try {
                 const snap = await db.collection('users').where('role', '==', 'tenant_admin').orderBy('createdAt', 'desc').limit(50).get();
 
                 list.innerHTML = '';
                 if(snap.empty) {
-                    list.innerHTML = '<tr><td colspan="4" class="p-4 text-center text-gray-500">管理者がいません</td></tr>';
+                    list.innerHTML = '<tr><td colspan="4" class="gb-empty p-4 text-center text-gray-500">管理者がいません</td></tr>';
                     return;
                 }
 
@@ -329,12 +337,12 @@
         }
 
         async function deleteUserFull(uid) {
-             if(!confirm("この管理者を削除しますか？(アカウント無効化・データ削除)")) return;
+             if(!await showConfirm("この管理者を削除しますか？(アカウント無効化・データ削除)")) return;
              try {
                 await deleteUserAndData(db, uid);
                 loadTenantAdmins();
              } catch(e) {
-                 alert("削除失敗: " + e.message);
+                 await showDialog("削除失敗: " + e.message);
              }
         }
 
@@ -371,7 +379,7 @@
                 }
             } catch(e) {
                 console.error("Error loading AI config:", e);
-                alert("設定の読み込みに失敗しました");
+                await showDialog("設定の読み込みに失敗しました");
             }
         }
 
@@ -392,7 +400,7 @@
             };
 
             if (enabled && !apiKey) {
-                return alert("AI機能を有効にする場合は、API Keyを入力してください");
+                return await showDialog("AI機能を有効にする場合は、API Keyを入力してください");
             }
 
             try {
@@ -410,13 +418,15 @@
                     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
                 }, { merge: true });
 
-                alert("設定を保存しました");
+                await showDialog("設定を保存しました");
                 closeAIConfig();
             } catch(e) {
                 console.error(e);
-                alert("保存失敗: " + e.message);
+                await showDialog("保存失敗: " + e.message);
             }
         }
     </script>
+<footer class="text-center text-gray-500 text-sm py-6">© <span class="gb-year"></span> GakuBoard</footer>
+    <script>document.querySelectorAll('.gb-year').forEach(function(el){ el.textContent = new Date().getFullYear(); });</script>
 </body>
 </html>

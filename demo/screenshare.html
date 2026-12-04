@@ -2,29 +2,42 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <title>デモ: 画面共有</title>
+    <title>画面共有（デモ） | GakuBoard</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="../css/common.css">
+    <script src="../js/dialog.js"></script>
     <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+    <script src="../js/escape.js"></script>
 </head>
 <body class="bg-gray-900 text-white min-h-screen flex flex-col items-center p-4">
+    <header class="gb-header w-full max-w-md flex justify-between items-center mb-4">
+        <span class="font-bold text-lg">GakuBoard</span>
+        <nav><a href="index.html" class="underline text-white">デモ一覧に戻る</a></nav>
+    </header>
 
     <h1 class="text-2xl font-bold mb-4">デモ: 強制画面共有</h1>
 
     <div class="bg-gray-800 p-6 rounded shadow-lg w-full max-w-md mb-8">
-        <label class="block mb-2 text-sm text-gray-400">部屋名 (ユニークな名前を入力)</label>
+        <label class="block mb-2 text-base text-gray-100">部屋名 (ユニークな名前を入力)</label>
         <div class="flex gap-2 mb-4">
-            <input type="text" id="roomName" value="demo1" class="bg-gray-700 border border-gray-600 p-2 rounded flex-grow text-white">
+            <input type="text" id="roomName" placeholder="空欄なら自動でランダム生成" class="bg-gray-700 border border-gray-600 p-2 rounded flex-grow text-white">
         </div>
 
         <div class="flex flex-col gap-4">
             <button onclick="startHost()" class="bg-blue-600 hover:bg-blue-700 py-2 rounded font-bold">
-                📡 先生(ホスト)として共有開始
+                <i class="fas fa-satellite-dish"></i> 先生(ホスト)として共有開始
             </button>
             <button onclick="startGuest()" class="bg-green-600 hover:bg-green-700 py-2 rounded font-bold">
-                📺 生徒として待機
+                <i class="fas fa-tv"></i> 生徒として待機
             </button>
         </div>
+    </div>
+
+    <div id="video-placeholder" class="w-full max-w-md bg-gray-800 border-2 border-dashed border-gray-500 rounded p-8 text-center mb-8">
+        <p class="text-lg font-bold text-gray-100 mb-2"><i class="fas fa-tv"></i> 映像エリア</p>
+        <p class="text-base text-gray-200">共有を開始すると、ここに先生の画面が表示されます</p>
     </div>
 
     <div id="video-container" class="hidden fixed top-0 left-0 w-full h-full bg-black z-50 flex items-center justify-center">
@@ -35,32 +48,48 @@
     <script>
         let peer = null;
 
+        // SECURITY (A6): never default to a guessable shared room ('demo1').
+        // An explicitly typed room name still works as a join code; when the
+        // field is empty the host gets a crypto-random room, shown in the
+        // input so it can be shared with guests out of band.
+        function randomRoomId() {
+            const bytes = new Uint8Array(16);
+            crypto.getRandomValues(bytes);
+            return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+        }
+
         function startHost() {
-            const room = document.getElementById('roomName').value;
+            const input = document.getElementById('roomName');
+            let room = input.value.trim();
+            if (!room) {
+                room = randomRoomId();
+                input.value = room;
+            }
             const id = `gaku-demo-screen-${room}`;
 
             peer = new Peer(id);
             peer.on('open', async myId => {
-                alert(`共有を開始します。生徒は部屋名「${room}」で参加してください。`);
+                await showDialog(`共有を開始します。生徒は部屋名「${room}」で参加してください。`);
                 try {
                     const stream = await navigator.mediaDevices.getDisplayMedia({video:true});
                     peer.on('call', call => {
                         call.answer(stream);
                     });
                 } catch(e) {
-                    alert("画面共有がキャンセルされました");
+                    await showDialog("画面共有がキャンセルされました");
                 }
             });
-            peer.on('error', e => alert("エラー: " + e.message));
+            peer.on('error', async e => await showDialog("エラー: " + e.message));
         }
 
-        function startGuest() {
-            const room = document.getElementById('roomName').value;
+        async function startGuest() {
+            const room = document.getElementById('roomName').value.trim();
+            if (!room) return await showDialog('参加するには、先生から共有された部屋名を入力してください');
             const hostId = `gaku-demo-screen-${room}`;
 
             peer = new Peer();
-            peer.on('open', () => {
-                alert("接続を試みています...");
+            peer.on('open', async () => {
+                await showDialog("接続を試みています...");
                 // Dummy stream needed to answer? No, call needs stream?
                 // PeerJS: To receive, we connect? No, usually Host calls Guest.
                 // BUT in this simple demo, Guest calls Host?
@@ -74,7 +103,7 @@
                     video.srcObject = stream;
                 });
 
-                call.on('error', e => alert("接続エラー: " + e));
+                call.on('error', async e => await showDialog("接続エラー: " + e));
             });
         }
 
