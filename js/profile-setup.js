@@ -1,3 +1,8 @@
+// escape.js 未読込ページでも安全側に倒すためのフォールバック (通常は js/escape.js が先に読まれる)
+if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
+    window.escapeHtml = function (v) { if (v === null || v === undefined) return ''; return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\//g, '&#x2F;'); };
+    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).trim(); return /^(https?:\/\/|\/|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
+}
 // js/profile-setup.js
 // Handles the "Tell me about yourself" initial setup flow
 
@@ -46,11 +51,11 @@ function showProfileModal(userDocRef, userData, db) {
                 <div class="grid grid-cols-2 gap-4">
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-1">名前 (姓・名)</label>
-                        <input type="text" id="setup-name" value="${userData.name || ''}" class="w-full border p-2 rounded bg-gray-50">
+                        <input type="text" id="setup-name" value="${escapeHtml(userData.name || '')}" class="w-full border p-2 rounded bg-gray-50">
                     </div>
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-1">名前 (ふりがな)</label>
-                        <input type="text" id="setup-kana" value="${userData.kana || ''}" placeholder="やまだ たろう" class="w-full border p-2 rounded">
+                        <input type="text" id="setup-kana" value="${escapeHtml(userData.kana || '')}" placeholder="やまだ たろう" class="w-full border p-2 rounded">
                     </div>
                 </div>
 
@@ -138,7 +143,7 @@ function showProfileModal(userDocRef, userData, db) {
 
         // Attendance Number
         const numberInput = `
-            <input type="text" placeholder="出席番号" value="${attendanceNum}" class="border p-2 rounded text-sm w-20 attendance-input">
+            <input type="text" placeholder="出席番号" value="${escapeHtml(attendanceNum)}" class="border p-2 rounded text-sm w-20 attendance-input">
         `;
 
         // Delete Button
@@ -231,9 +236,11 @@ function showProfileModal(userDocRef, userData, db) {
         // User didn't strictly say so, but usually yes.
         // If "No Affiliation" is selected, the array might be empty.
         if (affiliations.length === 0) {
-            if(!confirm("クラスが登録されていませんがよろしいですか？")) return;
+            if(!(await showConfirm("クラスが登録されていませんがよろしいですか？"))) return;
         }
 
+        const saveBtn = document.getElementById('save-profile-btn');
+        if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中...'; }
         try {
             await userDocRef.update({
                 name: name,
@@ -247,7 +254,7 @@ function showProfileModal(userDocRef, userData, db) {
                 attendanceNumber: affiliations.find(a => a.yearType === 'current')?.attendanceNumber || null
             });
 
-            alert("プロフィールを保存しました");
+            await showDialog("プロフィールを保存しました");
             modal.remove();
 
             // Reload page to reflect changes (e.g. dashboards need to reload data based on new class)
@@ -255,7 +262,8 @@ function showProfileModal(userDocRef, userData, db) {
 
         } catch (e) {
             console.error(e);
-            alert("保存に失敗しました: " + e.message);
+            if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '保存する'; }
+            await showDialog("保存に失敗しました: " + e.message);
         }
     };
 }
