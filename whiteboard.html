@@ -176,7 +176,7 @@
         const dbName = 'GakuBoardDB';
         const storeName = 'snapshots';
         const dbKey = `${classId}_${boardId}`;
-        let db = null;
+        let idb = null; // NOTE: named idb so it does not shadow window.db (Firestore, set by js/firebase-init.js)
 
         function initDB() {
             return new Promise((resolve, reject) => {
@@ -188,8 +188,8 @@
                     }
                 };
                 request.onsuccess = (event) => {
-                    db = event.target.result;
-                    resolve(db);
+                    idb = event.target.result;
+                    resolve(idb);
                 };
                 request.onerror = (event) => {
                     console.error("IDB Error", event);
@@ -199,19 +199,19 @@
         }
 
         async function saveToLocal() {
-            if (!db) await initDB();
+            if (!idb) await initDB();
             pageData[currentPage] = canvas.toDataURL();
 
-            const tx = db.transaction([storeName], 'readwrite');
+            const tx = idb.transaction([storeName], 'readwrite');
             const store = tx.objectStore(storeName);
             // Store the whole array
             store.put(pageData, dbKey);
         }
 
         async function restoreFromLocal() {
-            if (!db) await initDB();
+            if (!idb) await initDB();
             return new Promise((resolve) => {
-                const tx = db.transaction([storeName], 'readonly');
+                const tx = idb.transaction([storeName], 'readonly');
                 const store = tx.objectStore(storeName);
                 const req = store.get(dbKey);
 
