@@ -466,6 +466,7 @@
                 .get();
 
             const classes = [];
+            list.innerHTML = ''; // 「読み込み中...」を消してから追加する (以前は残り続けていた)
 
             snap.forEach(doc => {
                 const data = doc.data();
@@ -475,9 +476,10 @@
 
                 const li = document.createElement('li');
                 li.className = 'py-2 flex justify-between items-center';
+                li.dataset.classId = doc.id; // ID は表示せず要素に保持する (名前と連結表示されていた)
                 li.innerHTML = `
                     <div>
-                        <span>${data.name}</span> <span class="text-gray-400 text-xs ml-2">${doc.id}</span>
+                        <span>${data.name}</span>
                     </div>
                     <div class="flex gap-2">
                         <button onclick="openClassSettings('${doc.id}', '${data.name}')" class="text-gray-500 hover:text-gray-700" title="設定"><i class="fas fa-cog"></i></button>
@@ -625,7 +627,7 @@
                     const tr = document.createElement('tr');
                     tr.className = "border-b hover:bg-gray-50";
                     tr.innerHTML = `
-                        <td class="p-2">${data.name || '-'}</td>
+                        <td class="p-2">${data.name || data.displayName || '-'}</td>
                         <td class="p-2 font-mono text-xs">${data.email}</td>
                         <td class="p-2 text-xs uppercase bg-gray-100 rounded inline-block mt-2 mx-1">${data.role}</td>
                         <td class="p-2 text-sm">${className}</td>
@@ -691,6 +693,7 @@
             try {
                 await db.collection('portal_links').add({
                     schoolId: currentSchoolId,
+                    tenantId: currentTenantId,
                     isSchoolWide: true,
                     classId: null, // Distinct from class-specific
                     title, url, iconUrl,
@@ -929,29 +932,38 @@
                 return;
             }
 
-            // Must include tenantId for rules
-            const snap = await db.collection('users')
-                .where('classId', '==', classId)
-                .where('tenantId', '==', currentTenantId)
-                .where('role', '==', role)
-                .get();
+            // ルール v3 の読み取り判定は schoolId の一致が前提のため、クエリは schoolId + role で
+            // 絞り込み、クラス所属はクライアント側で判定する (classId は affiliations 内の場合もある)。
+            // classId / tenantId での絞り込みはルール側で証明できず全体が拒否されていた。
+            try {
+                const snap = await db.collection('users')
+                    .where('schoolId', '==', currentSchoolId)
+                    .where('role', '==', role)
+                    .get();
 
-            container.innerHTML = '';
-            if(snap.empty) {
-                container.innerHTML = '<p class="text-xs text-gray-400">生徒がいません</p>';
-                return;
+                container.innerHTML = '';
+                let shown = 0;
+                snap.forEach(doc => {
+                    const d = doc.data();
+                    const inClass = d.classId === classId || (d.affiliations && d.affiliations.some(a => a.classId === classId));
+                    if (!inClass) return;
+                    shown++;
+                    const div = document.createElement('div');
+                    div.className = "flex items-center space-x-2 mb-1";
+                    div.innerHTML = `
+                        <input type="checkbox" value="${doc.id}" class="student-check form-checkbox h-4 w-4 text-blue-600">
+                        <span class="text-sm">${d.name || d.displayName || ''}</span>
+                    `;
+                    container.appendChild(div);
+                });
+                if(snap.empty || shown === 0) {
+                    container.innerHTML = '<p class="text-xs text-gray-400">該当するユーザーがいません</p>';
+                    return;
+                }
+            } catch (e) {
+                console.error('Club candidate load error:', e);
+                container.innerHTML = '<p class="text-xs text-red-500">読み込みに失敗しました</p>';
             }
-
-            snap.forEach(doc => {
-                const d = doc.data();
-                const div = document.createElement('div');
-                div.className = "flex items-center space-x-2 mb-1";
-                div.innerHTML = `
-                    <input type="checkbox" value="${doc.id}" class="student-check form-checkbox h-4 w-4 text-blue-600">
-                    <span class="text-sm">${d.name}</span>
-                `;
-                container.appendChild(div);
-            });
         }
 
         async function addMembersToClub() {

@@ -65,6 +65,18 @@
         let myStream = null;
         let currentCall = null;
         let isSharing = false;
+        let userProfile = null; // users/{uid} プロフィール (schoolId / tenantId の供給元)
+
+        // ルール v3 は activities 文書の schoolId が本人の所属と一致することを要求する。
+        // set() が文書作成になる場合に備え、書き込みには必ず所属フィールドを含める。
+        function activityPayload(extra) {
+            const base = { classId: classId };
+            if (userProfile) {
+                if (userProfile.schoolId) base.schoolId = userProfile.schoolId;
+                if (userProfile.tenantId) base.tenantId = userProfile.tenantId;
+            }
+            return Object.assign(base, extra || {});
+        }
 
         // Initialize
         if (!classId) {
@@ -79,7 +91,8 @@
                 // SECURITY (A5): derive role from Firestore profile, never from the URL.
                 try {
                     const profileDoc = await db.collection('users').doc(user.uid).get();
-                    mode = (profileDoc.exists && profileDoc.data().role === 'teacher') ? 'teacher' : 'student';
+                    userProfile = profileDoc.exists ? profileDoc.data() : null;
+                    mode = (userProfile && userProfile.role === 'teacher') ? 'teacher' : 'student';
                 } catch (e) {
                     console.error('Failed to load user profile; falling back to student mode', e);
                     mode = 'student';
@@ -183,7 +196,7 @@
             });
 
             // Reset on load (ensure clean state)
-            db.collection('activities').doc(activityId).set({ isPresenting: false }, { merge: true });
+            db.collection('activities').doc(activityId).set(activityPayload({ isPresenting: false }), { merge: true });
         }
 
         function setupUI() {
@@ -241,10 +254,10 @@
                     btn.classList.replace('bg-green-600', 'bg-red-600');
 
                     // Update Firestore to notify others
-                    await db.collection('activities').doc(activityId).set({
+                    await db.collection('activities').doc(activityId).set(activityPayload({
                         presenterPeerId: peer.id,
                         isPresenting: true
-                    }, { merge: true });
+                    }), { merge: true });
 
                     // Show local preview?
                     // Optional.
@@ -267,9 +280,9 @@
             btn.textContent = mode === 'teacher' ? "画面共有を開始" : "画面共有する";
             btn.classList.replace('bg-red-600', mode === 'teacher' ? 'bg-blue-600' : 'bg-green-600');
 
-            await db.collection('activities').doc(activityId).set({
+            await db.collection('activities').doc(activityId).set(activityPayload({
                 isPresenting: false
-            }, { merge: true });
+            }), { merge: true });
         }
 
         async function togglePermission() {
@@ -277,9 +290,9 @@
             const isOff = btn.textContent.includes('OFF');
             const newState = isOff;
 
-            await db.collection('activities').doc(activityId).set({
+            await db.collection('activities').doc(activityId).set(activityPayload({
                 studentCanShare: newState
-            }, { merge: true });
+            }), { merge: true });
 
             btn.textContent = `生徒の共有を許可: ${newState ? 'ON' : 'OFF'}`;
             btn.className = newState ? "bg-green-600 px-4 py-2 rounded text-sm" : "bg-gray-600 px-4 py-2 rounded text-sm";

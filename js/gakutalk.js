@@ -18,6 +18,7 @@ auth.onAuthStateChanged(async user => {
         const doc = await db.collection('users').doc(user.uid).get();
         if (doc.exists) {
             userData = doc.data();
+            if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
 
             // Check Tenant Settings for GAKU-Talk
             const tenantDoc = await db.collection('tenants').doc(userData.tenantId).get();
@@ -133,8 +134,10 @@ function loadChannels(groupId) {
 
     if (chanUnsubscribe) chanUnsubscribe();
 
-    chanUnsubscribe = db.collection('channels')
-        .where('classId', '==', groupId)
+    // ルール v3: チャネル文書に schoolId が無いと、配下メッセージの所属判定 (親チャネルの schoolId 照合) が通らない
+    let chanQuery = db.collection('channels').where('classId', '==', groupId);
+    if (userData.schoolId) chanQuery = chanQuery.where('schoolId', '==', userData.schoolId);
+    chanUnsubscribe = chanQuery
         .onSnapshot(snap => {
             list.innerHTML = '';
             if (snap.empty) {
@@ -142,6 +145,8 @@ function loadChannels(groupId) {
                 if (userData.role === 'teacher' || userData.role === 'school_admin') {
                     db.collection('channels').add({
                         classId: groupId,
+                        schoolId: userData.schoolId,
+                        tenantId: userData.tenantId,
                         name: "一般",
                         createdAt: firebase.firestore.FieldValue.serverTimestamp()
                     });
@@ -193,6 +198,8 @@ async function createNewChannel() {
     try {
         await db.collection('channels').add({
             classId: currentGroupId,
+            schoolId: userData.schoolId,
+            tenantId: userData.tenantId,
             name: name,
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });

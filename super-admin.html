@@ -321,7 +321,7 @@
                     const data = doc.data();
                     const tr = document.createElement('tr');
                     tr.innerHTML = `
-                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">${data.name || '-'}</td>
+                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">${data.name || data.displayName || '-'}</td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm font-mono">${data.email}</td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm text-gray-500 font-mono text-xs">${data.tenantId}</td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">

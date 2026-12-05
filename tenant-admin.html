@@ -414,18 +414,18 @@
                 users.sort((a, b) => {
                     const ra = a.data.role || '', rb = b.data.role || '';
                     if (ra !== rb) return ra < rb ? -1 : 1;
-                    const na = a.data.name || '', nb = b.data.name || '';
+                    const na = a.data.name || a.data.displayName || '', nb = b.data.name || b.data.displayName || '';
                     return na < nb ? -1 : na > nb ? 1 : 0;
                 });
 
                 users.forEach(({ id, data }) => {
-                    tenantUsersCache[id] = { name: data.name || '', email: data.email || '' };
+                    tenantUsersCache[id] = { name: data.name || data.displayName || '', email: data.email || '' };
                     const schoolName = data.schoolId ? (schoolNameMap[data.schoolId] || data.schoolId) : '-';
 
                     const tr = document.createElement('tr');
                     tr.innerHTML = `
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
-                            <p class="text-gray-900 whitespace-no-wrap">${escapeHtml(data.name || '-')}</p>
+                            <p class="text-gray-900 whitespace-no-wrap">${escapeHtml(data.name || data.displayName || '-')}</p>
                         </td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                             <p class="text-gray-600 whitespace-no-wrap">${escapeHtml(data.email || '-')}</p>
@@ -485,8 +485,8 @@
                     const doc = await db.collection('users').doc(uid).get();
                     if (doc.exists) {
                         const d = doc.data();
-                        label = d.name || d.email || uid;
-                        tenantUsersCache[uid] = { name: d.name || '', email: d.email || '' };
+                        label = d.name || d.displayName || d.email || uid;
+                        tenantUsersCache[uid] = { name: d.name || d.displayName || '', email: d.email || '' };
                     }
                 } catch (e) { console.error('Delete target load error:', e); }
             }
@@ -558,10 +558,10 @@
                     const d = doc.data();
                     const li = document.createElement('li');
                     li.className = "mb-2 text-sm";
-                    tenantUsersCache[doc.id] = { name: d.name || '', email: d.email || '' };
+                    tenantUsersCache[doc.id] = { name: d.name || d.displayName || '', email: d.email || '' };
                     li.innerHTML = `
                         <div class="flex justify-between items-center">
-                            <span>${escapeHtml(d.name || '')} (${escapeHtml(d.email || '')})</span>
+                            <span>${escapeHtml(d.name || d.displayName || '')} (${escapeHtml(d.email || '')})</span>
                             <button onclick="deleteUser('${doc.id}')" class="text-red-500 text-xs hover:underline ml-2">削除</button>
                         </div>
                     `;

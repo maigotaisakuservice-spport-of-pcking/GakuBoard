@@ -27,6 +27,7 @@ auth.onAuthStateChanged(async user => {
         const doc = await db.collection('users').doc(user.uid).get();
         if (doc.exists) {
             userData = doc.data();
+            if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
             isTeacher = userData.role === 'teacher' || userData.role === 'school_admin' || userData.role === 'tenant_admin' || userData.role === 'super_admin';
             isCamOn = isTeacher;
             init();
@@ -61,8 +62,19 @@ async function init() {
 
 function joinMeetingRoom() {
     const meetingRef = db.collection('meetings').doc(channelId);
+    // ルールは参加者の読み取りを「親 meetings 文書の schoolId」で判定するため、親文書を必ず用意する。
+    // 作成・更新できるのは先生・管理者のみ (ルール)。生徒の場合は失敗しても参加処理は続行する。
+    const parentData = {
+        classId: groupId,
+        channelId: channelId,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    };
+    if (userData && userData.schoolId) parentData.schoolId = userData.schoolId;
+    if (userData && userData.tenantId) parentData.tenantId = userData.tenantId;
+    meetingRef.set(parentData, { merge: true }).catch(e => console.warn('Meeting parent doc setup skipped:', e));
+
     meetingRef.collection('participants').doc(myId).set({
-        uid: currentUser.uid, name: userData.name, isTeacher, isCameraOn: isCamOn, isMicOn,
+        userId: currentUser.uid, uid: currentUser.uid, name: userData.name, isTeacher, isCameraOn: isCamOn, isMicOn,
         lastActive: firebase.firestore.FieldValue.serverTimestamp()
     });
 

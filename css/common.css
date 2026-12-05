@@ -131,3 +131,19 @@ body {
     font-size: 14px;
     padding: 2rem 1rem;
 }
+
+/* モバイル用サイドバー (先生・生徒ダッシュボード共通)
+   サイドバーは Tailwind の hidden md:flex でモバイル時に隠れるため、
+   ハンバーガーボタンで .gb-sidebar-open を付けた時だけ画面左に重ねて表示する。
+   デスクトップ (768px 以上) では一切影響しない。 */
+@media (max-width: 767.98px) {
+    .gb-sidebar.gb-sidebar-open {
+        display: flex !important;
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        z-index: 60;
+        box-shadow: 0 0 40px rgba(0, 0, 0, 0.35);
+    }
+}

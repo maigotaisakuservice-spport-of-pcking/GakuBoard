@@ -47,6 +47,7 @@ async function createAccountDirectly(primaryDb, email, password, displayName, ro
         const uid = newUser.uid;
         const userDoc = {
             email: email,
+            name: displayName, // 一覧表示など大半の読み手は name を参照する (displayName だけだと "-" 表示になる)
             displayName: displayName,
             role: role,
             createdAt: firebase.firestore.FieldValue.serverTimestamp(),

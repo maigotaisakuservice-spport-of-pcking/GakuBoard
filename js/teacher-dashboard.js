@@ -6,6 +6,7 @@ if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
 // js/teacher-dashboard.js
 
 let currentUser = null;
+let currentProfile = null; // users/{uid} プロフィール (schoolId / tenantId の供給元)
 let currentClassId = null; // The currently selected context class ID
 let availableClasses = []; // List of all classes teacher belongs to
 let wbUnsubscribe = null;
@@ -30,6 +31,8 @@ auth.onAuthStateChanged(async user => {
 
         if (doc.exists) {
             const data = doc.data();
+            if (!data.name && data.displayName) data.name = data.displayName; // 管理者作成アカウントは displayName のみの場合がある
+            currentProfile = data;
             if (data.role !== 'teacher') {
                 await showDialog('権限がありません');
                 window.location.href = 'login.html';
@@ -61,12 +64,12 @@ auth.onAuthStateChanged(async user => {
                 if(aiBtn) aiBtn.style.display = 'none';
             }
 
-            // Set date pickers
+            // Set date pickers (ローカル日付で初期化する。valueAsDate は UTC 換算で前日になることがある)
             const dp = document.getElementById('daily-date-picker');
-            if(dp) dp.valueAsDate = new Date();
+            if(dp) dp.value = localDateStr();
             const homeDp = document.getElementById('home-absent-date');
             if(homeDp) {
-                homeDp.valueAsDate = new Date();
+                homeDp.value = localDateStr();
                 homeDp.onchange = loadAbsenteesWidget;
             }
 
@@ -122,7 +125,34 @@ function switchClassContext(classId) {
     if (activeSection) { loadSectionData(activeSection.id.replace('section-', '')); }
 }
 
+// ルール v3 は文書の schoolId / tenantId が本人の所属と一致することを要求するため、
+// クラス配下コンテンツの作成時には必ず所属フィールドを付ける。
+function affiliationFields() {
+    const f = {};
+    if (currentProfile) {
+        if (currentProfile.schoolId) f.schoolId = currentProfile.schoolId;
+        if (currentProfile.tenantId) f.tenantId = currentProfile.tenantId;
+    }
+    return f;
+}
+
+// ローカル日付 (JST) の YYYY-MM-DD。toISOString() は UTC 基準で日付がずれるため使わない。
+function localDateStr(d) {
+    const x = d || new Date();
+    const m = String(x.getMonth() + 1).padStart(2, '0');
+    const day = String(x.getDate()).padStart(2, '0');
+    return `${x.getFullYear()}-${m}-${day}`;
+}
+
+// モバイル表示でサイドバーを開閉する (ボタンは teacher-dashboard.html のモバイルヘッダー)
+function toggleSidebar() {
+    const sb = document.getElementById('dashboard-sidebar');
+    if (sb) sb.classList.toggle('gb-sidebar-open');
+}
+
 function showSection(id) {
+    const sb = document.getElementById('dashboard-sidebar');
+    if (sb) sb.classList.remove('gb-sidebar-open'); // モバイルでは遷移後に閉じる
     document.querySelectorAll('section').forEach(el => el.classList.add('hidden'));
     document.getElementById(`section-${id}`).classList.remove('hidden');
     document.querySelectorAll('.nav-item').forEach(btn => {
@@ -163,7 +193,7 @@ async function loadAbsenteesWidget() {
     if(!container) return;
     container.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
     const dateInput = document.getElementById('home-absent-date');
-    const dateStr = dateInput ? dateInput.value : new Date().toISOString().split('T')[0];
+    const dateStr = dateInput ? dateInput.value : localDateStr();
     const userDoc = await db.collection('users').doc(currentUser.uid).get();
     const snap = await db.collection('attendance').where('classId', '==', currentClassId).where('schoolId', '==', userDoc.data().schoolId).where('date', '==', dateStr).get();
     if(snap.empty) { container.innerHTML = '<p class="text-gray-500 text-sm text-center py-4 bg-gray-50 rounded-lg">欠席・遅刻の連絡はありません</p>'; return; }
@@ -211,7 +241,7 @@ async function joinWhiteboard(boardId, name) { if (name === undefined) { try { c
 // --- MATERIALS ---
 async function loadMaterials() {
     const list = document.getElementById('material-list'); list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
-    const snap = await db.collection('materials').where('classId', '==', currentClassId).get();
+    const snap = await db.collection('materials').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get();
     list.innerHTML = '';
     if(snap.empty) { list.innerHTML = '<p class="text-gray-400 text-sm italic">登録された教材はありません</p>'; return; }
     snap.forEach(doc => {
@@ -225,7 +255,7 @@ async function addMaterial() {
     const title = document.getElementById('mat-title').value; const url = document.getElementById('mat-url').value;
     if(!title || !url) return showDialog("入力してください");
     await withBusy(document.getElementById('btn-add-material'), '追加中...', async () => {
-        await db.collection('materials').add({ classId: currentClassId, title, url, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        await db.collection('materials').add({ classId: currentClassId, ...affiliationFields(), title, url, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
     document.getElementById('mat-title').value = ''; document.getElementById('mat-url').value = ''; loadMaterials();
 }
@@ -234,7 +264,7 @@ async function deleteMaterial(id) { if(await showConfirm("削除しますか？"
 // --- PORTAL ---
 async function loadPortalLinks() {
     const container = document.getElementById('portal-list-edit'); container.innerHTML = '';
-    const snap = await db.collection('portal_links').where('classId', '==', currentClassId).get();
+    const snap = await db.collection('portal_links').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get();
     if (snap.empty) { container.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">リンクが登録されていません</p>'; return; }
     snap.forEach(doc => {
         const d = doc.data();
@@ -247,7 +277,7 @@ async function addPortalLink() {
     const title = document.getElementById('link-title').value; const url = document.getElementById('link-url').value; const iconUrl = document.getElementById('link-icon').value;
     if (!title || !url) return showDialog('必須項目を入力してください');
     await withBusy(document.getElementById('btn-add-portal'), '追加中...', async () => {
-        await db.collection('portal_links').add({ classId: currentClassId, title, url, iconUrl, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        await db.collection('portal_links').add({ classId: currentClassId, ...affiliationFields(), title, url, iconUrl, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
     document.getElementById('link-title').value = ''; document.getElementById('link-url').value = ''; document.getElementById('link-icon').value = ''; loadPortalLinks();
 }
@@ -256,10 +286,13 @@ async function deletePortalLink(id) { if(await showConfirm('削除しますか�
 // --- ASSIGNMENTS ---
 async function loadAssignments() {
     const list = document.getElementById('assignment-list'); list.innerHTML = '<p class="col-span-full text-center text-gray-400 py-10">読み込み中...</p>';
-    const snap = await db.collection('assignments').where('classId', '==', currentClassId).orderBy('createdAt', 'desc').get();
+    // ルール v3 の証明可能性のため schoolId でも絞り込む。orderBy は複合インデックス要求を避けるため付けず、クライアント側で並べ替える。
+    const snap = await db.collection('assignments').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get();
+    const assignDocs = []; snap.forEach(d => assignDocs.push(d));
+    assignDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
     list.innerHTML = '';
-    if(snap.empty) { list.innerHTML = '<p class="col-span-full text-center text-gray-400 py-10">課題がありません</p>'; return; }
-    snap.forEach(doc => {
+    if(assignDocs.length === 0) { list.innerHTML = '<p class="col-span-full text-center text-gray-400 py-10">課題がありません</p>'; return; }
+    assignDocs.forEach(doc => {
         const d = doc.data();
         const div = document.createElement('div'); div.className = "bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex flex-col justify-between";
         div.innerHTML = `<div><h3 class="font-bold text-lg text-gray-800 mb-2">${escapeHtml(d.title)}</h3><p class="text-sm text-gray-500 mb-4 truncate">${escapeHtml(d.description || '')}</p><div class="text-xs text-red-500 font-bold mb-4">期限: ${escapeHtml(d.dueDate ? new Date(d.dueDate).toLocaleString() : 'なし')}</div></div><div class="flex gap-2"><button onclick="viewSubmissions('${doc.id}')" class="flex-grow bg-indigo-50 text-indigo-700 py-2 rounded-lg font-bold hover:bg-indigo-100 transition">提出物を確認</button><button onclick="deleteAssignment('${doc.id}')" class="bg-gray-100 text-gray-400 p-2 rounded-lg hover:text-red-600 transition"><i class="fa-solid fa-trash"></i></button></div>`;
@@ -270,7 +303,7 @@ async function createAssignment() {
     const title = document.getElementById('new-assign-title').value; const description = document.getElementById('new-assign-desc').value; const dueDate = document.getElementById('new-assign-due').value;
     if(!title) return showDialog("タイトルは必須です");
     await withBusy(document.getElementById('btn-create-assignment'), '作成中...', async () => {
-        await db.collection('assignments').add({ classId: currentClassId, title, description, dueDate, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        await db.collection('assignments').add({ classId: currentClassId, ...affiliationFields(), title, description, dueDate, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
     closeModals(); loadAssignments();
 }
@@ -299,10 +332,12 @@ function hideSubmissions() { document.getElementById('submission-viewer').classL
 // --- SURVEYS ---
 async function loadSurveys() {
     const list = document.getElementById('survey-list'); list.innerHTML = '<p class="col-span-full text-center py-10 text-gray-400">読み込み中...</p>';
-    const snap = await db.collection('surveys').where('classId', '==', currentClassId).orderBy('createdAt', 'desc').get();
+    const snap = await db.collection('surveys').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get();
+    const surveyDocs = []; snap.forEach(d => surveyDocs.push(d));
+    surveyDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
     list.innerHTML = '';
-    if(snap.empty) { list.innerHTML = '<p class="col-span-full text-center text-gray-400 py-10">アンケートはありません</p>'; return; }
-    snap.forEach(doc => {
+    if(surveyDocs.length === 0) { list.innerHTML = '<p class="col-span-full text-center text-gray-400 py-10">アンケートはありません</p>'; return; }
+    surveyDocs.forEach(doc => {
         const d = doc.data();
         const div = document.createElement('div'); div.className = "bg-white p-6 rounded-xl shadow-sm border border-gray-100";
         div.innerHTML = `<h3 class="font-bold text-lg mb-2">${escapeHtml(d.title)}</h3><p class="text-sm text-gray-500 mb-4">${escapeHtml(d.description || '')}</p><div class="flex gap-2"><button onclick="viewSurveyResults('${doc.id}')" class="flex-grow bg-blue-50 text-blue-700 py-2 rounded-lg font-bold hover:bg-blue-100 transition">集計結果</button><button onclick="deleteSurvey('${doc.id}')" class="bg-gray-100 text-gray-400 p-2 rounded-lg hover:text-red-600"><i class="fa-solid fa-trash"></i></button></div>`;
@@ -314,7 +349,7 @@ async function createSurvey() {
     const options = Array.from(document.querySelectorAll('.survey-opt-input')).map(i => i.value).filter(v => v);
     if(!title || options.length < 2) return showDialog("タイトルと2つ以上の選択肢が必要です");
     await withBusy(document.getElementById('btn-create-survey'), '作成中...', async () => {
-        await db.collection('surveys').add({ classId: currentClassId, title, description, options, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        await db.collection('surveys').add({ classId: currentClassId, ...affiliationFields(), title, description, options, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
     closeModals(); loadSurveys();
 }
@@ -332,7 +367,9 @@ async function loadDailyRecords() {
     if (!currentClassId) return;
     const list = document.getElementById('daily-list'); list.innerHTML = '<tr><td colspan="5" class="p-4 text-center">読み込み中...</td></tr>';
     const dateVal = document.getElementById('daily-date-picker').value;
-    const date = new Date(dateVal); const nextDate = new Date(date); nextDate.setDate(date.getDate() + 1);
+    // <input type="date"> の値はローカル日付として解釈する (new Date('YYYY-MM-DD') は UTC 0時になる)
+    const dpParts = (dateVal || localDateStr()).split('-').map(Number);
+    const date = new Date(dpParts[0], dpParts[1] - 1, dpParts[2]); const nextDate = new Date(date); nextDate.setDate(date.getDate() + 1);
     const userDoc = await db.collection('users').doc(currentUser.uid).get();
     const snap = await db.collection('daily_records')
         .where('classId', '==', currentClassId).where('schoolId', '==', userDoc.data().schoolId)
@@ -362,9 +399,11 @@ async function notifyAdmin(recordId) {
 // --- ANNOUNCEMENTS ---
 async function loadAnnouncements() {
     const div = document.getElementById('announce-history'); div.innerHTML = '';
-    const snap = await db.collection('announcements').where('classId', '==', currentClassId).orderBy('createdAt', 'desc').limit(10).get();
-    if (snap.empty) { div.innerHTML = '<p class="gb-empty">お知らせはありません</p>'; return; }
-    snap.forEach(doc => {
+    const snap = await db.collection('announcements').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get();
+    const announceDocs = []; snap.forEach(d => announceDocs.push(d));
+    announceDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
+    if (announceDocs.length === 0) { div.innerHTML = '<p class="gb-empty">お知らせはありません</p>'; return; }
+    announceDocs.slice(0, 10).forEach(doc => {
         const d = doc.data(); const date = d.createdAt ? d.createdAt.toDate().toLocaleDateString() : '';
         const card = document.createElement('div'); card.className = "border p-4 rounded-xl bg-white shadow-sm";
         card.innerHTML = `<div class="flex justify-between mb-2"><span class="font-bold text-lg">${escapeHtml(d.title)}</span><span class="text-xs text-gray-500">${escapeHtml(date)}</span></div><p class="text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(d.body)}</p>`;
@@ -382,7 +421,7 @@ async function postAnnouncement() {
     const title = document.getElementById('announce-title').value; const body = document.getElementById('announce-body').value;
     if(!title || !body) return showDialog("入力してください");
     await withBusy(document.getElementById('btn-post-announce'), '送信中...', async () => {
-        await db.collection('announcements').add({ classId: currentClassId, title, body, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        await db.collection('announcements').add({ classId: currentClassId, ...affiliationFields(), title, body, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
     document.getElementById('announce-title').value = ''; document.getElementById('announce-body').value = ''; await showDialog("送信しました"); loadAnnouncements();
 }
@@ -407,7 +446,7 @@ async function loadStudentList() {
     students.forEach(s => {
         const count = absentCounts[s.id] || 0; const clubs = s.affiliations ? s.affiliations.map(a => clubMap[a.classId]).filter(n => n).join(', ') : '-';
         const tr = document.createElement('tr'); tr.className = "border-b hover:bg-gray-50 transition";
-        tr.innerHTML = `<td class="p-3 text-center">${escapeHtml(s.attendanceNumber || '-')}</td><td class="p-3 font-bold">${escapeHtml(s.name)}</td><td class="p-3 text-sm text-gray-600">${escapeHtml(clubs)}</td><td class="p-3 text-center text-xs text-gray-400 font-bold">${count > 0 ? count + '回' : '-'}</td><td class="p-3 text-center"><button onclick="editStudent('${s.id}')" class="bg-gray-100 px-3 py-1 rounded text-xs hover:bg-gray-200 transition">編集</button></td>`;
+        tr.innerHTML = `<td class="p-3 text-center">${escapeHtml(s.attendanceNumber || '-')}</td><td class="p-3 font-bold">${escapeHtml(s.name || s.displayName || '')}</td><td class="p-3 text-sm text-gray-600">${escapeHtml(clubs)}</td><td class="p-3 text-center text-xs text-gray-400 font-bold">${count > 0 ? count + '回' : '-'}</td><td class="p-3 text-center"><button onclick="editStudent('${s.id}')" class="bg-gray-100 px-3 py-1 rounded text-xs hover:bg-gray-200 transition">編集</button></td>`;
         tbody.appendChild(tr);
     });
 }

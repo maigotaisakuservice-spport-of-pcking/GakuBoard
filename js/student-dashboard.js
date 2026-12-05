@@ -46,6 +46,7 @@ if (isPreview) {
             const doc = await db.collection('users').doc(user.uid).get();
             if (doc.exists) {
                 userData = doc.data();
+                if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
                 if (userData.role !== 'student') {
                     await showDialog('生徒用アカウントではありません');
                     window.location.href = 'login.html';
@@ -130,7 +131,23 @@ async function resolveAffiliations(userData) {
     }
 }
 
+// モバイル表示でサイドバーを開閉する (ボタンは student-dashboard.html のモバイルヘッダー)
+function toggleSidebar() {
+    const sb = document.getElementById('dashboard-sidebar');
+    if (sb) sb.classList.toggle('gb-sidebar-open');
+}
+
+// サイドバーの「設定」: プロフィール設定モーダルを強制表示モードで開く
+window.editProfile = function() {
+    if (!currentUser || typeof checkAndShowProfileSetup !== 'function') return;
+    const sb = document.getElementById('dashboard-sidebar');
+    if (sb) sb.classList.remove('gb-sidebar-open');
+    checkAndShowProfileSetup(currentUser, db, true);
+};
+
 window.showStudentSection = function(id) {
+    const sb = document.getElementById('dashboard-sidebar');
+    if (sb) sb.classList.remove('gb-sidebar-open'); // モバイルでは遷移後に閉じる
     document.querySelectorAll('section').forEach(s => s.classList.add('hidden'));
     document.querySelectorAll('.nav-item').forEach(btn => btn.classList.remove('nav-active', 'bg-blue-50', 'text-blue-700', 'font-bold'));
 
@@ -161,7 +178,7 @@ window.switchStudentContext = function(classId) {
 async function loadMaterials() {
     const list = document.getElementById('material-list');
     list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
-    const snap = await db.collection('materials').where('classId', '==', primaryClassId).get();
+    const snap = await db.collection('materials').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
     list.innerHTML = '';
     if(snap.empty) {
         list.innerHTML = '<p class="text-gray-400 text-sm italic">教材はありません</p>';
@@ -188,13 +205,16 @@ async function loadMaterials() {
 async function loadAssignments() {
     const list = document.getElementById('assignment-list');
     list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
-    const snap = await db.collection('assignments').where('classId', '==', primaryClassId).orderBy('createdAt', 'desc').get();
+    // ルール v3 の証明可能性のため schoolId でも絞り込む。orderBy は複合インデックス要求を避けるため付けず、クライアント側で並べ替える。
+    const snap = await db.collection('assignments').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
+    const assignDocs = []; snap.forEach(d => assignDocs.push(d));
+    assignDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
     list.innerHTML = '';
-    if(snap.empty) {
+    if(assignDocs.length === 0) {
         list.innerHTML = '<p class="text-gray-400 text-sm italic">出されている課題はありません</p>';
         return;
     }
-    for (const doc of snap.docs) {
+    for (const doc of assignDocs) {
         const d = doc.data();
         const subSnap = await db.collection('assignments').doc(doc.id).collection('submissions').where('studentId', '==', currentUser.uid).get();
         const isSubmitted = !subSnap.empty;
@@ -253,13 +273,15 @@ async function performSubmitAssignment() {
 async function loadSurveys() {
     const list = document.getElementById('survey-list');
     list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
-    const snap = await db.collection('surveys').where('classId', '==', primaryClassId).orderBy('createdAt', 'desc').get();
+    const snap = await db.collection('surveys').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
+    const surveyDocs = []; snap.forEach(d => surveyDocs.push(d));
+    surveyDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
     list.innerHTML = '';
-    if(snap.empty) {
+    if(surveyDocs.length === 0) {
         list.innerHTML = '<p class="text-gray-400 text-sm italic">アンケートはありません</p>';
         return;
     }
-    for (const doc of snap.docs) {
+    for (const doc of surveyDocs) {
         const d = doc.data();
         const respSnap = await db.collection('surveys').doc(doc.id).collection('responses').where('studentId', '==', currentUser.uid).get();
         const isAnswered = !respSnap.empty;
@@ -315,10 +337,12 @@ async function performSubmitSurvey() {
 async function loadHomeAnnouncements() {
     const list = document.getElementById('announce-list-home');
     if(!list) return;
-    const snap = await db.collection('announcements').where('classId', '==', primaryClassId).orderBy('createdAt', 'desc').limit(3).get();
+    const snap = await db.collection('announcements').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
+    const homeAnnounceDocs = []; snap.forEach(d => homeAnnounceDocs.push(d));
+    homeAnnounceDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
     list.innerHTML = '';
-    if(snap.empty) { list.innerHTML = '<p class="text-gray-400 text-sm">お知らせはありません</p>'; return; }
-    snap.forEach(doc => {
+    if(homeAnnounceDocs.length === 0) { list.innerHTML = '<p class="text-gray-400 text-sm">お知らせはありません</p>'; return; }
+    homeAnnounceDocs.slice(0, 3).forEach(doc => {
         const d = doc.data();
         const date = d.createdAt ? d.createdAt.toDate().toLocaleDateString() : '';
         const div = document.createElement('div');
@@ -331,10 +355,12 @@ async function loadHomeAnnouncements() {
 async function loadAnnouncementsList() {
     const list = document.getElementById('announce-list-full');
     list.innerHTML = '読み込み中...';
-    const snap = await db.collection('announcements').where('classId', '==', primaryClassId).orderBy('createdAt', 'desc').get();
+    const snap = await db.collection('announcements').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
+    const fullAnnounceDocs = []; snap.forEach(d => fullAnnounceDocs.push(d));
+    fullAnnounceDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
     list.innerHTML = '';
-    if(snap.empty) { list.innerHTML = '<p class="text-gray-400">お知らせはありません</p>'; return; }
-    snap.forEach(doc => {
+    if(fullAnnounceDocs.length === 0) { list.innerHTML = '<p class="text-gray-400">お知らせはありません</p>'; return; }
+    fullAnnounceDocs.forEach(doc => {
         const d = doc.data();
         const date = d.createdAt ? d.createdAt.toDate().toLocaleDateString() : '';
         const div = document.createElement('div');
@@ -351,14 +377,23 @@ async function loadUnifiedPortal(schoolId) {
     if(!gridClass) return;
     gridClass.innerHTML = ''; gridSchool.innerHTML = '';
 
-    const snapTenant = await db.collection('portal_links').where('tenantId', '==', userData.tenantId).where('isTenantWide', '==', true).get();
-    snapTenant.forEach(doc => renderPortalLink(doc.data(), gridSchool)); // Show tenant wide in school grid for students
+    // 各クエリは独立に失敗を許容する (1件の拒否で全体が止まらないようにする)。
+    // テナント共通リンクは文書に schoolId が無いため、ルール v3 では生徒・先生からは
+    // 読めない (tenant_admin のみ)。その場合も学校共通・クラス用リンクは表示する。
+    try {
+        const snapTenant = await db.collection('portal_links').where('tenantId', '==', userData.tenantId).where('isTenantWide', '==', true).get();
+        snapTenant.forEach(doc => renderPortalLink(doc.data(), gridSchool)); // Show tenant wide in school grid for students
+    } catch (e) { console.warn('Tenant-wide portal links unavailable:', e); }
 
-    const snapSchool = await db.collection('portal_links').where('schoolId', '==', schoolId).where('isSchoolWide', '==', true).get();
-    snapSchool.forEach(doc => renderPortalLink(doc.data(), gridSchool));
+    try {
+        const snapSchool = await db.collection('portal_links').where('schoolId', '==', schoolId).where('isSchoolWide', '==', true).get();
+        snapSchool.forEach(doc => renderPortalLink(doc.data(), gridSchool));
+    } catch (e) { console.warn('School-wide portal links unavailable:', e); }
 
-    const snapClass = await db.collection('portal_links').where('classId', '==', primaryClassId).get();
-    snapClass.forEach(doc => renderPortalLink(doc.data(), gridClass));
+    try {
+        const snapClass = await db.collection('portal_links').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
+        snapClass.forEach(doc => renderPortalLink(doc.data(), gridClass));
+    } catch (e) { console.warn('Class portal links unavailable:', e); }
     if (!gridClass.children.length) gridClass.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">登録されたアプリはありません</p>';
     if (!gridSchool.children.length) gridSchool.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">登録されたアプリはありません</p>';
 }
