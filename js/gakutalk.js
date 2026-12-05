@@ -150,8 +150,11 @@ function loadChannels(groupId) {
                         name: "一般",
                         createdAt: firebase.firestore.FieldValue.serverTimestamp()
                     });
+                    list.innerHTML = '<p class="text-xs text-gray-400">チャネルを作成中...</p>';
+                } else {
+                    // 生徒等はチャネルを作成できないため、自動作成を待つ表示にはしない
+                    list.innerHTML = '<p class="text-xs text-gray-400">先生がチャネルを作成するまでお待ちください</p>';
                 }
-                list.innerHTML = '<p class="text-xs text-gray-400">チャネルを作成中...</p>';
                 return;
             }
 
@@ -159,7 +162,6 @@ function loadChannels(groupId) {
                 const data = doc.data();
                 const div = document.createElement('div');
                 div.className = "flex items-center group";
-
                 const btn = document.createElement('button');
                 btn.className = `flex-grow text-left px-3 py-2 rounded text-sm font-medium transition ${currentChannelId === doc.id ? 'bg-indigo-50 text-indigo-700 font-bold' : 'text-gray-600 hover:bg-gray-100'}`;
                 btn.textContent = `# ${data.name}`;
@@ -189,6 +191,9 @@ function loadChannels(groupId) {
                 const first = snap.docs[0];
                 selectChannel(first.id, first.data().name);
             }
+        }, err => {
+            console.error(err);
+            list.innerHTML = '<p class="text-xs text-red-500">チャネルの読み込みに失敗しました: ' + escapeHtml(err.message) + '</p>';
         });
 }
 
@@ -287,6 +292,9 @@ function loadMessages(chanId) {
                 container.appendChild(div);
             });
             container.scrollTop = container.scrollHeight;
+        }, err => {
+            console.error(err);
+            container.innerHTML = '<p class="text-center py-10 text-red-500">メッセージの読み込みに失敗しました: ' + escapeHtml(err.message) + '</p>';
         });
 }
 
@@ -307,6 +315,7 @@ async function sendMessage() {
         });
     } catch (e) {
         console.error(e);
+        await showDialog("送信に失敗しました: " + e.message);
     } finally {
         if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = '送信'; }
     }
