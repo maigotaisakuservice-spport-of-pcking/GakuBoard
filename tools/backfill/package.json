@@ -1,0 +1,1 @@
+{"dependencies":{"firebase-admin":"^13.10.0"},"description":"GakuBoard one-off backfill: add missing schoolId/tenantId to class-content documents written before the rules-v3 app fix, deriving them from the class document.","engines":{"node":">=20"},"name":"gakuboard-backfill","private":true,"scripts":{"start":"node backfill.mjs"},"type":"module","version":"1.0.0"}
