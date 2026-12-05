@@ -1,0 +1,49 @@
+name: backfill
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'dry-run = 計画のみ（書き込まない） / apply = 実際に後付けする'
+        required: true
+        default: 'dry-run'
+        type: choice
+        options:
+          - dry-run
+          - apply
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: 'projects/503011631132/locations/global/workloadIdentityPools/github-pool/providers/github-provider'
+          service_account: 'gakuboard-patrol@gakuboard.iam.gserviceaccount.com'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        working-directory: tools/backfill
+        run: npm ci
+
+      - name: Run backfill
+        env:
+          BACKFILL_MODE: ${{ inputs.mode == 'apply' && 'apply' || 'report' }}
+        run: node tools/backfill/backfill.mjs
