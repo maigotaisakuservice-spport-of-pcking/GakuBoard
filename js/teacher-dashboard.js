@@ -11,15 +11,29 @@ let currentClassId = null; // The currently selected context class ID
 let availableClasses = []; // List of all classes teacher belongs to
 let wbUnsubscribe = null;
 
-// ボタンの二重送信防止: 処理中は無効化して表示を切り替える
+// ボタンの二重送信防止: 処理中は無効化して表示を切り替える。
+// 失敗時はエラーを画面に表示し、false を返す (呼び出し側は成功表示を出さないこと)。
 async function withBusy(btn, busyText, fn) {
-    if (!btn) return fn();
+    const run = async () => {
+        try { await fn(); return true; }
+        catch (e) {
+            console.error(e);
+            await showDialog('送信に失敗しました。通信環境を確認して、もう一度お試しください。\n(' + (e && e.message ? e.message : e) + ')');
+            return false;
+        }
+    };
+    if (!btn) return run();
     const orig = btn.innerHTML;
     btn.disabled = true;
     btn.innerHTML = '';
     const sp = document.createElement('span'); sp.className = 'gb-spinner'; btn.appendChild(sp);
     btn.appendChild(document.createTextNode(' ' + busyText));
-    try { return await fn(); } finally { btn.disabled = false; btn.innerHTML = orig; }
+    try { return await run(); } finally { btn.disabled = false; btn.innerHTML = orig; }
+}
+
+// 一覧ローダの失敗時に「読み込み中...」を残さずエラー表示にする
+function showListError(list, msg) {
+    if (list) list.innerHTML = '<p class="text-red-500 text-sm">' + escapeHtml(msg || '読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。') + '</p>';
 }
 
 // Init
@@ -27,7 +41,15 @@ auth.onAuthStateChanged(async user => {
     if (user) {
         currentUser = user;
         const userDocRef = db.collection('users').doc(user.uid);
-        const doc = await userDocRef.get();
+        let doc;
+        try {
+            doc = await userDocRef.get();
+        } catch (e) {
+            console.error(e);
+            await showDialog('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
+            window.location.href = 'login.html';
+            return;
+        }
 
         if (doc.exists) {
             const data = doc.data();
@@ -39,7 +61,14 @@ auth.onAuthStateChanged(async user => {
                 return;
             }
 
-            await loadAffiliatedClasses(data);
+            try {
+                await loadAffiliatedClasses(data);
+            } catch (e) {
+                console.error(e);
+                await showDialog('所属クラスの読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
+                window.location.href = 'login.html';
+                return;
+            }
             document.getElementById('loading').classList.add('hidden');
 
             // Feature Flag Check (Daily Record)
@@ -77,6 +106,10 @@ auth.onAuthStateChanged(async user => {
             cleanOldLogs(db).catch(e => console.error("Cleanup error", e));
 
             showSection('home');
+        } else {
+            await showDialog('プロフィールが見つかりませんでした。ログイン画面に戻ります。');
+            window.location.href = 'login.html';
+            return;
         }
     } else {
         window.location.href = 'login.html';
@@ -176,6 +209,8 @@ function loadSectionData(id) {
 // --- HOME ---
 async function loadHomeStats() {
     if (!currentClassId) return;
+    const statsEl = document.getElementById('home-stats');
+    try {
     const today = new Date(); today.setHours(0,0,0,0);
     const userDoc = await db.collection('users').doc(currentUser.uid).get();
     const recordsSnap = await db.collection('daily_records')
@@ -183,8 +218,8 @@ async function loadHomeStats() {
         .where('schoolId', '==', userDoc.data().schoolId)
         .where('createdAt', '>=', today).get();
     const html = `<div class="text-4xl font-bold text-center text-indigo-600">${recordsSnap.size} <span class="text-lg text-gray-400 font-normal">人</span></div><p class="text-center text-sm text-gray-500 mt-2">本日の健康観察提出済み</p>`;
-    const statsEl = document.getElementById('home-stats');
     if (statsEl) statsEl.innerHTML = html;
+    } catch (e) { console.error(e); if (statsEl) statsEl.innerHTML = '<p class="text-red-500 text-sm text-center">読み込みに失敗しました</p>'; }
 }
 
 async function loadAbsenteesWidget() {
@@ -192,6 +227,7 @@ async function loadAbsenteesWidget() {
     const container = document.getElementById('home-absentees-container');
     if(!container) return;
     container.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
+    try {
     const dateInput = document.getElementById('home-absent-date');
     const dateStr = dateInput ? dateInput.value : localDateStr();
     const userDoc = await db.collection('users').doc(currentUser.uid).get();
@@ -207,6 +243,7 @@ async function loadAbsenteesWidget() {
     });
     html += '</ul>'; container.innerHTML = html;
     container.querySelectorAll('.absentee-item').forEach(li => { li.addEventListener('click', () => showDialog('理由: ' + reasons[Number(li.dataset.reasonIdx)])); });
+    } catch (e) { console.error(e); container.innerHTML = '<p class="text-red-500 text-sm">読み込みに失敗しました</p>'; }
 }
 
 async function launchActivity(type) {
@@ -228,6 +265,9 @@ function loadWhiteboards() {
             div.innerHTML = `<span class="text-sm font-bold text-indigo-800 truncate flex-grow mr-2">${escapeHtml(data.name)}</span><button onclick="joinWhiteboard('${doc.id}')" class="text-xs bg-white border border-indigo-300 px-2 py-1 rounded text-indigo-600 hover:bg-indigo-100 transition">開く</button>`;
             list.appendChild(div);
         });
+    }, err => {
+        console.error(err);
+        list.innerHTML = '<p class="text-xs text-red-500">ボード一覧の読み込みに失敗しました</p>';
     });
 }
 async function createWhiteboard() {
@@ -241,6 +281,7 @@ async function joinWhiteboard(boardId, name) { if (name === undefined) { try { c
 // --- MATERIALS ---
 async function loadMaterials() {
     const list = document.getElementById('material-list'); list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
+    try {
     const snap = await db.collection('materials').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get();
     list.innerHTML = '';
     if(snap.empty) { list.innerHTML = '<p class="text-gray-400 text-sm italic">登録された教材はありません</p>'; return; }
@@ -250,13 +291,15 @@ async function loadMaterials() {
         div.innerHTML = `<div class="flex items-center gap-3"><span class="text-xl"><i class="fa-solid fa-file"></i></span><a href="${sanitizeUrl(d.url)}" target="_blank" rel="noopener" class="text-sm font-bold text-indigo-600 hover:underline truncate max-w-xs">${escapeHtml(d.title)}</a></div><button onclick="deleteMaterial('${doc.id}')" class="text-red-400 hover:text-red-600 opacity-0 group-hover:opacity-100 transition">&times;</button>`;
         list.appendChild(div);
     });
+    } catch (e) { console.error(e); showListError(list); }
 }
 async function addMaterial() {
     const title = document.getElementById('mat-title').value; const url = document.getElementById('mat-url').value;
     if(!title || !url) return showDialog("入力してください");
-    await withBusy(document.getElementById('btn-add-material'), '追加中...', async () => {
+    const ok = await withBusy(document.getElementById('btn-add-material'), '追加中...', async () => {
         await db.collection('materials').add({ classId: currentClassId, ...affiliationFields(), title, url, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
+    if (!ok) return;
     document.getElementById('mat-title').value = ''; document.getElementById('mat-url').value = ''; loadMaterials();
 }
 async function deleteMaterial(id) { if(await showConfirm("削除しますか？")) { await db.collection('materials').doc(id).delete(); loadMaterials(); } }
@@ -264,6 +307,7 @@ async function deleteMaterial(id) { if(await showConfirm("削除しますか？"
 // --- PORTAL ---
 async function loadPortalLinks() {
     const container = document.getElementById('portal-list-edit'); container.innerHTML = '';
+    try {
     const snap = await db.collection('portal_links').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get();
     if (snap.empty) { container.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">リンクが登録されていません</p>'; return; }
     snap.forEach(doc => {
@@ -272,13 +316,15 @@ async function loadPortalLinks() {
         div.innerHTML = `<img src="${sanitizeUrl(d.iconUrl || 'https://via.placeholder.com/64')}" class="w-12 h-12 rounded mb-2 object-cover"><span class="font-bold text-xs text-center truncate w-full">${escapeHtml(d.title)}</span><button onclick="deletePortalLink('${doc.id}')" class="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition shadow">×</button>`;
         container.appendChild(div);
     });
+    } catch (e) { console.error(e); showListError(container); }
 }
 async function addPortalLink() {
     const title = document.getElementById('link-title').value; const url = document.getElementById('link-url').value; const iconUrl = document.getElementById('link-icon').value;
     if (!title || !url) return showDialog('必須項目を入力してください');
-    await withBusy(document.getElementById('btn-add-portal'), '追加中...', async () => {
+    const ok = await withBusy(document.getElementById('btn-add-portal'), '追加中...', async () => {
         await db.collection('portal_links').add({ classId: currentClassId, ...affiliationFields(), title, url, iconUrl, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
+    if (!ok) return;
     document.getElementById('link-title').value = ''; document.getElementById('link-url').value = ''; document.getElementById('link-icon').value = ''; loadPortalLinks();
 }
 async function deletePortalLink(id) { if(await showConfirm('削除しますか？')) { await db.collection('portal_links').doc(id).delete(); loadPortalLinks(); } }
@@ -286,6 +332,7 @@ async function deletePortalLink(id) { if(await showConfirm('削除しますか�
 // --- ASSIGNMENTS ---
 async function loadAssignments() {
     const list = document.getElementById('assignment-list'); list.innerHTML = '<p class="col-span-full text-center text-gray-400 py-10">読み込み中...</p>';
+    try {
     // ルール v3 の証明可能性のため schoolId でも絞り込む。orderBy は複合インデックス要求を避けるため付けず、クライアント側で並べ替える。
     const snap = await db.collection('assignments').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get();
     const assignDocs = []; snap.forEach(d => assignDocs.push(d));
@@ -298,13 +345,15 @@ async function loadAssignments() {
         div.innerHTML = `<div><h3 class="font-bold text-lg text-gray-800 mb-2">${escapeHtml(d.title)}</h3><p class="text-sm text-gray-500 mb-4 truncate">${escapeHtml(d.description || '')}</p><div class="text-xs text-red-500 font-bold mb-4">期限: ${escapeHtml(d.dueDate ? new Date(d.dueDate).toLocaleString() : 'なし')}</div></div><div class="flex gap-2"><button onclick="viewSubmissions('${doc.id}')" class="flex-grow bg-indigo-50 text-indigo-700 py-2 rounded-lg font-bold hover:bg-indigo-100 transition">提出物を確認</button><button onclick="deleteAssignment('${doc.id}')" class="bg-gray-100 text-gray-400 p-2 rounded-lg hover:text-red-600 transition"><i class="fa-solid fa-trash"></i></button></div>`;
         list.appendChild(div);
     });
+    } catch (e) { console.error(e); showListError(list); }
 }
 async function createAssignment() {
     const title = document.getElementById('new-assign-title').value; const description = document.getElementById('new-assign-desc').value; const dueDate = document.getElementById('new-assign-due').value;
     if(!title) return showDialog("タイトルは必須です");
-    await withBusy(document.getElementById('btn-create-assignment'), '作成中...', async () => {
+    const ok = await withBusy(document.getElementById('btn-create-assignment'), '作成中...', async () => {
         await db.collection('assignments').add({ classId: currentClassId, ...affiliationFields(), title, description, dueDate, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
+    if (!ok) return;
     closeModals(); loadAssignments();
 }
 async function deleteAssignment(id) { if(await showConfirm("この課題を削除しますか？")) { await db.collection('assignments').doc(id).delete(); loadAssignments(); } }
@@ -313,7 +362,14 @@ async function viewSubmissions(assignId, title) {
     document.getElementById('view-assignment-title').textContent = title;
     const list = document.getElementById('submission-list-body'); list.innerHTML = '<tr><td colspan="4" class="p-4 text-center">読み込み中...</td></tr>';
     document.getElementById('submission-viewer').classList.remove('hidden');
-    const snap = await db.collection('assignments').doc(assignId).collection('submissions').get();
+    let snap;
+    try {
+        snap = await db.collection('assignments').doc(assignId).collection('submissions').get();
+    } catch (e) {
+        console.error(e);
+        list.innerHTML = '<tr><td colspan="4" class="p-4 text-center text-red-500">提出物の読み込みに失敗しました</td></tr>';
+        return;
+    }
     list.innerHTML = '';
     if(snap.empty) { list.innerHTML = '<tr><td colspan="4" class="p-4 text-center text-gray-400">未提出</td></tr>'; return; }
     snap.forEach(doc => {
@@ -325,13 +381,20 @@ async function viewSubmissions(assignId, title) {
 }
 async function saveFeedback(assignId, subId) {
     const val = document.getElementById(`grade-${subId}`).value;
-    await db.collection('assignments').doc(assignId).collection('submissions').doc(subId).update({ feedback: val }); await showDialog("保存しました");
+    try {
+        await db.collection('assignments').doc(assignId).collection('submissions').doc(subId).update({ feedback: val });
+        await showDialog("保存しました");
+    } catch (e) {
+        console.error(e);
+        await showDialog("保存に失敗しました。通信環境を確認して、もう一度お試しください。\n(" + (e && e.message ? e.message : e) + ')');
+    }
 }
 function hideSubmissions() { document.getElementById('submission-viewer').classList.add('hidden'); }
 
 // --- SURVEYS ---
 async function loadSurveys() {
     const list = document.getElementById('survey-list'); list.innerHTML = '<p class="col-span-full text-center py-10 text-gray-400">読み込み中...</p>';
+    try {
     const snap = await db.collection('surveys').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get();
     const surveyDocs = []; snap.forEach(d => surveyDocs.push(d));
     surveyDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
@@ -343,14 +406,16 @@ async function loadSurveys() {
         div.innerHTML = `<h3 class="font-bold text-lg mb-2">${escapeHtml(d.title)}</h3><p class="text-sm text-gray-500 mb-4">${escapeHtml(d.description || '')}</p><div class="flex gap-2"><button onclick="viewSurveyResults('${doc.id}')" class="flex-grow bg-blue-50 text-blue-700 py-2 rounded-lg font-bold hover:bg-blue-100 transition">集計結果</button><button onclick="deleteSurvey('${doc.id}')" class="bg-gray-100 text-gray-400 p-2 rounded-lg hover:text-red-600"><i class="fa-solid fa-trash"></i></button></div>`;
         list.appendChild(div);
     });
+    } catch (e) { console.error(e); showListError(list); }
 }
 async function createSurvey() {
     const title = document.getElementById('new-survey-title').value; const description = document.getElementById('new-survey-desc').value;
     const options = Array.from(document.querySelectorAll('.survey-opt-input')).map(i => i.value).filter(v => v);
     if(!title || options.length < 2) return showDialog("タイトルと2つ以上の選択肢が必要です");
-    await withBusy(document.getElementById('btn-create-survey'), '作成中...', async () => {
+    const ok = await withBusy(document.getElementById('btn-create-survey'), '作成中...', async () => {
         await db.collection('surveys').add({ classId: currentClassId, ...affiliationFields(), title, description, options, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
+    if (!ok) return;
     closeModals(); loadSurveys();
 }
 async function deleteSurvey(id) { if(await showConfirm("削除しますか？")) { await db.collection('surveys').doc(id).delete(); loadSurveys(); } }
@@ -366,6 +431,7 @@ async function viewSurveyResults(surveyId, title) {
 async function loadDailyRecords() {
     if (!currentClassId) return;
     const list = document.getElementById('daily-list'); list.innerHTML = '<tr><td colspan="5" class="p-4 text-center">読み込み中...</td></tr>';
+    try {
     const dateVal = document.getElementById('daily-date-picker').value;
     // <input type="date"> の値はローカル日付として解釈する (new Date('YYYY-MM-DD') は UTC 0時になる)
     const dpParts = (dateVal || localDateStr()).split('-').map(Number);
@@ -389,6 +455,7 @@ async function loadDailyRecords() {
         tr.innerHTML = `${tooltip}<td class="p-3 font-bold">${escapeHtml(d.studentName || '不明')}</td><td class="p-3 text-2xl">${d.mood === 'good' ? '😊' : d.mood === 'bad' ? '😫' : '😐'}</td><td class="p-3 ${d.temperature > 37.5 ? 'text-red-600 font-bold' : ''}">${escapeHtml(d.temperature)}℃</td><td class="p-3 text-gray-600 truncate max-w-xs">${escapeHtml(d.comment || '')}</td><td class="p-3 text-xs text-gray-400">${escapeHtml(time)}</td>`;
         list.appendChild(tr);
     });
+    } catch (e) { console.error(e); list.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-red-500">読み込みに失敗しました</td></tr>'; }
 }
 async function notifyAdmin(recordId) {
     if(!(await showConfirm("管理者にこの生徒の体調不良を通知しますか？"))) return;
@@ -399,6 +466,7 @@ async function notifyAdmin(recordId) {
 // --- ANNOUNCEMENTS ---
 async function loadAnnouncements() {
     const div = document.getElementById('announce-history'); div.innerHTML = '';
+    try {
     const snap = await db.collection('announcements').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get();
     const announceDocs = []; snap.forEach(d => announceDocs.push(d));
     announceDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
@@ -409,6 +477,7 @@ async function loadAnnouncements() {
         card.innerHTML = `<div class="flex justify-between mb-2"><span class="font-bold text-lg">${escapeHtml(d.title)}</span><span class="text-xs text-gray-500">${escapeHtml(date)}</span></div><p class="text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(d.body)}</p>`;
         div.appendChild(card);
     });
+    } catch (e) { console.error(e); showListError(div); }
 }
 async function draftAnnouncementWithAI() {
     const userDoc = await db.collection('users').doc(currentUser.uid).get();
@@ -420,21 +489,23 @@ async function draftAnnouncementWithAI() {
 async function postAnnouncement() {
     const title = document.getElementById('announce-title').value; const body = document.getElementById('announce-body').value;
     if(!title || !body) return showDialog("入力してください");
-    await withBusy(document.getElementById('btn-post-announce'), '送信中...', async () => {
+    const ok = await withBusy(document.getElementById('btn-post-announce'), '送信中...', async () => {
         await db.collection('announcements').add({ classId: currentClassId, ...affiliationFields(), title, body, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
+    if (!ok) return;
     document.getElementById('announce-title').value = ''; document.getElementById('announce-body').value = ''; await showDialog("送信しました"); loadAnnouncements();
 }
 
 // --- STUDENT LIST (UX Restore) ---
 async function loadStudentList() {
     const tbody = document.getElementById('student-list-body'); tbody.innerHTML = '<tr><td colspan="5" class="text-center p-4">読み込み中...</td></tr>';
+    try {
     const userDoc = await db.collection('users').doc(currentUser.uid).get(); const schoolId = userDoc.data().schoolId;
     const absentCounts = {}; const oneYearAgo = new Date(); oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
     try {
         const attendSnap = await db.collection('attendance').where('schoolId', '==', schoolId).where('type', 'in', ['absent', 'suspend']).where('createdAt', '>=', oneYearAgo).get();
         attendSnap.forEach(doc => { const sid = doc.data().studentId; absentCounts[sid] = (absentCounts[sid] || 0) + 1; });
-    } catch(e) {}
+    } catch(e) { console.warn('Absence count query failed (counts may show 0):', e); }
     const snap = await db.collection('users').where('schoolId', '==', schoolId).where('tenantId', '==', userDoc.data().tenantId).where('role', '==', 'student').get();
     const clubSnap = await db.collection('classes').where('schoolId', '==', schoolId).where('type', '==', 'club').get();
     const clubMap = {}; clubSnap.forEach(c => clubMap[c.id] = c.data().name);
@@ -449,6 +520,7 @@ async function loadStudentList() {
         tr.innerHTML = `<td class="p-3 text-center">${escapeHtml(s.attendanceNumber || '-')}</td><td class="p-3 font-bold">${escapeHtml(s.name || s.displayName || '')}</td><td class="p-3 text-sm text-gray-600">${escapeHtml(clubs)}</td><td class="p-3 text-center text-xs text-gray-400 font-bold">${count > 0 ? count + '回' : '-'}</td><td class="p-3 text-center"><button onclick="editStudent('${s.id}')" class="bg-gray-100 px-3 py-1 rounded text-xs hover:bg-gray-200 transition">編集</button></td>`;
         tbody.appendChild(tr);
     });
+    } catch (e) { console.error(e); tbody.innerHTML = '<tr><td colspan="5" class="text-center p-4 text-red-500">生徒一覧の読み込みに失敗しました</td></tr>'; }
 }
 async function editStudent(uid, name, currentNum) {
     if (name === undefined) { try { const s = await db.collection('users').doc(uid).get(); if (s.exists) { name = s.data().name || ''; currentNum = s.data().attendanceNumber || ''; } } catch (e) { name = ''; currentNum = ''; } }
@@ -457,8 +529,11 @@ async function editStudent(uid, name, currentNum) {
     div.innerHTML = `<div class="bg-white rounded p-6 w-96"><h3 class="font-bold text-lg mb-4">${escapeHtml(name)} の編集</h3><label class="block text-sm font-bold mb-1">出席番号</label><input type="number" id="edit-num" value="${escapeHtml(currentNum)}" class="border p-2 w-full mb-4 rounded"><p class="text-xs text-red-500 mb-4">※ 学年・クラスの変更は、学校管理画面または本人のプロフィール設定から行ってください。</p><div class="flex justify-end gap-2"><button onclick="document.getElementById('${modalId}').remove()" class="bg-gray-300 px-4 py-2 rounded">キャンセル</button><button id="btn-save-student" class="bg-blue-600 text-white px-4 py-2 rounded">保存</button></div></div>`;
     document.body.appendChild(div);
     document.getElementById('btn-save-student').onclick = async () => {
-        const newNum = document.getElementById('edit-num').value;
-        try { await db.collection('users').doc(uid).update({ attendanceNumber: parseInt(newNum) }); await showDialog("更新しました"); document.getElementById(modalId).remove(); loadStudentList(); }
+        const rawNum = document.getElementById('edit-num').value.trim();
+        // 空欄・不正値は NaN を書かず null にする (型は数値 or null に統一)
+        const parsedNum = rawNum === '' ? null : parseInt(rawNum, 10);
+        const newAttendanceNumber = (parsedNum === null || isNaN(parsedNum)) ? null : parsedNum;
+        try { await db.collection('users').doc(uid).update({ attendanceNumber: newAttendanceNumber }); await showDialog("更新しました"); document.getElementById(modalId).remove(); loadStudentList(); }
         catch(e) { await showDialog("更新失敗"); }
     };
 }

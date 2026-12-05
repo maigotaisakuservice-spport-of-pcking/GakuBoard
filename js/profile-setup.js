@@ -221,7 +221,10 @@ function showProfileModal(userDocRef, userData, db) {
         rows.forEach(row => {
             const classId = row.querySelector('.class-select').value;
             const yearType = row.querySelector('.year-type-select').value;
-            const attNum = row.querySelector('.attendance-input').value.trim();
+            const attNumRaw = row.querySelector('.attendance-input').value.trim();
+            // 出席番号は数値 or null に統一する (空欄・不正値で文字列や NaN を保存しない)
+            const attNumParsed = attNumRaw === '' ? null : parseInt(attNumRaw, 10);
+            const attNum = (attNumParsed === null || isNaN(attNumParsed)) ? null : attNumParsed;
 
             if (classId && classId !== 'none') {
                 affiliations.push({

@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<!--
+  qa.html Q&A・ヘルプ（2026-12-05 新規作成）
+  - ログイン不要で読める公開ヘルプページ。認証・データ基盤のスクリプトは一切読み込まない（デモページと同様に独立）。
+  - 原稿: ~/workspace/security-audits/GakuBoard-QA-UX-PLAN-2026-12-05.md 第1部（全102問・9章）。
+  - 章内は details/summary のアコーディオン。キーワード検索はこのページ内の簡易 JS で絞り込みする。
+-->
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>Q&A・ヘルプ | GakuBoard</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="css/common.css">
+    <style>
+        html { scroll-behavior: smooth; }
+        details.qa-item summary { cursor: pointer; list-style: none; }
+        details.qa-item summary::-webkit-details-marker { display: none; }
+        details.qa-item summary .qa-chevron { transition: transform 0.2s ease; }
+        details.qa-item[open ] summary .qa-chevron { transform: rotate(180deg); }
+        details.qa-item summary:hover { background: #f8fafc; }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800 font-sans">
+    <header class="gb-header">
+        <span class="gb-logo">GakuBoard</span>
+        <nav><a href="index.html">トップ</a><a href="login.html">ログイン</a><a href="demo/index.html">デモ体験</a></nav>
+    </header>
+
+    <main class="container mx-auto px-4 py-10 max-w-4xl">
+        <h1 class="text-3xl md:text-4xl font-bold text-gray-900 mb-3"><i class="fa-solid fa-circle-question text-blue-600 mr-2"></i>Q&amp;A・ヘルプ</h1>
+        <p class="text-gray-600 mb-8 leading-relaxed">GakuBoard の使い方や、困ったときの対処法をまとめたページです。ログインしなくても読めます。知りたい内容が決まっている場合は、下のキーワード検索が便利です。</p>
+
+        <!-- キーワード検索 -->
+        <div class="bg-white rounded-lg shadow-sm p-4 mb-8">
+            <label for="qa-search" class="block text-sm font-bold text-gray-700 mb-2"><i class="fa-solid fa-magnifying-glass mr-1"></i>キーワードで探す</label>
+            <input type="search" id="qa-search" placeholder="例: パスワード、招待、課題、画面共有" class="w-full border p-3 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
+            <p id="qa-no-results" class="hidden text-sm text-red-600 mt-3">該当する質問が見つかりませんでした。言葉を変えてお試しください。</p>
+        </div>
+
+        <!-- 章の目次 -->
+        <nav class="bg-white rounded-lg shadow-sm p-5 mb-12" aria-label="Q&A 目次">
+            <h2 class="text-base font-bold text-gray-800 mb-3">目次</h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-sm">
+                <a href="#sec-1" class="block px-3 py-2 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 transition">1. ログイン・新規登録</a>
+                <a href="#sec-2" class="block px-3 py-2 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 transition">2. 生徒ダッシュボード</a>
+                <a href="#sec-3" class="block px-3 py-2 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 transition">3. 先生ダッシュボード</a>
+                <a href="#sec-4" class="block px-3 py-2 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 transition">4. ホワイトボード</a>
+                <a href="#sec-5" class="block px-3 py-2 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 transition">5. 画面共有・会議</a>
+                <a href="#sec-6" class="block px-3 py-2 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 transition">6. GAKU-Talk</a>
+                <a href="#sec-7" class="block px-3 py-2 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 transition">7. 学校管理・テナント管理</a>
+                <a href="#sec-8" class="block px-3 py-2 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 transition">8. デモ</a>
+                <a href="#sec-9" class="block px-3 py-2 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 transition">9. トラブル時</a>
+            </div>
+        </nav>
+
+        <!-- ===== 1. ログイン・新規登録 ===== -->
+        <section id="sec-1" class="qa-section mb-12">
+            <h2 class="text-2xl font-bold text-gray-900 mb-4 flex items-center gap-3"><span class="bg-blue-600 text-white rounded-full w-9 h-9 flex items-center justify-center text-base shrink-0">1</span>ログイン・新規登録</h2>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">GakuBoard を使うには、まず何が必要ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 学校の管理者（学校管理者）からの「招待」が必要です。招待はメールアドレス単位で作られます。招待されたメールアドレスで、ログイン画面の「新規登録はこちら」から初回登録を行ってください。招待がないと登録はできません。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">新規登録の手順を教えてください。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> ①ログイン画面下部の「新規登録はこちら」を押す → ②「名前」「メールアドレス」「パスワード（6文字以上）」を入力 → ③画面下のロボット認証（「私は人間です」のチェック）を済ませる → ④「新規登録」ボタンを押す、の順です。登録が完了すると、あなたの役割（先生／生徒）に応じたダッシュボードへ自動で移動します。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「招待されていません。管理者に招待を依頼してください。」と表示されます。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> そのメールアドレス宛の招待が存在しないか、招待と違うメールアドレスで登録しようとしています。招待はメールアドレスと完全に一致する必要があるため、招待を受けたアドレスで登録しているか確認してください。心当たりがない場合は、学校管理者に招待の作成（または再作成）を依頼してください。一度使われた招待や、取り消された招待では登録できません。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">ロボット認証（hCaptcha）とは何ですか？なぜボタンが押せないのですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 自動プログラムによる不正な登録・ログインを防ぐための仕組みです。ログイン画面下部の「私は人間です」にチェックを入れ、必要に応じて画面の指示（画像を選ぶ等）に答えると認証が完了し、「ログイン」「新規登録」「Googleでログイン」などのボタンが押せるようになります。認証が済むまではボタンが押せないのが正常な動作です。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">ロボット認証の画面が出てきません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 通信環境の影響で読み込みに失敗している可能性があります。ページを再読み込みしてください。それでも出ない場合は、ブラウザの広告ブロック等の拡張機能を一時的に切り、別のネットワークで試してください。認証が読み込めない間はボタンが押せない仕様のため、認証の表示自体をご確認ください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">パスワードを忘れました。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> ログイン画面の「パスワードをお忘れですか」を押すと、再設定用の入力欄が開きます。登録しているメールアドレスを入れて「再設定メールを送信」を押すと、再設定用のメールが届きます。メール内のリンクから新しいパスワードを設定してください。メールが届かない場合は、迷惑メールフォルダの確認と、アドレスの入力間違いがないかをご確認ください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">自分で再設定できない場合はどうすればいいですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> テナント管理者が「テナント内ユーザー一覧」の「パスワードリセット」ボタンから再設定メールを送ることもできます。学校の管理者に相談してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">Google アカウントでログインできますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> はい。「Googleでログイン」ボタンからログインできます。ただし初回はメールアドレスでの登録と同じく「招待」が必要です。招待のない Google アカウントで初回ログインしようとすると、アカウントは作成されず「招待されていません」と表示されます。すでに登録済みの方は、そのまま Google ログインできます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">Microsoft アカウントでログインできますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 現在はまだ利用開始前です。「Microsoftでログイン」ボタンは表示されていますが、押すと「このログイン方法は現在有効になっていません」と表示されます。当面はメールアドレス＋パスワード、または Google ログインをご利用ください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">ログインすると、なぜ人によって違う画面が開くのですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> ログイン後、アカウントの役割に応じて自動で画面が振り分けられます（生徒→生徒ダッシュボード、先生→先生ダッシュボード、学校管理者→学校管理、テナント管理者→テナント管理、スーパー管理者→スーパー管理）。自分と違う役割の画面は開けません。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">ログイン直後に「あなたについて教えてください」という画面が出ました。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 初回ログイン時のプロフィール設定です。「名前（姓・名）」「名前（ふりがな）」と、「クラスと出席番号」（所属クラス・年度・出席番号）を入力して「保存する」を押してください。名前とふりがなは必須です。部活動に所属する場合は「+ 所属を追加」で行を増やし、年度は「無期限」を選んでください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">エラーが英語ではなく日本語で出ますが、意味が分からないものがあります。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 主なものは次の通りです。「メールアドレスまたはパスワードが間違っています」= 入力内容の再確認を。「試行回数が多すぎます」= 連続で失敗したため一時的に制限されています。時間をおいてください。「このアカウントは無効化されています」= 管理者に連絡してください。「ネットワークに接続できませんでした」= 通信環境を確認してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">共有のパソコンで使ったあと、気をつけることは？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 必ず「ログアウト」ボタンでログアウトしてください。ログアウト時には、その端末に残ったデータ（キャッシュ）も消去される仕組みになっています。ブラウザを閉じるだけでは不十分です。</div>
+            </details>
+        </section>
+
+        <!-- ===== 2. 生徒ダッシュボード ===== -->
+        <section id="sec-2" class="qa-section mb-12">
+            <h2 class="text-2xl font-bold text-gray-900 mb-4 flex items-center gap-3"><span class="bg-blue-600 text-white rounded-full w-9 h-9 flex items-center justify-center text-base shrink-0">2</span>生徒ダッシュボード</h2>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">画面の左側のメニューは何ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> サイドバーです。「ホーム」「教材・アプリ」「課題・提出物」「お知らせ」「アンケート」「GAKU-Talk」「出欠・健康観察」「設定」へ移動できます。スマートフォンでは左上の「☰」ボタンで開閉します。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「表示モード」のプルダウンは何ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 自分が所属するクラスや部活動を切り替えるためのものです。選んだクラス・部活の課題・お知らせ・教材が表示されます。部活動に所属している場合は、クラスと部活の両方が選択肢に出ます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">ホーム画面には何が表示されますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「先生の画面共有」（開催状況と参加ボタン）、「ホワイトボード」（開催中のボード一覧）、「最新のお知らせ」（新しい順に最大3件）です。お知らせの全文は「お知らせ」メニューから読めます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">毎日の健康観察はどこから入力しますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「出欠・健康観察」→「毎日の記録」タブです。今の気分（😊／😐／😫）を必ず選び、体温を入力し、必要なら「先生にひとこと」へコメントを書いて「送信する」を押してください。送信できると「送信完了しました！」に切り替わります。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">健康観察を送信したあと、直したり再送信したりできますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> できません。1日1回までで、送信後は入力欄が完了表示に切り替わります。体温を間違えた等の場合は、先生に口頭で伝えてください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">欠席・遅刻の連絡はどう送りますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「出欠・健康観察」→「欠席・遅刻連絡」タブで、日付・区分（欠席／遅刻／出席停止）・理由を入力し「連絡を送信」を押します。出席停止の場合は「いつまで休みますか？」の欄に終了日も入れてください。送信した連絡は先生の画面に表示されます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">課題はどこで確認し、どう提出しますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「課題・提出物」にクラスに出された課題が新しい順に並びます。「未提出」の課題は「提出する」ボタンを押し、提出物の URL（Google ドライブのリンク等）を入力して「提出する」を押すと提出完了です。提出できると表示が「提出済み」に変わります。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">課題の提出はファイルそのものをアップロードできますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> できません。提出は URL の入力のみです。作品や文書は Google ドライブ等に置き、その共有リンクを貼ってください。先生がリンクを開けるよう、共有設定（リンクを知っている人が閲覧可など）も確認してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">先生からのコメント（フィードバック）はどこで見ますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 提出済みの課題の欄に「先生からのコメント」として表示されます。まだコメントがない場合は「まだありません」と表示されます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">アンケートにはどう答えますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「アンケート」から対象のアンケートの「回答する」を押し、選択肢を1つ選んで「回答する」を押します。送信できると「回答を送信しました」と表示され、「回答済み」になります。回答は1回のみで、あとから変更はできません。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「教材・アプリ」に何も表示されません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> まず「表示モード」で正しいクラス・部活を選んでいるか確認してください。それでも表示されない場合、そのクラス向けの教材やリンクがまだ登録されていない可能性があります。なお、テナント（教育委員会）共通のアプリリンクは、現在の仕様では生徒・先生の画面には表示されず、管理者のみが確認できます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「設定」では何が変えられますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> プロフィール（名前・ふりがな・所属クラスと出席番号）の確認と変更ができます。「設定」を押すと「あなたについて教えてください」の画面が開きます。変更して「保存する」を押すと、画面が再読み込みされて反映されます。メールアドレスやパスワードはここでは変更できません（パスワードはログイン画面の再設定手続きを使ってください）。</div>
+            </details>
+        </section>
+
+        <!-- ===== 3. 先生ダッシュボード ===== -->
+        <section id="sec-3" class="qa-section mb-12">
+            <h2 class="text-2xl font-bold text-gray-900 mb-4 flex items-center gap-3"><span class="bg-blue-600 text-white rounded-full w-9 h-9 flex items-center justify-center text-base shrink-0">3</span>先生ダッシュボード</h2>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「表示対象」のプルダウンは何ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 担当するクラス・部活を切り替えるものです。課題・お知らせ・教材・毎日の記録など、この画面の表示はすべて、ここで選んだクラス・部活が対象になります。操作前に、対象を取り違えていないか確認してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">ホーム画面の「本日の状況」には何が出ますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 選んだ日付（初期表示は今日）の、健康観察を提出済みの人数と、欠席・遅刻連絡の一覧です。日付欄を変更すると過去の日も確認できます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">教材（資料）を生徒に配るには？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「教材・アプリ」→「教材ライブラリ (資料共有)」で、タイトルと資料の URL（Google ドライブ等）を入力し「教材を追加」を押します。生徒の「教材・アプリ」画面に即時表示されます。ファイル自体のアップロード機能はないため、資料は外部サービスに置いてリンクを登録する形です。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">学習ポータル（リンク集）とは何ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 生徒の「教材・アプリ」画面にアイコンとして並ぶ、学習サイトへのリンク集です。「教材・アプリ」→「学習ポータル (リンク集)」で、アプリ名・URL・アイコン URL（任意）を入力し「リンクを追加」を押します。「生徒画面をプレビュー」で、生徒からどう見えるかを確認できます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">課題の出し方を教えてください。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「課題・提出物」→「新規課題の作成」で、課題名・説明・指示・提出期限を入力し「作成」を押します。生徒の「課題・提出物」に表示され、生徒は URL で提出します。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">提出物の確認とフィードバックはどうしますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「課題・提出物」で対象課題の「提出物を確認」を開くと、提出した生徒の一覧（生徒名・提出物・提出日時）が出ます。各生徒の提出からフィードバック（コメント）を入力して保存すると、生徒側の課題欄に「先生からのコメント」として表示されます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">アンケートの作り方と結果の見方は？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「アンケート」→「新規作成」で、タイトル・説明・選択肢（「+ 選択肢を追加」で増やせます）を入力し「作成」を押します。結果は各アンケートの「集計結果」から、選択肢ごとの票数が確認できます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">お知らせの配信方法は？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「お知らせ」→「お知らせ配信」で件名と本文を入力し「送信する」を押します。表示対象で選んでいるクラス・部活の生徒に届き、生徒のホーム画面と「お知らせ」一覧に表示されます。下には配信履歴が残ります。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「AI下書き」ボタンは何ですか？出ていないクラスがあります。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> お知らせの件名をもとに、AI が本文の下書きを作る補助機能です。テナントで AI 機能が有効な場合のみボタンが表示されます。表示されない場合は、テナント側で AI が無効です（テナント管理者・スーパー管理者の設定によります）。下書きはそのまま使わず、内容を確認・修正してから送信してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「毎日の記録」では何が見られますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 選んだ日付の、そのクラスの生徒の健康観察（名前・気分・体温・コメント・時間）の一覧です。日付欄で過去の日にも切り替えられます。未提出の生徒は一覧に出ません。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「生徒一覧」では何ができますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> クラスの生徒の出席番号・名前・所属（部活など）・年間欠席数が確認できます。「操作」から出席番号などの編集もできます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">ホワイトボードや画面共有はどこから始めますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> ホームの「リアルタイム授業ツール」からです。詳しくは「4. ホワイトボード」「5. 画面共有・会議」の章をご覧ください。</div>
+            </details>
+        </section>
+
+        <!-- ===== 4. ホワイトボード ===== -->
+        <section id="sec-4" class="qa-section mb-12">
+            <h2 class="text-2xl font-bold text-gray-900 mb-4 flex items-center gap-3"><span class="bg-blue-600 text-white rounded-full w-9 h-9 flex items-center justify-center text-base shrink-0">4</span>ホワイトボード</h2>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">ホワイトボードはどうやって作りますか？（先生向け）</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 先生ダッシュボードのホーム「ホワイトボード」で、ボード名（例: A班）を入力し「作成」を押します。作ったボードは生徒のホーム画面の「ホワイトボード」欄に「開催中」として表示され、生徒が「参加」を押して入ってきます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">生徒はどうやって参加しますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 生徒ダッシュボードのホーム「ホワイトボード」欄に対象ボードが出るので、「参加」を押します。URL を直接開く形でも参加できます。自分の役割（先生／生徒）はアカウントの情報から自動で判定されます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">どんな道具がありますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> ペン、AI マジックペン（AI が有効なテナントのみ）、消しゴム、色の選択、すべて消す（ゴミ箱）です。ボードは全6ページあり、上部の「◀ ▶」と「1 / 6」の表示でページを切り替えます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">書いた内容は保存されますか？「保存」ボタンがありません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 保存ボタンはありません。描画はリアルタイムで自動的に共有・保持される仕組みです。「退出」でボードを離れても、再度「参加」すれば続きから表示されます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">生徒が勝手に書くのを止めたいです。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 先生の画面にある「生徒書き込み: OFF/ON」の切り替えで制御できます。OFF の間、生徒は見るだけになります。初期状態は OFF です。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「Connecting...」のままつながりません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 接続の確立に少し時間がかかる場合があります。数十秒待っても「Online」にならない場合は、ページを再読み込みしてください。それでも改善しない場合は通信環境を確認し、別のブラウザでも試してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">ボードの内容を外部に送る機能（紙飛行機のボタン）は何ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「終了して送信」です。ボード全ページの画像を、クラスに設定された Webhook URL（Teams / Google Chat 等）へ送信します。送信先が未設定のクラスでは送信できません。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">Webhook URL はどこで設定しますか？ホワイトボードの設定画面では変更できません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 仕様です。ホワイトボード内の設定（歯車）では Webhook URL は表示のみで、変更は学校管理者が「学校管理」→クラス設定から行います。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「配信先設定」のボタンは何ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> ボードを生徒の画面へ強制表示させるための配信設定です。授業中に全員の画面へボードを前面表示させたい場合に使います。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">退出するには？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 左上の「退出」ボタンです。先生が退出してもボード自体は残り、生徒は引き続き閲覧できます。</div>
+            </details>
+        </section>
+
+        <!-- ===== 5. 画面共有・会議 ===== -->
+        <section id="sec-5" class="qa-section mb-12">
+            <h2 class="text-2xl font-bold text-gray-900 mb-4 flex items-center gap-3"><span class="bg-blue-600 text-white rounded-full w-9 h-9 flex items-center justify-center text-base shrink-0">5</span>画面共有・会議</h2>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">画面共有の始め方を教えてください。（先生向け）</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 先生ダッシュボードのホーム「画面共有」で「共有を開始」を押すと、画面共有のページが開きます。ブラウザが「共有する画面・ウィンドウ・タブ」の選択を求めるので、共有したいものを選んで許可してください。状態表示が「接続完了」になれば開始できています。ブラウザの選択画面でキャンセルすると共有は始まりません。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">生徒はどうやって先生の画面を見ますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 先生が共有を始めると、生徒のホーム画面の「先生の画面共有」カードが「開催中」に変わり、「参加する」ボタンが押せるようになります。押すと視聴ページが開きます。共有が始まっていない間は「待機中」でボタンは押せません。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">画面共有が始まりません／生徒側に映りません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 次を確認してください。①先生側でブラウザの共有選択を許可したか（キャンセルすると始まりません）。②PC の Chrome / Edge など最新のブラウザを使っているか。③生徒側はページを開き直したか。スマートフォンのブラウザでは画面を「共有する側」にはなれないため、共有は PC から行ってください（視聴はスマホでも可能です）。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">オンライン会議はどこから始めますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> GAKU-Talk の各チャネル画面の上部にある「会議を開始」ボタンです。会議のページが新しいウィンドウで開きます。ブラウザのポップアップブロックが有効だと開かないため、このサイトのポップアップを許可してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">会議のボタン類を教えてください。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 下部のボタンで、マイクの ON/OFF、カメラの ON/OFF、画面共有の開始/停止ができ、赤い「退室」ボタンで会議を離れます。初回はブラウザからカメラ・マイクの使用許可を求められるので「許可」してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「参加者: 0名」のまま人が増えません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 参加者数の反映には少し時間差があります（実測で10秒ほど）。入室直後は 0名と出ても、少し待つと正しい人数になります。それでも変わらない場合は、相手が同じチャネルの会議に入っているか（会議はチャネル単位です）を確認してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">カメラやマイクが使えません／「メディアを再生できません」と出ます。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> ブラウザのアドレスバー付近にあるカメラ・マイクの許可設定を確認し、このサイトへの使用を許可してください。他のアプリ（別の会議アプリ等）がカメラを使っている場合は閉じてください。学校の端末では管理ポリシーで制限されている場合もあります。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">会議や画面共有に、アプリのインストールは必要ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 不要です。すべてブラウザ上で動作します。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">会議中に他のクラスの生徒が入ってくることはありますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 会議は GAKU-Talk のチャネル（クラス・部活）単位で開かれ、参加者登録もその所属に基づいて行われます。関係のないクラスの生徒が入ることは想定されていません。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">画面共有と会議の画面共有は違うのですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「画面共有」（授業ツール）は、先生の画面をクラス全員へ一方向に配信する機能です。会議の中の画面共有は、会議参加者同士で画面を見せ合うためのもので、会議画面の下部ボタンから切り替えます。</div>
+            </details>
+        </section>
+
+        <!-- ===== 6. GAKU-Talk ===== -->
+        <section id="sec-6" class="qa-section mb-12">
+            <h2 class="text-2xl font-bold text-gray-900 mb-4 flex items-center gap-3"><span class="bg-blue-600 text-white rounded-full w-9 h-9 flex items-center justify-center text-base shrink-0">6</span>GAKU-Talk</h2>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">GAKU-Talk とは何ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> クラス・部活ごとのグループで使えるチャットです。生徒・先生のダッシュボードの「GAKU-Talk」から開きます（別タブで開きます）。グループごとに複数の「チャネル」（話題ごとの部屋）を持てます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「GAKU-Talkは現在ご利用いただけません（テナント管理者により無効化されています）」と出ます。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> テナント全体で GAKU-Talk が無効になっています。利用するにはテナント管理者が「テナント管理」画面の「GAKU-Talk」トグルを ON にする必要があります。無効の間は、生徒ダッシュボードのメニューからも GAKU-Talk が消えます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">グループ一覧に自分のクラスが出てきません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> グループ一覧には、自分が所属するクラス・部活だけが表示されます。プロフィールの所属（「設定」から確認できます）が正しいか確認してください。所属が未登録の場合は、プロフィール設定で所属クラスを登録してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">チャネルとは何ですか？「# 一般」は誰が作るのですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> チャネルはグループ内の話題ごとの部屋です。「# 一般」は、先生（または学校管理者）がそのグループを初めて開いたときに自動で作られます。生徒はチャネルを作れないため、生徒が先に開いた場合は「先生がチャネルを作成するまでお待ちください」と表示されます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">チャネルを増やしたり、名前を変えたり、消したりできますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 先生と学校管理者のみ可能です。チャネル一覧の「+」ボタンで追加（名前は入力ダイアログで指定）、各チャネルの「✎」で名前変更、「×」で削除できます。チャネルを削除すると、その中のメッセージもすべて削除されます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">メッセージの送り方と、表示される件数を教えてください。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 下部の入力欄に書いて「送信」ボタンを押します。表示されるのは新しい順ではなく時系列で、直近100件までです。それより古いメッセージはこの画面からは遡れません。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">開いてからメッセージが表示されるまで時間がかかります。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 初回の読み込みでは、所属グループやチャネルの確認が順に行われるため、環境によっては20秒ほどかかる場合があります（改善は計画中です）。「メッセージを読み込み中...」のまま1分以上変わらない場合は再読み込みし、それでも直らない場合は赤字でエラーメッセージが出ていないか確認のうえ、管理者に連絡してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">送信に失敗しました。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 通信が切れているか、所属情報の不整合で弾かれている可能性があります。ページを再読み込みしてから送り直してください。失敗時は「送信に失敗しました」というダイアログに理由が表示されます。繰り返す場合はその文面を管理者へ伝えてください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">会議は GAKU-Talk から始められますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> はい。チャネル画面上部の「会議を開始」から、そのチャネルの会議を開けます。詳しくは「5. 画面共有・会議」の章をご覧ください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">送ったメッセージを消せますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 画面上にメッセージ個別の削除ボタンはありません。誤送信した場合は、先生または学校管理者に相談してください（管理側でチャネル単位の対応が可能な場合があります）。</div>
+            </details>
+        </section>
+
+        <!-- ===== 7. 学校管理・テナント管理 ===== -->
+        <section id="sec-7" class="qa-section mb-12">
+            <h2 class="text-2xl font-bold text-gray-900 mb-4 flex items-center gap-3"><span class="bg-blue-600 text-white rounded-full w-9 h-9 flex items-center justify-center text-base shrink-0">7</span>学校管理・テナント管理</h2>
+
+            <h3 class="text-lg font-bold text-blue-700 mt-6 mb-3">学校管理者向け</h3>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">招待の作り方を教えてください。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「招待管理」タブの「招待作成 (先生・生徒)」で、招待するメールアドレス・役割（先生／生徒）・所属クラスを指定し「招待を作成」を押します。作った招待は「招待一覧 (未使用)」に表示され、不要になった招待は「取り消し」できます。招待には氏名などの個人情報は保存されません。作ったら相手には「ログイン画面の『新規登録はこちら』から、このメールアドレスで登録してください」と伝えてください。相手が登録を完了すると招待は自動で消費され、一覧から消えます（同じ招待は1回だけ使用可能）。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">招待なしで、こちらが直接アカウントを作ることもできますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> できます。「クラス・ユーザー管理」の「ユーザー作成 (先生・生徒)」で、名前・メールアドレス・パスワード（「自動生成」にチェックすると自動で作られます）を指定して「ユーザー作成」を押すと、その場でアカウントが作られます。作ったパスワードは本人へ安全な方法で伝えてください。本人が自分で登録する形にしたい場合は「招待」を使ってください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">クラスの作り方と設定を教えてください。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「クラス・ユーザー管理」の「クラス管理 (ホームルーム)」でクラス名（例: 1年A組）を入力し「作成」を押します。各クラスの設定（歯車）からは Webhook URL が設定できます（ホワイトボードの画像送信先です。ホワイトボードの画面内では変更できません）。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">部活動の管理はどうしますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「部活動管理」タブで部活を作成し、追加先の部活とクラスを選んで、候補一覧から部員を追加します。追加された生徒は、自分のダッシュボードの「表示モード」でその部活を選べるようになります。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「学習ポータル管理」では何をしますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 学校全体の生徒に共通で表示する学習アプリのリンク（学校共通リンク）を登録します。登録したリンクは、生徒の「教材・アプリ」の「学校全体」に並びます。クラス専用のリンクは先生が先生ダッシュボードから登録します。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「GAKU-Talk管理」では何ができますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 自校の全クラス・部活動のチャットルーム一覧を確認でき、「管理入室」で各ルームに入って内容を確認できます。不適切な投稿への対応など、見守り用途に使ってください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「要確認」タブには何が出ますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 直近24時間の毎日の記録のうち、体温が 37.5℃ を超えた生徒、気分が「😫」の生徒、管理者へ通知された生徒の一覧です。体調不良者の早期把握に使ってください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「AIリスク分析 (SOS検知)」とは何ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 生徒の健康観察コメントを AI が読み、緊急性の高い SOS（いじめ・自傷の示唆・極度の体調不良など）の兆候がないかを確認する機能です。AI へ送る前に、生徒の氏名は「生徒A」「生徒B」のような匿名のラベルに置き換えられます（氏名そのものは送られません）。AI 機能がテナントで有効な場合のみ使えます。分析結果はあくまで補助であり、最終判断は先生・管理者が行ってください。</div>
+            </details>
+
+            <h3 class="text-lg font-bold text-blue-700 mt-8 mb-3">テナント管理者向け</h3>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">学校の作り方を教えてください。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「新規学校作成」で学校情報を入力し、「学校管理者作成 (同時作成)」で管理者のメールアドレス等を指定して「学校作成＆管理者登録」を押します。作成直後に管理者の初期パスワードが画面に一度だけ表示されるので、控えて本人へ安全に伝えてください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">学校ごとの「毎日の記録機能」の ON/OFF はどこですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「学校一覧 &amp; 設定」の各学校の行にある切り替えボタンです。OFF の学校では健康観察の運用を行いません。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">ユーザーのパスワード再設定や削除はできますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「テナント内ユーザー一覧」の各ユーザー行の「パスワードリセット」ボタンで、再設定メールを送れます。「削除」は、そのユーザーのプロフィール情報と毎日の記録を削除します。ただしログイン用のアカウント自体はこの画面からは削除できないため、完全な削除が必要な場合はスーパー管理者に相談してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「GAKU-Talk」トグルと「AI機能」トグルの違いは？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「GAKU-Talk」はテナント全体でチャットを使うかどうかです。「AI機能」は、スーパー管理者が契約を有効にし API キーを設定済みの場合にのみ、テナント側で利用の ON/OFF を選べます。契約が有効でない場合はトグル自体が使えません。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">テナント共通アプリは生徒の画面に出ますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 現在の仕様では、テナント共通アプリ（リンク）は管理者の確認用画面には表示されますが、生徒・先生のダッシュボードには表示されません。全校共通で見せたいリンクは、各学校の「学習ポータル管理」（学校共通リンク）か、クラス単位のリンクとして登録してください。</div>
+            </details>
+
+            <h3 class="text-lg font-bold text-blue-700 mt-8 mb-3">スーパー管理者向け</h3>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">テナントの作り方を教えてください。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「新規テナント作成」でテナント名を入力し、「テナント管理者作成 (同時作成)」で管理者情報を指定して「テナント作成＆管理者登録」を押します。既存テナントへの管理者追加は「既存テナントへの管理者追加」から行います。作成時に表示される管理者の初期パスワードは一度だけの表示です。なお、テナントを削除すると、紐づく学校・クラス・ユーザー・記録など関連データがすべて削除され、元に戻せません（実行時は確認ダイアログも表示されます）。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">AI 設定はどこでしますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> テナント一覧の各テナントの「AI設定」から、契約の有効化（contract）と Gemini API キーの設定を行います。API キーはテナント管理者には表示されません。テナント側で実際に AI を使うかどうかは、テナント管理者のトグルで決まります。</div>
+            </details>
+        </section>
+
+        <!-- ===== 8. デモ ===== -->
+        <section id="sec-8" class="qa-section mb-12">
+            <h2 class="text-2xl font-bold text-gray-900 mb-4 flex items-center gap-3"><span class="bg-blue-600 text-white rounded-full w-9 h-9 flex items-center justify-center text-base shrink-0">8</span>デモ</h2>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">デモとは何ですか？ログインは必要ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> ログインや登録なしで主要機能を試せる体験ページです。トップページの「デモを体験する」または「デモ体験」から入れます。「リアルタイムホワイトボード」「強制画面共有」「ダッシュボード (モックアップ)」の3つがあります。実際の学校データにはアクセスしません。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">デモのホワイトボードの使い方を教えてください。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 先生役は「部屋名」を決めて「先生として開始」、生徒役は同じ部屋名を入れて「生徒として参加」を押します。部屋名を空欄にするとランダムな部屋名が自動生成されます。2人で試す場合は、2つの端末（または2つのブラウザ）で同じ部屋名を使ってください。先生が使っている部屋名は生徒に口頭などで共有してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">デモの画面共有の使い方を教えてください。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 先生役はユニークな部屋名を入力して「先生(ホスト)として共有開始」を押し、ブラウザの共有許可を行います。生徒役は同じ部屋名で「生徒として待機」を押すと、先生の画面が表示されます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">デモのダッシュボードは何が違いますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「ダッシュボード (モックアップ)」は見た目のイメージ確認用で、表示されるデータはサンプルです。入力や送信を行っても実際のデータとしては保存されません。本番の操作感は、招待を受けてログインした後の各ダッシュボードで確認してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">デモで入力した内容は保存されますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 保存されません。デモは体験専用で、本番のデータベースとは切り離されています。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">デモのホワイトボードで相手とつながりません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 両方で部屋名が完全に一致しているか確認してください（大文字小文字や空白の違いでも別の部屋になります）。また、先生役が開始していない部屋には参加できません。先に先生役を開始してから、生徒役が参加してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">デモはスマートフォンでも使えますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> ホワイトボードのデモは表示・描画が可能です。画面共有のデモは、共有する側は PC のブラウザで行ってください（スマホのブラウザでは画面共有の開始ができません）。視聴はスマホでも可能です。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">デモと本番の機能差はありますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> デモはホワイトボード・画面共有の通信体験と、ダッシュボードの見た目に絞ったものです。課題・お知らせ・健康観察・GAKU-Talk・管理機能などは本番（招待制のアカウント）でのみ利用できます。</div>
+            </details>
+        </section>
+
+        <!-- ===== 9. トラブル時 ===== -->
+        <section id="sec-9" class="qa-section mb-12">
+            <h2 class="text-2xl font-bold text-gray-900 mb-4 flex items-center gap-3"><span class="bg-blue-600 text-white rounded-full w-9 h-9 flex items-center justify-center text-base shrink-0">9</span>トラブル時</h2>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">画面が「読み込み中...」のまま変わりません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> まず数十秒待ってください（初回接続時は時間がかかることがあります）。それでも変わらない場合は、①ページを再読み込み、②通信環境の確認（学校 Wi-Fi の再接続など）、③別のブラウザで試す、の順に確認してください。赤字でエラーメッセージが表示されている場合は、その文面を控えて管理者に連絡すると対応が早くなります。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">特定の一覧だけ何も表示されません（課題・お知らせ等）。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「表示モード」（生徒）や「表示対象」（先生）で、見たいクラス・部活が選ばれているか確認してください。対象が合っていて何も出ない場合は、まだ投稿されていないか、古いデータの移行（後付け処理）が済んでいない可能性があります。2025年度以前など、以前の形式で作られた古い投稿が表示されない場合は、管理者に相談してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">ログインできません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> エラーメッセージの内容で切り分けてください。「メールアドレスまたはパスワードが間違っています」→ 入力の再確認（大文字小文字・余分な空白）。「試行回数が多すぎます」→ しばらく待ってから再試行。「このアカウントは無効化されています」→ 管理者に連絡。解決しない場合は「パスワードをお忘れですか」から再設定を試してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">ログインボタンが押せません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> ロボット認証（hCaptcha）が未完了だとボタンは押せません。画面下部の「私は人間です」にチェックを入れてください。認証自体が表示されない場合は、再読み込み、広告ブロック拡張機能の無効化、通信環境の確認を行ってください（詳細は「1. ログイン・新規登録」の章）。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">Google ログインの窓（ポップアップ）が開きません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> ブラウザがポップアップをブロックしています。アドレスバーのポップアップブロックのアイコンから、このサイトのポップアップを許可してください。「ログイン画面が閉じられました」と出る場合は、途中で窓を閉じたことが原因です。再度お試しください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">登録時に「招待されていません」と出ます。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 招待されたメールアドレスと、登録に使ったメールアドレスが一致していない可能性が最も高いです。招待が取り消された・使用済みの可能性もあるため、学校管理者に招待の状態確認と、必要なら再作成を依頼してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">スマートフォンでメニューが見当たりません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> スマホ表示ではサイドバーは隠れています。画面左上の「☰」ボタンを押すと開きます。メニューを選ぶと自動で閉じます。管理画面など表の多い画面は横スクロールが必要な場合があります。ホワイトボードや会議は、できれば PC・タブレットの大きな画面での利用がおすすめです。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">日付の表示がずれています（昨日の日付になる等）。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 日付は端末の時刻設定をもとに日本時間で表示されます。端末のタイムゾーンが日本（JST）になっているか確認してください。先生画面の「本日の状況」や「毎日の記録」には日付の切り替え欄があるので、見たい日付が選ばれているかも確認してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">画面共有・会議で映像や音声が出ません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> ブラウザのカメラ・マイク許可を確認してください（アドレスバー付近の設定から、このサイトへの許可を「許可」に）。他の会議アプリがカメラを使用中だと使えません。また、学校の管理ポリシーでカメラが制限されている端末では利用できない場合があります。共有する側は PC の Chrome / Edge が推奨です。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">送信したのに相手の画面に反映されません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> まず自分の画面を再読み込みして、送信が完了しているか（完了メッセージや一覧への表示）を確認してください。お知らせ・課題などは「表示対象」のクラスを取り違えて投稿しているケースが多くあります。チャットの場合は、同じグループ・同じチャネルを開いているかも確認してください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">共有端末で他の人の情報が見えてしまいそうです。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 利用後は必ず「ログアウト」してください。ログアウト時に端末内のキャッシュは消去されます。ブラウザの「戻る」で前の人の画面に戻れてしまう場合は、一度ログアウトしてから端末を離れてください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">それでも直らないときは、どこに何を伝えればいいですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 学校の管理者（学校管理者／テナント管理者）に、次の4点を伝えてください。①どの画面で、②何をしようとして、③何が起きたか（表示されたメッセージの文面そのまま）、④使っている端末とブラウザ。画面の写真（スクリーンショット）があると、なお伝わりやすくなります。</div>
+            </details>
+        </section>
+    </main>
+
+    <footer class="bg-gray-900 text-white py-12 border-t border-gray-800">
+        <div class="container mx-auto px-6 text-center">
+            <div class="mb-6">
+                <h4 class="text-2xl font-bold mb-2">GakuBoard</h4>
+                <p class="text-gray-400 text-sm">Future School Management Platform</p>
+            </div>
+            <div class="flex justify-center gap-6 text-sm text-gray-400 mb-8">
+                <a href="index.html" class="hover:text-white transition">トップ</a>
+                <a href="login.html" class="hover:text-white transition">ログイン</a>
+                <a href="demo/index.html" class="hover:text-white transition">デモ体験</a>
+            </div>
+            <p class="text-gray-600 text-xs">&copy; <span id="footer-year">2026</span> GakuBoard Development Team. All rights reserved.</p>
+        </div>
+    </footer>
+
+    <script>
+        document.getElementById('footer-year').textContent = new Date().getFullYear();
+
+        // キーワード検索: 質問・回答のテキストに一致しない Q&A を隠し、章ごと空なら章も隠す
+        (function () {
+            var input = document.getElementById('qa-search');
+            var noResults = document.getElementById('qa-no-results');
+            var items = Array.prototype.slice.call(document.querySelectorAll('details.qa-item'));
+            var sections = Array.prototype.slice.call(document.querySelectorAll('section.qa-section'));
+            if (!input) return;
+            input.addEventListener('input', function () {
+                var q = input.value.trim().toLowerCase();
+                var visibleTotal = 0;
+                items.forEach(function (item) {
+                    var hit = !q || item.textContent.toLowerCase().indexOf(q) !== -1;
+                    item.style.display = hit ? '' : 'none';
+                    if (hit) {
+                        visibleTotal++;
+                        item.open = !!q;
+                    }
+                });
+                sections.forEach(function (sec) {
+                    var anyVisible = false;
+                    var secItems = sec.querySelectorAll('details.qa-item');
+                    for (var i = 0; i < secItems.length; i++) {
+                        if (secItems[i].style.display !== 'none') { anyVisible = true; break; }
+                    }
+                    sec.style.display = anyVisible ? '' : 'none';
+                });
+                noResults.classList.toggle('hidden', visibleTotal !== 0);
+            });
+        })();
+    </script>
+</body>
+</html>

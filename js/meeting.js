@@ -12,6 +12,7 @@ let currentUser = null;
 let isTeacher = false; // プロフィール読込後に確定する。読めなければ生徒扱い (最小権限)
 
 const peers = {}; // pid -> call
+const participantDocUnsubs = {}; // pid -> unsubscribe (参加者文書の購読解除用)
 let isMicOn = true;
 let isCamOn = isTeacher;
 let isSharing = false;
@@ -24,7 +25,19 @@ let isSharing = false;
 auth.onAuthStateChanged(async user => {
     if (user) {
         currentUser = user;
-        const doc = await db.collection('users').doc(user.uid).get();
+        let doc;
+        try {
+            doc = await db.collection('users').doc(user.uid).get();
+        } catch (e) {
+            console.error(e);
+            const roomEl = document.getElementById('room-name');
+            if (roomEl) roomEl.textContent = 'プロフィールの読み込みに失敗しました';
+            if (typeof showDialog === 'function') {
+                await showDialog('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
+            }
+            window.location.href = 'login.html';
+            return;
+        }
         if (doc.exists) {
             userData = doc.data();
             if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
@@ -86,6 +99,9 @@ function joinMeetingRoom() {
         });
         const activeIds = snap.docs.map(d => d.id);
         Object.keys(peers).forEach(pid => { if (!activeIds.includes(pid)) removeVideoStream(pid); });
+    }, err => {
+        console.error(err);
+        document.getElementById('participant-count').textContent = '参加者: 取得エラー';
     });
 
     window.addEventListener('beforeunload', () => { meetingRef.collection('participants').doc(myId).delete(); });
@@ -117,19 +133,21 @@ function addVideoStream(pid, stream) {
     const nameTag = document.createElement('div');
     nameTag.className = "name-tag"; nameTag.textContent = "...";
 
-    db.collection('meetings').doc(channelId).collection('participants').doc(pid).onSnapshot(doc => {
+    if (participantDocUnsubs[pid]) participantDocUnsubs[pid]();
+    participantDocUnsubs[pid] = db.collection('meetings').doc(channelId).collection('participants').doc(pid).onSnapshot(doc => {
         if (doc.exists) {
             const data = doc.data();
             nameTag.textContent = data.isTeacher ? `[先生] ${data.name}` : data.name;
             if(data.isTeacher) wrapper.classList.add('border-2', 'border-yellow-400');
             video.style.display = data.isCameraOn ? 'block' : 'none';
         }
-    });
+    }, err => { console.error(err); });
     wrapper.appendChild(video); wrapper.appendChild(nameTag); grid.appendChild(wrapper);
 }
 
 function removeVideoStream(pid) {
     const el = document.getElementById(`video-wrapper-${pid}`); if (el) el.remove();
+    if (participantDocUnsubs[pid]) { participantDocUnsubs[pid](); delete participantDocUnsubs[pid]; }
     if (peers[pid]) { peers[pid].close(); delete peers[pid]; }
 }
 

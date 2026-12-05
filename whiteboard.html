@@ -73,6 +73,7 @@
 
         <div class="tool-group">
             <span id="statusDisplay">Connecting...</span>
+            <span id="studentCountDisplay" class="ml-2 text-sm text-gray-300"></span>
             <!-- NEW: Settings and Webhook -->
             <button id="wbBroadcastBtn" class="btn-tool" style="display:none;" onclick="openBroadcastSettings()" title="Broadcast Target"><i class="fas fa-users"></i></button>
             <button id="wbSettingsBtn" class="btn-tool" style="display:none;" onclick="openSettings()" title="Settings"><i class="fas fa-cog"></i></button>
@@ -133,7 +134,7 @@
         const params = new URLSearchParams(window.location.search);
         const classId = params.get('classId');
         const boardId = params.get('boardId');
-        const boardName = params.get('name') || 'Whiteboard';
+        const boardName = params.get('name') || 'Whiteboard'; // URLSearchParams.get はデコード済み。再度 decodeURIComponent すると '%' を含む名前で例外になる
         // SECURITY (A5): ?mode=teacher is NOT trusted. Role is derived from the
         // signed-in user's Firestore profile (users/{uid}.role) inside
         // onAuthStateChanged below. Until/unless that profile says 'teacher',
@@ -270,7 +271,7 @@
             canDraw = (mode === 'teacher');
 
             document.getElementById('roleDisplay').textContent = mode === 'teacher' ? '先生モード' : '生徒モード';
-            document.getElementById('boardNameDisplay').textContent = decodeURIComponent(boardName);
+            document.getElementById('boardNameDisplay').textContent = boardName;
 
             if (mode === 'teacher') {
                 initTeacher(user);
@@ -410,7 +411,7 @@
                 if (pageData[i]) {
                     const a = document.createElement('a');
                     a.href = pageData[i];
-                    a.download = `whiteboard_${decodeURIComponent(boardName)}_p${i+1}.png`;
+                    a.download = `whiteboard_${boardName}_p${i+1}.png`;
                     document.body.appendChild(a);
                     a.click();
                     document.body.removeChild(a);
@@ -446,7 +447,7 @@
                                     "body": [
                                         {
                                             "type": "TextBlock",
-                                            "text": `[GakuBoard] ホワイトボード「${decodeURIComponent(boardName)}」が終了しました`,
+                                            "text": `[GakuBoard] ホワイトボード「${boardName}」が終了しました`,
                                             "size": "Medium",
                                             "weight": "Bolder"
                                         },
@@ -521,12 +522,21 @@
 
                 // Register Board
                 db.collection('classes').doc(classId).collection('active_boards').doc(boardId).set({
-                    name: decodeURIComponent(boardName),
+                    name: boardName,
                     hostPeerId: id,
                     studentCanDraw: false,
                     studentCount: 0,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                }).catch(e => {
+                    console.error(e);
+                    document.getElementById('statusDisplay').textContent = 'ボードの登録に失敗しました';
                 });
+
+                // 参加人数カウンタを表示する (従来は書き込むだけで表示箇所がなかった)
+                db.collection('classes').doc(classId).collection('active_boards').doc(boardId).onSnapshot(doc => {
+                    const el = document.getElementById('studentCountDisplay');
+                    if (el && doc.exists) el.textContent = `参加中: ${doc.data().studentCount || 0}名`;
+                }, err => { console.error(err); });
             });
 
             peer.on('connection', (conn) => {
@@ -598,6 +608,9 @@
                     if (hostId && (!connections.length || connections[0].peer !== hostId)) {
                         connectToTeacher(hostId);
                     }
+                }, err => {
+                    console.error(err);
+                    document.getElementById('statusDisplay').textContent = 'ボード情報の読み込みに失敗しました';
                 });
             });
         }
@@ -907,22 +920,31 @@
             await saveToLocal(); // Persist cleared state
         }
 
-        function toggleStudentDraw() {
+        async function toggleStudentDraw() {
             if (mode !== 'teacher') return;
             const statusSpan = document.getElementById('studentDrawStatus');
-            const isCurrentlyOff = statusSpan.textContent === 'OFF';
+            const newState = statusSpan.textContent === 'OFF';
 
-            const newState = isCurrentlyOff;
-            statusSpan.textContent = newState ? 'ON' : 'OFF';
-
-            // Update Firestore
-            db.collection('classes').doc(classId).collection('active_boards').doc(boardId).update({
-                studentCanDraw: newState
-            });
+            // Firestore 更新が成功してから表示を反転させる (失敗時に画面と実状態が食い違わないように)
+            try {
+                await db.collection('classes').doc(classId).collection('active_boards').doc(boardId).update({
+                    studentCanDraw: newState
+                });
+                statusSpan.textContent = newState ? 'ON' : 'OFF';
+            } catch (e) {
+                console.error(e);
+                await showDialog('書き込み許可の更新に失敗しました');
+            }
         }
 
         function exitBoard() {
             window.close();
+            // スクリプトで開いていないタブ (生徒が同一タブ遷移で入室した場合) は close() が効かないため、ダッシュボードへ戻る
+            setTimeout(() => {
+                if (!window.closed) {
+                    window.location.href = (mode === 'teacher') ? 'teacher-dashboard.html' : 'student-dashboard.html';
+                }
+            }, 300);
         }
 
         canvas.addEventListener('mousedown', startDraw);

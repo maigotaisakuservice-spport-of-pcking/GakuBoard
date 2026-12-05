@@ -19,7 +19,7 @@
 <body class="bg-gray-50 h-screen flex overflow-hidden text-gray-800">
 
     <!-- Sidebar -->
-    <aside class="w-64 bg-indigo-900 text-white flex-shrink-0 hidden md:flex flex-col shadow-xl">
+    <aside id="dashboard-sidebar" class="gb-sidebar w-64 bg-indigo-900 text-white flex-shrink-0 hidden md:flex flex-col shadow-xl">
         <div class="p-6 text-center font-bold text-2xl border-b border-indigo-800 tracking-wider">GakuBoard</div>
 
         <!-- Context Switcher -->
@@ -45,6 +45,7 @@
             <div class="pt-4 pb-2 text-xs font-bold text-indigo-400 uppercase tracking-widest">記録・管理</div>
             <button onclick="showSection('daily')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-temperature-half"></i></span> 毎日の記録</button>
             <button onclick="showSection('students')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-users"></i></span> 生徒一覧</button>
+            <a href="qa.html" target="_blank" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-circle-question"></i></span> Q&A・ヘルプ</a>
         </nav>
 
     </aside>
@@ -56,6 +57,7 @@
             <nav><button onclick="handleLogout()" class="gb-btn gb-btn-danger">ログアウト</button></nav>
         </header></div>
         <div class="md:hidden flex-shrink-0"><header class="gb-header">
+            <button onclick="toggleSidebar()" class="gb-btn gb-btn-ghost text-sm" aria-label="メニュー"><i class="fa-solid fa-bars"></i></button>
             <div class="gb-logo">GakuBoard 先生</div>
             <button onclick="handleLogout()" class="gb-btn gb-btn-ghost text-sm">ログアウト</button>
         </header></div>

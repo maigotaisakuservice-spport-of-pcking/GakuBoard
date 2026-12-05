@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="css/common.css">
     <script src="js/dialog.js"></script>
+    <script src="js/escape.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
@@ -20,7 +21,10 @@
     <nav class="gb-header bg-blue-800 text-white p-4 flex justify-between items-center">
         <span class="font-bold text-lg">GakuBoard</span>
         <h1 class="text-xl font-bold">GakuBoard スーパー管理</h1>
-        <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
+        <div class="flex items-center gap-3">
+            <a href="qa.html" target="_blank" class="text-sm underline hover:text-gray-200">Q&A・ヘルプ</a>
+            <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
+        </div>
     </nav>
 
     <div class="container mx-auto p-8">
@@ -188,18 +192,26 @@
             list.innerHTML = '<li class="gb-loading py-4 text-gray-500">読み込み中...</li>';
             select.innerHTML = '<option value="">テナントを選択</option>';
 
-            const snap = await db.collection('tenants').get();
+            let snap;
+            try {
+                snap = await db.collection('tenants').get();
+            } catch (e) {
+                console.error(e);
+                list.innerHTML = '<li class="py-4 text-red-500">テナント一覧の読み込みに失敗しました</li>';
+                return;
+            }
+            list.innerHTML = ''; // 「読み込み中...」行を消してから追加する (以前は残り続けていた)
             snap.forEach(doc => {
                 const data = doc.data();
                 const li = document.createElement('li');
                 li.className = 'py-4 flex justify-between items-center';
                 li.innerHTML = `
                     <div>
-                        <p class="font-bold text-lg">${data.name}</p>
-                        <p class="text-sm text-gray-500">ID: ${doc.id}</p>
+                        <p class="font-bold text-lg">${escapeHtml(data.name)}</p>
+                        <p class="text-sm text-gray-500">ID: ${escapeHtml(doc.id)}</p>
                     </div>
                     <div class="flex gap-2">
-                        <button onclick="openAIConfig('${doc.id}', '${data.name}')" class="text-blue-600 border border-blue-600 px-3 py-1 rounded text-sm hover:bg-blue-50">AI設定</button>
+                        <button onclick="openAIConfig('${doc.id}')" class="text-blue-600 border border-blue-600 px-3 py-1 rounded text-sm hover:bg-blue-50">AI設定</button>
                         <button onclick="deleteTenantFull('${doc.id}')" class="text-red-500 border border-red-500 px-3 py-1 rounded text-sm hover:bg-red-50">削除 (全データ)</button>
                     </div>
                 `;
@@ -321,9 +333,9 @@
                     const data = doc.data();
                     const tr = document.createElement('tr');
                     tr.innerHTML = `
-                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">${data.name || data.displayName || '-'}</td>
-                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm font-mono">${data.email}</td>
-                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm text-gray-500 font-mono text-xs">${data.tenantId}</td>
+                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">${escapeHtml(data.name || data.displayName || '-')}</td>
+                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm font-mono">${escapeHtml(data.email)}</td>
+                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm text-gray-500 font-mono text-xs">${escapeHtml(data.tenantId)}</td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                              <button onclick="deleteUserFull('${doc.id}')" class="text-red-500 hover:underline">削除</button>
                         </td>
@@ -350,7 +362,8 @@
         async function openAIConfig(tenantId, name) {
             currentEditingTenantId = tenantId;
             document.getElementById('ai-modal').classList.remove('hidden');
-            document.getElementById('ai-modal-title').textContent = `AI設定: ${name}`;
+            // テナント名は文字列引数で受け取らず、Firestore から取得して textContent で表示する (onclick 文字列埋め込み廃止)
+            document.getElementById('ai-modal-title').textContent = name ? `AI設定: ${name}` : 'AI設定';
 
             // Reset
             document.getElementById('ai-enabled').checked = false;
@@ -362,6 +375,9 @@
             try {
                 // 1. Check Public Config (Enabled Status)
                 const doc = await db.collection('tenants').doc(tenantId).get();
+                if (doc.exists && !name) {
+                    document.getElementById('ai-modal-title').textContent = `AI設定: ${doc.data().name || ''}`;
+                }
                 if (doc.exists && doc.data().aiSettings) {
                     document.getElementById('ai-enabled').checked = doc.data().aiSettings.contractEnabled || false;
                 }

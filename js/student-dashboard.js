@@ -11,15 +11,29 @@ let currentAffiliations = [];
 let primaryClassId = null;
 let selectedMood = null;
 
-// ボタンの二重送信防止: 処理中は無効化して表示を切り替える
+// ボタンの二重送信防止: 処理中は無効化して表示を切り替える。
+// 失敗時はエラーを画面に表示し、false を返す (呼び出し側は成功表示を出さないこと)。
 async function withBusy(btn, busyText, fn) {
-    if (!btn) return fn();
+    const run = async () => {
+        try { await fn(); return true; }
+        catch (e) {
+            console.error(e);
+            await showDialog('送信に失敗しました。通信環境を確認して、もう一度お試しください。\n(' + (e && e.message ? e.message : e) + ')');
+            return false;
+        }
+    };
+    if (!btn) return run();
     const orig = btn.innerHTML;
     btn.disabled = true;
     btn.innerHTML = '';
     const sp = document.createElement('span'); sp.className = 'gb-spinner'; btn.appendChild(sp);
     btn.appendChild(document.createTextNode(' ' + busyText));
-    try { return await fn(); } finally { btn.disabled = false; btn.innerHTML = orig; }
+    try { return await run(); } finally { btn.disabled = false; btn.innerHTML = orig; }
+}
+
+// 一覧ローダの失敗時に「読み込み中...」を残さずエラー表示にする
+function showListError(list, msg) {
+    if (list) list.innerHTML = '<p class="text-red-500 text-sm">' + escapeHtml(msg || '読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。') + '</p>';
 }
 
 // NEW: Preview Mode Detection
@@ -43,7 +57,15 @@ if (isPreview) {
     auth.onAuthStateChanged(async user => {
         if (user) {
             currentUser = user;
-            const doc = await db.collection('users').doc(user.uid).get();
+            let doc;
+            try {
+                doc = await db.collection('users').doc(user.uid).get();
+            } catch (e) {
+                console.error(e);
+                await showDialog('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
+                window.location.href = 'login.html';
+                return;
+            }
             if (doc.exists) {
                 userData = doc.data();
                 if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
@@ -54,6 +76,10 @@ if (isPreview) {
                 }
                 if (typeof checkAndShowProfileSetup === 'function') await checkAndShowProfileSetup(user, db);
                 initDashboard(userData);
+            } else {
+                await showDialog('プロフィールが見つかりませんでした。ログイン画面に戻ります。');
+                window.location.href = 'login.html';
+                return;
             }
         } else {
             window.location.href = 'login.html';
@@ -178,6 +204,7 @@ window.switchStudentContext = function(classId) {
 async function loadMaterials() {
     const list = document.getElementById('material-list');
     list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
+    try {
     const snap = await db.collection('materials').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
     list.innerHTML = '';
     if(snap.empty) {
@@ -200,11 +227,13 @@ async function loadMaterials() {
         `;
         list.appendChild(div);
     });
+    } catch (e) { console.error(e); showListError(list); }
 }
 
 async function loadAssignments() {
     const list = document.getElementById('assignment-list');
     list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
+    try {
     // ルール v3 の証明可能性のため schoolId でも絞り込む。orderBy は複合インデックス要求を避けるため付けず、クライアント側で並べ替える。
     const snap = await db.collection('assignments').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
     const assignDocs = []; snap.forEach(d => assignDocs.push(d));
@@ -240,6 +269,7 @@ async function loadAssignments() {
         `;
         list.appendChild(div);
     }
+    } catch (e) { console.error(e); showListError(list); }
 }
 
 let activeAssignId = null;
@@ -257,7 +287,7 @@ async function openSubmitModal(id) {
 async function performSubmitAssignment() {
     const url = document.getElementById('submit-url').value;
     if(!url) return showDialog("URLを入力してください");
-    await withBusy(document.getElementById('btn-submit-assignment'), '提出中...', async () => {
+    const ok = await withBusy(document.getElementById('btn-submit-assignment'), '提出中...', async () => {
         await db.collection('assignments').doc(activeAssignId).collection('submissions').add({
             studentId: currentUser.uid,
             studentName: userData.name,
@@ -265,6 +295,7 @@ async function performSubmitAssignment() {
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
     });
+    if (!ok) return;
     await showDialog("提出しました");
     document.getElementById('submit-modal').classList.add('hidden');
     loadAssignments();
@@ -273,6 +304,7 @@ async function performSubmitAssignment() {
 async function loadSurveys() {
     const list = document.getElementById('survey-list');
     list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
+    try {
     const snap = await db.collection('surveys').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
     const surveyDocs = []; snap.forEach(d => surveyDocs.push(d));
     surveyDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
@@ -298,6 +330,7 @@ async function loadSurveys() {
         `;
         list.appendChild(div);
     }
+    } catch (e) { console.error(e); showListError(list); }
 }
 
 let activeSurveyId = null;
@@ -322,13 +355,14 @@ async function openSurveyModal(id) {
 async function performSubmitSurvey() {
     const selected = document.querySelector('input[name="survey-opt"]:checked');
     if(!selected) return showDialog("選択してください");
-    await withBusy(document.getElementById('btn-submit-survey'), '送信中...', async () => {
+    const ok = await withBusy(document.getElementById('btn-submit-survey'), '送信中...', async () => {
         await db.collection('surveys').doc(activeSurveyId).collection('responses').add({
             studentId: currentUser.uid,
             choice: selected.value,
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
     });
+    if (!ok) return;
     await showDialog("回答を送信しました");
     document.getElementById('survey-resp-modal').classList.add('hidden');
     loadSurveys();
@@ -337,6 +371,7 @@ async function performSubmitSurvey() {
 async function loadHomeAnnouncements() {
     const list = document.getElementById('announce-list-home');
     if(!list) return;
+    try {
     const snap = await db.collection('announcements').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
     const homeAnnounceDocs = []; snap.forEach(d => homeAnnounceDocs.push(d));
     homeAnnounceDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
@@ -350,11 +385,13 @@ async function loadHomeAnnouncements() {
         div.innerHTML = `<div class="flex justify-between mb-1"><span class="font-bold text-gray-800 text-sm">${escapeHtml(d.title)}</span><span class="text-xs text-gray-400">${escapeHtml(date)}</span></div><p class="text-xs text-gray-600 truncate">${escapeHtml(d.body)}</p>`;
         list.appendChild(div);
     });
+    } catch (e) { console.error(e); showListError(list); }
 }
 
 async function loadAnnouncementsList() {
     const list = document.getElementById('announce-list-full');
     list.innerHTML = '読み込み中...';
+    try {
     const snap = await db.collection('announcements').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
     const fullAnnounceDocs = []; snap.forEach(d => fullAnnounceDocs.push(d));
     fullAnnounceDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
@@ -368,6 +405,7 @@ async function loadAnnouncementsList() {
         div.innerHTML = `<div class="flex justify-between mb-2"><span class="font-bold text-lg">${escapeHtml(d.title)}</span><span class="text-xs text-gray-400">${escapeHtml(date)}</span></div><p class="text-sm text-gray-700 whitespace-pre-wrap leading-relaxed">${escapeHtml(d.body)}</p>`;
         list.appendChild(div);
     });
+    } catch (e) { console.error(e); showListError(list); }
 }
 
 // Reuse logic from original
@@ -406,11 +444,20 @@ function renderPortalLink(d, container) {
     container.appendChild(a);
 }
 
+let activitiesUnsubscribe = null;
+let boardsUnsubscribe = null;
 function loadUnifiedActivities() {
-    db.collection('activities').doc(`screenshare_${primaryClassId}`).onSnapshot(doc => {
+    // 表示切替のたびに購読が積み上がらないよう、前回の購読を必ず解除する (旧クラスの状態で上書きされるのを防ぐ)
+    if (activitiesUnsubscribe) { activitiesUnsubscribe(); activitiesUnsubscribe = null; }
+    if (boardsUnsubscribe) { boardsUnsubscribe(); boardsUnsubscribe = null; }
+    activitiesUnsubscribe = db.collection('activities').doc(`screenshare_${primaryClassId}`).onSnapshot(doc => {
         updateScreenShareUI(doc.exists && doc.data().isPresenting, primaryClassId);
+    }, err => {
+        console.error(err);
+        const txt = document.getElementById('ss-status-text');
+        if (txt) txt.textContent = '読み込みエラー';
     });
-    db.collection('classes').doc(primaryClassId).collection('active_boards').onSnapshot(snap => {
+    boardsUnsubscribe = db.collection('classes').doc(primaryClassId).collection('active_boards').onSnapshot(snap => {
         const list = document.getElementById('wb-list');
         list.innerHTML = '';
         if(snap.empty) { list.innerHTML = '<p class="text-gray-400 text-sm text-center py-4">開催中のボードはありません</p>'; return; }
@@ -421,6 +468,10 @@ function loadUnifiedActivities() {
             div.innerHTML = `<div><span class="font-bold text-blue-900 text-sm">${escapeHtml(b.name)}</span></div><button onclick="joinActivity('whiteboard', '${doc.id}', '${primaryClassId}')" class="bg-blue-600 text-white px-4 py-1 rounded-lg text-xs font-bold shadow-sm">参加</button>`;
             list.appendChild(div);
         });
+    }, err => {
+        console.error(err);
+        const list = document.getElementById('wb-list');
+        if (list) list.innerHTML = '<p class="text-red-500 text-sm text-center py-4">ボード一覧の読み込みに失敗しました</p>';
     });
 }
 
@@ -447,6 +498,7 @@ function joinActivity(type, boardId, cid) {
 }
 
 async function checkDailySubmission() {
+    try {
     const snap = await db.collection('daily_records').where('studentId', '==', currentUser.uid).orderBy('createdAt', 'desc').limit(1).get();
     if(!snap.empty) {
         const d = snap.docs[0].data();
@@ -457,19 +509,21 @@ async function checkDailySubmission() {
             document.getElementById('daily-done').classList.remove('hidden');
         }
     }
+    } catch (e) { console.warn('checkDailySubmission failed:', e); }
 }
 
 async function submitDaily() {
     if(!selectedMood) return showDialog("気分を選択してね");
     const temp = document.getElementById('temp').value;
     if(!temp) return showDialog("体温を入力してね");
-    await withBusy(document.getElementById('btn-submit-daily'), '送信中...', async () => {
+    const ok = await withBusy(document.getElementById('btn-submit-daily'), '送信中...', async () => {
         await db.collection('daily_records').add({
         studentId: currentUser.uid, studentName: userData.name, classId: primaryClassId, schoolId: userData.schoolId,
         mood: selectedMood, temperature: parseFloat(temp), comment: document.getElementById('daily-comment').value,
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
     });
+    if (!ok) return;
     document.getElementById('daily-form').classList.add('hidden');
     document.getElementById('daily-done').classList.remove('hidden');
 }
@@ -483,11 +537,17 @@ window.switchAttendTab = function(tab) {
     document.getElementById('tab-absent').classList.toggle('text-blue-600', tab==='absent');
 }
 
+// 出席停止を選んだときだけ終了日入力 (#suspend-container) を表示する
+window.toggleSuspendDate = function(show) {
+    const container = document.getElementById('suspend-container');
+    if (container) container.classList.toggle('hidden', !show);
+};
+
 window.submitAttendance = async function() {
     const date = document.getElementById('attend-date').value;
     const type = document.querySelector('input[name="attend-type"]:checked').value;
     if(!date) return showDialog("日付を選択してね");
-    await withBusy(document.getElementById('btn-submit-attendance'), '送信中...', async () => {
+    const ok = await withBusy(document.getElementById('btn-submit-attendance'), '送信中...', async () => {
         await db.collection('attendance').add({
         studentId: currentUser.uid, studentName: userData.name, classId: primaryClassId, schoolId: userData.schoolId,
         date, type, reason: document.getElementById('attend-reason').value,
@@ -495,6 +555,7 @@ window.submitAttendance = async function() {
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
     });
+    if (!ok) return;
     await showDialog("送信しました");
 }
 

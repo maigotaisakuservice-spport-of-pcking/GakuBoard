@@ -15,13 +15,29 @@ let chanUnsubscribe = null;
 auth.onAuthStateChanged(async user => {
     if (user) {
         currentUser = user;
-        const doc = await db.collection('users').doc(user.uid).get();
+        let doc;
+        try {
+            doc = await db.collection('users').doc(user.uid).get();
+        } catch (e) {
+            console.error(e);
+            await showDialog('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
+            window.location.href = 'login.html';
+            return;
+        }
         if (doc.exists) {
             userData = doc.data();
             if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
 
             // Check Tenant Settings for GAKU-Talk
-            const tenantDoc = await db.collection('tenants').doc(userData.tenantId).get();
+            let tenantDoc;
+            try {
+                tenantDoc = await db.collection('tenants').doc(userData.tenantId).get();
+            } catch (e) {
+                console.error(e);
+                await showDialog('テナント情報の読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
+                window.location.href = 'login.html';
+                return;
+            }
             if(!tenantDoc.exists || tenantDoc.data().gakutalkEnabled !== true) {
                 await showDialog("GAKU-Talkは現在ご利用いただけません（テナント管理者により無効化されています）");
                 window.close();
@@ -30,6 +46,10 @@ auth.onAuthStateChanged(async user => {
 
             document.getElementById('user-info').textContent = `${userData.name} さん`;
             loadGroups();
+        } else {
+            await showDialog('プロフィールが見つかりませんでした。ログイン画面に戻ります。');
+            window.location.href = 'login.html';
+            return;
         }
     } else {
         window.location.href = 'login.html';
@@ -251,7 +271,7 @@ function loadMessages(chanId) {
 
     msgUnsubscribe = db.collection('channels').doc(chanId).collection('messages')
         .orderBy('createdAt', 'asc')
-        .limit(100)
+        .limitToLast(100)
         .onSnapshot(snap => {
             container.innerHTML = '';
             if (snap.empty) {

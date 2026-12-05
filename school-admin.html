@@ -18,6 +18,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="css/common.css">
     <script src="js/dialog.js"></script>
+    <script src="js/escape.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
@@ -31,7 +32,10 @@
     <nav class="gb-header bg-green-700 text-white p-4 flex justify-between items-center">
         <span class="font-bold text-lg">GakuBoard</span>
         <h1 class="text-xl font-bold">学校管理 (クラス・ユーザー)</h1>
-        <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
+        <div class="flex items-center gap-3">
+            <a href="qa.html" target="_blank" class="text-sm underline hover:text-gray-200">Q&A・ヘルプ</a>
+            <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
+        </div>
     </nav>
 
     <div class="container mx-auto p-8">
@@ -387,7 +391,7 @@
                 div.className = "p-4 border rounded flex justify-between items-center bg-gray-50 hover:bg-white transition shadow-sm";
                 div.innerHTML = `
                     <div>
-                        <p class="font-bold text-gray-800">${d.name}</p>
+                        <p class="font-bold text-gray-800">${escapeHtml(d.name)}</p>
                         <p class="text-[10px] text-gray-400 uppercase tracking-widest">${d.type === 'club' ? '部活動' : 'クラス'}</p>
                     </div>
                     <a href="gakutalk.html" target="_blank" class="bg-indigo-600 text-white px-3 py-1 rounded text-xs font-bold hover:bg-indigo-700">管理入室</a>
@@ -479,10 +483,10 @@
                 li.dataset.classId = doc.id; // ID は表示せず要素に保持する (名前と連結表示されていた)
                 li.innerHTML = `
                     <div>
-                        <span>${data.name}</span>
+                        <span>${escapeHtml(data.name)}</span>
                     </div>
                     <div class="flex gap-2">
-                        <button onclick="openClassSettings('${doc.id}', '${data.name}')" class="text-gray-500 hover:text-gray-700" title="設定"><i class="fas fa-cog"></i></button>
+                        <button onclick="openClassSettings('${doc.id}')" class="text-gray-500 hover:text-gray-700" title="設定"><i class="fas fa-cog"></i></button>
                         <button onclick="deleteClassFull('${doc.id}')" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded hover:bg-red-50">削除 (全データ)</button>
                     </div>
                 `;
@@ -538,13 +542,16 @@
 
         async function openClassSettings(classId, className) {
             document.getElementById('settings-class-id').value = classId;
-            document.getElementById('settings-class-name').textContent = className;
+            // クラス名は文字列引数で受け取らず、キャッシュ/Firestore から取得して textContent で表示する (onclick 文字列埋め込み廃止)
+            const cachedClass = (window.classListCache || []).find(c => c.id === classId);
+            document.getElementById('settings-class-name').textContent = className || (cachedClass ? cachedClass.name : '');
             document.getElementById('settings-webhook').value = '読み込み中...';
             document.getElementById('class-settings-modal').classList.remove('hidden');
 
             try {
                 const doc = await db.collection('classes').doc(classId).get();
                 if(doc.exists) {
+                    if (!className) document.getElementById('settings-class-name').textContent = doc.data().name || '';
                     document.getElementById('settings-webhook').value = doc.data().webhookUrl || '';
                 }
             } catch(e) {
@@ -611,7 +618,8 @@
                 if (filterClassId) {
                     query = query.where('classId', '==', filterClassId);
                 }
-                const snap = await query.limit(50).get();
+                const USER_LIST_LIMIT = 500;
+                const snap = await query.limit(USER_LIST_LIMIT).get();
                 tbody.innerHTML = '';
                 if (snap.empty) {
                     tbody.innerHTML = '<tr><td colspan="5" class="gb-empty text-center py-4 text-gray-500">ユーザーがいません</td></tr>';
@@ -627,16 +635,22 @@
                     const tr = document.createElement('tr');
                     tr.className = "border-b hover:bg-gray-50";
                     tr.innerHTML = `
-                        <td class="p-2">${data.name || data.displayName || '-'}</td>
-                        <td class="p-2 font-mono text-xs">${data.email}</td>
-                        <td class="p-2 text-xs uppercase bg-gray-100 rounded inline-block mt-2 mx-1">${data.role}</td>
-                        <td class="p-2 text-sm">${className}</td>
+                        <td class="p-2">${escapeHtml(data.name || data.displayName || '-')}</td>
+                        <td class="p-2 font-mono text-xs">${escapeHtml(data.email)}</td>
+                        <td class="p-2 text-xs uppercase bg-gray-100 rounded inline-block mt-2 mx-1">${escapeHtml(data.role)}</td>
+                        <td class="p-2 text-sm">${escapeHtml(className)}</td>
                         <td class="p-2">
                             <button onclick="deleteUserFull('${doc.id}')" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded hover:bg-red-50">削除</button>
                         </td>
                     `;
                     tbody.appendChild(tr);
                 });
+                if (snap.size >= USER_LIST_LIMIT) {
+                    // 上限に達した場合は無言で打ち切らず、その旨を表示する
+                    const noteTr = document.createElement('tr');
+                    noteTr.innerHTML = `<td colspan="5" class="text-center py-3 text-xs text-gray-500">表示上限 (${USER_LIST_LIMIT}件) に達しています。これより古いユーザーは表示されていません。クラスで絞り込んでください。</td>`;
+                    tbody.appendChild(noteTr);
+                }
             } catch (e) {
                 console.error("User list load error:", e);
                 tbody.innerHTML = '<tr><td colspan="5" class="text-red-500 p-4">読み込みエラー (インデックス未作成の可能性があります)</td></tr>';
@@ -675,8 +689,8 @@
                 div.className = "bg-gray-100 p-4 rounded flex flex-col items-center relative group";
                 const img = d.iconUrl || 'https://via.placeholder.com/64';
                 div.innerHTML = `
-                    <img src="${img}" class="w-16 h-16 rounded mb-2 object-cover">
-                    <span class="font-bold text-sm text-center truncate w-full">${d.title}</span>
+                    <img src="${sanitizeUrl(img)}" class="w-16 h-16 rounded mb-2 object-cover">
+                    <span class="font-bold text-sm text-center truncate w-full">${escapeHtml(d.title)}</span>
                     <button onclick="deletePortalLink('${doc.id}')" class="absolute top-1 right-1 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition">×</button>
                 `;
                 container.appendChild(div);
@@ -786,11 +800,11 @@
                         const tr = document.createElement('tr');
                         tr.className = `border-b ${rowClass}`;
                         tr.innerHTML = `
-                            <td class="p-3">${clsName}</td>
-                            <td class="p-3 font-bold">${d.studentName}</td>
-                            <td class="p-3 ${isHighTemp ? 'text-red-600 font-bold' : ''}">${d.temperature}℃</td>
+                            <td class="p-3">${escapeHtml(clsName)}</td>
+                            <td class="p-3 font-bold">${escapeHtml(d.studentName)}</td>
+                            <td class="p-3 ${isHighTemp ? 'text-red-600 font-bold' : ''}">${escapeHtml(d.temperature)}℃</td>
                             <td class="p-3 text-xl">${moodIcon}</td>
-                            <td class="p-3 text-gray-600 truncate max-w-xs">${d.comment || ''}</td>
+                            <td class="p-3 text-gray-600 truncate max-w-xs">${escapeHtml(d.comment || '')}</td>
                             <td class="p-3">${statusBadge}</td>
                             <td class="p-3 text-xs text-gray-400">${time}</td>
                         `;
@@ -878,7 +892,7 @@
                 const li = document.createElement('li');
                 li.className = 'p-3 flex justify-between items-center';
                 li.innerHTML = `
-                    <span class="font-bold text-gray-700">${data.name}</span>
+                    <span class="font-bold text-gray-700">${escapeHtml(data.name)}</span>
                     <button onclick="deleteClassFull('${doc.id}')" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded">削除</button>
                 `;
                 list.appendChild(li);
@@ -952,7 +966,7 @@
                     div.className = "flex items-center space-x-2 mb-1";
                     div.innerHTML = `
                         <input type="checkbox" value="${doc.id}" class="student-check form-checkbox h-4 w-4 text-blue-600">
-                        <span class="text-sm">${d.name || d.displayName || ''}</span>
+                        <span class="text-sm">${escapeHtml(d.name || d.displayName || '')}</span>
                     `;
                     container.appendChild(div);
                 });

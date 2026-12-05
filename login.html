@@ -7,6 +7,10 @@
     ※ これはクライアント側の抑止であり、トークンのサーバ側検証は未実装（将来課題。本格検証にはサーバが必要）。
   - 入力欄に required / placeholder / autocomplete / ラベル（for）を整備。
   - エラー表示に加えて、完了メッセージ用の info-message 欄を追加。
+  2026-12-05 の変更点:
+  - カード下部に Q&A・ヘルプ（qa.html）へのリンクを追加。
+  - Microsoft ボタンを提供開始まで暫定措置（計画 A-3）: 「（準備中）」表示＋常時 disabled（詳細はボタン付近のコメント）。
+  - hCaptcha 読み込み失敗時の案内表示を追加（計画 A-4）。判定は下部スクリプト、通知要素は #captcha-load-error。
 -->
 <html lang="ja">
 <head>
@@ -63,9 +67,15 @@
             <button id="google-btn" data-captcha-gate disabled onclick="handleGoogleLogin()" class="w-full bg-red-500 text-white font-bold py-2 px-4 rounded hover:bg-red-600 transition flex justify-center items-center disabled:opacity-50">
                 Googleでログイン
             </button>
-            <button id="microsoft-btn" data-captcha-gate disabled onclick="handleMicrosoftLogin()" class="w-full bg-gray-800 text-white font-bold py-2 px-4 rounded hover:bg-gray-900 transition flex justify-center items-center disabled:opacity-50">
-                Microsoftでログイン
+            <!-- Microsoft ログインは提供開始前のため暫定措置（計画 A-3, 2026-12-05）:
+                 ボタンと onclick ハンドラは残したまま、常時 disabled にして押せないようにしている。
+                 data-captcha-gate を外してあるのは、hCaptcha 完了時に refreshCaptchaGate() が
+                 ゲート対象ボタンを有効化してしまうため（このボタンは認証が済んでも有効化しない）。
+                 提供開始時は data-captcha-gate を付け直し、ラベルと注記を元に戻すこと。 -->
+            <button id="microsoft-btn" disabled onclick="handleMicrosoftLogin()" title="Microsoft ログインは現在準備中です" class="w-full bg-gray-800 text-white font-bold py-2 px-4 rounded transition flex justify-center items-center disabled:opacity-50 cursor-not-allowed">
+                Microsoftでログイン（準備中）
             </button>
+            <p class="text-xs text-gray-400 text-center">※ Microsoft ログインは現在準備中です。当面はメールアドレス＋パスワード、または Google ログインをご利用ください。</p>
 
             <div class="text-center text-sm text-gray-600 pt-2">
                 招待を受けた方は
@@ -103,6 +113,10 @@
         <div class="flex flex-col items-center mt-6">
             <div class="h-captcha" data-sitekey="d34aa11a-565c-48f4-aa7e-98dc9720cf46" data-callback="onCaptchaVerified" data-expired-callback="onCaptchaExpired" data-error-callback="onCaptchaExpired"></div>
             <p class="text-xs text-gray-400 mt-2">ロボット認証を完了すると、ログイン・登録ボタンが押せるようになります。</p>
+            <!-- hCaptcha 読み込み失敗時の案内（計画 A-4, 2026-12-05）。通常は hidden で、下部スクリプトが表示を切り替える -->
+            <div id="captcha-load-error" class="hidden w-full mt-3 bg-yellow-100 text-yellow-800 text-sm p-3 rounded" role="alert">
+                ロボット認証を読み込めませんでした。通信環境を確認して、ページを再読み込みしてください。
+            </div>
         </div>
 
         <!-- ===== パスワード再設定 ===== -->
@@ -115,6 +129,11 @@
             <button id="reset-btn" onclick="handlePasswordReset()" class="w-full bg-gray-600 text-white font-bold py-2 px-4 rounded hover:bg-gray-700 transition disabled:opacity-50">
                 再設定メールを送信
             </button>
+        </div>
+
+        <!-- ===== Q&A・ヘルプへの導線 ===== -->
+        <div class="text-center text-sm mt-6 border-t pt-4">
+            <a href="qa.html" class="text-blue-600 hover:underline"><i class="fa-solid fa-circle-question mr-1"></i>困ったときは Q&amp;A・ヘルプ</a>
         </div>
 
     </div>
@@ -139,6 +158,24 @@
                 if (loginEmail) document.getElementById('reset-email').value = loginEmail;
             }
         }
+
+        // hCaptcha 読み込み失敗時の案内（計画 A-4, 2026-12-05）
+        // ページ表示から5秒たっても hcaptcha が未定義なら、読み込み失敗の通知を出す。
+        // 遅れて読み込みが成功した場合は通知を消す。認証が使えない間はボタンが押せない
+        // 仕様（フェイルクローズド）は従来どおりで、この案内は理由を示すためのもの。
+        setTimeout(function () {
+            if (typeof hcaptcha !== 'undefined') return;
+            var notice = document.getElementById('captcha-load-error');
+            if (!notice) return;
+            notice.classList.remove('hidden');
+            var timer = setInterval(function () {
+                if (typeof hcaptcha !== 'undefined') {
+                    notice.classList.add('hidden');
+                    clearInterval(timer);
+                }
+            }, 1000);
+            setTimeout(function () { clearInterval(timer); }, 30000);
+        }, 5000);
     </script>
     <script src="js/dialog.js"></script>
     <script src="js/auth.js"></script>

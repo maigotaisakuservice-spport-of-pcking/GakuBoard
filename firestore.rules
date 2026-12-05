@@ -166,11 +166,23 @@ allow read: if isSuperAdmin() || (hasUserDoc() && userData().tenantId == tenantI
 // v3 修正: v1/v2 は aiSettings 全体と gakutalkEnabled の不変を要求していたため、テナント管理画面の
 // 正規のトグル（AI 利用 ON/OFF = aiSettings.usageEnabled、GAKU-Talk ON/OFF）まで拒否していた。
 // 守るべきは契約フラグ contractEnabled のみとし、それ以外はテナント管理者が変更できる形に戻す。
+// v3.1 修正 (F-1, 2026-12-05 ペネトレーションテスト): v3 の不変条件は「resource と request の
+// 両方に存在する場合のみ」効く形だったため、aiSettings が片側にしか無いケース
+// （contractEnabled の新規作成・aiSettings 丸ごとの削除→再作成）が素通りしていた。
+// 修正後は「更新後の contractEnabled が更新前と同値であること（両方に無い場合を含む）」を
+// 双方向の2句で強制する。usageEnabled のみの設定（aiSettings 新規作成でも contractEnabled を
+// 含まないもの）は従来どおり許可される。
 allow update: if isSuperAdmin()
 || (isTenantAdminOf(tenantId)
-&& (!('aiSettings' in resource.data) || !('aiSettings' in request.resource.data)
-|| !('contractEnabled' in resource.data.aiSettings) || !('contractEnabled' in request.resource.data.aiSettings)
-|| request.resource.data.aiSettings.contractEnabled == resource.data.aiSettings.contractEnabled));
+&& (
+// contractEnabled は tenant_admin には作らせない・消させない・変えさせない
+(!('aiSettings' in request.resource.data) || !('contractEnabled' in request.resource.data.aiSettings)
+|| (('aiSettings' in resource.data) && ('contractEnabled' in resource.data.aiSettings)
+&& request.resource.data.aiSettings.contractEnabled == resource.data.aiSettings.contractEnabled))
+&& (!('aiSettings' in resource.data) || !('contractEnabled' in resource.data.aiSettings)
+|| (('aiSettings' in request.resource.data) && ('contractEnabled' in request.resource.data.aiSettings)
+&& request.resource.data.aiSettings.contractEnabled == resource.data.aiSettings.contractEnabled))
+));
 allow create, delete: if isSuperAdmin();
 
 // AI 設定（APIキー置き場）: read は super_admin のみ。teacher 全員が読めた穴を塞ぐ

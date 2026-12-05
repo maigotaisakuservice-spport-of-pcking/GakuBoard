@@ -173,6 +173,10 @@
                 } else if (!data.isPresenting) {
                     closeViewer();
                 }
+            }, err => {
+                console.error(err);
+                const statusEl = document.getElementById('status');
+                if (statusEl) statusEl.textContent = '共有状態の読み込みに失敗しました';
             });
 
             // If I am presenter, listen for connection requests to add to call list
@@ -220,6 +224,10 @@
                          // Or redirect back
                          window.location.href = 'student-dashboard.html';
                     }
+                }, err => {
+                    console.error(err);
+                    const statusEl = document.getElementById('status');
+                    if (statusEl) statusEl.textContent = '共有状態の読み込みに失敗しました';
                 });
             }
         }
