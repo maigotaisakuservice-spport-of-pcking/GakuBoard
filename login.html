@@ -16,7 +16,7 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="css/common.css">
-    <!-- TEMPORARY (2026-12-05): hCaptcha disabled during rules verification work; restore after. <script src="https://js.hcaptcha.com/1/api.js" async defer></script> -->
+    <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
@@ -46,7 +46,7 @@
                 <input type="password" id="password" required placeholder="パスワード" autocomplete="current-password" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
             </div>
 
-            <button id="login-btn" data-captcha-gate onclick="handleLogin()" class="w-full bg-blue-600 text-white font-bold py-2 px-4 rounded hover:bg-blue-700 transition disabled:opacity-50">
+            <button id="login-btn" data-captcha-gate disabled onclick="handleLogin()" class="w-full bg-blue-600 text-white font-bold py-2 px-4 rounded hover:bg-blue-700 transition disabled:opacity-50">
                 ログイン
             </button>
 
@@ -60,10 +60,10 @@
                 <div class="flex-grow border-t border-gray-300"></div>
             </div>
 
-            <button id="google-btn" data-captcha-gate onclick="handleGoogleLogin()" class="w-full bg-red-500 text-white font-bold py-2 px-4 rounded hover:bg-red-600 transition flex justify-center items-center disabled:opacity-50">
+            <button id="google-btn" data-captcha-gate disabled onclick="handleGoogleLogin()" class="w-full bg-red-500 text-white font-bold py-2 px-4 rounded hover:bg-red-600 transition flex justify-center items-center disabled:opacity-50">
                 Googleでログイン
             </button>
-            <button id="microsoft-btn" data-captcha-gate onclick="handleMicrosoftLogin()" class="w-full bg-gray-800 text-white font-bold py-2 px-4 rounded hover:bg-gray-900 transition flex justify-center items-center disabled:opacity-50">
+            <button id="microsoft-btn" data-captcha-gate disabled onclick="handleMicrosoftLogin()" class="w-full bg-gray-800 text-white font-bold py-2 px-4 rounded hover:bg-gray-900 transition flex justify-center items-center disabled:opacity-50">
                 Microsoftでログイン
             </button>
 
@@ -89,7 +89,7 @@
                 <input type="password" id="reg-password" required placeholder="6文字以上" autocomplete="new-password" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
             </div>
 
-            <button id="register-btn" data-captcha-gate onclick="handleRegister()" class="w-full bg-green-600 text-white font-bold py-2 px-4 rounded hover:bg-green-700 transition disabled:opacity-50">
+            <button id="register-btn" data-captcha-gate disabled onclick="handleRegister()" class="w-full bg-green-600 text-white font-bold py-2 px-4 rounded hover:bg-green-700 transition disabled:opacity-50">
                 新規登録
             </button>
 
@@ -99,8 +99,11 @@
             </div>
         </div>
 
-        <!-- ===== hCaptcha 一時無効化中（2026-12-05 動作確認のため。確認後に復旧する） ===== -->
-        <script>document.addEventListener('DOMContentLoaded', function () { if (typeof onCaptchaVerified === 'function') onCaptchaVerified('temporary-bypass'); });</script>
+        <!-- ===== hCaptcha（ログイン/登録 共通） ===== -->
+        <div class="flex flex-col items-center mt-6">
+            <div class="h-captcha" data-sitekey="d34aa11a-565c-48f4-aa7e-98dc9720cf46" data-callback="onCaptchaVerified" data-expired-callback="onCaptchaExpired" data-error-callback="onCaptchaExpired"></div>
+            <p class="text-xs text-gray-400 mt-2">ロボット認証を完了すると、ログイン・登録ボタンが押せるようになります。</p>
+        </div>
 
         <!-- ===== パスワード再設定 ===== -->
         <div id="reset-section" class="space-y-4 hidden mt-6 border-t pt-4">
