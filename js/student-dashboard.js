@@ -96,6 +96,11 @@ async function initDashboard(data) {
     const navNameEl = document.getElementById('nav-student-name');
     if(navNameEl) navNameEl.textContent = userData.name || currentUser.email;
 
+    // AI 鍵ペアの用意（付与の前提）。失敗しても画面は止めない。プレビューでは呼ばない。
+    if (!isPreview && currentUser && typeof AIService !== 'undefined' && typeof AIService.prepareKeypair === 'function') {
+        AIService.prepareKeypair(currentUser.uid);
+    }
+
     if (isPreview && previewClassId) {
         currentAffiliations = [{ classId: previewClassId, yearType: 'current' }];
         primaryClassId = previewClassId;
@@ -420,8 +425,7 @@ async function loadUnifiedPortal(schoolId) {
     gridClass.innerHTML = ''; gridSchool.innerHTML = '';
 
     // 各クエリは独立に失敗を許容する (1件の拒否で全体が止まらないようにする)。
-    // テナント共通リンクは文書に schoolId が無いため、ルール v3 では生徒・先生からは
-    // 読めない (tenant_admin のみ)。その場合も学校共通・クラス用リンクは表示する。
+    // ルール v3.3 でテナント共通リンクも同一テナントの全員が読めるようになった。
     try {
         const snapTenant = await db.collection('portal_links').where('tenantId', '==', userData.tenantId).where('isTenantWide', '==', true).get();
         snapTenant.forEach(doc => renderPortalLink(doc.data(), gridSchool)); // Show tenant wide in school grid for students
@@ -454,17 +458,39 @@ function loadUnifiedActivities() {
     // 表示切替のたびに購読が積み上がらないよう、前回の購読を必ず解除する (旧クラスの状態で上書きされるのを防ぐ)
     if (activitiesUnsubscribe) { activitiesUnsubscribe(); activitiesUnsubscribe = null; }
     if (boardsUnsubscribe) { boardsUnsubscribe(); boardsUnsubscribe = null; }
+    // クラス未確定の状態では購読しない (doc(null) で例外になるのを防ぐ)
+    if (!primaryClassId) {
+        const txt0 = document.getElementById('ss-status-text');
+        if (txt0) txt0.textContent = '共有されていません';
+        const list0 = document.getElementById('wb-list');
+        if (list0) list0.innerHTML = '<p class="text-gray-400 text-sm text-center py-4">クラスが選択されていません</p>';
+        return;
+    }
     activitiesUnsubscribe = db.collection('activities').doc(`screenshare_${primaryClassId}`).onSnapshot(doc => {
         updateScreenShareUI(doc.exists && doc.data().isPresenting, primaryClassId);
     }, err => {
-        console.error(err);
+        // 文書がまだ存在しない場合、ルール (resource.data 依存) により読み取りが
+        // 拒否されてここに来る。共有が始まっていないのと同じ状態なので、
+        // エラー表示ではなく「共有されていません」の正常表示にする。
+        // 共有が始まれば文書が作られ、以後は正常に購読できる。
+        console.warn('Screen share status unavailable (treating as not sharing):', err);
+        updateScreenShareUI(false, primaryClassId);
         const txt = document.getElementById('ss-status-text');
-        if (txt) txt.textContent = '読み込みエラー';
+        if (txt) txt.textContent = '共有されていません';
     });
     boardsUnsubscribe = db.collection('classes').doc(primaryClassId).collection('active_boards').onSnapshot(snap => {
         const list = document.getElementById('wb-list');
         list.innerHTML = '';
-        if(snap.empty) { list.innerHTML = '<p class="text-gray-400 text-sm text-center py-4">開催中のボードはありません</p>'; return; }
+        // 永続キャッシュからの初回スナップショットが空でも、サーバー未確認の
+        // 段階で「ありません」と断定しない。サーバー確認済みの空だけ表示する。
+        if (snap.empty) {
+            if (snap.metadata && snap.metadata.fromCache) {
+                list.innerHTML = '<p class="text-gray-400 text-sm text-center py-4">読み込み中...</p>';
+            } else {
+                list.innerHTML = '<p class="text-gray-400 text-sm text-center py-4">開催中のボードはありません</p>';
+            }
+            return;
+        }
         snap.forEach(doc => {
             const b = doc.data();
             const div = document.createElement('div');
@@ -529,6 +555,7 @@ async function submitDaily() {
     const ok = await withBusy(document.getElementById('btn-submit-daily'), '送信中...', async () => {
         await db.collection('daily_records').add({
         studentId: currentUser.uid, studentName: userData.name, classId: primaryClassId, schoolId: userData.schoolId,
+        tenantId: userData.tenantId,
         mood: selectedMood, temperature: parseFloat(temp), comment: document.getElementById('daily-comment').value,
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
@@ -560,6 +587,7 @@ window.submitAttendance = async function() {
     const ok = await withBusy(document.getElementById('btn-submit-attendance'), '送信中...', async () => {
         await db.collection('attendance').add({
         studentId: currentUser.uid, studentName: userData.name, classId: primaryClassId, schoolId: userData.schoolId,
+        tenantId: userData.tenantId,
         date, type, reason: document.getElementById('attend-reason').value,
         suspendUntil: type==='suspend' ? document.getElementById('suspend-until').value : null,
             createdAt: firebase.firestore.FieldValue.serverTimestamp()

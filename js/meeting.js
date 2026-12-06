@@ -76,20 +76,67 @@ async function init() {
             audio: true
         });
         document.getElementById('local-video').srcObject = myStream;
-    } catch (e) { console.warn("Media failed", e); }
+    } catch (e) {
+        console.warn("Media failed", e);
+        // カメラ/マイクが無い環境では壊れた映像タイルの代わりに案内を出す
+        const videoEl = document.getElementById('local-video');
+        if (videoEl) videoEl.style.display = 'none';
+        const container = document.getElementById('local-video-container');
+        if (container && !document.getElementById('local-no-media')) {
+            const note = document.createElement('div');
+            note.id = 'local-no-media';
+            note.className = 'text-gray-400 text-sm text-center py-8';
+            note.textContent = 'カメラ・マイクが利用できません（音声のみで参加します）';
+            container.insertBefore(note, container.firstChild);
+        }
+    }
 
     peer = new Peer({ host: '0.peerjs.com', port: 443, secure: true });
-    peer.on('open', id => { myId = id; joinMeetingRoom(); });
+    // PeerJS への接続が確立しないまま放置されると「接続準備中...」のまま
+    // 原因不明になるため、タイムアウトとエラーを明示する。
+    const peerOpenTimeout = setTimeout(() => {
+        if (!myId) {
+            const roomEl = document.getElementById('room-name');
+            if (roomEl) roomEl.textContent = '接続できません（ネットワークを確認してください）';
+            if (typeof showDialog === 'function') {
+                showDialog('会議サーバーに接続できませんでした。ネットワーク環境を確認して、入り直してください。');
+            }
+        }
+    }, 15000);
+    peer.on('open', id => { clearTimeout(peerOpenTimeout); myId = id; joinMeetingRoom(); });
+    peer.on('error', err => {
+        console.error('Peer error:', err);
+        const roomEl = document.getElementById('room-name');
+        if (roomEl) roomEl.textContent = '接続エラーが発生しました';
+    });
     peer.on('call', call => {
         call.answer(myStream);
         handleIncomingStream(call);
     });
 }
 
-function joinMeetingRoom() {
+// 参加者の鮮度判定: 最終活動からこの秒数以内なら「現在参加中」とみなす。
+// beforeunload が発火せずに残った過去セッションの presence を数えないため。
+const PRESENCE_FRESH_MS = 120 * 1000;
+const PRESENCE_HEARTBEAT_MS = 20 * 1000;
+let presenceHeartbeat = null;
+
+function isPresenceFresh(data) {
+    if (!data) return false;
+    const ts = data.lastActive;
+    // サーバータイムスタンプ反映待ち (書き込み直後) は参加中とみなす
+    if (!ts) return true;
+    const ms = typeof ts.toMillis === 'function' ? ts.toMillis() : (ts.seconds ? ts.seconds * 1000 : 0);
+    if (!ms) return true;
+    return (Date.now() - ms) <= PRESENCE_FRESH_MS;
+}
+
+async function joinMeetingRoom() {
     const meetingRef = db.collection('meetings').doc(channelId);
     // ルールは参加者の読み取りを「親 meetings 文書の schoolId」で判定するため、親文書を必ず用意する。
     // 作成・更新できるのは先生・管理者のみ (ルール)。生徒の場合は失敗しても参加処理は続行する。
+    // 親文書の確定を待ってから参加登録と購読を始める (同時に走らせると親が無い
+    // 状態で読み取りが拒否されることがあるため)。
     const parentData = {
         classId: groupId,
         channelId: channelId,
@@ -97,34 +144,70 @@ function joinMeetingRoom() {
     };
     if (userData && userData.schoolId) parentData.schoolId = userData.schoolId;
     if (userData && userData.tenantId) parentData.tenantId = userData.tenantId;
-    meetingRef.set(parentData, { merge: true }).catch(e => console.warn('Meeting parent doc setup skipped:', e));
+    try {
+        await meetingRef.set(parentData, { merge: true });
+    } catch (e) {
+        console.warn('Meeting parent doc setup skipped:', e);
+    }
 
-    meetingRef.collection('participants').doc(myId).set({
-        userId: currentUser.uid, uid: currentUser.uid, name: userData.name, isTeacher, isCameraOn: isCamOn, isMicOn,
-        lastActive: firebase.firestore.FieldValue.serverTimestamp()
-    }).catch(e => {
+    // 自分の参加登録 (ホスト自身も参加者に含める)
+    try {
+        await meetingRef.collection('participants').doc(myId).set({
+            userId: currentUser.uid, uid: currentUser.uid, name: userData.name, isTeacher, isCameraOn: isCamOn, isMicOn,
+            lastActive: firebase.firestore.FieldValue.serverTimestamp()
+        });
+    } catch (e) {
         // D14: 参加登録の失敗は無言にしない (親文書未作成などで拒否される場合がある)。
         // 入室自体はできているため、参加者一覧に出ない旨だけを伝える。
         console.error('Participant registration failed:', e);
         if (typeof showDialog === 'function') {
             showDialog('参加者一覧への登録に失敗しました。入室はできていますが、他の参加者に表示されません。\n(' + (e && e.message ? e.message : e) + ')');
         }
-    });
+    }
+
+    // 参加中を示す (接続準備中表示を解除する)
+    const roomEl = document.getElementById('room-name');
+    if (roomEl) roomEl.textContent = '会議中';
+
+    // ハートビート: 定期的に最終活動を更新し、自分の presence を生かす。
+    if (presenceHeartbeat) clearInterval(presenceHeartbeat);
+    presenceHeartbeat = setInterval(() => {
+        meetingRef.collection('participants').doc(myId).set(
+            { lastActive: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true }
+        ).catch(e => console.warn('Presence heartbeat failed:', e));
+    }, PRESENCE_HEARTBEAT_MS);
+
+    // 古い presence (過去セッションの残存) をベストエフォートで掃除する。
+    // 他人の文書を消せるのは先生・管理者のみ (ルール)。生徒は自分の分だけ。
+    // 失敗しても数え方は鮮度フィルタで正しくなるため無視する。
+    meetingRef.collection('participants').get().then(snap => {
+        snap.forEach(doc => {
+            if (!isPresenceFresh(doc.data())) {
+                doc.ref.delete().catch(() => {});
+            }
+        });
+    }).catch(() => {});
 
     meetingRef.collection('participants').onSnapshot(snap => {
-        document.getElementById('participant-count').textContent = `参加者: ${snap.size}名`;
+        // 現在参加中の人数だけを数える (古い presence は数えない)
+        let freshCount = 0;
+        snap.forEach(doc => { if (isPresenceFresh(doc.data())) freshCount++; });
+        document.getElementById('participant-count').textContent = `参加者: ${freshCount}名`;
         snap.forEach(doc => {
             const pid = doc.id;
-            if (pid !== myId && !peers[pid]) { setTimeout(() => connectToNewUser(pid), 500); }
+            if (pid !== myId && !peers[pid] && isPresenceFresh(doc.data())) { setTimeout(() => connectToNewUser(pid), 500); }
         });
-        const activeIds = snap.docs.map(d => d.id);
+        const activeIds = snap.docs.filter(d => isPresenceFresh(d.data())).map(d => d.id);
         Object.keys(peers).forEach(pid => { if (!activeIds.includes(pid)) removeVideoStream(pid); });
     }, err => {
         console.error(err);
         document.getElementById('participant-count').textContent = '参加者: 取得エラー';
     });
 
-    window.addEventListener('beforeunload', () => { meetingRef.collection('participants').doc(myId).delete(); });
+    const removePresence = () => { meetingRef.collection('participants').doc(myId).delete().catch(() => {}); };
+    window.addEventListener('beforeunload', removePresence);
+    // beforeunload が発火しない環境でも除去を試みる
+    window.addEventListener('pagehide', removePresence);
 }
 
 function connectToNewUser(pid) {
@@ -248,6 +331,11 @@ function updatePresence(data) {
 }
 
 function hangup() {
+    if (presenceHeartbeat) { clearInterval(presenceHeartbeat); presenceHeartbeat = null; }
+    // 退出時に自分の presence を明示的に除去する (beforeunload だけでは残る場合があるため)
+    if (myId && channelId) {
+        db.collection('meetings').doc(channelId).collection('participants').doc(myId).delete().catch(() => {});
+    }
     if(myStream) myStream.getTracks().forEach(t => t.stop());
     window.close();
 }

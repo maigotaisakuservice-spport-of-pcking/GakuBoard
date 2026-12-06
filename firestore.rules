@@ -34,6 +34,15 @@ match /databases/{database}/documents {
 // 読めるのは暗号文＋ラップ済みデータ鍵だけで、平文キーは含まれない。write は super_admin のみで、
 // かつ平文 apiKey フィールドを含む書き込みは拒否する（旧形式の再保存をルールで防ぐ）。
 // ※ 復号されたキーは認可された利用者のブラウザに届くため、サーバ側プロキシの代わりにはならない。
+// v3.3 (2026-12-06, ポータル表示修正): portal_links の read を同一テナントの全員に許可する。
+// テナント共通リンクは文書に schoolId が無く、v3.2 までの read（docSchoolIsMine か tenant_admin のみ）
+// では先生・生徒・学校管理者から読めなかった。書き込みは変更なし（登録・削除は従来どおり管理者のみ）。
+// v3.3 追加 (2026-12-06, 通し確認の不具合修正): (a) activities の read に resource == null を追加。
+// 画面共有の文書は誰かが共有を始めるまで存在せず、存在しない文書の get は resource.data 参照で
+// 拒否されていたため、生徒側が常時「読み込みエラー」になっていた。存在しない文書に漏れるデータは無い。
+// (b) daily_records の read に同一テナントの tenant_admin を追加。ユーザー削除時の記録掃除で
+// 権限エラーが出ていたため。新規記録には tenantId が付く（student-dashboard.js の submitDaily /
+// submitAttendance）。tenantId の無い過去の記録は従来どおり読めない。
 // 5. meetings / activities の全面書き込みを廃止。meetings/{id}/participants 等、
 // ルールが無かった保存先にも明示ルールを追加（無ければ全拒否のまま）。
 // 6. 全コレクションに所属（tenantId / schoolId / classId）照合を追加。ロール名だけの判定をやめた。
@@ -388,6 +397,7 @@ allow read: if isAuthenticated() && hasUserDoc() && (
 resource.data.studentId == request.auth.uid
 || isSuperAdmin()
 || ((hasRole('teacher') || hasRole('school_admin')) && resource.data.schoolId == userData().schoolId)
+|| (hasRole('tenant_admin') && docTenantIsMine())
 );
 // create: 本人のみ。schoolId / classId は自分の所属と一致必須（他校への付け替えを防ぐ）。
 // adminNotified=true を最初から付ける偽装（要対応の検知すり抜け）を禁止。コメントは2000文字まで。
@@ -409,7 +419,7 @@ allow delete: if isSuperAdmin() || (hasRole('tenant_admin') && docTenantIsMine()
 // create は request.resource.data だけで判定し、update / delete は既存文書の所属で判定する。
 
 match /portal_links/{linkId} {
-allow read: if isSuperAdmin() || docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine());
+allow read: if isSuperAdmin() || docTenantIsMine() || docSchoolIsMine();
 allow create: if isSuperAdmin()
 || (hasRole('tenant_admin') && newDocTenantIsMine())
 || ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine());
@@ -549,7 +559,7 @@ allow update, delete: if isSuperAdmin()
 // --- Activities（画面共有の制御フィールド。全面書き込みを廃止）---
 
 match /activities/{activityId} {
-allow read: if isSuperAdmin() || docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine());
+allow read: if isSuperAdmin() || resource == null || docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine());
 allow create: if isSuperAdmin()
 || (hasRole('tenant_admin') && newDocTenantIsMine())
 || ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine());

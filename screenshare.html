@@ -101,11 +101,28 @@
                 initPeer(user.uid);
                 setupFirestoreListener();
                 setupUI();
+                // 先生が開いたら activities 文書が無ければ作っておく (生徒側の購読エラー防止)
+                if (mode === 'teacher') ensureActivityDocExists();
             } else {
                 window.location.href = 'login.html';
             }
         });
         });
+
+        // 先生が画面共有ページを開いたら、activities 文書が無ければ作っておく。
+        // 文書が存在しない間、生徒側の購読はルールにより拒否され「読み込みエラー」に
+        // なるため (resource.data 依存のルールは存在しない文書を読めない)。
+        // 既に共有中の場合は上書きしない (isPresenting を壊さない)。
+        async function ensureActivityDocExists() {
+            try {
+                const doc = await db.collection('activities').doc(activityId).get();
+                if (!doc.exists) {
+                    await db.collection('activities').doc(activityId).set(activityPayload({ isPresenting: false }), { merge: true });
+                }
+            } catch (e) {
+                console.warn('Activity doc setup skipped:', e);
+            }
+        }
 
         function initPeer(uid) {
             peer = new Peer({

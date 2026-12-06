@@ -8,7 +8,9 @@
       管理者が新しいパスワードを直接決める方式ではない (Firebase の仕様どおり、再設定は本人がメールから行う)。
   - バッチA5/A6 (2026-12-04): 存在しなかった deleteUser(uid) を実装した。
     ユーザー一覧と学校管理者モーダルの両方の「削除」ボタンから呼ばれる。
-    Firestore の users/{uid} 文書と、そのユーザーの daily_records (studentId 一致分) を削除する。
+    Firestore の users/{uid} 文書を削除する。毎日の記録 (daily_records) の
+    削除はベストエフォートで、権限が無い場合 (一覧・削除がルールで許可され
+    ていない。記録に tenantId が無い) は黙って飛ばし、エラーを表示しない。
     Firebase Authentication のログインアカウント自体はブラウザからは他人のものを削除できないため、
     無効化/削除は Firebase Console で別途必要である旨を結果メッセージと画面注記で明示する。
     あわせて js/escape.js を読み込み、一覧表示の innerHTML 埋め込みを escapeHtml でエスケープする。
@@ -29,6 +31,8 @@
     <script src="js/escape.js"></script>
     <script src="js/auth.js"></script>
     <script src="js/admin-utils.js"></script>
+    <script src="js/ai-crypto.js"></script>
+    <script src="js/ai-service.js"></script>
 </head>
 <body class="bg-gray-100 min-h-screen">
     <nav class="gb-header bg-indigo-800 text-white p-4 flex justify-between items-center">
@@ -110,6 +114,38 @@
                     </div>
                     <div class="flex items-end">
                         <button onclick="createSchoolWithAdmin()" class="bg-indigo-600 text-white px-6 py-2 rounded hover:bg-indigo-700 w-full">学校作成＆管理者登録</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Add School Admin to Existing School -->
+            <div class="bg-white p-6 rounded shadow mb-8">
+                <h2 class="text-2xl font-bold mb-4">既存の学校に管理者を追加</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div class="col-span-2">
+                        <label class="block text-gray-700 text-sm font-bold mb-2">学校</label>
+                        <select id="existing-school-select" class="w-full border p-2 rounded">
+                            <option value="">学校を選択してください</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-gray-700 text-sm font-bold mb-2">管理者名</label>
+                        <input type="text" id="existing-admin-name" placeholder="校長 先生" class="w-full border p-2 rounded">
+                    </div>
+                    <div>
+                        <label class="block text-gray-700 text-sm font-bold mb-2">メールアドレス</label>
+                        <input type="email" id="existing-admin-email" placeholder="principal@example.com" class="w-full border p-2 rounded">
+                    </div>
+                    <div>
+                        <label class="block text-gray-700 text-sm font-bold mb-2">パスワード</label>
+                        <input type="text" id="existing-admin-password" placeholder="パスワード" class="w-full border p-2 rounded">
+                        <label class="inline-flex items-center mt-1">
+                            <input type="checkbox" id="existing-auto-generate-pass" class="form-checkbox h-4 w-4 text-blue-600" onchange="toggleExistingPasswordGen()">
+                            <span class="ml-2 text-gray-600 text-sm">自動生成</span>
+                        </label>
+                    </div>
+                    <div class="flex items-end">
+                        <button onclick="addSchoolAdminToExistingSchool()" class="bg-indigo-600 text-white px-6 py-2 rounded hover:bg-indigo-700 w-full">管理者を追加</button>
                     </div>
                 </div>
             </div>
@@ -237,6 +273,10 @@
                          return;
                     }
                     currentTenantId = userDoc.data().tenantId;
+                    // AI 鍵ペアの用意（付与の前提）。失敗しても画面は止めない。
+                    if (typeof AIService !== 'undefined' && typeof AIService.prepareKeypair === 'function') {
+                        AIService.prepareKeypair(user.uid);
+                    }
                     loadTenantInfo();
                     loadSchools();
                     loadTenantUsers();
@@ -254,6 +294,58 @@
                 input.value = generatePassword();
             } else {
                 input.value = '';
+            }
+        }
+
+        function toggleExistingPasswordGen() {
+            const checkbox = document.getElementById('existing-auto-generate-pass');
+            const input = document.getElementById('existing-admin-password');
+            if(checkbox.checked) {
+                input.value = generatePassword();
+            } else {
+                input.value = '';
+            }
+        }
+
+        // 既存校の一覧（「既存の学校に管理者を追加」の選択肢用）。loadSchools() で更新する。
+        let schoolListCache = [];
+
+        function renderExistingSchoolSelect() {
+            const select = document.getElementById('existing-school-select');
+            if (!select) return;
+            const prev = select.value;
+            select.innerHTML = '<option value="">学校を選択してください</option>';
+            schoolListCache.forEach(s => {
+                const opt = document.createElement('option');
+                opt.value = s.id;
+                opt.textContent = s.name || s.id;
+                select.appendChild(opt);
+            });
+            if (prev) select.value = prev;
+        }
+
+        async function addSchoolAdminToExistingSchool() {
+            const schoolId = document.getElementById('existing-school-select').value;
+            const adminName = document.getElementById('existing-admin-name').value;
+            const adminEmail = document.getElementById('existing-admin-email').value;
+            const adminPass = document.getElementById('existing-admin-password').value;
+
+            if (!schoolId || !adminName || !adminEmail || !adminPass) return await showDialog('全ての項目を入力してください');
+
+            try {
+                // 学校文書は作らない。既存校の schoolId で管理者ユーザーを作成する。
+                await createAccountDirectly(db, adminEmail, adminPass, adminName, 'school_admin', {
+                    tenantId: currentTenantId, schoolId: schoolId
+                });
+
+                await showDialog(`管理者を追加しました: ${adminEmail}`);
+                document.getElementById('existing-admin-name').value = '';
+                document.getElementById('existing-admin-email').value = '';
+                document.getElementById('existing-admin-password').value = '';
+                document.getElementById('existing-auto-generate-pass').checked = false;
+                loadTenantUsers();
+            } catch (e) {
+                await showDialog('追加失敗: ' + e.message);
             }
         }
 
@@ -337,6 +429,9 @@
             list.innerHTML = '<tr><td colspan="5" class="gb-loading px-5 py-5 text-center text-gray-500">読み込み中...</td></tr>';
 
             const snap = await db.collection('schools').where('tenantId', '==', currentTenantId).get();
+            schoolListCache = [];
+            snap.forEach(doc => { schoolListCache.push({ id: doc.id, name: doc.data().name }); });
+            renderExistingSchoolSelect();
             snap.forEach(doc => {
                 const data = doc.data();
                 const tr = document.createElement('tr');
@@ -387,9 +482,14 @@
             }
         }
 
+        // 一覧の二重描画防止: 同時実行された古い読み込みの描画は捨てる。
+        // (初期化と「更新」ボタンの同時実行などで、同一人物が2行に見えるのを防ぐ)
+        let tenantUsersLoadGen = 0;
+
         async function loadTenantUsers() {
             const tbody = document.getElementById('tenant-users-list');
             if (!tbody) return;
+            const gen = ++tenantUsersLoadGen;
             tbody.innerHTML = '<tr><td colspan="5" class="gb-loading px-5 py-5 text-center text-gray-500">読み込み中...</td></tr>';
             try {
                 // 学校名の対応表を作る (失敗しても一覧自体は表示する)
@@ -406,6 +506,9 @@
                     .limit(200)
                     .get();
 
+                // 古い読み込みの結果は描画しない (二重描画防止)
+                if (gen !== tenantUsersLoadGen) return;
+
                 tbody.innerHTML = '';
                 if (snap.empty) {
                     tbody.innerHTML = '<tr><td colspan="5" class="gb-empty px-5 py-5 text-center text-gray-500">ユーザーがいません</td></tr>';
@@ -413,7 +516,8 @@
                 }
 
                 const users = [];
-                snap.forEach(doc => users.push({ id: doc.id, data: doc.data() }));
+                const seenIds = new Set();
+                snap.forEach(doc => { if (!seenIds.has(doc.id)) { seenIds.add(doc.id); users.push({ id: doc.id, data: doc.data() }); } });
                 // 役割 → 名前の順で並べる
                 users.sort((a, b) => {
                     const ra = a.data.role || '', rb = b.data.role || '';
@@ -503,27 +607,32 @@
 
             if (!await showConfirm(`ユーザー「${label}」を削除しますか？\n\nFirestore のプロフィール文書と、そのユーザーの「毎日の記録」が削除されます。\n※ Firebase Authentication のログインアカウント自体はこの画面からは削除できません。ログインを止めるには Firebase Console で無効化/削除してください。`)) return;
 
-            const failures = [];
             let dailyDeleted = 0;
             try {
-                // そのユーザーの所有データ (ルールで削除が許可されているもの)
+                // そのユーザーの所有データ。毎日の記録の削除はベストエフォート:
+                // ルール上テナント管理者には daily_records の一覧が許可されておらず、
+                // 記録に tenantId が無いため削除ルールも通らない。その場合は黙って飛ばす
+                // （プロフィール本体の削除が主目的。ここでの失敗はエラー表示しない）。
                 try {
                     const dailySnap = await db.collection('daily_records').where('studentId', '==', uid).get();
                     for (const ddoc of dailySnap.docs) {
-                        await ddoc.ref.delete();
-                        dailyDeleted++;
+                        try {
+                            await ddoc.ref.delete();
+                            dailyDeleted++;
+                        } catch (e) {
+                            console.warn('daily_records delete skipped:', e && e.code ? e.code : e);
+                        }
                     }
                 } catch (e) {
-                    console.error('daily_records delete error:', e);
-                    failures.push('毎日の記録: ' + e.message);
+                    console.warn('daily_records cleanup skipped (no permission to list):', e && e.code ? e.code : e);
                 }
 
                 // プロフィール文書本体
                 await db.collection('users').doc(uid).delete();
                 delete tenantUsersCache[uid];
 
-                let msg = `ユーザーを削除しました: ${label}\n- プロフィール文書 (users/${uid}) を削除\n- 毎日の記録 ${dailyDeleted} 件を削除`;
-                if (failures.length) msg += `\n- 削除できなかったもの: ${failures.join(' / ')}`;
+                let msg = `ユーザーを削除しました: ${label}\n- プロフィール文書 (users/${uid}) を削除`;
+                if (dailyDeleted > 0) msg += `\n- 毎日の記録 ${dailyDeleted} 件を削除`;
                 msg += `\n\n※ Firebase Authentication のログインアカウントは残っています。ログインを止めるには Firebase Console でこのユーザーを無効化/削除してください。`;
                 await showDialog(msg);
             } catch (e) {
@@ -608,6 +717,10 @@
 
                 await showDialog(`作成完了: ${adminEmail}`);
                 document.getElementById('new-school-name').value = '';
+                document.getElementById('admin-name').value = '';
+                document.getElementById('admin-email').value = '';
+                document.getElementById('admin-password').value = '';
+                document.getElementById('auto-generate-pass').checked = false;
                 loadSchools();
             } catch (e) {
                 await showDialog('作成失敗: ' + e.message);

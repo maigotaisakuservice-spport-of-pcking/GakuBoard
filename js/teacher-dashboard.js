@@ -85,14 +85,19 @@ auth.onAuthStateChanged(async user => {
                 }
             } catch(e) { console.warn("Feature flag check failed", e); }
 
+            // AI 鍵ペアの用意（付与の前提）。失敗しても画面は止めない。
+            if (typeof AIService !== 'undefined' && typeof AIService.prepareKeypair === 'function') {
+                AIService.prepareKeypair(currentUser.uid);
+            }
+
             // Check AI Config
+            // AI が使えない場合もボタンは隠さず、無効化して理由を表示する
+            // （隠すと「ボタンが無い」ように見えて原因が分からないため）。
             try {
                 const aiConfig = await AIService.getConfig(data.tenantId);
-                const aiBtn = document.getElementById('btn-ai-draft');
-                if (!aiConfig.enabled) { if(aiBtn) aiBtn.style.display = 'none'; }
+                setAiDraftAvailability(aiConfig);
             } catch(e) {
-                const aiBtn = document.getElementById('btn-ai-draft');
-                if(aiBtn) aiBtn.style.display = 'none';
+                setAiDraftAvailability({ enabled: false, message: 'AIの設定を確認できませんでした。通信環境を確認してください。' });
             }
 
             // Set date pickers (ローカル日付で初期化する。valueAsDate は UTC 換算で前日になることがある)
@@ -304,6 +309,7 @@ async function addMaterial() {
     });
     if (!ok) return;
     document.getElementById('mat-title').value = ''; document.getElementById('mat-url').value = ''; loadMaterials();
+    await showDialog('教材を追加しました');
 }
 async function deleteMaterial(id) { if(await showConfirm("削除しますか？")) { await db.collection('materials').doc(id).delete(); loadMaterials(); } }
 
@@ -312,7 +318,7 @@ async function loadPortalLinks() {
     const container = document.getElementById('portal-list-edit'); container.innerHTML = '';
     try {
     const snap = await db.collection('portal_links').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get();
-    if (snap.empty) { container.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">リンクが登録されていません</p>'; return; }
+    if (snap.empty) { container.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">リンクが登録されていません</p>'; }
     snap.forEach(doc => {
         const d = doc.data();
         const div = document.createElement('div'); div.className = "bg-gray-50 p-3 rounded-lg flex flex-col items-center relative group border";
@@ -320,6 +326,28 @@ async function loadPortalLinks() {
         container.appendChild(div);
     });
     } catch (e) { console.error(e); showListError(container); }
+    // テナント共通・学校共通のリンクも表示する（閲覧のみ。ルール v3.3 で同一テナントの全員が読める）。
+    const shared = document.getElementById('portal-list-shared');
+    if (shared) {
+        shared.innerHTML = '';
+        try {
+            const snapTenant = await db.collection('portal_links').where('tenantId', '==', currentProfile.tenantId).where('isTenantWide', '==', true).get();
+            snapTenant.forEach(doc => renderSharedPortalLink(doc.data(), shared));
+        } catch (e) { console.warn('Tenant-wide portal links unavailable:', e); }
+        try {
+            const snapSchool = await db.collection('portal_links').where('schoolId', '==', currentProfile.schoolId).where('isSchoolWide', '==', true).get();
+            snapSchool.forEach(doc => renderSharedPortalLink(doc.data(), shared));
+        } catch (e) { console.warn('School-wide portal links unavailable:', e); }
+        if (!shared.children.length) shared.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">共通のアプリはありません</p>';
+    }
+}
+function renderSharedPortalLink(d, container) {
+    const a = document.createElement('a');
+    a.href = (function(){ try { var u = new URL(d.url, window.location.href); return (u.protocol === 'https:' || u.protocol === 'http:') ? u.href : '#'; } catch (e) { return '#'; } })();
+    a.target = "_blank"; a.rel = "noopener";
+    a.className = "bg-gray-50 p-3 rounded-lg flex flex-col items-center border hover:shadow-md transition";
+    a.innerHTML = `<img src="${sanitizeUrl(d.iconUrl || 'https://via.placeholder.com/64')}" class="w-12 h-12 rounded mb-2 object-cover"><span class="font-bold text-xs text-center truncate w-full">${escapeHtml(d.title || '')}</span>`;
+    container.appendChild(a);
 }
 async function addPortalLink() {
     const title = document.getElementById('link-title').value; const url = document.getElementById('link-url').value; const iconUrl = document.getElementById('link-icon').value;
@@ -430,6 +458,25 @@ async function viewSurveyResults(surveyId, title) {
     await showDialog(resStr || "まだ回答がありません");
 }
 
+// AI下書きボタンの有効・無効を切り替える（無効時は理由を表示する。隠さない）。
+function setAiDraftAvailability(aiConfig) {
+    const btn = document.getElementById('btn-ai-draft');
+    const note = document.getElementById('ai-draft-note');
+    if (!btn) return;
+    if (aiConfig && aiConfig.enabled) {
+        btn.disabled = false;
+        btn.classList.remove('opacity-50', 'cursor-not-allowed');
+        if (note) note.classList.add('hidden');
+    } else {
+        btn.disabled = true;
+        btn.classList.add('opacity-50', 'cursor-not-allowed');
+        if (note) {
+            note.textContent = 'AI下書きは現在利用できません。' + ((aiConfig && aiConfig.message) || '') + '（AIの利用にはスーパー管理者による設定と付与が必要です）';
+            note.classList.remove('hidden');
+        }
+    }
+}
+
 // --- DAILY RECORDS (Health SOS) ---
 async function loadDailyRecords() {
     if (!currentClassId) return;
@@ -487,7 +534,7 @@ async function draftAnnouncementWithAI() {
     const topic = await showInputDialog("AI下書きのトピックを入力してください", { title: 'AI下書き', placeholder: '例: 運動会のお知らせ', okText: '生成' });
     if (!topic) return;
     const btn = document.getElementById('btn-ai-draft'); btn.textContent = "AI生成中..."; btn.disabled = true;
-    try { const draft = await AIService.draftAnnouncement(userDoc.data().tenantId, topic); document.getElementById('announce-body').value = draft; } catch(e) { await showDialog("AI生成エラー"); }
+    try { const draft = await AIService.draftAnnouncement(userDoc.data().tenantId, topic); document.getElementById('announce-body').value = draft; } catch(e) { await showDialog(e && e.message ? e.message : "AI生成エラー"); }
     finally { btn.innerHTML = '<i class="fa-solid fa-robot"></i> AI下書き'; btn.disabled = false; }
 }
 async function postAnnouncement() {

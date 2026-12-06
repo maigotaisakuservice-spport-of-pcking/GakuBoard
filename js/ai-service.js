@@ -50,6 +50,25 @@ function extractGeminiText(data) {
 const AIService = {
 
     /**
+     * ダッシュボード読み込み時に呼ぶ鍵ペア用意 (2026-12-06)。
+     * 鍵ペアが無ければ生成して公開鍵を users/{uid}.publicKey に登録する
+     * （ルール v3.2 で publicKey のみの本人更新は許可済み）。
+     * 失敗しても画面は止めない。付与は後からでもできる。
+     * 戻り値は返さない（fire-and-forget で呼ぶこと）。
+     */
+    async prepareKeypair(uid) {
+        if (!uid) return;
+        if (typeof AICrypto === 'undefined' || typeof AICrypto.ensureKeypair !== 'function') return;
+        try {
+            await AICrypto.ensureKeypair(uid);
+        } catch (e) {
+            // 'no-keypair'（別端末で作った鍵）や 'unsupported' など。
+            // この端末では AI を使えないが、画面の他の機能には影響しない。
+            console.warn('AI keypair not ready:', e && e.code ? e.code : e);
+        }
+    },
+
+    /**
      * Check if AI is enabled for the tenant and get config.
      * ハイブリッド暗号化 (2026-12-06): private_config/ai のエンベロープを
      * 自分の秘密鍵で復号して Gemini キーを取り出す。

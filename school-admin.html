@@ -251,10 +251,11 @@
             <div class="bg-white p-6 rounded shadow mb-8 border-l-4 border-red-500">
                 <div class="flex justify-between items-center mb-4">
                     <h2 class="text-2xl font-bold text-red-700">要確認・体調不良者リスト</h2>
-                    <button onclick="analyzeRiskWithAI()" id="btn-ai-analyze" class="bg-indigo-600 text-white px-4 py-2 rounded shadow hover:bg-indigo-700 flex items-center gap-2">
+                    <button onclick="analyzeRiskWithAI()" id="btn-ai-analyze" class="bg-indigo-600 text-white px-4 py-2 rounded shadow hover:bg-indigo-700 flex items-center gap-2 disabled:opacity-50">
                         <span><i class="fas fa-brain"></i></span> AIリスク分析 (SOS検知)
                     </button>
                 </div>
+                <p id="ai-analyze-note" class="text-xs text-gray-500 mb-4 hidden"></p>
                 <p class="mb-4 text-sm text-gray-600">37.5℃以上、または気分が優れない生徒、および先生から通知された生徒が表示されます。(直近24時間)</p>
 
                 <div class="overflow-x-auto">
@@ -429,16 +430,19 @@
                     currentSchoolId = data.schoolId;
                     currentTenantId = data.tenantId;
 
+                    // AI 鍵ペアの用意（付与の前提）。失敗しても画面は止めない。
+                    if (typeof AIService !== 'undefined' && typeof AIService.prepareKeypair === 'function') {
+                        AIService.prepareKeypair(user.uid);
+                    }
+
                     // Check AI Config
+                    // AI が使えない場合もボタンは隠さず、無効化して理由を表示する
+                    // （隠すと「ボタンが無い」ように見えて原因が分からないため）。
                     try {
                         const aiConfig = await AIService.getConfig(currentTenantId);
-                        if (!aiConfig.enabled) {
-                            const btn = document.getElementById('btn-ai-analyze');
-                            if(btn) btn.style.display = 'none';
-                        }
+                        setAiAnalyzeAvailability(aiConfig);
                     } catch(e) {
-                        const btn = document.getElementById('btn-ai-analyze');
-                        if(btn) btn.style.display = 'none';
+                        setAiAnalyzeAvailability({ enabled: false, message: 'AIの設定を確認できませんでした。通信環境を確認してください。' });
                     }
 
                     loadSchoolInfo();
@@ -850,6 +854,25 @@
                     ? '読み込みに失敗しました。検索用の複合インデックスが未作成の可能性があります。Firebase Console の Firestore「インデックス」から作成してください。'
                     : '読み込みエラー';
                 list.innerHTML = '<tr><td colspan="7" class="p-4 text-center text-red-500">' + escapeHtml(idxMsg) + '</td></tr>';
+            }
+        }
+
+        // SOS分析ボタンの有効・無効を切り替える（無効時は理由を表示する。隠さない）。
+        function setAiAnalyzeAvailability(aiConfig) {
+            const btn = document.getElementById('btn-ai-analyze');
+            const note = document.getElementById('ai-analyze-note');
+            if (!btn) return;
+            if (aiConfig && aiConfig.enabled) {
+                btn.disabled = false;
+                btn.classList.remove('opacity-50', 'cursor-not-allowed');
+                if (note) note.classList.add('hidden');
+            } else {
+                btn.disabled = true;
+                btn.classList.add('opacity-50', 'cursor-not-allowed');
+                if (note) {
+                    note.textContent = 'AIリスク分析は現在利用できません。' + ((aiConfig && aiConfig.message) || '') + '（AIの利用にはスーパー管理者による設定と付与が必要です）';
+                    note.classList.remove('hidden');
+                }
             }
         }
 

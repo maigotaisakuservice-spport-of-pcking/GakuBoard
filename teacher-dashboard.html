@@ -139,6 +139,10 @@
                         <div id="portal-list-edit" class="grid grid-cols-2 md:grid-cols-3 gap-3">
                             <!-- Icons -->
                         </div>
+                        <h4 class="font-bold text-sm text-gray-600 mt-6 mb-2">テナント・学校共通のアプリ（閲覧のみ）</h4>
+                        <div id="portal-list-shared" class="grid grid-cols-2 md:grid-cols-3 gap-3">
+                            <!-- Shared links (tenant-wide / school-wide, read-only) -->
+                        </div>
                     </div>
                 </div>
             </section>
@@ -238,8 +242,9 @@
                     <input type="text" id="announce-title" placeholder="件名" class="w-full border p-2 rounded mb-2 font-bold">
                     <div class="relative">
                         <textarea id="announce-body" placeholder="本文" class="w-full border p-2 rounded mb-2 h-32"></textarea>
-                        <button onclick="draftAnnouncementWithAI()" id="btn-ai-draft" class="absolute bottom-4 right-2 bg-indigo-500 text-white text-xs px-2 py-1 rounded hover:bg-indigo-600 opacity-90 shadow"><i class="fa-solid fa-robot"></i> AI下書き</button>
+                        <button onclick="draftAnnouncementWithAI()" id="btn-ai-draft" class="absolute bottom-4 right-2 bg-indigo-500 text-white text-xs px-2 py-1 rounded hover:bg-indigo-600 opacity-90 shadow disabled:opacity-50"><i class="fa-solid fa-robot"></i> AI下書き</button>
                     </div>
+                    <p id="ai-draft-note" class="text-xs text-gray-500 mt-1 hidden"></p>
                     <button onclick="postAnnouncement()" id="btn-post-announce" class="bg-blue-600 text-white px-6 py-2 rounded font-bold hover:bg-blue-700 transition">送信する</button>
                 </div>
                 <div class="space-y-4" id="announce-history"></div>
