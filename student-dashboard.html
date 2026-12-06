@@ -7,11 +7,9 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="css/common.css">
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+    <script src="js/firebase-ready.js"></script>
     <script src="js/firebase-config.js"></script>
-    <script src="js/firebase-init.js"></script>
+    <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
     <script src="js/auth.js"></script>
     <script src="js/profile-setup.js"></script>
     <style>
@@ -157,6 +155,7 @@
 
                 <div id="panel-daily">
                     <div class="bg-white p-8 rounded-b-xl shadow-lg border-t-4 border-yellow-400">
+                        <p id="daily-check-warning" class="hidden mb-4 p-3 bg-amber-50 border border-amber-200 text-amber-700 text-sm rounded-xl">提出状況の確認に失敗しました。送信すると二重提出になる場合があります。しばらく待ってから開き直してください。</p>
                         <div id="daily-form">
                             <div class="mb-8 text-center">
                                 <p class="font-bold text-gray-500 mb-6 uppercase tracking-wider text-sm">今の気分は？</p>

@@ -5,6 +5,65 @@ if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
 }
 // js/gakutalk.js
 
+// --- GAKU-Talk 初回表示の高速化 (A-1) ---
+// - 所属クラスの取得は Promise.all で並列化 (逐次 await の for ループを廃止)
+// - テナントの GAKU-Talk 有効チェックはグループ一覧の描画をブロックしない
+// - プロフィール＋グループ一覧を sessionStorage にキャッシュし、再訪時は即描画→裏で最新化
+// - キャッシュキーは uid 付き (他ユーザーのデータを誤表示しない)。ログアウト時は
+//   js/auth.js の handleLogout() が消去する。
+const GT_DEBUG = false; // true にすると初期化の各段の所要時間 (ms) を console.info に出す
+const GT_CACHE_TTL_MS = 60 * 60 * 1000; // キャッシュの有効期間 (1時間)。sessionStorage はタブを閉じると消える。
+
+let gtInitStart = 0;
+let gtStages = [];
+let gtSummaryLogged = false;
+function gtMark(label) {
+    if (!GT_DEBUG) return;
+    gtStages.push({ label: label, ms: Math.round(performance.now() - gtInitStart) });
+}
+function gtLogSummary() {
+    if (!GT_DEBUG || gtSummaryLogged) return;
+    gtSummaryLogged = true;
+    const total = Math.round(performance.now() - gtInitStart);
+    console.info('[gakutalk] init ' + total + 'ms: ' + gtStages.map(s => s.label + '=' + s.ms + 'ms').join(', '));
+}
+function gtCacheKey(kind, uid) { return 'gakutalk:' + kind + ':' + uid; }
+function gtReadCache(kind, uid) {
+    try {
+        const raw = sessionStorage.getItem(gtCacheKey(kind, uid));
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return null;
+        if (Date.now() - (parsed.savedAt || 0) > GT_CACHE_TTL_MS) return null;
+        return parsed.value;
+    } catch (e) { return null; }
+}
+function gtWriteCache(kind, uid, value) {
+    try { sessionStorage.setItem(gtCacheKey(kind, uid), JSON.stringify({ savedAt: Date.now(), value: value })); } catch (e) { /* 容量不足等は無視 */ }
+}
+// グループ一覧の同一性判定 (id/name/type のみで比較)
+function gtGroupsKey(gs) {
+    return JSON.stringify((gs || []).map(g => [g.id, g.name, g.type || null]).sort((a, b) => a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0)));
+}
+// プロフィールのうちグループ一覧に影響する部分の同一性判定
+function gtProfileGroupsKey(p) {
+    return JSON.stringify({ c: p.classId || null, a: p.affiliations || null, s: p.schoolId || null, r: p.role || null });
+}
+function gtHasAffiliation(p) {
+    return !!(p.classId || (p.affiliations && p.affiliations.length > 0));
+}
+function gtIsAdminRole(role) {
+    return role === 'school_admin' || role === 'tenant_admin' || role === 'super_admin';
+}
+// 空一覧の表示。所属が無い一般ユーザーには従来の専用メッセージを出す。
+function renderGroupsOrEmpty(groups) {
+    if (groups.length === 0 && !gtIsAdminRole(userData.role) && !gtHasAffiliation(userData)) {
+        document.getElementById('groups-grid').innerHTML = '<p class="col-span-full text-center py-10 text-gray-400">所属しているグループがありません</p>';
+    } else {
+        renderGroups(groups);
+    }
+}
+
 let currentUser = null;
 let userData = null;
 let currentGroupId = null;
@@ -12,87 +71,154 @@ let currentChannelId = null;
 let msgUnsubscribe = null;
 let chanUnsubscribe = null;
 
+// Phase C: Firebase 初期化 (モジュール) の完了後に登録する
+window.__firebaseReady.then(() => {
 auth.onAuthStateChanged(async user => {
-    if (user) {
-        currentUser = user;
-        let doc;
-        try {
-            doc = await db.collection('users').doc(user.uid).get();
-        } catch (e) {
-            console.error(e);
-            await showDialog('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
-            window.location.href = 'login.html';
-            return;
-        }
-        if (doc.exists) {
-            userData = doc.data();
-            if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
-
-            // Check Tenant Settings for GAKU-Talk
-            let tenantDoc;
-            try {
-                tenantDoc = await db.collection('tenants').doc(userData.tenantId).get();
-            } catch (e) {
-                console.error(e);
-                await showDialog('テナント情報の読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
-                window.location.href = 'login.html';
-                return;
-            }
-            if(!tenantDoc.exists || tenantDoc.data().gakutalkEnabled !== true) {
-                await showDialog("GAKU-Talkは現在ご利用いただけません（テナント管理者により無効化されています）");
-                window.close();
-                return;
-            }
-
-            document.getElementById('user-info').textContent = `${userData.name} さん`;
-            loadGroups();
-        } else {
-            await showDialog('プロフィールが見つかりませんでした。ログイン画面に戻ります。');
-            window.location.href = 'login.html';
-            return;
-        }
-    } else {
+    if (!user) {
         window.location.href = 'login.html';
+        return;
     }
-});
+    currentUser = user;
+    gtInitStart = performance.now();
+    gtStages = [];
+    gtSummaryLogged = false;
 
-async function loadGroups() {
-    const grid = document.getElementById('groups-grid');
-    grid.innerHTML = '<p class="col-span-full text-center py-10 text-gray-400">読み込み中...</p>';
-
-    let query;
-    if (userData.role === 'school_admin' || userData.role === 'tenant_admin' || userData.role === 'super_admin') {
-        query = db.collection('classes').where('schoolId', '==', userData.schoolId);
-    } else {
-        const ids = [];
-        if (userData.classId) ids.push(userData.classId);
-        if (userData.affiliations) userData.affiliations.forEach(a => ids.push(a.classId));
-
-        if (ids.length === 0) {
-            grid.innerHTML = '<p class="col-span-full text-center py-10 text-gray-400">所属しているグループがありません</p>';
-            return;
-        }
-
-        // Split into chunks of 10 for Firestore 'in' query
-        const chunks = [];
-        for (let i = 0; i < ids.length; i += 10) {
-            chunks.push(ids.slice(i, i + 10));
-        }
-
-        const groups = [];
-        for (const chunk of chunks) {
-            const snap = await db.collection('classes').where(firebase.firestore.FieldPath.documentId(), 'in', chunk).get();
-            snap.forEach(d => groups.push({id: d.id, ...d.data()}));
-        }
-
-        renderGroups(groups);
+    // 1) キャッシュがあれば即描画 (uid 付きキーなので他ユーザーのデータは混ざらない)
+    const cachedProfile = gtReadCache('profile', user.uid);
+    if (cachedProfile) {
+        userData = cachedProfile;
+        document.getElementById('user-info').textContent = `${userData.name} さん`;
+        // テナントチェックとグループ一覧を並行開始 (一覧はチェック完了を待たない)
+        checkTenantGakutalk(userData.tenantId);
+        loadGroups(); // キャッシュがあれば即描画、裏で最新化
+        refreshProfile(user.uid); // プロフィールの裏最新化 (所属が変わったら一覧も再取得)
         return;
     }
 
-    const snap = await query.get();
+    // キャッシュ無し: プロフィールを取得
+    let doc;
+    try {
+        doc = await db.collection('users').doc(user.uid).get();
+    } catch (e) {
+        console.error(e);
+        await showDialog('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
+        window.location.href = 'login.html';
+        return;
+    }
+    gtMark('profile-get');
+    if (doc.exists) {
+        userData = doc.data();
+        if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
+        gtWriteCache('profile', user.uid, userData);
+
+        document.getElementById('user-info').textContent = `${userData.name} さん`;
+        // テナントチェックとグループ一覧を並行開始 (一覧はチェック完了を待たない)
+        checkTenantGakutalk(userData.tenantId);
+        loadGroups();
+    } else {
+        await showDialog('プロフィールが見つかりませんでした。ログイン画面に戻ります。');
+        window.location.href = 'login.html';
+        return;
+    }
+});
+});
+
+// テナントの GAKU-Talk 有効チェック。グループ一覧の描画はブロックしない。
+// 無効ならダイアログを出して後から閉じる。取得失敗時はログイン画面へ戻る (従来どおり)。
+function checkTenantGakutalk(tenantId) {
+    db.collection('tenants').doc(tenantId).get().then(tenantDoc => {
+        gtMark('tenant-check');
+        if (!tenantDoc.exists || tenantDoc.data().gakutalkEnabled !== true) {
+            showDialog("GAKU-Talkは現在ご利用いただけません（テナント管理者により無効化されています）").then(() => {
+                window.close();
+                // window.close() が効かないタブ (スクリプトで開いていない場合) の保険:
+                // 閉じられなければログイン画面へ戻す
+                setTimeout(() => { window.location.href = 'login.html'; }, 500);
+            });
+        }
+    }).catch(async e => {
+        console.error(e);
+        await showDialog('テナント情報の読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
+        window.location.href = 'login.html';
+    });
+}
+
+// キャッシュ表示の裏でプロフィールを最新化する。所属が変わっていた場合のみ一覧を再取得する。
+async function refreshProfile(uid) {
+    try {
+        const doc = await db.collection('users').doc(uid).get();
+        if (!doc.exists) return;
+        const fresh = doc.data();
+        if (!fresh.name && fresh.displayName) fresh.name = fresh.displayName;
+        const groupsChanged = gtProfileGroupsKey(fresh) !== gtProfileGroupsKey(userData);
+        const tenantChanged = fresh.tenantId !== userData.tenantId;
+        userData = fresh;
+        gtWriteCache('profile', uid, fresh);
+        const el = document.getElementById('user-info');
+        if (el) el.textContent = `${userData.name} さん`;
+        if (groupsChanged) loadGroups();
+        if (tenantChanged) checkTenantGakutalk(fresh.tenantId); // 所属テナントが変わっていたら有効チェックもやり直す
+    } catch (e) {
+        console.error(e); // 裏での最新化の失敗は画面を止めない
+    }
+}
+
+async function loadGroups() {
+    const grid = document.getElementById('groups-grid');
+
+    // キャッシュがあれば即描画し、裏で最新化する
+    const cached = currentUser ? gtReadCache('groups', currentUser.uid) : null;
+    if (cached) {
+        renderGroupsOrEmpty(cached);
+        gtMark('groups-cache-render');
+        gtLogSummary();
+    } else {
+        grid.innerHTML = '<p class="col-span-full text-center py-10 text-gray-400">読み込み中...</p>';
+    }
+
+    let groups;
+    try {
+        groups = await fetchGroups();
+    } catch (e) {
+        console.error(e);
+        if (!cached) grid.innerHTML = '<p class="col-span-full text-center py-10 text-gray-400">グループの読み込みに失敗しました</p>';
+        return;
+    }
+    gtMark('groups-fetch');
+    if (currentUser) gtWriteCache('groups', currentUser.uid, groups);
+    // キャッシュと内容が変わった場合のみ再描画
+    if (!cached || gtGroupsKey(groups) !== gtGroupsKey(cached)) {
+        renderGroupsOrEmpty(groups);
+    }
+    gtLogSummary();
+}
+
+async function fetchGroups() {
     const groups = [];
-    snap.forEach(d => groups.push({id: d.id, ...d.data()}));
-    renderGroups(groups);
+    if (userData.role === 'school_admin' || userData.role === 'tenant_admin' || userData.role === 'super_admin') {
+        const snap = await db.collection('classes').where('schoolId', '==', userData.schoolId).get();
+        snap.forEach(d => groups.push({id: d.id, ...d.data()}));
+        return groups;
+    }
+
+    const ids = [];
+    if (userData.classId) ids.push(userData.classId);
+    if (userData.affiliations) userData.affiliations.forEach(a => ids.push(a.classId));
+
+    if (ids.length === 0) return groups;
+
+    // Split into chunks of 10 for Firestore 'in' query
+    const chunks = [];
+    for (let i = 0; i < ids.length; i += 10) {
+        chunks.push(ids.slice(i, i + 10));
+    }
+
+    // 逐次 await だったループを Promise.all で並列化 (所属が多いほど効く)
+    const snaps = await Promise.all(chunks.map(chunk =>
+        db.collection('classes').where(firebase.firestore.FieldPath.documentId(), 'in', chunk).get()
+    ));
+    snaps.forEach(snap => snap.forEach(d => groups.push({id: d.id, ...d.data()})));
+    return groups;
 }
 
 function renderGroups(groups) {
@@ -218,7 +344,7 @@ function loadChannels(groupId) {
 }
 
 async function createNewChannel() {
-    const name = prompt("チャネル名を入力してください (例: 連絡事項)");
+    const name = (await showInputDialog("チャネル名を入力してください", { title: 'チャネルの作成', placeholder: '例: 連絡事項', okText: '作成' }) || '').trim();
     if (!name) return;
     try {
         await db.collection('channels').add({
@@ -234,9 +360,13 @@ async function createNewChannel() {
 }
 
 async function editChannel(id, oldName) {
-    const name = prompt("チャネル名を変更:", oldName);
+    const name = (await showInputDialog("チャネル名を変更", { title: 'チャネル名の変更', defaultValue: oldName, okText: '変更' }) || '').trim();
     if (!name || name === oldName) return;
-    await db.collection('channels').doc(id).update({ name: name });
+    try {
+        await db.collection('channels').doc(id).update({ name: name });
+    } catch (e) {
+        await showDialog("変更に失敗しました: " + e.message);
+    }
 }
 
 async function deleteChannel(id) {

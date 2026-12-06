@@ -19,11 +19,9 @@
     <link rel="stylesheet" href="css/common.css">
     <script src="js/dialog.js"></script>
     <script src="js/escape.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+    <script src="js/firebase-ready.js"></script>
     <script src="js/firebase-config.js"></script>
-    <script src="js/firebase-init.js"></script>
+    <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
     <script src="js/auth.js"></script>
     <script src="js/admin-utils.js"></script>
     <script src="js/ai-service.js"></script>
@@ -61,6 +59,10 @@
                 <h3 class="text-lg font-bold mb-4">クラス管理 (ホームルーム)</h3>
                 <div class="flex gap-2 mb-4">
                     <input type="text" id="new-class-name" placeholder="クラス名 (例: 1年A組)" class="border p-2 rounded flex-grow">
+                    <select id="new-class-term" class="border p-2 rounded text-sm" title="期間の種別">
+                        <option value="school_year" selected>年度制</option>
+                        <option value="indefinite">無期限</option>
+                    </select>
                     <button onclick="createClass()" class="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700">作成</button>
                 </div>
                 <ul id="class-list" class="divide-y divide-gray-200 h-64 overflow-y-auto">
@@ -254,7 +256,8 @@
                 </div>
                 <p class="mb-4 text-sm text-gray-600">37.5℃以上、または気分が優れない生徒、および先生から通知された生徒が表示されます。(直近24時間)</p>
 
-                <table class="min-w-full text-sm">
+                <div class="overflow-x-auto">
+                <table class="w-full min-w-[720px] text-sm">
                     <thead class="bg-gray-100">
                         <tr>
                             <th class="p-3 text-left">クラス</th>
@@ -270,6 +273,7 @@
                         <!-- Filled by JS -->
                     </tbody>
                 </table>
+                </div>
             </div>
         </div>
 
@@ -340,6 +344,15 @@
             <input type="hidden" id="settings-class-id">
 
             <div class="mb-4">
+                <label class="block text-sm font-bold text-gray-700 mb-1">期間の種別</label>
+                <select id="settings-term" class="w-full border p-2 rounded text-sm">
+                    <option value="school_year">年度制</option>
+                    <option value="indefinite">無期限</option>
+                </select>
+                <p class="text-xs text-gray-400 mt-1">「無期限」は年度をまたいで所属が続くクラスです（部活動と同様に扱われます）</p>
+            </div>
+
+            <div class="mb-4">
                 <label class="block text-sm font-bold text-gray-700 mb-1">Webhook URL (通知用)</label>
                 <input type="text" id="settings-webhook" placeholder="https://..." class="w-full border p-2 rounded text-sm">
                 <p class="text-xs text-gray-400 mt-1">ホワイトボード保存時などに通知を送ります (Google Chat/Teamsなど)</p>
@@ -400,6 +413,8 @@
             });
         }
 
+        // Phase C: Firebase 初期化 (モジュール) の完了後に登録する
+        window.__firebaseReady.then(() => {
         auth.onAuthStateChanged(async user => {
             if (user) {
                 const userDoc = await db.collection('users').doc(user.uid).get();
@@ -432,6 +447,7 @@
             } else {
                 window.location.href = 'login.html';
             }
+        });
         });
 
         // ... Existing functions (togglePasswordGen, loadSchoolInfo, loadClasses, createClass, etc.) ...
@@ -476,14 +492,16 @@
                 const data = doc.data();
                 if(data.type === 'club') return; // Should not happen if query is correct, but safe guard
 
-                classes.push({ id: doc.id, name: data.name });
+                classes.push({ id: doc.id, name: data.name, termType: data.termType || 'school_year' });
 
                 const li = document.createElement('li');
                 li.className = 'py-2 flex justify-between items-center';
                 li.dataset.classId = doc.id; // ID は表示せず要素に保持する (名前と連結表示されていた)
+                const termLabel = (data.termType || 'school_year') === 'indefinite' ? '無期限' : '年度制';
                 li.innerHTML = `
                     <div>
                         <span>${escapeHtml(data.name)}</span>
+                        <span class="ml-2 text-xs text-gray-400 border border-gray-300 rounded px-1">${termLabel}</span>
                     </div>
                     <div class="flex gap-2">
                         <button onclick="openClassSettings('${doc.id}')" class="text-gray-500 hover:text-gray-700" title="設定"><i class="fas fa-cog"></i></button>
@@ -511,10 +529,12 @@
         async function createClass() {
             const name = document.getElementById('new-class-name').value;
             if (!name) return;
+            const termType = document.getElementById('new-class-term').value || 'school_year';
             try {
                 await db.collection('classes').add({
                     name: name,
                     type: 'class', // Explicit type
+                    termType: termType, // 'school_year' (年度制) or 'indefinite' (無期限)
                     schoolId: currentSchoolId,
                     tenantId: currentTenantId,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -546,12 +566,15 @@
             const cachedClass = (window.classListCache || []).find(c => c.id === classId);
             document.getElementById('settings-class-name').textContent = className || (cachedClass ? cachedClass.name : '');
             document.getElementById('settings-webhook').value = '読み込み中...';
+            // 既存クラス (termType 未設定) は年度制として扱う
+            document.getElementById('settings-term').value = (cachedClass && cachedClass.termType) || 'school_year';
             document.getElementById('class-settings-modal').classList.remove('hidden');
 
             try {
                 const doc = await db.collection('classes').doc(classId).get();
                 if(doc.exists) {
                     if (!className) document.getElementById('settings-class-name').textContent = doc.data().name || '';
+                    document.getElementById('settings-term').value = doc.data().termType || 'school_year';
                     document.getElementById('settings-webhook').value = doc.data().webhookUrl || '';
                 }
             } catch(e) {
@@ -563,13 +586,16 @@
         async function saveClassSettings() {
             const classId = document.getElementById('settings-class-id').value;
             const webhookUrl = document.getElementById('settings-webhook').value;
+            const termType = document.getElementById('settings-term').value || 'school_year';
 
             try {
                 await db.collection('classes').doc(classId).update({
+                    termType: termType,
                     webhookUrl: webhookUrl
                 });
                 await showDialog('設定を保存しました');
                 document.getElementById('class-settings-modal').classList.add('hidden');
+                loadClasses();
             } catch(e) {
                 await showDialog('保存失敗: ' + e.message);
             }
@@ -818,7 +844,11 @@
 
             } catch (e) {
                 console.error(e);
-                list.innerHTML = '<tr><td colspan="7" class="p-4 text-center text-red-500">読み込みエラー</td></tr>';
+                // D9: 複合インデックス未作成時は failed-precondition になる。その旨を明示する。
+                const idxMsg = (e && e.code === 'failed-precondition')
+                    ? '読み込みに失敗しました。検索用の複合インデックスが未作成の可能性があります。Firebase Console の Firestore「インデックス」から作成してください。'
+                    : '読み込みエラー';
+                list.innerHTML = '<tr><td colspan="7" class="p-4 text-center text-red-500">' + escapeHtml(idxMsg) + '</td></tr>';
             }
         }
 
@@ -867,7 +897,11 @@
                 await showDialog(message);
 
             } catch(e) {
-                await showDialog("AI分析エラー: " + e.message);
+                // D9: インデックス未作成時は failed-precondition になる。その旨を明示する。
+                const msg = (e && e.code === 'failed-precondition')
+                    ? 'AI分析エラー: 検索用の複合インデックスが未作成の可能性があります。Firebase Console の Firestore「インデックス」から作成してください。'
+                    : 'AI分析エラー: ' + e.message;
+                await showDialog(msg);
             } finally {
                 btn.disabled = false;
                 btn.innerHTML = '<i class="fas fa-brain"></i> AIリスク分析 (SOS検知)';
@@ -912,6 +946,7 @@
                 await db.collection('classes').add({
                     name: name,
                     type: 'club',
+                    termType: 'indefinite', // 部活動は常に無期限扱い
                     schoolId: currentSchoolId,
                     tenantId: currentTenantId,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()

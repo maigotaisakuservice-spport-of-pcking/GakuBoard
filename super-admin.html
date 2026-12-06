@@ -9,11 +9,9 @@
     <link rel="stylesheet" href="css/common.css">
     <script src="js/dialog.js"></script>
     <script src="js/escape.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+    <script src="js/firebase-ready.js"></script>
     <script src="js/firebase-config.js"></script>
-    <script src="js/firebase-init.js"></script>
+    <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
     <script src="js/auth.js"></script> <!-- For logout -->
     <script src="js/admin-utils.js"></script> <!-- Admin Utils -->
 </head>
@@ -158,6 +156,8 @@
         let currentEditingTenantId = null;
 
         // Security Check
+        // Phase C: Firebase 初期化 (モジュール) の完了後に登録する
+        window.__firebaseReady.then(() => {
         auth.onAuthStateChanged(user => {
             if (!user) {
                 window.location.href = 'login.html';
@@ -172,6 +172,7 @@
                     }
                 });
             }
+        });
         });
 
         function togglePasswordGen() {
@@ -321,7 +322,9 @@
             list.innerHTML = '<tr><td colspan="4" class="gb-loading p-4 text-center">読み込み中...</td></tr>';
 
             try {
-                const snap = await db.collection('users').where('role', '==', 'tenant_admin').orderBy('createdAt', 'desc').limit(50).get();
+                // D8: orderBy('createdAt') は createdAt を持たない文書を結果から除外する
+                // ため使わない。取得後にクライアント側で並べ替える (createdAt 無しは最下位)。
+                const snap = await db.collection('users').where('role', '==', 'tenant_admin').limit(50).get();
 
                 list.innerHTML = '';
                 if(snap.empty) {
@@ -329,7 +332,10 @@
                     return;
                 }
 
-                snap.forEach(doc => {
+                const docs = [];
+                snap.forEach(d => docs.push(d));
+                docs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
+                docs.forEach(doc => {
                     const data = doc.data();
                     const tr = document.createElement('tr');
                     tr.innerHTML = `
@@ -342,6 +348,12 @@
                     `;
                     list.appendChild(tr);
                 });
+                if (snap.size >= 50) {
+                    // 上限に達した場合は無言で打ち切らず、その旨を表示する
+                    const noteTr = document.createElement('tr');
+                    noteTr.innerHTML = '<td colspan="4" class="p-4 text-center text-xs text-gray-500">表示上限 (50件) に達しています。これより古い管理者は表示されていません。</td>';
+                    list.appendChild(noteTr);
+                }
             } catch(e) {
                 console.error(e);
                 list.innerHTML = '<tr><td colspan="4" class="p-4 text-center text-red-500">読み込みエラー (インデックス作成待ちの可能性あり)</td></tr>';

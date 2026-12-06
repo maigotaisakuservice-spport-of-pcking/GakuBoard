@@ -25,7 +25,6 @@ async function checkAndShowProfileSetup(user, db, force = false) {
         }
 
         // If not complete or forced, show modal
-        console.log("Showing setup modal (force=" + force + ")");
         showProfileModal(userDocRef, data, db);
 
     } catch (e) {
@@ -102,7 +101,7 @@ function showProfileModal(userDocRef, userData, db) {
             if (userData.classId) {
                 // If user has old 'classId', map it to first row
                 const cls = schoolClasses.find(c => c.id === userData.classId);
-                const yearType = cls && cls.type === 'indefinite' ? 'indefinite' : 'current'; // Assume current unless marked
+                const yearType = cls && cls.termType === 'indefinite' ? 'indefinite' : 'current'; // termType 未設定の既存クラスは年度制として扱う
                 addAffiliationRow(userData.classId, yearType, userData.attendanceNumber || '');
             } else if (userData.affiliations && userData.affiliations.length > 0) {
                 // If user already has array (re-editing)

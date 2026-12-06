@@ -42,6 +42,9 @@ const isPreview = urlParams.get('preview') === 'true';
 const previewClassId = urlParams.get('classId');
 const previewSchoolId = urlParams.get('schoolId');
 
+// Phase C: Firebase 初期化 (モジュール) の完了後に初期化・登録する
+// (プレビュー初期化も db を使うため、両分岐とも完了を待つ)
+window.__firebaseReady.then(() => {
 if (isPreview) {
     currentUser = { uid: 'preview_user', email: 'preview@student.com' };
     const mockData = {
@@ -86,6 +89,7 @@ if (isPreview) {
         }
     });
 }
+});
 
 async function initDashboard(data) {
     userData = data;
@@ -509,7 +513,13 @@ async function checkDailySubmission() {
             document.getElementById('daily-done').classList.remove('hidden');
         }
     }
-    } catch (e) { console.warn('checkDailySubmission failed:', e); }
+    } catch (e) {
+        // D9: 複合インデックス未作成などで確認に失敗した場合、提出済みかどうかは不明。
+        // 「未提出」と断定して二重提出を招かないよう、フォームは残したまま注意を表示する。
+        console.warn('checkDailySubmission failed:', e);
+        const warn = document.getElementById('daily-check-warning');
+        if (warn) warn.classList.remove('hidden');
+    }
 }
 
 async function submitDaily() {

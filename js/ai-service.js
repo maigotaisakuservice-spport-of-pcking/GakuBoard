@@ -1,5 +1,46 @@
-// 匿名化ヘルパーは AIService 内に定義 (escape.js には依存しない)
 // js/ai-service.js
+//
+// Gemini API キーの扱い（2026-12-06 見直し）:
+// - キーは URL のクエリ (?key=...) には載せない。Gemini REST が対応する
+//   `x-goog-api-key` ヘッダで送る（クエリはプロキシ・ブラウザ履歴・
+//   サーバのアクセスログに残りやすいため）。
+// - キーの読み取りは Firestore ルールで super_admin のみに制限されている
+//   （tenants/{id}/private_config/ai は read/write とも isSuperAdmin()）。
+//   そのため getConfig() がキーを返せるのは super_admin のセッションだけで、
+//   teacher / school_admin / tenant_admin には {enabled:false} が返り、
+//   SOS分析・AI下書き・図形認識のボタンは表示されない。
+//   これはルール v3 の意図した設計だが、結果として AI 機能は現在
+//   super_admin しか使えない。誰が使えるべきかは製品判断（ルール変更）が必要。
+// - 残存リスク（正直な注記）: キーは今も呼び出し元のブラウザに届く。
+//   そのロールの決意した利用者は DevTools やネットワーク記録からキーを
+//   抜き出せる。真の対策はサーバ側プロキシ経由の呼び出しだが、
+//   現行アーキテクチャ（サーバなし・Spark プラン）では対象外。
+// - キーは呼び出しのたびに getConfig() で取得し、呼び出しスコープ内の
+//   ローカル変数としてのみ保持する。グローバルへのキャッシュや
+//   console への出力はしない。
+//
+// D10: Gemini の応答テキストから JSON を取り出す。モデルが前置き文を付けても
+// 最初の {...} を抜き出して読む。読めなければ分かりやすいエラーを投げる。
+function parseJsonResponse(text) {
+    const cleaned = String(text == null ? '' : text).replace(/```json/g, '').replace(/```/g, '').trim();
+    try { return JSON.parse(cleaned); } catch (e) { /* 抽出を試す */ }
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+        try { return JSON.parse(cleaned.slice(start, end + 1)); } catch (e) { /* fall through */ }
+    }
+    throw new Error('AIの応答をJSONとして読み取れませんでした');
+}
+
+// D10: candidates が空 (安全フィルタ等でブロック) の場合は TypeError ではなく明確なエラーを投げる。
+function extractGeminiText(data) {
+    const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
+    const text = parts && parts[0] && parts[0].text;
+    if (typeof text !== 'string' || !text) {
+        throw new Error('AIから有効な応答が返されませんでした（安全フィルタ等でブロックされた可能性があります）');
+    }
+    return text;
+}
 
 const AIService = {
 
@@ -29,7 +70,8 @@ const AIService = {
                 models: privData.models || {}
             };
         } catch(e) {
-            console.warn("AI Key Access Denied:", e);
+            // エラーオブジェクトはログに出さない（中身に依存しないため）。
+            console.warn("AI Key Access Denied");
             return { enabled: false, reason: "Access Denied" };
         }
     },
@@ -40,11 +82,15 @@ const AIService = {
     async callGemini(config, modelName, prompt) {
         if (!config.enabled || !config.apiKey) throw new Error("AI disabled");
 
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${config.apiKey}`;
+        // キーは URL クエリには載せない。x-goog-api-key ヘッダで送る。
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`;
 
         const response = await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': config.apiKey
+            },
             body: JSON.stringify({
                 contents: [{ parts: [{ text: prompt }] }]
             })
@@ -56,7 +102,7 @@ const AIService = {
         }
 
         const data = await response.json();
-        return data.candidates[0].content.parts[0].text;
+        return extractGeminiText(data);
     },
 
     /**
@@ -66,7 +112,8 @@ const AIService = {
     async callGeminiVision(config, modelName, prompt, imageBase64) {
         if (!config.enabled || !config.apiKey) throw new Error("AI disabled");
 
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${config.apiKey}`;
+        // キーは URL クエリには載せない。x-goog-api-key ヘッダで送る。
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`;
 
         const body = {
             contents: [{
@@ -79,7 +126,10 @@ const AIService = {
 
         const response = await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': config.apiKey
+            },
             body: JSON.stringify(body)
         });
 
@@ -89,7 +139,7 @@ const AIService = {
         }
 
         const data = await response.json();
-        return data.candidates[0].content.parts[0].text;
+        return extractGeminiText(data);
     },
 
     // --- Specific Features ---
@@ -163,9 +213,7 @@ ${anonymized.text}
         // Note: Real implementation should enforce JSON mode if supported or parse loosely
         const res = await this.callGemini(config, model, prompt);
 
-        // Clean markdown code fence if present
-        const jsonStr = res.replace(/```json/g, '').replace(/```/g, '').trim();
-        return JSON.parse(jsonStr);
+        return parseJsonResponse(res);
     },
 
     async recognizeShape(tenantId, imageBase64) {
@@ -188,7 +236,6 @@ Return only valid JSON.
         `;
 
         const res = await this.callGeminiVision(config, model, prompt, imageBase64);
-        const jsonStr = res.replace(/```json/g, '').replace(/```/g, '').trim();
-        return JSON.parse(jsonStr);
+        return parseJsonResponse(res);
     }
 };

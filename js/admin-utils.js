@@ -59,7 +59,6 @@ async function createAccountDirectly(primaryDb, email, password, displayName, ro
 
         await primaryDb.collection('users').doc(uid).set(userDoc);
 
-        console.log(`User created: ${email} (${uid})`);
         return { uid, email, password, displayName };
 
     } catch (error) {
@@ -101,7 +100,6 @@ async function deleteCollectionByQuery(db, collectionName, queryFn) {
     }
 
     await Promise.all(batches.map(b => b.commit()));
-    console.log(`Deleted ${snapshot.size} docs from ${collectionName}`);
     return snapshot.docs.map(d => d.id); // Return IDs for further cascading if needed
 }
 
@@ -117,7 +115,6 @@ async function deleteUserAndData(db, userId) {
 
     // 5. Delete User Doc
     await db.collection('users').doc(userId).delete();
-    console.log(`Deleted user and data: ${userId}`);
 }
 
 async function cleanOldLogs(db, schoolId) {
@@ -125,7 +122,6 @@ async function cleanOldLogs(db, schoolId) {
     const oneYearAgo = new Date();
     oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
 
-    console.log(`Cleaning logs older than: ${oneYearAgo.toISOString()} for school: ${schoolId}`);
 
     // 1. Daily Records
     // Note: Use simple query to avoid composite index requirements if possible, but rules require schoolId.
@@ -139,7 +135,6 @@ async function cleanOldLogs(db, schoolId) {
         await deleteCollectionByQuery(db, 'attendance', ref =>
             ref.where('schoolId', '==', schoolId).where('createdAt', '<', oneYearAgo)
         );
-        console.log("Log cleanup complete");
     } catch(e) {
         console.warn("Log cleanup failed (likely missing index):", e);
     }
@@ -163,12 +158,10 @@ async function deleteClassAndData(db, classId) {
         const batch = db.batch();
         boardsSnap.forEach(doc => batch.delete(doc.ref));
         await batch.commit();
-        console.log(`Deleted active_boards for class: ${classId}`);
     }
 
     // 4. Delete Class Doc
     await db.collection('classes').doc(classId).delete();
-    console.log(`Deleted class and users: ${classId}`);
 }
 
 async function deleteSchoolAndData(db, schoolId) {
@@ -187,12 +180,8 @@ async function deleteSchoolAndData(db, schoolId) {
     // 4. Delete Whitelist entries
     await deleteCollectionByQuery(db, 'whitelist', ref => ref.where('schoolId', '==', schoolId));
 
-    // 5. Delete Integrations Settings
-    await db.collection('integrations').doc(schoolId).delete();
-
-    // 6. Delete School Doc
+    // 5. Delete School Doc
     await db.collection('schools').doc(schoolId).delete();
-    console.log(`Deleted school and all data: ${schoolId}`);
 }
 
 async function deleteTenantAndData(db, tenantId) {
@@ -213,5 +202,4 @@ async function deleteTenantAndData(db, tenantId) {
 
     // 5. Delete Tenant Doc
     await db.collection('tenants').doc(tenantId).delete();
-    console.log(`Deleted tenant and all data: ${tenantId}`);
 }

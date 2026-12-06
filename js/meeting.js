@@ -22,6 +22,8 @@ let isSharing = false;
 // All students start with camera OFF.
 // Only the Teacher and those with camera explicitly ON send video.
 
+// Phase C: Firebase 初期化 (モジュール) の完了後に登録する
+window.__firebaseReady.then(() => {
 auth.onAuthStateChanged(async user => {
     if (user) {
         currentUser = user;
@@ -53,8 +55,19 @@ auth.onAuthStateChanged(async user => {
         }
     } else { window.close(); }
 });
+});
 
 async function init() {
+    // D14: channelId が無い URL (ブックマーク等からの直接アクセス) では doc(null) で
+    // 例外になるため、初期化前に分かりやすいエラーで案内する。
+    if (!channelId) {
+        document.getElementById('room-name').textContent = '会議の指定が正しくありません';
+        if (typeof showDialog === 'function') {
+            await showDialog('会議の指定が正しくありません。ダッシュボードから入り直してください。');
+        }
+        window.location.href = isTeacher ? 'teacher-dashboard.html' : 'student-dashboard.html';
+        return;
+    }
     document.getElementById('room-name').textContent = "接続準備中...";
     try {
         // Reduced resolution for scalability
@@ -89,6 +102,13 @@ function joinMeetingRoom() {
     meetingRef.collection('participants').doc(myId).set({
         userId: currentUser.uid, uid: currentUser.uid, name: userData.name, isTeacher, isCameraOn: isCamOn, isMicOn,
         lastActive: firebase.firestore.FieldValue.serverTimestamp()
+    }).catch(e => {
+        // D14: 参加登録の失敗は無言にしない (親文書未作成などで拒否される場合がある)。
+        // 入室自体はできているため、参加者一覧に出ない旨だけを伝える。
+        console.error('Participant registration failed:', e);
+        if (typeof showDialog === 'function') {
+            showDialog('参加者一覧への登録に失敗しました。入室はできていますが、他の参加者に表示されません。\n(' + (e && e.message ? e.message : e) + ')');
+        }
     });
 
     meetingRef.collection('participants').onSnapshot(snap => {
@@ -214,9 +234,17 @@ function replaceStream(newStream) {
     });
 }
 
+// D14: プレゼンス更新の失敗は無言にしない (繰り返し失敗してもダイアログは初回のみ)。
+let presenceErrorShown = false;
 function updatePresence(data) {
     if(!myId) return;
-    db.collection('meetings').doc(channelId).collection('participants').doc(myId).set(data, { merge: true });
+    db.collection('meetings').doc(channelId).collection('participants').doc(myId).set(data, { merge: true }).catch(e => {
+        console.error('Presence update failed:', e);
+        if (!presenceErrorShown && typeof showDialog === 'function') {
+            presenceErrorShown = true;
+            showDialog('状態の更新に失敗しました。マイク/カメラの状態が他の参加者に反映されない場合があります。');
+        }
+    });
 }
 
 function hangup() {

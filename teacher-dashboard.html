@@ -7,11 +7,9 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="css/common.css">
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+    <script src="js/firebase-ready.js"></script>
     <script src="js/firebase-config.js"></script>
-    <script src="js/firebase-init.js"></script>
+    <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
     <script src="js/auth.js"></script>
     <script src="js/profile-setup.js"></script>
     <script src="js/ai-service.js"></script>
@@ -194,7 +192,8 @@
                         <span class="font-bold text-gray-600">本日の提出状況</span>
                         <input type="date" id="daily-date-picker" class="border rounded p-1" onchange="loadDailyRecords()">
                     </div>
-                    <table class="min-w-full text-sm">
+                    <div class="overflow-x-auto">
+                    <table class="w-full min-w-[600px] text-sm">
                         <thead class="bg-gray-100">
                             <tr>
                                 <th class="p-3 text-left">名前</th>
@@ -206,6 +205,7 @@
                         </thead>
                         <tbody id="daily-list" class="divide-y"></tbody>
                     </table>
+                    </div>
                 </div>
             </section>
 
@@ -213,7 +213,8 @@
             <section id="section-students" class="hidden space-y-6">
                 <h2 class="text-2xl font-bold text-gray-800">生徒一覧</h2>
                 <div class="bg-white rounded-xl shadow border overflow-hidden">
-                    <table class="min-w-full text-sm">
+                    <div class="overflow-x-auto">
+                    <table class="w-full min-w-[560px] text-sm">
                         <thead class="bg-gray-100">
                             <tr>
                                 <th class="p-3 text-center w-16">番号</th>
@@ -225,6 +226,7 @@
                         </thead>
                         <tbody id="student-list-body" class="divide-y"></tbody>
                     </table>
+                    </div>
                 </div>
             </section>
 

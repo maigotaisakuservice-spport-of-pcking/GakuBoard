@@ -9,11 +9,9 @@
     <link rel="stylesheet" href="css/common.css">
     <script src="js/dialog.js"></script>
     <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+    <script src="js/firebase-ready.js"></script>
     <script src="js/firebase-config.js"></script>
-    <script src="js/firebase-init.js"></script>
+    <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
     <script src="js/escape.js"></script>
     <style>
         #fullscreen-viewer {
@@ -86,6 +84,8 @@
             })();
         }
 
+        // Phase C: Firebase 初期化 (モジュール) の完了後に登録する
+        window.__firebaseReady.then(() => {
         auth.onAuthStateChanged(async user => {
             if (user) {
                 // SECURITY (A5): derive role from Firestore profile, never from the URL.
@@ -105,6 +105,7 @@
                 window.location.href = 'login.html';
             }
         });
+        });
 
         function initPeer(uid) {
             peer = new Peer({
@@ -116,7 +117,6 @@
             });
 
             peer.on('open', id => {
-                console.log('My Peer ID:', id);
                 document.getElementById('status').textContent = `接続完了 (ID: ${id})`;
 
                 // If I am teacher, I might want to update my ID somewhere?
@@ -134,10 +134,14 @@
         }
 
         // Firestore Signaling for "Who is presenting?"
+        // D7: 初回スナップショットで isPresenting=false でも「終了」とはみなさない。
+        // 共有開始を一度でも見てからの false 遷移だけを終了として扱う。
+        var seenPresenting = false;
         function setupFirestoreListener() {
             db.collection('activities').doc(activityId).onSnapshot(async doc => {
                 if (!doc.exists) return;
                 const data = doc.data();
+                if (data.isPresenting) seenPresenting = true;
 
                 // Permission Check for Student
                 if (mode === 'student') {
@@ -158,8 +162,6 @@
                     // Check if already connected or calling
                     if (currentCall && currentCall.peer === data.presenterPeerId && currentCall.open) return;
 
-                    console.log("Requesting stream from presenter:", data.presenterPeerId);
-
                     // Establish Data Connection to request stream
                     // Wait a bit to ensure peer is ready?
                     setTimeout(() => {
@@ -170,7 +172,8 @@
                         con.on('error', e => console.error("Connection error:", e));
                     }, 1000);
 
-                } else if (!data.isPresenting) {
+                } else if (!data.isPresenting && seenPresenting) {
+                    // 開始を見てからの終了だけを終了として扱う (開始前の false では閉じない)
                     closeViewer();
                 }
             }, err => {
@@ -184,7 +187,6 @@
              peer.on('connection', conn => {
                 conn.on('data', data => {
                     if (data.type === 'request_stream' && isSharing && myStream) {
-                        console.log("Calling back viewer:", data.peerId);
                         peer.call(data.peerId, myStream);
                     }
                 });
@@ -216,14 +218,21 @@
                 `;
 
                 // Student listener for session end
+                // D7: 開始前のスナップショット (isPresenting=false / 文書なし) では
+                // 終了扱いにせず待機表示にする。開始を見てからの false だけが終了。
+                var sessionStarted = false;
                 db.collection('activities').doc(activityId).onSnapshot(async doc => {
-                    const data = doc.data();
-                    if (!data || !data.isPresenting) {
-                         await showDialog("先生が共有を終了しました");
-                         window.close();
-                         // Or redirect back
-                         window.location.href = 'student-dashboard.html';
+                    const data = doc.exists ? doc.data() : null;
+                    if (data && data.isPresenting) { sessionStarted = true; return; }
+                    if (!sessionStarted) {
+                        const statusEl = document.getElementById('status');
+                        if (statusEl) statusEl.textContent = '共有開始を待っています…';
+                        return;
                     }
+                    await showDialog("先生が共有を終了しました");
+                    window.close();
+                    // Or redirect back
+                    window.location.href = 'student-dashboard.html';
                 }, err => {
                     console.error(err);
                     const statusEl = document.getElementById('status');

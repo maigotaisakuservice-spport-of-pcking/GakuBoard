@@ -37,6 +37,8 @@ function showListError(list, msg) {
 }
 
 // Init
+// Phase C: Firebase 初期化 (モジュール) の完了後に登録する
+window.__firebaseReady.then(() => {
 auth.onAuthStateChanged(async user => {
     if (user) {
         currentUser = user;
@@ -114,6 +116,7 @@ auth.onAuthStateChanged(async user => {
     } else {
         window.location.href = 'login.html';
     }
+});
 });
 
 async function loadAffiliatedClasses(userData) {
@@ -481,7 +484,8 @@ async function loadAnnouncements() {
 }
 async function draftAnnouncementWithAI() {
     const userDoc = await db.collection('users').doc(currentUser.uid).get();
-    const topic = prompt("トピックを入力:"); if (!topic) return;
+    const topic = await showInputDialog("AI下書きのトピックを入力してください", { title: 'AI下書き', placeholder: '例: 運動会のお知らせ', okText: '生成' });
+    if (!topic) return;
     const btn = document.getElementById('btn-ai-draft'); btn.textContent = "AI生成中..."; btn.disabled = true;
     try { const draft = await AIService.draftAnnouncement(userDoc.data().tenantId, topic); document.getElementById('announce-body').value = draft; } catch(e) { await showDialog("AI生成エラー"); }
     finally { btn.innerHTML = '<i class="fa-solid fa-robot"></i> AI下書き'; btn.disabled = false; }
@@ -502,10 +506,12 @@ async function loadStudentList() {
     try {
     const userDoc = await db.collection('users').doc(currentUser.uid).get(); const schoolId = userDoc.data().schoolId;
     const absentCounts = {}; const oneYearAgo = new Date(); oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
+    // D9: 欠席数の取得失敗は無言で 0 にしない。失敗時は一覧の下部に注意を表示する。
+    let absenceCountFailed = false;
     try {
         const attendSnap = await db.collection('attendance').where('schoolId', '==', schoolId).where('type', 'in', ['absent', 'suspend']).where('createdAt', '>=', oneYearAgo).get();
         attendSnap.forEach(doc => { const sid = doc.data().studentId; absentCounts[sid] = (absentCounts[sid] || 0) + 1; });
-    } catch(e) { console.warn('Absence count query failed (counts may show 0):', e); }
+    } catch(e) { console.warn('Absence count query failed (counts may show 0):', e); absenceCountFailed = true; }
     const snap = await db.collection('users').where('schoolId', '==', schoolId).where('tenantId', '==', userDoc.data().tenantId).where('role', '==', 'student').get();
     const clubSnap = await db.collection('classes').where('schoolId', '==', schoolId).where('type', '==', 'club').get();
     const clubMap = {}; clubSnap.forEach(c => clubMap[c.id] = c.data().name);
@@ -520,6 +526,11 @@ async function loadStudentList() {
         tr.innerHTML = `<td class="p-3 text-center">${escapeHtml(s.attendanceNumber || '-')}</td><td class="p-3 font-bold">${escapeHtml(s.name || s.displayName || '')}</td><td class="p-3 text-sm text-gray-600">${escapeHtml(clubs)}</td><td class="p-3 text-center text-xs text-gray-400 font-bold">${count > 0 ? count + '回' : '-'}</td><td class="p-3 text-center"><button onclick="editStudent('${s.id}')" class="bg-gray-100 px-3 py-1 rounded text-xs hover:bg-gray-200 transition">編集</button></td>`;
         tbody.appendChild(tr);
     });
+    if (absenceCountFailed) {
+        const noteTr = document.createElement('tr');
+        noteTr.innerHTML = '<td colspan="5" class="text-center p-2 text-xs text-amber-600">欠席数の取得に失敗しました（検索用インデックス未作成の可能性があります）。欠席数は 0 と表示されています。</td>';
+        tbody.appendChild(noteTr);
+    }
     } catch (e) { console.error(e); tbody.innerHTML = '<tr><td colspan="5" class="text-center p-4 text-red-500">生徒一覧の読み込みに失敗しました</td></tr>'; }
 }
 async function editStudent(uid, name, currentNum) {

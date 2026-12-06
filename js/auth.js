@@ -411,14 +411,12 @@ async function redirectBasedOnRole(deleteUninvited) {
         let userDoc = await db.collection('users').doc(user.uid).get();
 
         if (!userDoc.exists) {
-            console.log("User profile not found. Checking invite for:", user.email);
 
             // 招待は文書ID = メールアドレスで get する（ルール v3 前提）
             const invite = await fetchInvite(user.email);
 
             if (invite) {
                 await createProfileFromInvite(user, invite, user.displayName);
-                console.log("Created user profile from invite.");
 
                 // Re-fetch to confirm
                 userDoc = await db.collection('users').doc(user.uid).get();
@@ -475,6 +473,12 @@ async function redirectBasedOnRole(deleteUninvited) {
 // 消去に失敗してもログアウト自体は止めない。
 // ------------------------------------------------------------
 async function handleLogout() {
+    // GAKU-Talk の sessionStorage キャッシュ (gakutalk:<種別>:<uid>) も消す。
+    // キーは uid 付きのため他ユーザーのデータは混ざらないが、共有端末対策として明示的に消去する。
+    try {
+        Object.keys(sessionStorage).forEach(k => { if (k.indexOf('gakutalk:') === 0) sessionStorage.removeItem(k); });
+    } catch (e) { /* 無視 */ }
+
     try {
         if (window.db) {
             try {

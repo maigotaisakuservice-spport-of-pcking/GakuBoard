@@ -23,11 +23,9 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="css/common.css">
     <script src="js/dialog.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+    <script src="js/firebase-ready.js"></script>
     <script src="js/firebase-config.js"></script>
-    <script src="js/firebase-init.js"></script>
+    <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
     <script src="js/escape.js"></script>
     <script src="js/auth.js"></script>
     <script src="js/admin-utils.js"></script>
@@ -227,6 +225,8 @@
             if(tabId === 'portal') loadTenantPortalLinks();
         }
 
+        // Phase C: Firebase 初期化 (モジュール) の完了後に登録する
+        window.__firebaseReady.then(() => {
         auth.onAuthStateChanged(async user => {
             if (user) {
                 const userDoc = await db.collection('users').doc(user.uid).get();
@@ -244,6 +244,7 @@
             } else {
                 window.location.href = 'login.html';
             }
+        });
         });
 
         function togglePasswordGen() {
@@ -446,6 +447,12 @@
                     `;
                     tbody.appendChild(tr);
                 });
+                if (snap.size >= 200) {
+                    // 上限に達した場合は無言で打ち切らず、その旨を表示する
+                    const noteTr = document.createElement('tr');
+                    noteTr.innerHTML = '<td colspan="5" class="px-5 py-5 text-center text-xs text-gray-500">表示上限 (200件) に達しています。これより後のユーザーは表示されていません。</td>';
+                    tbody.appendChild(noteTr);
+                }
             } catch (e) {
                 console.error('Tenant user list load error:', e);
                 tbody.innerHTML = '<tr><td colspan="5" class="px-5 py-5 text-red-500">ユーザー一覧の読み込みに失敗しました</td></tr>';
