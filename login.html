@@ -9,7 +9,7 @@
   - エラー表示に加えて、完了メッセージ用の info-message 欄を追加。
   2026-12-05 の変更点:
   - カード下部に Q&A・ヘルプ（qa.html）へのリンクを追加。
-  - Microsoft ボタンを提供開始まで暫定措置（計画 A-3）: 「（準備中）」表示＋常時 disabled（詳細はボタン付近のコメント）。
+  - Microsoft ログインを提供開始（2026-12-06）: Firebase 側で Microsoft プロバイダー有効＋クライアント ID / シークレット設定済みを確認したため、ボタンに data-captcha-gate を付け直して押せる状態に戻した。
   - hCaptcha 読み込み失敗時の案内表示を追加（計画 A-4）。判定は下部スクリプト、通知要素は #captcha-load-error。
 -->
 <html lang="ja">
@@ -70,15 +70,9 @@
             <button id="google-btn" data-captcha-gate disabled onclick="handleGoogleLogin()" class="w-full bg-red-500 text-white font-bold py-2 px-4 rounded hover:bg-red-600 transition flex justify-center items-center disabled:opacity-50">
                 Googleでログイン
             </button>
-            <!-- Microsoft ログインは提供開始前のため暫定措置（計画 A-3, 2026-12-05）:
-                 ボタンと onclick ハンドラは残したまま、常時 disabled にして押せないようにしている。
-                 data-captcha-gate を外してあるのは、hCaptcha 完了時に refreshCaptchaGate() が
-                 ゲート対象ボタンを有効化してしまうため（このボタンは認証が済んでも有効化しない）。
-                 提供開始時は data-captcha-gate を付け直し、ラベルと注記を元に戻すこと。 -->
-            <button id="microsoft-btn" disabled onclick="handleMicrosoftLogin()" title="Microsoft ログインは現在準備中です" class="w-full bg-gray-800 text-white font-bold py-2 px-4 rounded transition flex justify-center items-center disabled:opacity-50 cursor-not-allowed">
-                Microsoftでログイン（準備中）
+            <button id="microsoft-btn" data-captcha-gate disabled onclick="handleMicrosoftLogin()" class="w-full bg-gray-800 text-white font-bold py-2 px-4 rounded hover:bg-gray-900 transition flex justify-center items-center disabled:opacity-50">
+                Microsoftでログイン
             </button>
-            <p class="text-xs text-gray-400 text-center">※ Microsoft ログインは現在準備中です。当面はメールアドレス＋パスワード、または Google ログインをご利用ください。</p>
 
             <div class="text-center text-sm text-gray-600 pt-2">
                 招待を受けた方は
