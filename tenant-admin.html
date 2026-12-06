@@ -455,6 +455,7 @@
                         <button onclick="viewSchoolAdmins('${doc.id}')" class="bg-blue-500 text-white px-3 py-1 rounded text-xs hover:bg-blue-600">確認</button>
                     </td>
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm flex gap-2">
+                        <button onclick="renameSchool('${doc.id}', ${JSON.stringify(data.name || '')})" class="bg-gray-500 text-white px-3 py-1 rounded text-xs hover:opacity-80">名前変更</button>
                         <button onclick="toggleDailyRecord('${doc.id}', ${!isDailyRecordEnabled})" class="${toggleBtnColor} text-white px-3 py-1 rounded text-xs hover:opacity-80">${toggleBtnText}</button>
                         <button onclick="deleteSchoolFull('${doc.id}')" class="bg-red-500 text-white px-3 py-1 rounded text-xs hover:bg-red-600">削除</button>
                     </td>
@@ -724,6 +725,22 @@
                 loadSchools();
             } catch (e) {
                 await showDialog('作成失敗: ' + e.message);
+            }
+        }
+
+        async function renameSchool(id, currentName) {
+            const name = await showInputDialog('新しい学校名を入力してください', { title: '学校名の変更', defaultValue: currentName || '', placeholder: '例: ○○小学校' });
+            if (name === null) return;
+            const trimmed = (name || '').trim();
+            if (!trimmed) return await showDialog('名前を入力してください');
+            if (trimmed === currentName) return;
+            try {
+                await db.collection('schools').doc(id).update({ name: trimmed });
+                await showDialog('学校名を変更しました');
+                loadSchools();
+            } catch (e) {
+                console.error(e);
+                await showDialog('名前の変更に失敗しました: ' + e.message);
             }
         }
 

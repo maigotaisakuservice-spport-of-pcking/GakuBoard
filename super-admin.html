@@ -238,6 +238,7 @@
                     </div>
                     <div class="flex gap-2">
                         <button onclick="openAIConfig('${doc.id}')" class="text-blue-600 border border-blue-600 px-3 py-1 rounded text-sm hover:bg-blue-50">AI設定</button>
+                        <button onclick="renameTenant('${doc.id}', ${JSON.stringify(data.name || '')})" class="text-gray-600 border border-gray-400 px-3 py-1 rounded text-sm hover:bg-gray-50">名前変更</button>
                         <button onclick="deleteTenantFull('${doc.id}')" class="text-red-500 border border-red-500 px-3 py-1 rounded text-sm hover:bg-red-50">削除 (全データ)</button>
                     </div>
                 `;
@@ -297,6 +298,22 @@
             } catch (e) {
                 console.error(e);
                 await showDialog('作成失敗: ' + e.message);
+            }
+        }
+
+        async function renameTenant(id, currentName) {
+            const name = await showInputDialog('新しいテナント名を入力してください', { title: 'テナント名の変更', defaultValue: currentName || '', placeholder: '例: ○○市教育委員会' });
+            if (name === null) return;
+            const trimmed = (name || '').trim();
+            if (!trimmed) return await showDialog('名前を入力してください');
+            if (trimmed === currentName) return;
+            try {
+                await db.collection('tenants').doc(id).update({ name: trimmed });
+                await showDialog('テナント名を変更しました');
+                loadTenants();
+            } catch (e) {
+                console.error(e);
+                await showDialog('名前の変更に失敗しました: ' + e.message);
             }
         }
 
