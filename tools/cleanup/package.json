@@ -1,0 +1,1 @@
+{"dependencies":{"firebase-admin":"^13.10.0"},"description":"GakuBoard one-off cleanup: delete exactly 12 orphan documents (Jan 2026 legacy tenant) whose referenced class documents were deleted.","engines":{"node":">=20"},"name":"gakuboard-cleanup","private":true,"scripts":{"start":"node delete-orphans.mjs"},"type":"module","version":"1.0.0"}
