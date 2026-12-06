@@ -134,6 +134,7 @@
                                 <th class="p-2 text-left">Email</th>
                                 <th class="p-2 text-left">ロール</th>
                                 <th class="p-2 text-left">クラス</th>
+                                <th class="p-2 text-left">作成日時</th>
                                 <th class="p-2 text-left">操作</th>
                             </tr>
                         </thead>
@@ -422,6 +423,7 @@
     <script>
         let currentSchoolId = null;
         let currentTenantId = null;
+        const schoolUsersCache = {}; // uid → {name, email} (所属ユーザー一覧の削除確認の表示用)
 
         // Tab Switching
         function switchTab(tabId) {
@@ -694,7 +696,7 @@
         async function loadUsers() {
             const tbody = document.getElementById('users-list');
             const filterClassId = document.getElementById('filter-class').value;
-            tbody.innerHTML = '<tr><td colspan="5" class="gb-loading text-center py-4">読み込み中...</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" class="gb-loading text-center py-4">読み込み中...</td></tr>';
             try {
                 // Ensure tenantId is included to satisfy security rules
                 let query = db.collection('users')
@@ -708,23 +710,28 @@
                 const snap = await query.limit(USER_LIST_LIMIT).get();
                 tbody.innerHTML = '';
                 if (snap.empty) {
-                    tbody.innerHTML = '<tr><td colspan="5" class="gb-empty text-center py-4 text-gray-500">ユーザーがいません</td></tr>';
+                    tbody.innerHTML = '<tr><td colspan="6" class="gb-empty text-center py-4 text-gray-500">ユーザーがいません</td></tr>';
                     return;
                 }
                 snap.forEach(doc => {
                     const data = doc.data();
+                    schoolUsersCache[doc.id] = { name: data.name || data.displayName || '', email: data.email || '' };
                     let className = '-';
                     if (data.classId && window.classListCache) {
                         const cls = window.classListCache.find(c => c.id === data.classId);
                         if (cls) className = cls.name;
                     }
+                    // 同じ名前・同じメールアドレスのアカウントが複数ある場合 (作り直し等) に
+                    // 行を見分けられるよう、ユーザーIDと作成日時も表示する。
+                    const createdAtText = data.createdAt ? data.createdAt.toDate().toLocaleString('ja-JP') : '-';
                     const tr = document.createElement('tr');
                     tr.className = "border-b hover:bg-gray-50";
                     tr.innerHTML = `
-                        <td class="p-2">${escapeHtml(data.name || data.displayName || '-')}</td>
+                        <td class="p-2">${escapeHtml(data.name || data.displayName || '-')}<br><span class="text-gray-400 font-mono" style="font-size:10px">${escapeHtml(doc.id)}</span></td>
                         <td class="p-2 font-mono text-xs">${escapeHtml(data.email)}</td>
                         <td class="p-2 text-xs uppercase bg-gray-100 rounded inline-block mt-2 mx-1">${escapeHtml(data.role)}</td>
                         <td class="p-2 text-sm">${escapeHtml(className)}</td>
+                        <td class="p-2 text-sm text-gray-500">${escapeHtml(createdAtText)}</td>
                         <td class="p-2">
                             <button onclick="deleteUserFull('${doc.id}')" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded hover:bg-red-50">削除</button>
                         </td>
@@ -734,20 +741,25 @@
                 if (snap.size >= USER_LIST_LIMIT) {
                     // 上限に達した場合は無言で打ち切らず、その旨を表示する
                     const noteTr = document.createElement('tr');
-                    noteTr.innerHTML = `<td colspan="5" class="text-center py-3 text-xs text-gray-500">表示上限 (${USER_LIST_LIMIT}件) に達しています。これより古いユーザーは表示されていません。クラスで絞り込んでください。</td>`;
+                    noteTr.innerHTML = `<td colspan="6" class="text-center py-3 text-xs text-gray-500">表示上限 (${USER_LIST_LIMIT}件) に達しています。これより古いユーザーは表示されていません。クラスで絞り込んでください。</td>`;
                     tbody.appendChild(noteTr);
                 }
             } catch (e) {
                 console.error("User list load error:", e);
-                tbody.innerHTML = '<tr><td colspan="5" class="text-red-500 p-4">読み込みエラー (インデックス未作成の可能性があります)</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="6" class="text-red-500 p-4">読み込みエラー (インデックス未作成の可能性があります)</td></tr>';
             }
         }
 
         async function deleteUserFull(uid) {
             if (uid === auth.currentUser.uid) return await showDialog("自分自身を削除することはできません");
-            if(!await showConfirm("ユーザーと、そのユーザーの記録データを完全に削除しますか？")) return;
+            // 削除の確認には名前・メールアドレス・ユーザーIDをすべて出す。
+            // 同じ名前・同じメールアドレスのアカウントが複数ある場合でも、取り違えを防ぐため。
+            const target = schoolUsersCache[uid] || {};
+            const detail = target.name && target.email ? `${target.name} (${target.email})` : (target.name || target.email || uid);
+            if(!await showConfirm(`ユーザー「${detail}」と、そのユーザーの記録データを完全に削除しますか？\nユーザーID: ${uid}`)) return;
             try {
                 await deleteUserAndData(db, uid);
+                delete schoolUsersCache[uid];
                 loadUsers();
             } catch(e) {
                 console.error(e);

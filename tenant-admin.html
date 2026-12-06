@@ -185,6 +185,7 @@
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">メールアドレス</th>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">役割</th>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">学校</th>
+                                <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">作成日時</th>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">操作</th>
                             </tr>
                         </thead>
@@ -491,7 +492,7 @@
             const tbody = document.getElementById('tenant-users-list');
             if (!tbody) return;
             const gen = ++tenantUsersLoadGen;
-            tbody.innerHTML = '<tr><td colspan="5" class="gb-loading px-5 py-5 text-center text-gray-500">読み込み中...</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" class="gb-loading px-5 py-5 text-center text-gray-500">読み込み中...</td></tr>';
             try {
                 // 学校名の対応表を作る (失敗しても一覧自体は表示する)
                 const schoolNameMap = {};
@@ -512,7 +513,7 @@
 
                 tbody.innerHTML = '';
                 if (snap.empty) {
-                    tbody.innerHTML = '<tr><td colspan="5" class="gb-empty px-5 py-5 text-center text-gray-500">ユーザーがいません</td></tr>';
+                    tbody.innerHTML = '<tr><td colspan="6" class="gb-empty px-5 py-5 text-center text-gray-500">ユーザーがいません</td></tr>';
                     return;
                 }
 
@@ -530,11 +531,15 @@
                 users.forEach(({ id, data }) => {
                     tenantUsersCache[id] = { name: data.name || data.displayName || '', email: data.email || '' };
                     const schoolName = data.schoolId ? (schoolNameMap[data.schoolId] || data.schoolId) : '-';
+                    // 同じ名前・同じメールアドレスのアカウントが複数ある場合 (作り直し等) に
+                    // 行を見分けられるよう、ユーザーIDと作成日時も表示する。
+                    const createdAtText = data.createdAt ? data.createdAt.toDate().toLocaleString('ja-JP') : '-';
 
                     const tr = document.createElement('tr');
                     tr.innerHTML = `
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                             <p class="text-gray-900 whitespace-no-wrap">${escapeHtml(data.name || data.displayName || '-')}</p>
+                            <p class="text-gray-400 whitespace-no-wrap font-mono" style="font-size:10px">${escapeHtml(id)}</p>
                         </td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                             <p class="text-gray-600 whitespace-no-wrap">${escapeHtml(data.email || '-')}</p>
@@ -546,6 +551,9 @@
                             <p class="text-gray-600 whitespace-no-wrap">${escapeHtml(schoolName)}</p>
                         </td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
+                            <p class="text-gray-600 whitespace-no-wrap">${escapeHtml(createdAtText)}</p>
+                        </td>
+                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                             <button onclick="sendPasswordResetForUser('${id}')" class="bg-blue-500 text-white px-3 py-1 rounded text-xs hover:bg-blue-600">パスワードリセット</button>
                             <button onclick="deleteUser('${id}')" class="bg-red-500 text-white px-3 py-1 rounded text-xs hover:bg-red-600 ml-2">削除</button>
                         </td>
@@ -555,12 +563,12 @@
                 if (snap.size >= 200) {
                     // 上限に達した場合は無言で打ち切らず、その旨を表示する
                     const noteTr = document.createElement('tr');
-                    noteTr.innerHTML = '<td colspan="5" class="px-5 py-5 text-center text-xs text-gray-500">表示上限 (200件) に達しています。これより後のユーザーは表示されていません。</td>';
+                    noteTr.innerHTML = '<td colspan="6" class="px-5 py-5 text-center text-xs text-gray-500">表示上限 (200件) に達しています。これより後のユーザーは表示されていません。</td>';
                     tbody.appendChild(noteTr);
                 }
             } catch (e) {
                 console.error('Tenant user list load error:', e);
-                tbody.innerHTML = '<tr><td colspan="5" class="px-5 py-5 text-red-500">ユーザー一覧の読み込みに失敗しました</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="6" class="px-5 py-5 text-red-500">ユーザー一覧の読み込みに失敗しました</td></tr>';
             }
         }
 
@@ -593,20 +601,23 @@
         async function deleteUser(uid) {
             if (!uid) return;
             const target = tenantUsersCache[uid] || {};
-            let label = target.name || target.email || uid;
+            // 削除の確認には名前・メールアドレス・ユーザーIDをすべて出す。
+            // 同じ名前・同じメールアドレスのアカウントが複数ある場合でも、取り違えを防ぐため。
+            const detail = target.name && target.email ? `${target.name} (${target.email})` : (target.name || target.email || uid);
+            let label = detail;
             // キャッシュに無い場合は users 文書から表示名を引く
             if (!target.name && !target.email) {
                 try {
                     const doc = await db.collection('users').doc(uid).get();
                     if (doc.exists) {
                         const d = doc.data();
-                        label = d.name || d.displayName || d.email || uid;
+                        label = (d.name || d.displayName) && d.email ? `${d.name || d.displayName} (${d.email})` : (d.name || d.displayName || d.email || uid);
                         tenantUsersCache[uid] = { name: d.name || d.displayName || '', email: d.email || '' };
                     }
                 } catch (e) { console.error('Delete target load error:', e); }
             }
 
-            if (!await showConfirm(`ユーザー「${label}」を削除しますか？\n\nFirestore のプロフィール文書と、そのユーザーの「毎日の記録」が削除されます。\n※ Firebase Authentication のログインアカウント自体はこの画面からは削除できません。ログインを止めるには Firebase Console で無効化/削除してください。`)) return;
+            if (!await showConfirm(`ユーザー「${label}」を削除しますか？\nユーザーID: ${uid}\n\nFirestore のプロフィール文書と、そのユーザーの「毎日の記録」が削除されます。\n※ Firebase Authentication のログインアカウント自体はこの画面からは削除できません。ログインを止めるには Firebase Console で無効化/削除してください。`)) return;
 
             let dailyDeleted = 0;
             try {

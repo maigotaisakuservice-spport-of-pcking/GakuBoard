@@ -100,6 +100,7 @@
                             <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">名前</th>
                             <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Email</th>
                             <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">テナントID</th>
+                            <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">作成日時</th>
                             <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">操作</th>
                         </tr>
                     </thead>
@@ -361,11 +362,12 @@
 
         // 一覧の二重描画防止: 同時実行された古い読み込みの描画は捨てる。
         let tenantAdminsLoadGen = 0;
+        const tenantAdminsCache = {}; // uid → {name, email} (削除確認の表示用)
 
         async function loadTenantAdmins() {
             const list = document.getElementById('admin-list');
             const gen = ++tenantAdminsLoadGen;
-            list.innerHTML = '<tr><td colspan="4" class="gb-loading p-4 text-center">読み込み中...</td></tr>';
+            list.innerHTML = '<tr><td colspan="5" class="gb-loading p-4 text-center">読み込み中...</td></tr>';
 
             try {
                 // D8: orderBy('createdAt') は createdAt を持たない文書を結果から除外する
@@ -377,7 +379,7 @@
 
                 list.innerHTML = '';
                 if(snap.empty) {
-                    list.innerHTML = '<tr><td colspan="4" class="gb-empty p-4 text-center text-gray-500">管理者がいません</td></tr>';
+                    list.innerHTML = '<tr><td colspan="5" class="gb-empty p-4 text-center text-gray-500">管理者がいません</td></tr>';
                     return;
                 }
 
@@ -387,11 +389,16 @@
                 docs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
                 docs.forEach(doc => {
                     const data = doc.data();
+                    tenantAdminsCache[doc.id] = { name: data.name || data.displayName || '', email: data.email || '' };
+                    // 同じ名前・同じメールアドレスのアカウントが複数ある場合 (作り直し等) に
+                    // 行を見分けられるよう、ユーザーIDと作成日時も表示する。
+                    const createdAtText = data.createdAt ? data.createdAt.toDate().toLocaleString('ja-JP') : '-';
                     const tr = document.createElement('tr');
                     tr.innerHTML = `
-                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">${escapeHtml(data.name || data.displayName || '-')}</td>
+                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">${escapeHtml(data.name || data.displayName || '-')}<br><span class="text-gray-400 font-mono" style="font-size:10px">${escapeHtml(doc.id)}</span></td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm font-mono">${escapeHtml(data.email)}</td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm text-gray-500 font-mono text-xs">${escapeHtml(data.tenantId)}</td>
+                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm text-gray-500">${escapeHtml(createdAtText)}</td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                              <button onclick="deleteUserFull('${doc.id}')" class="text-red-500 hover:underline">削除</button>
                         </td>
@@ -401,19 +408,24 @@
                 if (snap.size >= 50) {
                     // 上限に達した場合は無言で打ち切らず、その旨を表示する
                     const noteTr = document.createElement('tr');
-                    noteTr.innerHTML = '<td colspan="4" class="p-4 text-center text-xs text-gray-500">表示上限 (50件) に達しています。これより古い管理者は表示されていません。</td>';
+                    noteTr.innerHTML = '<td colspan="5" class="p-4 text-center text-xs text-gray-500">表示上限 (50件) に達しています。これより古い管理者は表示されていません。</td>';
                     list.appendChild(noteTr);
                 }
             } catch(e) {
                 console.error(e);
-                list.innerHTML = '<tr><td colspan="4" class="p-4 text-center text-red-500">読み込みエラー (インデックス作成待ちの可能性あり)</td></tr>';
+                list.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-red-500">読み込みエラー (インデックス作成待ちの可能性あり)</td></tr>';
             }
         }
 
         async function deleteUserFull(uid) {
-             if(!await showConfirm("この管理者を削除しますか？(アカウント無効化・データ削除)")) return;
+             // 削除の確認には名前・メールアドレス・ユーザーIDをすべて出す。
+             // 同じ名前・同じメールアドレスのアカウントが複数ある場合でも、取り違えを防ぐため。
+             const target = tenantAdminsCache[uid] || {};
+             const detail = target.name && target.email ? `${target.name} (${target.email})` : (target.name || target.email || uid);
+             if(!await showConfirm(`管理者「${detail}」を削除しますか？\nユーザーID: ${uid}\n(アカウント無効化・データ削除)`)) return;
              try {
                 await deleteUserAndData(db, uid);
+                delete tenantAdminsCache[uid];
                 loadTenantAdmins();
              } catch(e) {
                  await showDialog("削除失敗: " + e.message);
