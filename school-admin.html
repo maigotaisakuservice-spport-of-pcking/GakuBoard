@@ -176,6 +176,55 @@
                 <p id="invite-message" class="text-sm mt-4 hidden"></p>
             </div>
 
+            <!-- CSV Bulk Invite -->
+            <div class="bg-white p-6 rounded shadow mb-8">
+                <h3 class="text-lg font-bold mb-4">CSVでまとめて招待</h3>
+                <p class="text-sm text-gray-500 mb-2">たくさんの先生・生徒を一度に招待できます。手順は次のとおりです。</p>
+                <ol class="text-sm text-gray-600 list-decimal list-inside mb-4 space-y-1">
+                    <li>下のボタンからテンプレート（CSVファイル）をダウンロードします。</li>
+                    <li>Excelなどで開き、例の行を消して、招待したい人の情報を入力します。1行が1人分です。</li>
+                    <li>ファイルを選ぶと、作れる招待と問題のある行が表示されます。</li>
+                    <li>問題がなければ「招待を作成」を押します。作成できた招待は「招待一覧 (未使用)」に並びます。</li>
+                </ol>
+                <div class="bg-gray-50 border rounded p-4 mb-4 text-sm text-gray-600">
+                    <p class="font-bold text-gray-700 mb-1">CSVの書き方</p>
+                    <ul class="list-disc list-inside space-y-1">
+                        <li>列の順番は「メールアドレス、役割、クラス名」です。列の順番や1行目の見出しは変えないでください。</li>
+                        <li>役割は「生徒」か「先生」と書きます。先生のクラス名は空欄のままでかまいません。</li>
+                        <li>クラス名は、この学校にあるクラス名とまったく同じ文字で書いてください（例：1年A組）。見つからないクラス名の行は作れません。</li>
+                        <li>1つのファイルは200人分までです。200人を超える場合はファイルを分けてください。</li>
+                        <li>すでに招待済みのメールアドレスは、自動でスキップされます（作り直しはされません）。</li>
+                        <li>Excelで保存するときは「CSV UTF-8（コンマ区切り）」を選ぶと文字化けしません。Shift_JISで保存されたファイルも読み込めます。</li>
+                    </ul>
+                </div>
+                <div class="flex flex-wrap items-center gap-3 mb-4">
+                    <a href="tools/invite-template.csv" download class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 text-sm font-bold">テンプレートをダウンロード</a>
+                    <label class="bg-gray-200 text-gray-700 px-4 py-2 rounded hover:bg-gray-300 text-sm font-bold cursor-pointer">
+                        ファイルを選択
+                        <input type="file" id="csv-invite-file" accept=".csv,text/csv" class="hidden" onchange="handleCsvInviteFile(event)">
+                    </label>
+                    <span id="csv-invite-filename" class="text-sm text-gray-500"></span>
+                </div>
+                <div id="csv-invite-preview-wrap" class="hidden">
+                    <p id="csv-invite-summary" class="text-sm mb-2"></p>
+                    <div class="overflow-x-auto max-h-64 overflow-y-auto border rounded">
+                        <table class="min-w-full text-sm">
+                            <thead class="bg-gray-100 sticky top-0">
+                                <tr>
+                                    <th class="p-2 text-left">メールアドレス</th>
+                                    <th class="p-2 text-left">役割</th>
+                                    <th class="p-2 text-left">クラス名</th>
+                                    <th class="p-2 text-left">結果</th>
+                                </tr>
+                            </thead>
+                            <tbody id="csv-invite-preview"></tbody>
+                        </table>
+                    </div>
+                    <button id="csv-invite-create-btn" onclick="createInvitesFromCsv()" class="bg-green-600 text-white px-6 py-2 rounded hover:bg-green-700 w-full mt-4 font-bold">招待を作成</button>
+                </div>
+                <p id="csv-invite-message" class="text-sm mt-4 hidden"></p>
+            </div>
+
             <!-- Invite List -->
             <div class="bg-white p-6 rounded shadow mt-8">
                 <div class="flex justify-between items-center mb-4">
@@ -1265,6 +1314,226 @@
                 console.error(e);
                 showInviteMessage('招待の取り消しに失敗しました: ' + e.message, false);
             }
+        }
+
+        // --- CSV Bulk Invite ---
+        // CSV一括招待: ファイルを読み込み、内容を確認してから招待をまとめて作成する。
+        // 列の順番は「メールアドレス, 役割, クラス名」。1行目は見出しとして読み飛ばす。
+        // ExcelのShift_JIS保存にも対応するため、UTF-8での読み込みに失敗したらShift_JISで読み直す。
+        const CSV_INVITE_MAX_ROWS = 200;
+        let csvInviteRows = []; // {email, role, roleLabel, className, classId, status, message}
+        // status: 'ok' (作成できる) | 'skip' (招待済みのため作成しない) | 'error' (問題あり) | 'done' (作成済み)
+
+        function showCsvInviteMessage(text, isSuccess) {
+            const msg = document.getElementById('csv-invite-message');
+            msg.textContent = text;
+            msg.className = 'text-sm mt-4 ' + (isSuccess ? 'text-green-600' : 'text-red-500');
+            msg.classList.remove('hidden');
+        }
+
+        function parseCsvText(text) {
+            // BOM除去
+            if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+            const rows = [];
+            let row = [];
+            let field = '';
+            let inQuotes = false;
+            for (let i = 0; i < text.length; i++) {
+                const ch = text[i];
+                if (inQuotes) {
+                    if (ch === '"') {
+                        if (text[i + 1] === '"') { field += '"'; i++; }
+                        else inQuotes = false;
+                    } else field += ch;
+                } else if (ch === '"') inQuotes = true;
+                else if (ch === ',') { row.push(field); field = ''; }
+                else if (ch === '\n') { row.push(field); rows.push(row); row = []; field = ''; }
+                else if (ch === '\r') { /* 改行の一部として無視 (\nで処理) */ }
+                else field += ch;
+            }
+            if (field !== '' || row.length > 0) { row.push(field); rows.push(row); }
+            // 空行を除く
+            return rows.filter(r => r.some(c => c.trim() !== ''));
+        }
+
+        function normalizeCsvRole(value) {
+            const v = (value || '').trim();
+            if (v === '生徒' || v.toLowerCase() === 'student') return 'student';
+            if (v === '先生' || v === '教師' || v.toLowerCase() === 'teacher') return 'teacher';
+            return null;
+        }
+
+        function decodeCsvFile(buffer) {
+            try {
+                return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+            } catch (e) {
+                return new TextDecoder('shift-jis').decode(buffer);
+            }
+        }
+
+        async function handleCsvInviteFile(event) {
+            const file = event.target.files && event.target.files[0];
+            document.getElementById('csv-invite-preview-wrap').classList.add('hidden');
+            document.getElementById('csv-invite-message').classList.add('hidden');
+            csvInviteRows = [];
+            if (!file) return;
+            document.getElementById('csv-invite-filename').textContent = file.name;
+
+            if (!currentSchoolId || !currentTenantId || !auth.currentUser) {
+                showCsvInviteMessage('学校情報の読み込みが終わっていません。少し待ってから再度お試しください', false);
+                return;
+            }
+            // クラス一覧を確実に用意する (招待タブ表示時に読み込まれるが、念のため)
+            if (!window.classListCache) await loadClasses();
+            if (!window.classListCache) await loadInviteClasses();
+
+            let text;
+            try {
+                const buffer = await file.arrayBuffer();
+                text = decodeCsvFile(buffer);
+            } catch (e) {
+                console.error(e);
+                showCsvInviteMessage('ファイルの読み込みに失敗しました', false);
+                return;
+            }
+            const rawRows = parseCsvText(text);
+            if (rawRows.length === 0) {
+                showCsvInviteMessage('ファイルにデータがありません', false);
+                return;
+            }
+            // 1行目が見出しなら読み飛ばす
+            let dataRows = rawRows;
+            const firstCell = (rawRows[0][0] || '').trim().toLowerCase();
+            if (firstCell.includes('メール') || firstCell.includes('email') || firstCell.includes('mail')) {
+                dataRows = rawRows.slice(1);
+            }
+            if (dataRows.length === 0) {
+                showCsvInviteMessage('ファイルに見出ししかありません。招待する人の行を追加してください', false);
+                return;
+            }
+            if (dataRows.length > CSV_INVITE_MAX_ROWS) {
+                showCsvInviteMessage(`1つのファイルは${CSV_INVITE_MAX_ROWS}人分までです。ファイルを分けてください`, false);
+                return;
+            }
+
+            // クラス名 → ID の対応表 (同名クラスがある場合は区別できないためエラーにする)
+            const classNameToId = new Map();
+            const duplicatedNames = new Set();
+            (window.classListCache || []).forEach(c => {
+                if (classNameToId.has(c.name)) duplicatedNames.add(c.name);
+                else classNameToId.set(c.name, c.id);
+            });
+
+            // すでに招待済みのメールアドレス一覧
+            const existingEmails = new Set();
+            try {
+                const snap = await db.collection('whitelist').where('schoolId', '==', currentSchoolId).get();
+                snap.forEach(doc => existingEmails.add((doc.data().email || doc.id || '').toLowerCase()));
+            } catch (e) {
+                console.error(e);
+                showCsvInviteMessage('招待済み一覧の確認に失敗しました', false);
+                return;
+            }
+
+            const seenEmails = new Set();
+            const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+            csvInviteRows = dataRows.map(cols => {
+                const email = (cols[0] || '').trim().toLowerCase();
+                const role = normalizeCsvRole(cols[1]);
+                const className = (cols[2] || '').trim();
+                const row = { email, role, roleLabel: role === 'teacher' ? '先生' : role === 'student' ? '生徒' : (cols[1] || '').trim(), className, classId: '', status: 'ok', message: '作成できます' };
+                if (!email) { row.status = 'error'; row.message = 'メールアドレスがありません'; return row; }
+                if (!emailRe.test(email)) { row.status = 'error'; row.message = 'メールアドレスの形式が正しくありません'; return row; }
+                if (seenEmails.has(email)) { row.status = 'error'; row.message = 'ファイル内で重複しています'; return row; }
+                seenEmails.add(email);
+                if (!role) { row.status = 'error'; row.message = '役割は「生徒」か「先生」で入力してください'; return row; }
+                if (className) {
+                    if (duplicatedNames.has(className)) { row.status = 'error'; row.message = `同名のクラス「${className}」が複数あります`; return row; }
+                    if (!classNameToId.has(className)) { row.status = 'error'; row.message = `クラス「${className}」が見つかりません`; return row; }
+                    row.classId = classNameToId.get(className);
+                }
+                if (existingEmails.has(email)) { row.status = 'skip'; row.message = '招待済みのためスキップします'; return row; }
+                return row;
+            });
+
+            renderCsvInvitePreview();
+        }
+
+        function renderCsvInvitePreview() {
+            const wrap = document.getElementById('csv-invite-preview-wrap');
+            const tbody = document.getElementById('csv-invite-preview');
+            const summary = document.getElementById('csv-invite-summary');
+            const createBtn = document.getElementById('csv-invite-create-btn');
+            tbody.innerHTML = '';
+            const okCount = csvInviteRows.filter(r => r.status === 'ok').length;
+            const skipCount = csvInviteRows.filter(r => r.status === 'skip').length;
+            const errorCount = csvInviteRows.filter(r => r.status === 'error').length;
+            const doneCount = csvInviteRows.filter(r => r.status === 'done').length;
+            summary.textContent = `${csvInviteRows.length}件中 ${okCount}件が作成できます` +
+                (doneCount ? `、${doneCount}件を作成しました` : '') +
+                (skipCount ? `、${skipCount}件は招待済みのためスキップします` : '') +
+                (errorCount ? `、${errorCount}件に問題があります` : '');
+            csvInviteRows.forEach(r => {
+                const tr = document.createElement('tr');
+                tr.className = 'border-b';
+                const tdEmail = document.createElement('td');
+                tdEmail.className = 'p-2 font-mono text-xs';
+                tdEmail.textContent = r.email || '(空欄)';
+                const tdRole = document.createElement('td');
+                tdRole.className = 'p-2 text-sm';
+                tdRole.textContent = r.roleLabel;
+                const tdClass = document.createElement('td');
+                tdClass.className = 'p-2 text-sm';
+                tdClass.textContent = r.className || '-';
+                const tdResult = document.createElement('td');
+                tdResult.className = 'p-2 text-sm ' + (r.status === 'ok' || r.status === 'done' ? 'text-green-600' : r.status === 'skip' ? 'text-gray-500' : 'text-red-500');
+                tdResult.textContent = r.message;
+                tr.appendChild(tdEmail);
+                tr.appendChild(tdRole);
+                tr.appendChild(tdClass);
+                tr.appendChild(tdResult);
+                tbody.appendChild(tr);
+            });
+            createBtn.textContent = okCount > 0 ? `${okCount}件の招待を作成` : '作成できる招待がありません';
+            createBtn.disabled = okCount === 0;
+            createBtn.classList.toggle('opacity-50', okCount === 0);
+            wrap.classList.remove('hidden');
+        }
+
+        async function createInvitesFromCsv() {
+            const targets = csvInviteRows.filter(r => r.status === 'ok');
+            if (targets.length === 0) return;
+            if (!await showConfirm(`${targets.length}件の招待を作成しますか？`)) return;
+            const createBtn = document.getElementById('csv-invite-create-btn');
+            createBtn.disabled = true;
+            let created = 0;
+            let failed = 0;
+            for (const row of targets) {
+                const inviteData = {
+                    email: row.email,
+                    role: row.role,
+                    tenantId: currentTenantId,
+                    schoolId: currentSchoolId,
+                    createdBy: auth.currentUser.uid,
+                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                };
+                if (row.classId) inviteData.classId = row.classId;
+                try {
+                    await db.collection('whitelist').doc(row.email).set(inviteData);
+                    row.status = 'done';
+                    row.message = '作成しました';
+                    created++;
+                } catch (e) {
+                    console.error(e);
+                    row.status = 'error';
+                    row.message = '作成に失敗しました: ' + e.message;
+                    failed++;
+                }
+                renderCsvInvitePreview();
+            }
+            createBtn.disabled = true;
+            showCsvInviteMessage(`${created}件の招待を作成しました` + (failed ? `。${failed}件は作成できませんでした` : ''), failed === 0);
+            loadInvites();
         }
     </script>
 <footer class="text-center text-gray-500 text-sm py-6">© <span class="gb-year"></span> GakuBoard</footer>
