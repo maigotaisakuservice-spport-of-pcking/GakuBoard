@@ -236,7 +236,7 @@
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「AI下書き」ボタンは何ですか？出ていないクラスがあります。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> お知らせの件名をもとに、AI が本文の下書きを作る補助機能です。テナントで AI 機能が有効な場合のみボタンが表示されます。表示されない場合は、テナント側で AI が無効です（テナント管理者・スーパー管理者の設定によります）。下書きはそのまま使わず、内容を確認・修正してから送信してください。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> お知らせの件名をもとに、AI が本文の下書きを作る補助機能です。テナントで AI 機能が有効で、かつスーパー管理者から利用を付与されている場合のみボタンが表示されます。表示されない場合は、テナント側で AI が無効か、利用の付与がまだです（スーパー管理者に付与を依頼してください）。下書きはそのまま使わず、内容を確認・修正してから送信してください。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
@@ -463,7 +463,7 @@
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「AIリスク分析 (SOS検知)」とは何ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 生徒の健康観察コメントを AI が読み、緊急性の高い SOS（いじめ・自傷の示唆・極度の体調不良など）の兆候がないかを確認する機能です。AI へ送る前に、生徒の氏名は「生徒A」「生徒B」のような匿名のラベルに置き換えられます（氏名そのものは送られません）。AI 機能がテナントで有効な場合のみ使えます。分析結果はあくまで補助であり、最終判断は先生・管理者が行ってください。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 生徒の健康観察コメントを AI が読み、緊急性の高い SOS（いじめ・自傷の示唆・極度の体調不良など）の兆候がないかを確認する機能です。AI へ送る前に、生徒の氏名は「生徒A」「生徒B」のような匿名のラベルに置き換えられます（氏名そのものは送られません）。AI 機能がテナントで有効で、かつスーパー管理者から利用を付与されている場合のみ使えます。付与されていない場合はボタンが表示されません。分析結果はあくまで補助であり、最終判断は先生・管理者が行ってください。</div>
             </details>
 
             <h3 class="text-lg font-bold text-blue-700 mt-8 mb-3">テナント管理者向け</h3>
@@ -484,6 +484,10 @@
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+            <details class="qa-item bg-white border border-gray-200 rounded-lg mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">AI のボタンが表示されません。「付与されていません」と出ます。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> AI を使うには、テナントで AI が有効なことに加え、スーパー管理者からの利用の付与が必要です。スーパー管理者に付与を依頼してください。また、AI 用の鍵は端末ごとに作られるため、別の端末（新しいパソコンやタブレット）では付与があっても使えず、再付与が必要になります。その場合もスーパー管理者に依頼してください。</div>
+            </details>
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「GAKU-Talk」トグルと「AI機能」トグルの違いは？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
                 <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「GAKU-Talk」はテナント全体でチャットを使うかどうかです。「AI機能」は、スーパー管理者が契約を有効にし API キーを設定済みの場合にのみ、テナント側で利用の ON/OFF を選べます。契約が有効でない場合はトグル自体が使えません。</div>
             </details>
@@ -502,7 +506,7 @@
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">AI 設定はどこでしますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> テナント一覧の各テナントの「AI設定」から、契約の有効化（contract）と Gemini API キーの設定を行います。API キーはテナント管理者には表示されません。テナント側で実際に AI を使うかどうかは、テナント管理者のトグルで決まります。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> スーパー管理者画面のテナント一覧の各テナントの「AI設定」から、契約の有効化（contract）と Gemini API キーの設定を行います。API キーはハイブリッド暗号化（利用者ごとの鍵で暗号化）して保存され、テナント管理者には表示されません。先生・学校管理者・テナント管理者が AI を使うには、同じ画面の「AI利用の付与」でスーパー管理者が付与する必要があります。テナント側で実際に AI を使うかどうかは、テナント管理者のトグルで決まります。</div>
             </details>
         </section>
 

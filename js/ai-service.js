@@ -1,23 +1,28 @@
 // js/ai-service.js
 //
-// Gemini API キーの扱い（2026-12-06 見直し）:
+// Gemini API キーの扱い（2026-12-06 ハイブリッド暗号化へ移行）:
 // - キーは URL のクエリ (?key=...) には載せない。Gemini REST が対応する
 //   `x-goog-api-key` ヘッダで送る（クエリはプロキシ・ブラウザ履歴・
 //   サーバのアクセスログに残りやすいため）。
-// - キーの読み取りは Firestore ルールで super_admin のみに制限されている
-//   （tenants/{id}/private_config/ai は read/write とも isSuperAdmin()）。
-//   そのため getConfig() がキーを返せるのは super_admin のセッションだけで、
-//   teacher / school_admin / tenant_admin には {enabled:false} が返り、
-//   SOS分析・AI下書き・図形認識のボタンは表示されない。
-//   これはルール v3 の意図した設計だが、結果として AI 機能は現在
-//   super_admin しか使えない。誰が使えるべきかは製品判断（ルール変更）が必要。
+// - キーの保存はハイブリッド暗号化（js/ai-crypto.js 参照）:
+//   private_config/ai に置くのは AES-256-GCM の暗号文と、利用者ごとの
+//   RSA-OAEP でラップしたデータ鍵のみ。平文キーは Firestore に書かない。
+//   利用は super_admin が付与したユーザー（teacher / school_admin /
+//   tenant_admin）に広がった。読み取りは同一テナントの AI 対象ロールに
+//   許可されているが、読めるのは暗号文だけで、復号には自分の端末の
+//   秘密鍵と、付与されたラップ済みデータ鍵の両方が要る。
+//   旧形式（平文 apiKey フィールド）が残っている場合は getConfig() は
+//   使わず、移行が必要な旨を返す。平文の読み取り・利用はしない。
 // - 残存リスク（正直な注記）: キーは今も呼び出し元のブラウザに届く。
 //   そのロールの決意した利用者は DevTools やネットワーク記録からキーを
-//   抜き出せる。真の対策はサーバ側プロキシ経由の呼び出しだが、
+//   抜き出せる。本方式が守るのは「保存時の平文露出」と「利用者ごとの
+//   付与・取り消し」であり、サーバ側プロキシの代わりにはならない。
+//   真の対策はサーバ側プロキシ経由の呼び出しだが、
 //   現行アーキテクチャ（サーバなし・Spark プラン）では対象外。
-// - キーは呼び出しのたびに getConfig() で取得し、呼び出しスコープ内の
+// - キーは呼び出しのたびに getConfig() で復号し、呼び出しスコープ内の
 //   ローカル変数としてのみ保持する。グローバルへのキャッシュや
-//   console への出力はしない。
+//   console への出力はしない。復号失敗・未付与・鍵なしはそれぞれ
+//   区別できる日本語メッセージで返す。
 //
 // D10: Gemini の応答テキストから JSON を取り出す。モデルが前置き文を付けても
 // 最初の {...} を抜き出して読む。読めなければ分かりやすいエラーを投げる。
@@ -46,7 +51,13 @@ const AIService = {
 
     /**
      * Check if AI is enabled for the tenant and get config.
-     * Returns { enabled: boolean, apiKey: string, models: object } or throws error.
+     * ハイブリッド暗号化 (2026-12-06): private_config/ai のエンベロープを
+     * 自分の秘密鍵で復号して Gemini キーを取り出す。
+     * Returns { enabled: boolean, apiKey: string, models: object }
+     * or { enabled: false, reason: string, message: string }.
+     * reason: 'no-config' | 'legacy-plaintext' | 'not-signed-in'
+     *       | 'access-denied' | 'no-keypair' | 'not-granted'
+     *       | 'unsupported' | 'decrypt-failed'
      */
     async getConfig(tenantId) {
         // 1. Check Public Settings (Usage Switch)
@@ -55,24 +66,60 @@ const AIService = {
 
         const pubData = publicDoc.data();
         if (!pubData.aiSettings || !pubData.aiSettings.contractEnabled || !pubData.aiSettings.usageEnabled) {
-            return { enabled: false };
+            return { enabled: false, reason: 'disabled', message: 'AI機能がこのテナントで有効になっていません。' };
         }
 
-        // 2. Fetch Private Key (Only if role permits)
-        try {
-            const privateDoc = await db.collection('tenants').doc(tenantId).collection('private_config').doc('ai').get();
-            if (!privateDoc.exists) return { enabled: false, reason: "No config" };
+        const user = (typeof auth !== 'undefined' && auth.currentUser) ? auth.currentUser : null;
+        if (!user) {
+            return { enabled: false, reason: 'not-signed-in', message: 'AIを使うにはログインし直してください。' };
+        }
 
-            const privData = privateDoc.data();
-            return {
-                enabled: true,
-                apiKey: privData.apiKey,
-                models: privData.models || {}
-            };
+        // 2. Fetch Envelope (ciphertext only — plaintext key is never stored)
+        let privateDoc;
+        try {
+            privateDoc = await db.collection('tenants').doc(tenantId).collection('private_config').doc('ai').get();
         } catch(e) {
             // エラーオブジェクトはログに出さない（中身に依存しないため）。
             console.warn("AI Key Access Denied");
-            return { enabled: false, reason: "Access Denied" };
+            return { enabled: false, reason: 'access-denied', message: 'AIの設定を読み取れませんでした。管理者に確認してください。' };
+        }
+        if (!privateDoc.exists) {
+            return { enabled: false, reason: 'no-config', message: 'AIが設定されていません。スーパー管理者に設定を依頼してください。' };
+        }
+
+        const privData = privateDoc.data();
+        // 旧形式（平文 apiKey）が残っている場合は使わない。移行が必須。
+        if (privData.apiKey) {
+            return { enabled: false, reason: 'legacy-plaintext', message: 'AIの鍵が旧形式（平文）で保存されています。スーパー管理者による暗号化への移行が必要です。' };
+        }
+        if (!privData.envelope || !privData.envelope.ciphertext) {
+            return { enabled: false, reason: 'no-config', message: 'AIが設定されていません。スーパー管理者に設定を依頼してください。' };
+        }
+
+        // 3. 秘密鍵の用意（初回は生成して公開鍵を登録する）。失敗しても
+        // 復号の段階で区別できるエラーを返すため、ここでは握り潰す。
+        try { await AICrypto.ensureKeypair(user.uid); } catch (e) { /* fall through to decrypt */ }
+
+        // 4. 復号（自分の秘密鍵 + 自分向けラップ済み DEK が要る）
+        try {
+            const apiKey = await AICrypto.decryptApiKey(privData.envelope, user.uid);
+            return {
+                enabled: true,
+                apiKey: apiKey,
+                models: privData.models || {}
+            };
+        } catch (e) {
+            const code = e && e.code;
+            if (code === 'no-keypair') {
+                return { enabled: false, reason: 'no-keypair', message: e.message };
+            }
+            if (code === 'not-granted') {
+                return { enabled: false, reason: 'not-granted', message: 'このユーザーにはAIの利用が付与されていません。スーパー管理者に付与を依頼してください。' };
+            }
+            if (code === 'unsupported') {
+                return { enabled: false, reason: 'unsupported', message: 'このブラウザーはAI用の暗号化に対応していません。' };
+            }
+            return { enabled: false, reason: 'decrypt-failed', message: 'AIの鍵の復号に失敗しました。管理者に再付与を依頼してください。' };
         }
     },
 
@@ -146,7 +193,7 @@ const AIService = {
 
     async draftAnnouncement(tenantId, topic) {
         const config = await this.getConfig(tenantId);
-        if (!config.enabled) throw new Error("AI機能が無効です");
+        if (!config.enabled) throw new Error(config.message || "AI機能が無効です");
 
         const model = config.models.announce || 'gemini-2.5-flash-lite'; // Fallback to user wish or standard
         const prompt = `
@@ -196,7 +243,7 @@ const AIService = {
 
     async analyzeDailyRecords(tenantId, recordsText) {
         const config = await this.getConfig(tenantId);
-        if (!config.enabled) throw new Error("AI機能が無効です");
+        if (!config.enabled) throw new Error(config.message || "AI機能が無効です");
 
         const model = config.models.daily || 'gemini-3-pro-preview';
         // 氏名は外部AIへ送らない: 送信前に匿名ラベルへ置換する
@@ -218,7 +265,7 @@ ${anonymized.text}
 
     async recognizeShape(tenantId, imageBase64) {
         const config = await this.getConfig(tenantId);
-        if (!config.enabled) throw new Error("AI機能が無効です");
+        if (!config.enabled) throw new Error(config.message || "AI機能が無効です");
 
         const model = config.models.whiteboard || 'gemini-2.5-flash';
         const prompt = `

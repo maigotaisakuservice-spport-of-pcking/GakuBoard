@@ -29,7 +29,11 @@ match /databases/{database}/documents {
 // 3. whitelist の list を招待本人＋所属管理者のみに（本番版は全認証ユーザーに公開）。
 // v3 では登録前の事前チェック用に単一文書の get だけを未ログインにも開く（個人情報を持たせない前提）。
 // 4. tenants/private_config/ai の read を super_admin のみに（teacher 全員が読めたのを塞ぐ）。
-// ※ Gemini キーをブラウザに出す設計自体は別途サーバ側移行が必要。本ルールだけでは漏洩済みキーは守れない。
+// v3.2 (2026-12-06, AI ハイブリッド暗号化): 文書に置くのは暗号文 (envelope) のみになったため、
+// 同一テナントの teacher / school_admin / tenant_admin にも read を許可する。
+// 読めるのは暗号文＋ラップ済みデータ鍵だけで、平文キーは含まれない。write は super_admin のみで、
+// かつ平文 apiKey フィールドを含む書き込みは拒否する（旧形式の再保存をルールで防ぐ）。
+// ※ 復号されたキーは認可された利用者のブラウザに届くため、サーバ側プロキシの代わりにはならない。
 // 5. meetings / activities の全面書き込みを廃止。meetings/{id}/participants 等、
 // ルールが無かった保存先にも明示ルールを追加（無ければ全拒否のまま）。
 // 6. 全コレクションに所属（tenantId / schoolId / classId）照合を追加。ロール名だけの判定をやめた。
@@ -185,9 +189,16 @@ allow update: if isSuperAdmin()
 ));
 allow create, delete: if isSuperAdmin();
 
-// AI 設定（APIキー置き場）: read は super_admin のみ。teacher 全員が読めた穴を塞ぐ
+// AI 設定（暗号化済みエンベロープ置き場）:
+// v3.2: 文書には暗号文 (envelope) とラップ済みデータ鍵のみを置く。平文キーは含まない。
+// read は super_admin と同一テナントの teacher / school_admin / tenant_admin。
+// write は super_admin のみ。平文 apiKey フィールドを含む書き込みは拒否する
+// （旧形式の再保存を防ぐ。移行時は FieldValue.delete() で apiKey を消すため通る）。
 match /private_config/ai {
-allow read, write: if isSuperAdmin();
+allow read: if isSuperAdmin()
+|| (hasUserDoc() && userData().tenantId == tenantId
+&& (hasRole('teacher') || hasRole('school_admin') || hasRole('tenant_admin')));
+allow write: if isSuperAdmin() && !('apiKey' in request.resource.data);
 }
 }
 
@@ -298,8 +309,13 @@ isSuperAdmin()
 && (!('classId' in inviteData()) || request.resource.data.classId == inviteData().classId));
 // update: 本人は role / tenantId / schoolId / classId を変えられない。
 // 管理者は所属内に限り、super_admin 文書の変更と super_admin への昇格は super_admin のみ。
+// v3.2: 本人が自分の publicKey（AI 用公開鍵）だけを書き換える更新も許可する。
+// diff().affectedKeys().hasOnly(['publicKey']) で publicKey 以外の変更は通らない。
+// （既存の本人更新の分岐でも publicKey の追加は通るが、ここで意図を明示する）
 allow update: if isAuthenticated() && hasUserDoc() && (
 (request.auth.uid == userId
+&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['publicKey']))
+|| (request.auth.uid == userId
 && request.resource.data.role == resource.data.role
 && request.resource.data.tenantId == resource.data.tenantId
 && request.resource.data.schoolId == resource.data.schoolId
