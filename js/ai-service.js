@@ -84,7 +84,11 @@ const AIService = {
         if (!publicDoc.exists) throw new Error("Tenant not found");
 
         const pubData = publicDoc.data();
-        if (!pubData.aiSettings || !pubData.aiSettings.contractEnabled || !pubData.aiSettings.usageEnabled) {
+        // usageEnabled はテナント管理者の利用スイッチ。未保存 (undefined) は
+        // 「まだ触っていない」状態であり、OFF とはみなさない (契約があれば有効)。
+        // 明示的に false の場合のみ利用停止とする。contractEnabled が false/未設定
+        // の場合は従来どおり無効 (契約なしで使えるようにはしない)。
+        if (!pubData.aiSettings || !pubData.aiSettings.contractEnabled || pubData.aiSettings.usageEnabled === false) {
             return { enabled: false, reason: 'disabled', message: 'AI機能がこのテナントで有効になっていません。' };
         }
 

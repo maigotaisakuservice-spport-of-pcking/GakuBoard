@@ -36,6 +36,71 @@ function showListError(list, msg) {
     if (list) list.innerHTML = '<p class="text-red-500 text-sm">' + escapeHtml(msg || '読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。') + '</p>';
 }
 
+// --- GAKU-Talk 先読み (プリフェッチ) ---
+// ダッシュボード表示中に裏でプロフィールとグループ一覧を取得し、
+// js/gakutalk.js と同じキャッシュ形式で sessionStorage に温めておくことで、
+// GAKU-Talk を開いた直後の初回表示を速くする。
+// キャッシュ形式 (gakutalk.js と一致させること):
+//   キー: 'gakutalk:profile:<uid>' / 'gakutalk:groups:<uid>'
+//   値:   JSON { savedAt: <ms>, value: <データ> }、TTL 1時間 (読み側で判定)
+// gakutalk.js 自体はダッシュボードでは読み込まれない (認証リスナーと
+// 全域変数 currentUser 等が衝突する) ため、取得ロジックは gakutalk.js の
+// fetchGroups() と同一に保つ。本体表示はブロックせず、失敗は静かに無視する
+// (GAKU-Talk 側が開かれた時点で再取得する)。ログアウト時は js/auth.js の
+// handleLogout() が 'gakutalk:' キーを全消去する。書き込み直前にログイン中の
+// 本人であることを確認し、ログアウト後の書き戻しで消去と競合しないようにする。
+const GT_PREFETCH_TTL_MS = 60 * 60 * 1000;
+function gtPrefetchIsFresh(uid, kind) {
+    try {
+        const raw = sessionStorage.getItem('gakutalk:' + kind + ':' + uid);
+        if (!raw) return false;
+        const parsed = JSON.parse(raw);
+        return !!parsed && (Date.now() - (parsed.savedAt || 0) <= GT_PREFETCH_TTL_MS);
+    } catch (e) { return false; }
+}
+function gtPrefetchWrite(uid, kind, value) {
+    try { sessionStorage.setItem('gakutalk:' + kind + ':' + uid, JSON.stringify({ savedAt: Date.now(), value: value })); } catch (e) { /* 容量不足等は無視 */ }
+}
+function prefetchGakuTalkGroups(profile) {
+    const uid = currentUser && currentUser.uid;
+    if (!uid || !profile) return;
+    if (gtPrefetchIsFresh(uid, 'groups') && gtPrefetchIsFresh(uid, 'profile')) return;
+    (async () => {
+        try {
+            // GAKU-Talk が無効なテナントでは先読みしない
+            if (profile.tenantId) {
+                const tenantDoc = await db.collection('tenants').doc(profile.tenantId).get();
+                if (!tenantDoc.exists || tenantDoc.data().gakutalkEnabled !== true) return;
+            }
+            if (!auth.currentUser || auth.currentUser.uid !== uid) return; // ログアウト済みなら書かない
+            gtPrefetchWrite(uid, 'profile', profile);
+            if (gtPrefetchIsFresh(uid, 'groups')) return;
+
+            // 以下は gakutalk.js の fetchGroups() と同一ロジック
+            const groups = [];
+            if (profile.role === 'school_admin' || profile.role === 'tenant_admin' || profile.role === 'super_admin') {
+                if (!profile.schoolId) return;
+                const snap = await db.collection('classes').where('schoolId', '==', profile.schoolId).get();
+                snap.forEach(d => groups.push({ id: d.id, ...d.data() }));
+            } else {
+                const ids = [];
+                if (profile.classId) ids.push(profile.classId);
+                if (profile.affiliations) profile.affiliations.forEach(a => ids.push(a.classId));
+                if (ids.length > 0) {
+                    const chunks = [];
+                    for (let i = 0; i < ids.length; i += 10) chunks.push(ids.slice(i, i + 10));
+                    const snaps = await Promise.all(chunks.map(chunk =>
+                        db.collection('classes').where(firebase.firestore.FieldPath.documentId(), 'in', chunk).get()
+                    ));
+                    snaps.forEach(snap => snap.forEach(d => groups.push({ id: d.id, ...d.data() })));
+                }
+            }
+            if (!auth.currentUser || auth.currentUser.uid !== uid) return; // ログアウト済みなら書かない
+            gtPrefetchWrite(uid, 'groups', groups);
+        } catch (e) { /* 先読みの失敗は静かに無視する */ }
+    })();
+}
+
 // NEW: Preview Mode Detection
 const urlParams = new URLSearchParams(window.location.search);
 const isPreview = urlParams.get('preview') === 'true';
@@ -110,6 +175,9 @@ async function initDashboard(data) {
 
     // Check GAKU-Talk visibility
     checkGakuTalkSettings();
+
+    // GAKU-Talk の先読み（裏でキャッシュを温める。本体表示はブロックしない。プレビューでは呼ばない）
+    if (!isPreview) prefetchGakuTalkGroups(userData);
 
     if(!isPreview) checkDailySubmission();
     loadUnifiedPortal(userData.schoolId);

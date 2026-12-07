@@ -208,6 +208,8 @@
 
         // 一覧の二重描画防止: 同時実行された古い読み込みの描画は捨てる。
         let tenantsLoadGen = 0;
+        // テナント名は onclick の文字列に埋め込まず、ここから参照する (引用符で壊れるため)
+        const tenantsCache = {};
 
         async function loadTenants() {
             const list = document.getElementById('tenant-list');
@@ -230,6 +232,7 @@
             list.innerHTML = ''; // 「読み込み中...」行を消してから追加する (以前は残り続けていた)
             snap.forEach(doc => {
                 const data = doc.data();
+                tenantsCache[doc.id] = data.name || '';
                 const li = document.createElement('li');
                 li.className = 'py-4 flex justify-between items-center';
                 li.innerHTML = `
@@ -239,7 +242,7 @@
                     </div>
                     <div class="flex gap-2">
                         <button onclick="openAIConfig('${doc.id}')" class="text-blue-600 border border-blue-600 px-3 py-1 rounded text-sm hover:bg-blue-50">AI設定</button>
-                        <button onclick="renameTenant('${doc.id}', ${JSON.stringify(data.name || '')})" class="text-gray-600 border border-gray-400 px-3 py-1 rounded text-sm hover:bg-gray-50">名前変更</button>
+                        <button onclick="renameTenant('${doc.id}')" class="text-gray-600 border border-gray-400 px-3 py-1 rounded text-sm hover:bg-gray-50">名前変更</button>
                         <button onclick="deleteTenantFull('${doc.id}')" class="text-red-500 border border-red-500 px-3 py-1 rounded text-sm hover:bg-red-50">削除 (全データ)</button>
                     </div>
                 `;
@@ -302,7 +305,11 @@
             }
         }
 
-        async function renameTenant(id, currentName) {
+        async function renameTenant(id) {
+            let currentName = tenantsCache[id] || '';
+            if (!currentName) {
+                try { const d = await db.collection('tenants').doc(id).get(); if (d.exists) currentName = d.data().name || ''; } catch (e) { /* 取得失敗時は空のまま続行 */ }
+            }
             const name = await showInputDialog('新しいテナント名を入力してください', { title: 'テナント名の変更', defaultValue: currentName || '', placeholder: '例: ○○市教育委員会' });
             if (name === null) return;
             const trimmed = (name || '').trim();

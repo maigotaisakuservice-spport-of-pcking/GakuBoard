@@ -361,7 +361,9 @@
                     const container = document.getElementById('ai-toggle-container');
                     container.classList.remove('hidden');
 
-                    const isUsageOn = data.aiSettings.usageEnabled === true;
+                    // usageEnabled 未保存 (undefined) は OFF ではなく「契約どおり有効」。
+                    // 明示的に false の場合のみ OFF と表示する (ai-service.js の getConfig と同じ判定)。
+                    const isUsageOn = data.aiSettings.usageEnabled !== false;
                     updateAIToggleUI(isUsageOn);
                 }
 
@@ -456,7 +458,7 @@
                         <button onclick="viewSchoolAdmins('${doc.id}')" class="bg-blue-500 text-white px-3 py-1 rounded text-xs hover:bg-blue-600">確認</button>
                     </td>
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm flex gap-2">
-                        <button onclick="renameSchool('${doc.id}', ${JSON.stringify(data.name || '')})" class="bg-gray-500 text-white px-3 py-1 rounded text-xs hover:opacity-80">名前変更</button>
+                        <button onclick="renameSchool('${doc.id}')" class="bg-gray-500 text-white px-3 py-1 rounded text-xs hover:opacity-80">名前変更</button>
                         <button onclick="toggleDailyRecord('${doc.id}', ${!isDailyRecordEnabled})" class="${toggleBtnColor} text-white px-3 py-1 rounded text-xs hover:opacity-80">${toggleBtnText}</button>
                         <button onclick="deleteSchoolFull('${doc.id}')" class="bg-red-500 text-white px-3 py-1 rounded text-xs hover:bg-red-600">削除</button>
                     </td>
@@ -739,7 +741,12 @@
             }
         }
 
-        async function renameSchool(id, currentName) {
+        async function renameSchool(id) {
+            const cached = (typeof schoolListCache !== 'undefined' ? schoolListCache : []).find(s => s.id === id);
+            let currentName = (cached && cached.name) || '';
+            if (!currentName) {
+                try { const d = await db.collection('schools').doc(id).get(); if (d.exists) currentName = d.data().name || ''; } catch (e) { /* 取得失敗時は空のまま続行 */ }
+            }
             const name = await showInputDialog('新しい学校名を入力してください', { title: '学校名の変更', defaultValue: currentName || '', placeholder: '例: ○○小学校' });
             if (name === null) return;
             const trimmed = (name || '').trim();
