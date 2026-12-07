@@ -117,9 +117,19 @@ async function init() {
 
 // 参加者の鮮度判定: 最終活動からこの秒数以内なら「現在参加中」とみなす。
 // beforeunload が発火せずに残った過去セッションの presence を数えないため。
-const PRESENCE_FRESH_MS = 120 * 1000;
+// バックグラウンドタブではタイマーが絞られハートビート (20秒間隔) が遅延するため、
+// 旧値 120秒では参加中なのに鮮度切れになることがあった。180秒に広げて耐性を上げる。
+const PRESENCE_FRESH_MS = 180 * 1000;
 const PRESENCE_HEARTBEAT_MS = 20 * 1000;
 let presenceHeartbeat = null;
+
+// ハートビート本体 (定期実行と visibilitychange からの即時実行で共用)
+function sendPresenceHeartbeat() {
+    if (!myId || !channelId) return;
+    db.collection('meetings').doc(channelId).collection('participants').doc(myId).set(
+        { lastActive: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true }
+    ).catch(e => console.warn('Presence heartbeat failed:', e));
+}
 
 function isPresenceFresh(data) {
     if (!data) return false;
@@ -171,11 +181,12 @@ async function joinMeetingRoom() {
 
     // ハートビート: 定期的に最終活動を更新し、自分の presence を生かす。
     if (presenceHeartbeat) clearInterval(presenceHeartbeat);
-    presenceHeartbeat = setInterval(() => {
-        meetingRef.collection('participants').doc(myId).set(
-            { lastActive: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true }
-        ).catch(e => console.warn('Presence heartbeat failed:', e));
-    }, PRESENCE_HEARTBEAT_MS);
+    presenceHeartbeat = setInterval(sendPresenceHeartbeat, PRESENCE_HEARTBEAT_MS);
+    // バックグラウンドに回ったタブではタイマーが絞られハートビートが遅れるため、
+    // 可視に戻ったタイミングで即時ハートビートを打って鮮度切れを防ぐ。
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') sendPresenceHeartbeat();
+    });
 
     // 古い presence (過去セッションの残存) をベストエフォートで掃除する。
     // 他人の文書を消せるのは先生・管理者のみ (ルール)。生徒は自分の分だけ。
@@ -189,15 +200,21 @@ async function joinMeetingRoom() {
     }).catch(() => {});
 
     meetingRef.collection('participants').onSnapshot(snap => {
-        // 現在参加中の人数だけを数える (古い presence は数えない)
-        let freshCount = 0;
-        snap.forEach(doc => { if (isPresenceFresh(doc.data())) freshCount++; });
-        document.getElementById('participant-count').textContent = `参加者: ${freshCount}名`;
+        // 現在参加中 (鮮度内) の集合。人数表示とタイル表示はこの集合で一致させる。
+        const activeIds = snap.docs.filter(d => isPresenceFresh(d.data())).map(d => d.id);
+        document.getElementById('participant-count').textContent = `参加者: ${activeIds.length}名`;
         snap.forEach(doc => {
             const pid = doc.id;
-            if (pid !== myId && !peers[pid] && isPresenceFresh(doc.data())) { setTimeout(() => connectToNewUser(pid), 500); }
+            if (pid === myId || !activeIds.includes(pid)) return;
+            // メディアストリームが届いていなくても名前タイルを出す (映像が来たら差し替わる)
+            ensurePlaceholderTile(pid, doc.data());
+            if (!peers[pid]) { setTimeout(() => connectToNewUser(pid), 500); }
         });
-        const activeIds = snap.docs.filter(d => isPresenceFresh(d.data())).map(d => d.id);
+        // 集合から外れた参加者のタイル (映像・プレースホルダとも) と接続を掃除する
+        document.querySelectorAll('[id^="video-wrapper-"]').forEach(el => {
+            const pid = el.id.substring('video-wrapper-'.length);
+            if (!activeIds.includes(pid)) removeVideoStream(pid);
+        });
         Object.keys(peers).forEach(pid => { if (!activeIds.includes(pid)) removeVideoStream(pid); });
     }, err => {
         console.error(err);
@@ -223,12 +240,64 @@ function handleIncomingStream(call) {
     call.on('error', () => removeVideoStream(pid));
 }
 
-function addVideoStream(pid, stream) {
-    if (document.getElementById(`video-wrapper-${pid}`)) return;
+// 参加者名の表示形式 (映像タイルの名前タグと揃える)
+function formatParticipantName(data) {
+    if (!data || !data.name) return '参加者';
+    return data.isTeacher ? `[先生] ${data.name}` : data.name;
+}
+
+// ストリーム未到達の参加者向けの、名前だけのプレースホルダタイル。
+// PeerJS の stream イベントが来ない参加者 (カメラ・マイクなし等) は映像タイルが
+// 生成されず、参加者数だけ増えて姿が見えない状態になっていたための対処。
+// 映像が届いたら addVideoStream がこのタイルを映像タイルに差し替える。
+function ensurePlaceholderTile(pid, data) {
+    const existing = document.getElementById(`video-wrapper-${pid}`);
+    if (existing) {
+        // 既存がプレースホルダなら名前表示だけ最新化する (映像タイルには触らない)
+        if (existing.dataset.placeholder === '1') {
+            const nameEl = document.getElementById(`placeholder-name-${pid}`);
+            if (nameEl) nameEl.textContent = formatParticipantName(data);
+        }
+        return;
+    }
     const grid = document.getElementById('video-grid');
+    if (!grid) return;
     const wrapper = document.createElement('div');
     wrapper.id = `video-wrapper-${pid}`;
     wrapper.className = "video-wrapper border border-gray-700";
+    wrapper.dataset.placeholder = '1';
+    if (data && data.isTeacher) wrapper.classList.add('border-2', 'border-yellow-400');
+
+    const body = document.createElement('div');
+    body.className = 'absolute inset-0 flex flex-col items-center justify-center text-center px-2';
+    const nameEl = document.createElement('div');
+    nameEl.id = `placeholder-name-${pid}`;
+    nameEl.className = 'text-gray-200 font-bold';
+    nameEl.textContent = formatParticipantName(data);
+    const note = document.createElement('div');
+    note.className = 'text-gray-400 text-sm mt-2';
+    note.textContent = 'カメラ・マイクなし';
+    body.appendChild(nameEl);
+    body.appendChild(note);
+    wrapper.appendChild(body);
+    grid.appendChild(wrapper);
+}
+
+function addVideoStream(pid, stream) {
+    const existing = document.getElementById(`video-wrapper-${pid}`);
+    if (existing && existing.dataset.placeholder !== '1') return;
+    const grid = document.getElementById('video-grid');
+    let wrapper;
+    if (existing) {
+        // プレースホルダタイルを映像タイルに差し替える
+        wrapper = existing;
+        wrapper.innerHTML = '';
+        delete wrapper.dataset.placeholder;
+    } else {
+        wrapper = document.createElement('div');
+        wrapper.id = `video-wrapper-${pid}`;
+        wrapper.className = "video-wrapper border border-gray-700";
+    }
 
     const video = document.createElement('video');
     video.id = `video-${pid}`; video.srcObject = stream; video.autoplay = true; video.playsInline = true;
@@ -245,7 +314,8 @@ function addVideoStream(pid, stream) {
             video.style.display = data.isCameraOn ? 'block' : 'none';
         }
     }, err => { console.error(err); });
-    wrapper.appendChild(video); wrapper.appendChild(nameTag); grid.appendChild(wrapper);
+    wrapper.appendChild(video); wrapper.appendChild(nameTag);
+    if (!existing) grid.appendChild(wrapper);
 }
 
 function removeVideoStream(pid) {

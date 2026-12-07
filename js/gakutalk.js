@@ -55,6 +55,25 @@ function gtHasAffiliation(p) {
 function gtIsAdminRole(role) {
     return role === 'school_admin' || role === 'tenant_admin' || role === 'super_admin';
 }
+// 実効 schoolId の解決: profile-setup は affiliations のみ更新するため、トップレベル
+// schoolId が無い／null のままの users 文書が正規の経路で生まれる。その場合は
+// affiliations[0].schoolId を実効値として採用する。
+function gtEffectiveSchoolId(p) {
+    if (!p) return null;
+    if (p.schoolId) return p.schoolId;
+    if (p.affiliations && p.affiliations.length > 0 && p.affiliations[0] && p.affiliations[0].schoolId) {
+        return p.affiliations[0].schoolId;
+    }
+    return null;
+}
+// userData.schoolId を実効値で揃える (以降のクエリ・自動作成は userData.schoolId を参照する)
+function gtNormalizeSchoolId(p) {
+    if (p && !p.schoolId) {
+        const eff = gtEffectiveSchoolId(p);
+        if (eff) p.schoolId = eff;
+    }
+    return p;
+}
 // 空一覧の表示。所属が無い一般ユーザーには従来の専用メッセージを出す。
 function renderGroupsOrEmpty(groups) {
     if (groups.length === 0 && !gtIsAdminRole(userData.role) && !gtHasAffiliation(userData)) {
@@ -86,7 +105,7 @@ auth.onAuthStateChanged(async user => {
     // 1) キャッシュがあれば即描画 (uid 付きキーなので他ユーザーのデータは混ざらない)
     const cachedProfile = gtReadCache('profile', user.uid);
     if (cachedProfile) {
-        userData = cachedProfile;
+        userData = gtNormalizeSchoolId(cachedProfile);
         document.getElementById('user-info').textContent = `${userData.name} さん`;
         // テナントチェックとグループ一覧を並行開始 (一覧はチェック完了を待たない)
         checkTenantGakutalk(userData.tenantId);
@@ -109,6 +128,7 @@ auth.onAuthStateChanged(async user => {
     if (doc.exists) {
         userData = doc.data();
         if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
+        gtNormalizeSchoolId(userData);
         gtWriteCache('profile', user.uid, userData);
 
         document.getElementById('user-info').textContent = `${userData.name} さん`;
@@ -150,6 +170,7 @@ async function refreshProfile(uid) {
         if (!doc.exists) return;
         const fresh = doc.data();
         if (!fresh.name && fresh.displayName) fresh.name = fresh.displayName;
+        gtNormalizeSchoolId(fresh);
         const groupsChanged = gtProfileGroupsKey(fresh) !== gtProfileGroupsKey(userData);
         const tenantChanged = fresh.tenantId !== userData.tenantId;
         userData = fresh;
@@ -289,14 +310,8 @@ function loadChannels(groupId) {
             if (snap.empty) {
                 // Auto create "一般" if teacher
                 if (userData.role === 'teacher' || userData.role === 'school_admin') {
-                    db.collection('channels').add({
-                        classId: groupId,
-                        schoolId: userData.schoolId,
-                        tenantId: userData.tenantId,
-                        name: "一般",
-                        createdAt: firebase.firestore.FieldValue.serverTimestamp()
-                    });
                     list.innerHTML = '<p class="text-xs text-gray-400">チャネルを作成中...</p>';
+                    createDefaultChannel(groupId);
                 } else {
                     // 生徒等はチャネルを作成できないため、自動作成を待つ表示にはしない
                     list.innerHTML = '<p class="text-xs text-gray-400">先生がチャネルを作成するまでお待ちください</p>';
@@ -341,6 +356,31 @@ function loadChannels(groupId) {
             console.error(err);
             list.innerHTML = '<p class="text-xs text-red-500">チャネルの読み込みに失敗しました: ' + escapeHtml(err.message) + '</p>';
         });
+}
+
+// 既定チャネル「一般」の自動作成。schoolId は作成者の値ではなく対象クラス文書から引く。
+// 作成者の schoolId が null のまま書かれると、配下メッセージの所属判定 (親チャネルの
+// schoolId 照合) が通らず読み書きできなくなるため。クラス文書から引けない場合のみ
+// 実効 schoolId にフォールバックする。
+async function createDefaultChannel(groupId) {
+    let schoolId = gtEffectiveSchoolId(userData);
+    try {
+        const classDoc = await db.collection('classes').doc(groupId).get();
+        if (classDoc.exists && classDoc.data().schoolId) schoolId = classDoc.data().schoolId;
+    } catch (e) {
+        console.warn('クラス文書からの schoolId 取得に失敗したため、実効 schoolId を使用します:', e);
+    }
+    try {
+        await db.collection('channels').add({
+            classId: groupId,
+            schoolId: schoolId,
+            tenantId: userData.tenantId,
+            name: "一般",
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+    } catch (e) {
+        console.error('既定チャネルの自動作成に失敗しました:', e);
+    }
 }
 
 async function createNewChannel() {

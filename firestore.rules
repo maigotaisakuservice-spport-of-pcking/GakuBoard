@@ -3,7 +3,7 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3（本番用ドラフト）
+// GakuBoard 修正版 Firestore ルール v3.4（本番用ドラフト）
 // v3 変更点（2026-12-03）: 先生・生徒の受け入れを「whitelist 招待」方式に再設計（ユーザー決定）。
 // 招待文書の ID は招待先メールアドレスそのものにする（ルールはクエリできないため、
 // get() で招待を照合できる形にする）。users の create に「招待と完全一致する場合のみ
@@ -43,6 +43,15 @@ match /databases/{database}/documents {
 // (b) daily_records の read に同一テナントの tenant_admin を追加。ユーザー削除時の記録掃除で
 // 権限エラーが出ていたため。新規記録には tenantId が付く（student-dashboard.js の submitDaily /
 // submitAttendance）。tenantId の無い過去の記録は従来どおり読めない。
+// v3.4 (2026-12-07, GAKU-Talk メッセージ所属判定を channels と揃える): messages の read / create は
+// 「親チャンネルの schoolId == 自分のトップレベル schoolId」の厳密一致のみだったため、トップレベル
+// schoolId を持たないユーザー（所属は affiliations 内のみ。profile-setup が affiliations だけを
+// 更新する経路で正規に生まれる）や、schoolId の無いチャンネルでは、正規の所属者でもメッセージを
+// 読めず・送れなかった。channels 本体の read と揃え、新ヘルパー channelIsMine() で「親チャンネルの
+// schoolId 一致 / classId 一致 / クラス所属校と自分の schoolId の一致 / affiliations 先頭要素との
+// 一致 / tenant_admin の tenantId 一致」のいずれかを許可する形に変更した。フィールド欠落時は
+// 'in' ガードで不一致に倒す（評価エラーで正規の読み取りまで落とさない）。create の senderId
+// 本人限定・createdAt == request.time は維持。messages の update / delete は変更なし。
 // 5. meetings / activities の全面書き込みを廃止。meetings/{id}/participants 等、
 // ルールが無かった保存先にも明示ルールを追加（無ければ全拒否のまま）。
 // 6. 全コレクションに所属（tenantId / schoolId / classId）照合を追加。ロール名だけの判定をやめた。
@@ -143,6 +152,29 @@ return get(/databases/$(database)/documents/classes/$(classId)).data.schoolId;
 
 function classTenantId(classId) {
 return get(/databases/$(database)/documents/classes/$(classId)).data.tenantId;
+}
+
+// GAKU-Talk: 親チャンネル文書（メッセージの所属判定用。サブコレクション内では resource が
+// メッセージ文書を指すため、docSchoolIsMine 等の resource 参照ヘルパーは使えない）
+function channelData(channelId) {
+return get(/databases/$(database)/documents/channels/$(channelId)).data;
+}
+
+// v3.4: チャンネルの所属が自分と一致するか（channels 本体の read 条件と揃える）。
+// ルール言語では affiliations（マップのリスト）を走査できないため、affiliations については
+// 先頭要素との一致と「クラス所属校 == affiliations 先頭の schoolId」で代替する
+// （amTeacherOfClass と同じ方針）。全ての参照に 'in' ガードを付け、欠落時は不一致に倒す。
+function channelIsMine(channelId) {
+return hasUserDoc() && (
+(('schoolId' in channelData(channelId)) && ('schoolId' in userData()) && channelData(channelId).schoolId == userData().schoolId)
+|| (('classId' in channelData(channelId)) && ('classId' in userData()) && channelData(channelId).classId == userData().classId)
+|| (('classId' in channelData(channelId)) && ('schoolId' in userData()) && userData().schoolId == classSchoolId(channelData(channelId).classId))
+|| (('classId' in channelData(channelId)) && ('affiliations' in userData()) && (userData().affiliations is list) && userData().affiliations.size() > 0
+&& (userData().affiliations[0] is map) && ('classId' in userData().affiliations[0]) && channelData(channelId).classId == userData().affiliations[0].classId)
+|| (('classId' in channelData(channelId)) && ('affiliations' in userData()) && (userData().affiliations is list) && userData().affiliations.size() > 0
+&& (userData().affiliations[0] is map) && ('schoolId' in userData().affiliations[0]) && userData().affiliations[0].schoolId == classSchoolId(channelData(channelId).classId))
+|| (hasRole('tenant_admin') && ('tenantId' in channelData(channelId)) && ('tenantId' in userData()) && channelData(channelId).tenantId == userData().tenantId)
+);
 }
 
 function amStaffOfClass(classId) {
@@ -505,14 +537,16 @@ allow update, delete: if isSuperAdmin()
 
 match /messages/{messageId} {
 // 所属判定は親チャンネル文書で行う（メッセージ文書自体に schoolId が無い場合があるため）
-allow read: if isSuperAdmin() || (hasUserDoc() && userData().schoolId == get(/databases/$(database)/documents/channels/$(channelId)).data.schoolId);
+// v3.4: 厳密な schoolId 一致のみだった所属判定を channelIsMine() に置き換え、
+// channels 本体の read と揃えた（トップレベル schoolId の無いユーザーでも所属で通る）。
+allow read: if isSuperAdmin() || channelIsMine(channelId);
 // 送信者は本人限定。senderId / senderName の偽装と createdAt の時刻偽装を防ぐ。
 // ※ createdAt == request.time はアプリが serverTimestamp() を使う前提。
 // アプリがクライアント時刻を送っている場合はここだけ `is timestamp` に緩める必要がある（その場合は時刻偽装が残る）。
 allow create: if hasUserDoc()
 && request.resource.data.senderId == request.auth.uid
 && request.resource.data.createdAt == request.time
-&& get(/databases/$(database)/documents/channels/$(channelId)).data.schoolId == userData().schoolId;
+&& (isSuperAdmin() || channelIsMine(channelId));
 allow update, delete: if isAuthenticated() && hasUserDoc() && (
 request.auth.uid == resource.data.senderId
 || isSuperAdmin()
