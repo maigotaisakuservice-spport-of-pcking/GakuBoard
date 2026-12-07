@@ -216,8 +216,28 @@ async function loadGroups() {
 
 async function fetchGroups() {
     const groups = [];
-    if (userData.role === 'school_admin' || userData.role === 'tenant_admin' || userData.role === 'super_admin') {
-        const snap = await db.collection('classes').where('schoolId', '==', userData.schoolId).get();
+    // 管理者ロールの取得方法はロールごとに異なる。
+    // - tenant_admin: schoolId を持たないため tenantId で絞る
+    //   (schoolId === undefined のクエリは例外になり一覧全体が落ちるため)
+    // - school_admin: 所属校の schoolId で絞る (従来どおり)
+    // - super_admin: schoolId を持たないのが通常のため絞り込みなしで全件取得
+    // クエリに使うキーが undefined/null の場合はクエリを発行せず空結果として扱う。
+    if (userData.role === 'tenant_admin') {
+        if (userData.tenantId != null) {
+            const snap = await db.collection('classes').where('tenantId', '==', userData.tenantId).get();
+            snap.forEach(d => groups.push({id: d.id, ...d.data()}));
+        }
+        return groups;
+    }
+    if (userData.role === 'school_admin') {
+        if (userData.schoolId != null) {
+            const snap = await db.collection('classes').where('schoolId', '==', userData.schoolId).get();
+            snap.forEach(d => groups.push({id: d.id, ...d.data()}));
+        }
+        return groups;
+    }
+    if (userData.role === 'super_admin') {
+        const snap = await db.collection('classes').get();
         snap.forEach(d => groups.push({id: d.id, ...d.data()}));
         return groups;
     }
@@ -305,13 +325,18 @@ function loadChannels(groupId) {
     let chanQuery = db.collection('channels').where('classId', '==', groupId);
     if (userData.schoolId) chanQuery = chanQuery.where('schoolId', '==', userData.schoolId);
     chanUnsubscribe = chanQuery
-        .onSnapshot(snap => {
+        .onSnapshot(async snap => {
             list.innerHTML = '';
             if (snap.empty) {
                 // Auto create "一般" if teacher
                 if (userData.role === 'teacher' || userData.role === 'school_admin') {
                     list.innerHTML = '<p class="text-xs text-gray-400">チャネルを作成中...</p>';
-                    createDefaultChannel(groupId);
+                    // 作成の完了 (サーバー確定) を待ってから選択する。未確定の
+                    // ローカル文書のまま選択すると、親チャネル文書がサーバーに
+                    // 存在せず rules の get が評価エラーになり、メッセージ
+                    // 読み込みで一度だけ権限エラーが表示されるため。
+                    const ref = await createDefaultChannel(groupId);
+                    if (ref && !currentChannelId) selectChannel(ref.id, '一般');
                 } else {
                     // 生徒等はチャネルを作成できないため、自動作成を待つ表示にはしない
                     list.innerHTML = '<p class="text-xs text-gray-400">先生がチャネルを作成するまでお待ちください</p>';
@@ -349,8 +374,12 @@ function loadChannels(groupId) {
             });
 
             if (!currentChannelId && !snap.empty) {
-                const first = snap.docs[0];
-                selectChannel(first.id, first.data().name);
+                // サーバー未確定 (hasPendingWrites) の文書は自動選択しない。
+                // 親チャネル文書がサーバーに存在しない間は rules の get が
+                // 評価エラーになり、メッセージ読み込みで権限エラーが出るため
+                // (手動作成直後の自動選択でも同種の競合が起きる)。
+                const first = snap.docs.find(d => !(d.metadata && d.metadata.hasPendingWrites));
+                if (first) selectChannel(first.id, first.data().name);
             }
         }, err => {
             console.error(err);
@@ -362,6 +391,8 @@ function loadChannels(groupId) {
 // 作成者の schoolId が null のまま書かれると、配下メッセージの所属判定 (親チャネルの
 // schoolId 照合) が通らず読み書きできなくなるため。クラス文書から引けない場合のみ
 // 実効 schoolId にフォールバックする。
+// 戻り値: 作成したチャネルの DocumentReference (失敗時は null)。呼び出し側は
+// サーバー確定後に選択できるよう、この完了を await すること。
 async function createDefaultChannel(groupId) {
     let schoolId = gtEffectiveSchoolId(userData);
     try {
@@ -371,7 +402,7 @@ async function createDefaultChannel(groupId) {
         console.warn('クラス文書からの schoolId 取得に失敗したため、実効 schoolId を使用します:', e);
     }
     try {
-        await db.collection('channels').add({
+        return await db.collection('channels').add({
             classId: groupId,
             schoolId: schoolId,
             tenantId: userData.tenantId,
@@ -380,6 +411,7 @@ async function createDefaultChannel(groupId) {
         });
     } catch (e) {
         console.error('既定チャネルの自動作成に失敗しました:', e);
+        return null;
     }
 }
 
