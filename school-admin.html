@@ -200,10 +200,10 @@
                 </div>
                 <div class="flex flex-wrap items-center gap-3 mb-4">
                     <a href="tools/invite-template.csv" download class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 text-sm font-bold">テンプレートをダウンロード</a>
-                    <label class="bg-gray-200 text-gray-700 px-4 py-2 rounded hover:bg-gray-300 text-sm font-bold cursor-pointer">
+                    <label for="csv-invite-file" class="bg-gray-200 text-gray-700 px-4 py-2 rounded hover:bg-gray-300 text-sm font-bold cursor-pointer">
                         ファイルを選択
-                        <input type="file" id="csv-invite-file" accept=".csv,text/csv" class="hidden" onchange="handleCsvInviteFile(event)">
                     </label>
+                    <input type="file" id="csv-invite-file" accept=".csv,text/csv" class="w-px h-px opacity-0 overflow-hidden" onchange="handleCsvInviteFile(event)">
                     <span id="csv-invite-filename" class="text-sm text-gray-500"></span>
                 </div>
                 <div id="csv-invite-preview-wrap" class="hidden">

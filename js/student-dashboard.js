@@ -517,7 +517,7 @@ function updateScreenShareUI(isPresenting, cid) {
     } else {
         card.classList.add('opacity-50', 'border-gray-300'); card.classList.remove('border-green-400', 'shadow-lg');
         btn.disabled = true; btn.classList.replace('bg-green-500', 'bg-gray-400'); btn.classList.add('cursor-not-allowed');
-        txt.textContent = "待機中"; txt.classList.replace('bg-green-100', 'bg-gray-200'); txt.classList.replace('text-green-700', 'text-gray-600');
+        txt.textContent = "共有されていません"; txt.classList.replace('bg-green-100', 'bg-gray-200'); txt.classList.replace('text-green-700', 'text-gray-600');
     }
 }
 

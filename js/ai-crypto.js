@@ -40,7 +40,6 @@
 const AICrypto = (function () {
     const DB_NAME = 'gakuboard-ai-keys';
     const STORE_NAME = 'keys';
-    const RECORD_ID = 'privateKey';
     const RSA_PARAMS = { name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' };
 
     function makeError(code, message) {
@@ -72,6 +71,11 @@ const AICrypto = (function () {
     function bufToStr(buf) { return new TextDecoder().decode(buf); }
 
     // --- IndexedDB（秘密鍵の保管）---
+    // 秘密鍵はユーザーごとに保管する。記録IDは `privateKey:<uid>`。
+    // 旧形式では固定ID 'privateKey' を全ユーザーで共有していたため、
+    // 同じブラウザーで2人目以降の ensureKeypair() が他人の鍵を見つけて
+    // 何もせずに帰り、公開鍵が作られない不具合があった (2026-12-06 判明)。
+    function recordId(uid) { return 'privateKey:' + uid; }
     function openDb() {
         return new Promise((resolve, reject) => {
             const req = window.indexedDB.open(DB_NAME, 1);
@@ -80,23 +84,35 @@ const AICrypto = (function () {
             req.onerror = () => reject(req.error);
         });
     }
-    async function getPrivateKey() {
-        const db = await openDb();
-        return new Promise((resolve, reject) => {
+    function getRecord(id) {
+        return openDb().then(db => new Promise((resolve, reject) => {
             const tx = db.transaction(STORE_NAME, 'readonly');
-            const req = tx.objectStore(STORE_NAME).get(RECORD_ID);
+            const req = tx.objectStore(STORE_NAME).get(id);
             req.onsuccess = () => resolve(req.result || null);
             req.onerror = () => reject(req.error);
-        });
+        }));
     }
-    async function putPrivateKey(key) {
-        const db = await openDb();
-        return new Promise((resolve, reject) => {
+    function putRecord(id, key) {
+        return openDb().then(db => new Promise((resolve, reject) => {
             const tx = db.transaction(STORE_NAME, 'readwrite');
-            const req = tx.objectStore(STORE_NAME).put(key, RECORD_ID);
+            const req = tx.objectStore(STORE_NAME).put(key, id);
             req.onsuccess = () => resolve();
             req.onerror = () => reject(req.error);
-        });
+        }));
+    }
+    function deleteRecord(id) {
+        return openDb().then(db => new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            const req = tx.objectStore(STORE_NAME).delete(id);
+            req.onsuccess = () => resolve();
+            req.onerror = () => reject(req.error);
+        }));
+    }
+    async function getPrivateKey(uid) {
+        return getRecord(recordId(uid));
+    }
+    async function putPrivateKey(uid, key) {
+        return putRecord(recordId(uid), key);
     }
 
     async function importPublicKey(jwk) {
@@ -109,12 +125,45 @@ const AICrypto = (function () {
     // 既にあるのに秘密鍵が無い場合（別端末で作った鍵）は、新しい鍵で
     // 上書きしない。既存のラップ済み DEK が無効になるため。
     // その場合は 'no-keypair' を投げ、管理者の再付与を促す。
+    // 旧形式の固定記録ID。移行判定にだけ使う（新規の保管には使わない）。
+    const LEGACY_RECORD_ID = 'privateKey';
+
+    // 旧形式で保管された秘密鍵がこのユーザーのものか確かめて引き継ぐ。
+    // 判定方法: Firestore の公開鍵で使い捨ての鍵をラップし、旧秘密鍵で
+    // 開ければ本人のもの。別人のものなら触らない（孤立したまま残るが無害）。
+    async function migrateLegacyKey(uid) {
+        let legacy = null;
+        try { legacy = await getRecord(LEGACY_RECORD_ID); } catch (e) { return null; }
+        if (!legacy) return null;
+        let publicJwk = null;
+        try {
+            const userDoc = await db.collection('users').doc(uid).get();
+            if (userDoc.exists && userDoc.data()) publicJwk = userDoc.data().publicKey || null;
+        } catch (e) { return null; }
+        if (!publicJwk) return null;
+        try {
+            const pub = await importPublicKey(publicJwk);
+            const probe = await window.crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+            const wrapped = await window.crypto.subtle.wrapKey('raw', probe, pub, { name: 'RSA-OAEP' });
+            await window.crypto.subtle.unwrapKey('raw', wrapped, legacy, { name: 'RSA-OAEP' }, { name: 'AES-GCM', length: 256 }, true, ['decrypt']);
+            await putPrivateKey(uid, legacy);
+            try { await deleteRecord(LEGACY_RECORD_ID); } catch (e) { /* 削除できなくても移行自体は完了 */ }
+            return legacy;
+        } catch (e) {
+            return null;
+        }
+    }
+
     async function ensureKeypair(uid) {
         if (!supported()) {
             throw makeError('unsupported', 'このブラウザーはAI用の暗号化に対応していません。');
         }
-        const existing = await getPrivateKey();
+        const existing = await getPrivateKey(uid);
         if (existing) return { privateKey: existing, isNew: false };
+
+        // 旧形式の鍵がこのユーザーのものなら引き継ぐ（再付与を不要にする）。
+        const migrated = await migrateLegacyKey(uid);
+        if (migrated) return { privateKey: migrated, isNew: false };
 
         const userDoc = await db.collection('users').doc(uid).get();
         if (userDoc.exists && userDoc.data() && userDoc.data().publicKey) {
@@ -124,7 +173,7 @@ const AICrypto = (function () {
 
         const pair = await window.crypto.subtle.generateKey(RSA_PARAMS, false, ['wrapKey', 'unwrapKey']);
         const publicJwk = await window.crypto.subtle.exportKey('jwk', pair.publicKey);
-        await putPrivateKey(pair.privateKey);
+        await putPrivateKey(uid, pair.privateKey);
         await db.collection('users').doc(uid).set({ publicKey: publicJwk }, { merge: true });
         return { privateKey: pair.privateKey, isNew: true, publicJwk: publicJwk };
     }
@@ -136,7 +185,7 @@ const AICrypto = (function () {
         return bufToB64(wrapped);
     }
     async function unwrapDek(envelope, uid) {
-        const priv = await getPrivateKey();
+        const priv = await getPrivateKey(uid);
         if (!priv) {
             throw makeError('no-keypair',
                 'この端末にはAI用の秘密鍵がありません。管理者にAI利用の再付与を依頼してください。');
