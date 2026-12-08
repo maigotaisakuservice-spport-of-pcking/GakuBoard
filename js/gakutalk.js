@@ -90,19 +90,73 @@ let currentChannelId = null;
 let msgUnsubscribe = null;
 let chanUnsubscribe = null;
 
+// ============================================================
+// GAKU-Talk 強化 (Teams 化 20件) の状態
+// 既読・入力中は channels/{channelId}/reads/{uid} に保持する
+// （users 文書のマップでは生徒同士が互いの文書を読めず、入力中表示と
+// チャンネル単位の既読状況が成立しないため、ルールの最小追加で新設した）。
+// ブックマークとミュートは本人のみの個人設定なので users 文書のマップに保持する
+// （本人 update の既存分岐で role 等を変えずに読み書きできる）。
+// ============================================================
+const GT_REACTION_EMOJIS = ['👍', '❤️', '🎉', '😄', '😮', '👏'];
+const GT_EMOJI_LIST = ['😀','😄','😆','😊','😍','🤔','😮','😢','😴','👍','👎','👏','🙏','💪','🎉','🎂','❤️','💯','🔥','⭐','🌸','🍀','☀️','🌙','⚽','🏀','🎵','🎨','📚','✏️','💡','✅','❌','⭕','🔺','❓','❗','️','🆗','🆒','🆕','🍙','🍜','🍦','🐶','🐱','🐰','🦊','🐼','🚀','🏫','📅','⏰','📌','📎','✂️','🔑'];
+let gtGroupsLoaded = false;
+let gtLastGroups = [];
+let gtUnread = {};              // channelId -> 未読件数 (メモリ＋sessionStorage キャッシュ)
+let gtMuted = {};               // channelId -> true (users 文書の gakutalkMuted)
+let gtBookmarks = {};           // key -> bookmark (users 文書の gakutalkBookmarks)
+let gtDmChannels = {};          // channelId -> DM チャンネル文書データ
+let gtChannelTopics = {};       // channelId -> topic
+let gtChannelNames = {};        // channelId -> name
+let gtMembers = {};             // uid -> {name, role} (メンション候補・既読状況の名簿の元)
+let gtChannelReads = {};        // uid -> reads 文書データ (現在開いているチャンネル分)
+let readsUnsubscribe = null;
+let typingInterval = null;
+let lastTypingSentAt = 0;
+let typingIdleTimer = null;
+let lastMarkReadAt = 0;
+let currentMessages = [];       // {id, data} の配列 (描画・検索・ピンの元)
+let msgLimit = 100;
+let announceOnly = false;
+let replyTarget = null;         // {id, senderName, text}
+let pendingMentions = {};      // name -> uid (補完で選んだメンション)
+let pendingChannelSelect = null; // {chanId, msgId} (ブックマーク/ディープリンク用)
+let pendingJumpId = null;
+let isDmMode = false;
+let gtDmPartnerUid = null;
+let msgFirstSnapshot = true;
+let gtDeepLink = null;
+let gtComposerInited = false;
+let gtAudioCtx = null;
+
+function gtIsStaffRole(role) {
+    return role === 'teacher' || role === 'school_admin';
+}
+function gtCanModerate() {
+    return userData && (gtIsStaffRole(userData.role) || userData.role === 'super_admin');
+}
+function gtMsgTimeMs(data) {
+    return (data && data.createdAt && typeof data.createdAt.toMillis === 'function') ? data.createdAt.toMillis() : 0;
+}
+function gtExcerpt(text, len) {
+    const t = String(text || '').replace(/\s+/g, ' ').trim();
+    const max = len || 80;
+    return t.length > max ? t.slice(0, max) + '…' : t;
+}
+
+// ディープリンク (?group=&channel=&message= / ?dm=&message=) の解析
+(function () {
+    try {
+        const q = new URLSearchParams(window.location.search);
+        const g = q.get('group'), c = q.get('channel'), m = q.get('message'), dm = q.get('dm');
+        if (dm) gtDeepLink = { dm: dm, message: m || null };
+        else if (g && c) gtDeepLink = { group: g, channel: c, message: m || null };
+    } catch (e) { /* 解析失敗時は通常起動 */ }
+})();
+
 // Phase C: Firebase 初期化 (モジュール) の完了後に登録する
 window.__firebaseReady.then(() => {
-// メッセージ入力欄の Enter 送信。日本語IMEの変換確定 Enter (isComposing 中)
-// では送信しない。Shift+Enter は送信しない (将来の複数行化でも改行として残す)。
-const msgInput = document.getElementById('msg-input');
-if (msgInput) {
-    msgInput.addEventListener('keydown', e => {
-        if (e.key !== 'Enter' || e.shiftKey) return;
-        if (e.isComposing || e.keyCode === 229) return;
-        e.preventDefault();
-        sendMessage();
-    });
-}
+initComposer();
 auth.onAuthStateChanged(async user => {
     if (!user) {
         window.location.href = 'login.html';
@@ -112,15 +166,19 @@ auth.onAuthStateChanged(async user => {
     gtInitStart = performance.now();
     gtStages = [];
     gtSummaryLogged = false;
+    gtUnread = gtReadCache('unread', user.uid) || {};
 
     // 1) キャッシュがあれば即描画 (uid 付きキーなので他ユーザーのデータは混ざらない)
     const cachedProfile = gtReadCache('profile', user.uid);
     if (cachedProfile) {
         userData = gtNormalizeSchoolId(cachedProfile);
+        gtLoadPrefs();
         document.getElementById('user-info').textContent = `${userData.name} さん`;
         // テナントチェックとグループ一覧を並行開始 (一覧はチェック完了を待たない)
         checkTenantGakutalk(userData.tenantId);
         loadGroups(); // キャッシュがあれば即描画、裏で最新化
+        loadDmList();
+        gtInitDeepLink();
         refreshProfile(user.uid); // プロフィールの裏最新化 (所属が変わったら一覧も再取得)
         return;
     }
@@ -140,12 +198,15 @@ auth.onAuthStateChanged(async user => {
         userData = doc.data();
         if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
         gtNormalizeSchoolId(userData);
+        gtLoadPrefs();
         gtWriteCache('profile', user.uid, userData);
 
         document.getElementById('user-info').textContent = `${userData.name} さん`;
         // テナントチェックとグループ一覧を並行開始 (一覧はチェック完了を待たない)
         checkTenantGakutalk(userData.tenantId);
         loadGroups();
+        loadDmList();
+        gtInitDeepLink();
     } else {
         await showDialog('プロフィールが見つかりませんでした。ログイン画面に戻ります。');
         window.location.href = 'login.html';
@@ -153,6 +214,23 @@ auth.onAuthStateChanged(async user => {
     }
 });
 });
+
+// 本人の個人設定 (ブックマーク/ミュート) を userData から取り込む
+function gtLoadPrefs() {
+    gtBookmarks = (userData && userData.gakutalkBookmarks) || {};
+    gtMuted = (userData && userData.gakutalkMuted) || {};
+}
+
+// users 文書の個人設定マップを部分更新する (role 等は変えない。本人 update の既存分岐で可)
+async function gtUpdateMyPref(fieldPath, value) {
+    try {
+        const data = {};
+        data[fieldPath] = value;
+        await db.collection('users').doc(currentUser.uid).update(data);
+    } catch (e) {
+        console.error('個人設定の保存に失敗しました:', e);
+    }
+}
 
 // テナントの GAKU-Talk 有効チェック。グループ一覧の描画はブロックしない。
 // 無効ならダイアログを出して後から閉じる。取得失敗時はログイン画面へ戻る (従来どおり)。
@@ -185,6 +263,7 @@ async function refreshProfile(uid) {
         const groupsChanged = gtProfileGroupsKey(fresh) !== gtProfileGroupsKey(userData);
         const tenantChanged = fresh.tenantId !== userData.tenantId;
         userData = fresh;
+        gtLoadPrefs();
         gtWriteCache('profile', uid, fresh);
         const el = document.getElementById('user-info');
         if (el) el.textContent = `${userData.name} さん`;
@@ -201,6 +280,7 @@ async function loadGroups() {
     // キャッシュがあれば即描画し、裏で最新化する
     const cached = currentUser ? gtReadCache('groups', currentUser.uid) : null;
     if (cached) {
+        gtLastGroups = cached;
         renderGroupsOrEmpty(cached);
         gtMark('groups-cache-render');
         gtLogSummary();
@@ -214,14 +294,19 @@ async function loadGroups() {
     } catch (e) {
         console.error(e);
         if (!cached) grid.innerHTML = '<p class="col-span-full text-center py-10 text-gray-400">グループの読み込みに失敗しました</p>';
+        gtGroupsLoaded = true;
         return;
     }
     gtMark('groups-fetch');
+    gtLastGroups = groups;
     if (currentUser) gtWriteCache('groups', currentUser.uid, groups);
     // キャッシュと内容が変わった場合のみ再描画
     if (!cached || gtGroupsKey(groups) !== gtGroupsKey(cached)) {
         renderGroupsOrEmpty(groups);
+    } else {
+        refreshGroupBadges(groups);
     }
+    gtGroupsLoaded = true;
     gtLogSummary();
 }
 
@@ -289,7 +374,10 @@ function renderGroups(groups) {
         card.onclick = () => enterGroup(data.id, data.name);
         card.innerHTML = `
             <div>
-                <span class="text-xs font-bold px-2 py-1 rounded bg-indigo-50 text-indigo-600 mb-2 inline-block">${typeLabel}</span>
+                <div class="flex items-start justify-between gap-2">
+                    <span class="text-xs font-bold px-2 py-1 rounded bg-indigo-50 text-indigo-600 mb-2 inline-block">${typeLabel}</span>
+                    <span id="group-badge-${data.id}"></span>
+                </div>
                 <h3 class="text-xl font-bold text-gray-800">${escapeHtml(data.name)}</h3>
             </div>
             <div class="mt-4 flex justify-end">
@@ -302,28 +390,370 @@ function renderGroups(groups) {
         `;
         grid.appendChild(card);
     });
+    refreshGroupBadges(groups);
+}
+
+// ============================================================
+// 未読バッジ (強化1): reads/{uid}.lastReadAt より新しい他人のメッセージ数を数える。
+// 対象チャンネルの最新 100 件範囲で数える (全件走査はしない)。開いている
+// チャンネルは購読側で自動既読になるため、バッジ計算は一覧表示のタイミングで行う。
+// ============================================================
+function gtReadsRef(chanId) {
+    return db.collection('channels').doc(chanId).collection('reads').doc(currentUser.uid);
+}
+
+async function gtComputeUnread(chanId) {
+    try {
+        let lastReadMs = 0;
+        const readDoc = await gtReadsRef(chanId).get();
+        if (readDoc.exists) {
+            const d = readDoc.data();
+            if (d.lastReadAt) lastReadMs = gtMsgTimeMs(d);
+        }
+        const snap = await db.collection('channels').doc(chanId).collection('messages')
+            .orderBy('createdAt', 'desc').limit(100).get();
+        let count = 0;
+        snap.forEach(doc => {
+            const data = doc.data();
+            if (data.senderId === currentUser.uid) return;
+            if (gtMsgTimeMs(data) > lastReadMs) count++;
+        });
+        gtUnread[chanId] = count;
+        return count;
+    } catch (e) {
+        console.warn('未読件数の取得に失敗しました:', chanId, e);
+        return gtUnread[chanId] || 0;
+    }
+}
+
+function gtSaveUnreadCache() {
+    if (currentUser) gtWriteCache('unread', currentUser.uid, gtUnread);
+}
+
+function gtBadgeHtml(count, muted) {
+    if (!count) return '';
+    const label = count > 99 ? '99+' : String(count);
+    return `<span class="gt-badge${muted ? ' gt-badge-muted' : ''}">${label}</span>`;
+}
+
+// グループカードのバッジ: そのグループの全チャンネルの未読合計 (裏で計算して差し込む)
+async function refreshGroupBadges(groups) {
+    if (!currentUser || !groups) return;
+    for (const g of groups) {
+        const badgeEl = document.getElementById('group-badge-' + g.id);
+        if (!badgeEl) continue;
+        try {
+            let q = db.collection('channels').where('classId', '==', g.id);
+            if (userData.schoolId) q = q.where('schoolId', '==', userData.schoolId);
+            if (userData.role === 'tenant_admin' && userData.tenantId) q = q.where('tenantId', '==', userData.tenantId);
+            let snap = await q.get();
+            if (snap.empty && userData.schoolId) {
+                // schoolId を持たない旧チャンネル向けの再試行 (loadChannels の N9 追随と同じ)
+                snap = await db.collection('channels').where('classId', '==', g.id).get();
+            }
+            let total = 0;
+            const jobs = [];
+            snap.forEach(d => { jobs.push(gtComputeUnread(d.id)); });
+            const counts = await Promise.all(jobs);
+            counts.forEach(c => { total += c; });
+            const el2 = document.getElementById('group-badge-' + g.id);
+            if (el2) el2.innerHTML = gtBadgeHtml(total, false);
+        } catch (e) {
+            console.warn('グループ未読の取得に失敗しました:', g.id, e);
+        }
+    }
+    gtSaveUnreadCache();
+    gtUpdateTitleBadge();
+}
+
+// チャンネル一覧のバッジ差し込み (loadChannels の描画後に呼ぶ)
+async function refreshChannelBadges(chanIds) {
+    for (const id of chanIds) {
+        const count = await gtComputeUnread(id);
+        const el = document.getElementById('chan-badge-' + id);
+        if (el) el.innerHTML = gtBadgeHtml(count, !!gtMuted[id]);
+    }
+    gtSaveUnreadCache();
+    gtUpdateTitleBadge();
+}
+
+// タイトルとファビコンへの未読件数表示 (強化16)。ミュート中は数えない。
+function gtUpdateTitleBadge() {
+    let total = 0;
+    Object.keys(gtUnread).forEach(id => { if (!gtMuted[id]) total += gtUnread[id] || 0; });
+    document.title = total > 0 ? `(${total}) GakuTalk | GakuBoard` : 'GakuTalk | GakuBoard';
+    try {
+        let link = document.getElementById('gt-favicon');
+        if (!link) {
+            link = document.createElement('link');
+            link.id = 'gt-favicon';
+            link.rel = 'icon';
+            document.head.appendChild(link);
+        }
+        const cv = document.createElement('canvas');
+        cv.width = 64; cv.height = 64;
+        const ctx = cv.getContext('2d');
+        ctx.fillStyle = '#4f46e5';
+        ctx.beginPath(); ctx.roundRect(0, 0, 64, 64, 14); ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 36px sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('G', 32, 36);
+        if (total > 0) {
+            ctx.fillStyle = '#dc2626';
+            ctx.beginPath(); ctx.arc(48, 16, 15, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 17px sans-serif';
+            ctx.fillText(total > 99 ? '99' : String(total), 48, 17);
+        }
+        link.href = cv.toDataURL('image/png');
+    } catch (e) { /* ファビコン生成失敗は無視 */ }
+}
+
+// ============================================================
+// ダイレクトメッセージ (強化18): type == 'dm' + memberUids の 1 対 1 チャンネル。
+// DM 文書には schoolId / classId / tenantId を入れない (学校単位の既存分岐で
+// 第三者に開かないようにするため。読み書きはルールの DM 分岐のみで許可される)。
+// ============================================================
+async function loadDmList() {
+    const list = document.getElementById('dm-list');
+    try {
+        const snap = await db.collection('channels')
+            .where('type', '==', 'dm')
+            .where('memberUids', 'array-contains', currentUser.uid)
+            .get();
+        gtDmChannels = {};
+        const items = [];
+        snap.forEach(d => {
+            gtDmChannels[d.id] = d.data();
+            items.push({ id: d.id, data: d.data() });
+        });
+        list.innerHTML = '';
+        if (items.length === 0) {
+            list.innerHTML = '<p class="text-gray-400 text-sm">DMはまだありません</p>';
+            return;
+        }
+        items.forEach(({ id, data }) => {
+            const partnerUid = (data.memberUids || []).find(u => u !== currentUser.uid);
+            const partnerName = (data.memberNames && partnerUid) ? (data.memberNames[partnerUid] || 'メンバー') : 'メンバー';
+            const card = document.createElement('div');
+            card.className = "bg-white p-4 rounded-2xl shadow-sm border border-gray-100 cursor-pointer transition hover:shadow-md hover:border-indigo-300 flex items-center justify-between gap-2";
+            card.onclick = () => enterDm(id);
+            card.innerHTML = `
+                <div class="flex items-center gap-2 min-w-0">
+                    <span class="text-xs font-bold px-2 py-1 rounded bg-green-50 text-green-600">DM</span>
+                    <span class="font-bold text-gray-800 truncate">${escapeHtml(partnerName)}</span>
+                </div>
+                <span id="dm-badge-${id}"></span>
+            `;
+            list.appendChild(card);
+        });
+        // 未読バッジ (裏で計算)
+        for (const { id } of items) {
+            const count = await gtComputeUnread(id);
+            const el = document.getElementById('dm-badge-' + id);
+            if (el) el.innerHTML = gtBadgeHtml(count, !!gtMuted[id]);
+        }
+        gtSaveUnreadCache();
+        gtUpdateTitleBadge();
+    } catch (e) {
+        console.error(e);
+        list.innerHTML = '<p class="text-gray-400 text-sm">DMの読み込みに失敗しました</p>';
+    }
+}
+
+// DM の相手候補: 先生・学校管理者は同校の users 一覧から、その他は自分の
+// グループのチャンネルで発言・既読したメンバーから集める (生徒は他人の
+// users 文書を読めないため、候補は GAKU-Talk 上の接点がある人に限られる)。
+async function gtCollectDmCandidates() {
+    const map = {};
+    const add = (uid, name, role) => {
+        if (!uid || uid === currentUser.uid || !name) return;
+        if (!map[uid]) map[uid] = { uid: uid, name: name, role: role || '' };
+    };
+    if (userData.schoolId && gtIsStaffRole(userData.role)) {
+        try {
+            const snap = await db.collection('users').where('schoolId', '==', userData.schoolId).limit(300).get();
+            snap.forEach(d => { const u = d.data(); add(d.id, u.name || u.displayName, u.role); });
+        } catch (e) { console.warn('DM候補の取得 (users) に失敗しました:', e); }
+    }
+    // 自分のグループのチャンネルの発言者・既読者
+    for (const g of gtLastGroups) {
+        try {
+            let q = db.collection('channels').where('classId', '==', g.id);
+            if (userData.schoolId) q = q.where('schoolId', '==', userData.schoolId);
+            const csnap = await q.get();
+            const chanIds = [];
+            csnap.forEach(d => chanIds.push(d.id));
+            for (const cid of chanIds) {
+                const msnap = await db.collection('channels').doc(cid).collection('messages')
+                    .orderBy('createdAt', 'desc').limit(50).get();
+                msnap.forEach(d => { const m = d.data(); add(m.senderId, m.senderName, ''); });
+                const rsnap = await db.collection('channels').doc(cid).collection('reads').get();
+                rsnap.forEach(d => { const r = d.data(); add(d.id, r.userName, r.role); });
+            }
+        } catch (e) { console.warn('DM候補の取得 (messages) に失敗しました:', g.id, e); }
+    }
+    return Object.values(map).sort((a, b) => a.name < b.name ? -1 : 1);
+}
+
+async function gtOpenDmPicker() {
+    const picker = document.getElementById('dm-picker');
+    const box = document.getElementById('dm-candidates');
+    picker.classList.remove('hidden');
+    box.innerHTML = '<p class="text-gray-400 text-sm py-2">読み込み中...</p>';
+    const candidates = await gtCollectDmCandidates();
+    box.innerHTML = '';
+    if (candidates.length === 0) {
+        box.innerHTML = '<p class="text-gray-400 text-sm py-2">候補が見つかりませんでした（同じ学校で GAKU-Talk を使っているメンバーが対象です）</p>';
+        return;
+    }
+    candidates.forEach(c => {
+        const row = document.createElement('button');
+        row.className = "w-full text-left py-2 px-2 hover:bg-indigo-50 rounded flex items-center justify-between gap-2";
+        row.innerHTML = `<span class="font-medium text-gray-800">${escapeHtml(c.name)}</span><span class="text-xs text-gray-400">${escapeHtml(c.role === 'teacher' ? '先生' : (c.role === 'school_admin' ? '学校管理者' : (c.role === 'student' ? '生徒' : '')))}</span>`;
+        row.onclick = () => { picker.classList.add('hidden'); gtCreateOrOpenDm(c.uid, c.name); };
+        box.appendChild(row);
+    });
+}
+
+async function gtCreateOrOpenDm(partnerUid, partnerName) {
+    // 既存の DM があればそれを開く
+    const existingId = Object.keys(gtDmChannels).find(id => {
+        const m = gtDmChannels[id].memberUids || [];
+        return m.includes(partnerUid) && m.includes(currentUser.uid);
+    });
+    if (existingId) { enterDm(existingId); return; }
+    try {
+        const memberNames = {};
+        memberNames[currentUser.uid] = userData.name;
+        memberNames[partnerUid] = partnerName;
+        const ref = await db.collection('channels').add({
+            type: 'dm',
+            memberUids: [currentUser.uid, partnerUid],
+            memberNames: memberNames,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        gtDmChannels[ref.id] = { type: 'dm', memberUids: [currentUser.uid, partnerUid], memberNames: memberNames };
+        enterDm(ref.id);
+    } catch (e) {
+        console.error(e);
+        await showDialog('DMの作成に失敗しました: ' + e.message);
+    }
+}
+
+function enterDm(chanId) {
+    const data = gtDmChannels[chanId];
+    if (!data) return;
+    isDmMode = true;
+    currentGroupId = null;
+    gtDmPartnerUid = (data.memberUids || []).find(u => u !== currentUser.uid) || null;
+    const partnerName = (data.memberNames && gtDmPartnerUid) ? (data.memberNames[gtDmPartnerUid] || 'メンバー') : 'メンバー';
+
+    document.getElementById('group-list-screen').classList.add('hidden');
+    document.getElementById('chat-screen').classList.remove('hidden');
+    document.getElementById('selected-group-name').textContent = partnerName + '（DM）';
+    document.getElementById('btn-add-channel').classList.add('hidden');
+    document.getElementById('btn-start-meeting').classList.add('hidden');
+
+    const list = document.getElementById('channel-list');
+    list.innerHTML = '';
+    const div = document.createElement('div');
+    div.className = "flex items-center group";
+    const btn = document.createElement('button');
+    btn.className = "flex-grow text-left px-3 py-2 rounded text-sm font-medium transition bg-indigo-50 text-indigo-700 font-bold";
+    btn.textContent = partnerName;
+    div.appendChild(btn);
+    list.appendChild(div);
+
+    selectChannel(chanId, partnerName);
+}
+
+// ディープリンクの処理 (グループ一覧と DM 一覧の読み込み完了後に一度だけ)
+let gtDeepLinkHandled = false;
+function gtInitDeepLink() {
+    if (!gtDeepLink || gtDeepLinkHandled) return;
+    const timer = setInterval(async () => {
+        if (!gtGroupsLoaded) return;
+        clearInterval(timer);
+        gtDeepLinkHandled = true;
+        const link = gtDeepLink;
+        if (link.message) pendingJumpId = link.message;
+        if (link.dm) {
+            // DM 一覧に無ければ文書を直接取得する
+            if (!gtDmChannels[link.dm]) {
+                try {
+                    const d = await db.collection('channels').doc(link.dm).get();
+                    if (d.exists) gtDmChannels[link.dm] = d.data();
+                } catch (e) { console.warn('ディープリンク先 DM の取得に失敗しました:', e); }
+            }
+            if (gtDmChannels[link.dm]) enterDm(link.dm);
+            return;
+        }
+        let name = null;
+        const g = gtLastGroups.find(x => x.id === link.group);
+        if (g) name = g.name;
+        if (!name) {
+            try {
+                const cd = await db.collection('classes').doc(link.group).get();
+                if (cd.exists) name = cd.data().name;
+            } catch (e) { /* 名前が取れなくても入室は試みる */ }
+        }
+        pendingChannelSelect = { chanId: link.channel, msgId: link.message };
+        enterGroup(link.group, name || 'グループ');
+    }, 300);
 }
 
 function enterGroup(groupId, groupName) {
+    isDmMode = false;
+    gtDmPartnerUid = null;
     currentGroupId = groupId;
     document.getElementById('group-list-screen').classList.add('hidden');
     document.getElementById('chat-screen').classList.remove('hidden');
     document.getElementById('selected-group-name').textContent = groupName;
+    document.getElementById('btn-start-meeting').classList.remove('hidden');
 
     if (userData.role === 'teacher' || userData.role === 'school_admin') {
         document.getElementById('btn-add-channel').classList.remove('hidden');
+    } else {
+        document.getElementById('btn-add-channel').classList.add('hidden');
     }
+    if (gtIsStaffRole(userData.role)) gtLoadClassMembers(groupId);
 
     loadChannels(groupId);
 }
 
 function exitGroup() {
+    gtClearTyping();
     currentGroupId = null;
     currentChannelId = null;
+    isDmMode = false;
+    gtDmPartnerUid = null;
     if (msgUnsubscribe) msgUnsubscribe();
     if (chanUnsubscribe) chanUnsubscribe();
+    if (readsUnsubscribe) readsUnsubscribe();
+    if (typingInterval) { clearInterval(typingInterval); typingInterval = null; }
     document.getElementById('chat-screen').classList.add('hidden');
     document.getElementById('group-list-screen').classList.remove('hidden');
+    loadGroups();
+    loadDmList();
+}
+
+// クラス名簿 (先生・学校管理者のみ取得可能)。メンション候補と既読状況の元にする。
+async function gtLoadClassMembers(groupId) {
+    if (!userData.schoolId) return;
+    try {
+        const snap = await db.collection('users').where('schoolId', '==', userData.schoolId).limit(300).get();
+        snap.forEach(d => {
+            const u = d.data();
+            const inClass = u.classId === groupId || (u.affiliations || []).some(a => a.classId === groupId);
+            if (inClass || gtIsStaffRole(u.role)) {
+                gtMembers[d.id] = { name: u.name || u.displayName || '', role: u.role || '' };
+            }
+        });
+    } catch (e) {
+        console.warn('クラス名簿の取得に失敗しました:', e);
+    }
 }
 
 function loadChannels(groupId) {
@@ -333,16 +763,29 @@ function loadChannels(groupId) {
     if (chanUnsubscribe) chanUnsubscribe();
 
     // ルール v3: チャネル文書に schoolId が無いと、配下メッセージの所属判定 (親チャネルの schoolId 照合) が通らない
+    const hasSchoolFilter = !!userData.schoolId;
     let chanQuery = db.collection('channels').where('classId', '==', groupId);
-    if (userData.schoolId) chanQuery = chanQuery.where('schoolId', '==', userData.schoolId);
+    if (hasSchoolFilter) chanQuery = chanQuery.where('schoolId', '==', userData.schoolId);
     // 学校を持たない tenant_admin は schoolId 絞り込みが付かず classId のみになる。
     // その場合ルールは「自テナントのチャネルである」ことをクエリ条件から証明
     // できないため一覧全体が拒否される。schoolId と同じ並びで tenantId 絞り
     // 込みを加え、ルールの tenant 分岐を証明できる形にする。
     if (userData.role === 'tenant_admin' && userData.tenantId) chanQuery = chanQuery.where('tenantId', '==', userData.tenantId);
-    chanUnsubscribe = chanQuery
-        .onSnapshot(async snap => {
+
+    const subscribeChannels = (query, isFallback) => {
+        chanUnsubscribe = query.onSnapshot(async snap => {
             list.innerHTML = '';
+            if (snap.empty && !isFallback && hasSchoolFilter) {
+                // N9 追随: schoolId を持たない旧チャンネルは schoolId 絞り込み
+                // では結果に入らない。空の場合に限り classId のみのクエリで
+                // 再試行する (ルール v3.5 で親クラス経由の所属判定が追加され、
+                // classId のみのクエリでも許可を証明できるようになったため)。
+                // ここで空と断定して自動作成に進むと、旧チャンネルがあるのに
+                // 「一般」が二重作成されてしまうため、必ず再試行が先。
+                if (chanUnsubscribe) chanUnsubscribe();
+                subscribeChannels(db.collection('channels').where('classId', '==', groupId), true);
+                return;
+            }
             if (snap.empty) {
                 // Auto create "一般" if teacher
                 if (userData.role === 'teacher' || userData.role === 'school_admin') {
@@ -360,16 +803,34 @@ function loadChannels(groupId) {
                 return;
             }
 
+            const chanIds = [];
             snap.forEach(doc => {
                 const data = doc.data();
+                chanIds.push(doc.id);
+                gtChannelTopics[doc.id] = data.topic || '';
+                gtChannelNames[doc.id] = data.name || '';
                 const div = document.createElement('div');
                 div.className = "flex items-center group";
+                div.dataset.chanId = doc.id;
                 const btn = document.createElement('button');
-                btn.className = `flex-grow text-left px-3 py-2 rounded text-sm font-medium transition ${currentChannelId === doc.id ? 'bg-indigo-50 text-indigo-700 font-bold' : 'text-gray-600 hover:bg-gray-100'}`;
-                btn.textContent = `# ${data.name}`;
+                btn.className = `flex-grow text-left px-3 py-2 rounded text-sm font-medium transition flex items-center justify-between gap-1 ${currentChannelId === doc.id ? 'bg-indigo-50 text-indigo-700 font-bold' : 'text-gray-600 hover:bg-gray-100'}`;
+                const nameSpan = document.createElement('span');
+                nameSpan.textContent = `# ${data.name}`;
+                const badgeSpan = document.createElement('span');
+                badgeSpan.id = 'chan-badge-' + doc.id;
+                badgeSpan.innerHTML = gtBadgeHtml(gtUnread[doc.id] || 0, !!gtMuted[doc.id]);
+                btn.appendChild(nameSpan);
+                btn.appendChild(badgeSpan);
                 btn.onclick = () => selectChannel(doc.id, data.name);
 
                 div.appendChild(btn);
+
+                const muteBtn = document.createElement('button');
+                muteBtn.className = "text-gray-300 hover:text-indigo-600 px-1 text-xs transition";
+                muteBtn.title = gtMuted[doc.id] ? 'ミュートを解除' : 'このチャンネルをミュート';
+                muteBtn.innerHTML = gtMuted[doc.id] ? '🔕' : '🔔';
+                muteBtn.onclick = (e) => { e.stopPropagation(); gtToggleMute(doc.id); };
+                div.appendChild(muteBtn);
 
                 if (userData.role === 'teacher' || userData.role === 'school_admin') {
                     const editBtn = document.createElement('button');
@@ -388,6 +849,17 @@ function loadChannels(groupId) {
 
                 list.appendChild(div);
             });
+            refreshChannelBadges(chanIds);
+
+            // ブックマーク/ディープリンクからの遷移: 対象チャンネルを選ぶ
+            if (pendingChannelSelect && chanIds.includes(pendingChannelSelect.chanId)) {
+                const target = pendingChannelSelect;
+                pendingChannelSelect = null;
+                if (target.msgId) pendingJumpId = target.msgId;
+                const docSnap = snap.docs.find(d => d.id === target.chanId);
+                selectChannel(target.chanId, docSnap ? docSnap.data().name : '');
+                return;
+            }
 
             if (!currentChannelId && !snap.empty) {
                 // サーバー未確定 (hasPendingWrites) の文書は自動選択しない。
@@ -401,6 +873,24 @@ function loadChannels(groupId) {
             console.error(err);
             list.innerHTML = '<p class="text-xs text-red-500">チャネルの読み込みに失敗しました: ' + escapeHtml(err.message) + '</p>';
         });
+    };
+    subscribeChannels(chanQuery, false);
+}
+
+// チャンネルのミュート切替 (強化12)。設定は users 文書の gakutalkMuted に保存する。
+async function gtToggleMute(chanId) {
+    const nowMuted = !gtMuted[chanId];
+    if (nowMuted) gtMuted[chanId] = true; else delete gtMuted[chanId];
+    if (userData) {
+        userData.gakutalkMuted = gtMuted;
+        if (currentUser) gtWriteCache('profile', currentUser.uid, userData);
+    }
+    await gtUpdateMyPref('gakutalkMuted.' + chanId, nowMuted ? true : firebase.firestore.FieldValue.delete());
+    const badgeEl = document.getElementById('chan-badge-' + chanId);
+    if (badgeEl) badgeEl.innerHTML = gtBadgeHtml(gtUnread[chanId] || 0, nowMuted);
+    gtUpdateTitleBadge();
+    // ミュートボタンの表示を更新するためチャンネル一覧を再購読する
+    if (currentGroupId && !isDmMode) loadChannels(currentGroupId);
 }
 
 // 既定チャネル「一般」の自動作成。schoolId は作成者の値ではなく対象クラス文書から引く。
@@ -481,76 +971,624 @@ async function deleteChannel(id) {
 }
 
 function selectChannel(chanId, chanName) {
-    currentChannelId = chanId;
-    document.getElementById('current-channel-name').textContent = `# ${chanName}`;
+    // 切り替え前に下書きを保存し、入力中表示を消す
+    gtSaveDraft();
+    gtClearTyping();
+    if (msgUnsubscribe) msgUnsubscribe();
+    if (readsUnsubscribe) readsUnsubscribe();
+    if (typingInterval) { clearInterval(typingInterval); typingInterval = null; }
 
-    // UI Update
-    document.querySelectorAll('#channel-list button').forEach(btn => {
-        if (btn.textContent === `# ${chanName}`) {
-            btn.classList.add('bg-indigo-50', 'text-indigo-700', 'font-bold');
-            btn.classList.remove('text-gray-600', 'hover:bg-gray-100');
-        } else {
-            btn.classList.remove('bg-indigo-50', 'text-indigo-700', 'font-bold');
-            btn.classList.add('text-gray-600', 'hover:bg-gray-100');
-        }
+    currentChannelId = chanId;
+    currentMessages = [];
+    replyTarget = null;
+    gtUpdateReplyBanner();
+    msgLimit = pendingJumpId ? 500 : 100;
+    document.getElementById('current-channel-name').textContent = isDmMode ? chanName : `# ${chanName}`;
+
+    // チャンネルの説明 (強化17)
+    const topicEl = document.getElementById('channel-topic');
+    topicEl.textContent = isDmMode ? 'ダイレクトメッセージ' : (gtChannelTopics[chanId] || '（説明はありません）');
+    topicEl.title = (!isDmMode && gtCanModerate()) ? 'クリックで説明を編集' : (gtChannelTopics[chanId] || '');
+
+    // 既読状況ボタン: 先生・学校管理者、または DM のとき表示
+    const receiptsBtn = document.getElementById('btn-read-receipts');
+    if (gtIsStaffRole(userData.role) || isDmMode) receiptsBtn.classList.remove('hidden'); else receiptsBtn.classList.add('hidden');
+    // お知らせ送信チェック: 先生・学校管理者・super_admin のみ (DM では出さない)
+    const announceWrap = document.getElementById('announce-wrap');
+    if (!isDmMode && (gtIsStaffRole(userData.role) || userData.role === 'super_admin')) {
+        announceWrap.classList.remove('hidden');
+        announceWrap.classList.add('flex');
+    } else {
+        announceWrap.classList.add('hidden');
+        announceWrap.classList.remove('flex');
+    }
+
+    // サイドバーの選択状態
+    document.querySelectorAll('#channel-list [data-chan-id]').forEach(div => {
+        const btn = div.querySelector('button');
+        if (!btn) return;
+        const active = div.dataset.chanId === chanId;
+        btn.className = `flex-grow text-left px-3 py-2 rounded text-sm font-medium transition flex items-center justify-between gap-1 ${active ? 'bg-indigo-50 text-indigo-700 font-bold' : 'text-gray-600 hover:bg-gray-100'}`;
     });
 
+    // 下書きの復元 (強化9)
+    const input = document.getElementById('msg-input');
+    input.value = gtLoadDraft(chanId);
+
     loadMessages(chanId);
+    subscribeReads(chanId);
+    gtMarkRead(true);
+    typingInterval = setInterval(renderTyping, 4000);
 }
 
+// ============================================================
+// 既読・入力中 (強化1・2・13): channels/{id}/reads/{uid}
+// ============================================================
+function gtMarkRead(force) {
+    if (!currentChannelId || !currentUser) return;
+    const now = Date.now();
+    if (!force && now - lastMarkReadAt < 4000) return;
+    lastMarkReadAt = now;
+    const chanId = currentChannelId;
+    gtReadsRef(chanId).set({
+        lastReadAt: firebase.firestore.FieldValue.serverTimestamp(),
+        userName: userData.name,
+        role: userData.role
+    }, { merge: true }).then(() => {
+        gtUnread[chanId] = 0;
+        const badgeEl = document.getElementById('chan-badge-' + chanId);
+        if (badgeEl) badgeEl.innerHTML = '';
+        const dmBadgeEl = document.getElementById('dm-badge-' + chanId);
+        if (dmBadgeEl) dmBadgeEl.innerHTML = '';
+        gtSaveUnreadCache();
+        gtUpdateTitleBadge();
+    }).catch(e => console.warn('既読の保存に失敗しました:', e));
+}
+
+function subscribeReads(chanId) {
+    gtChannelReads = {};
+    readsUnsubscribe = db.collection('channels').doc(chanId).collection('reads')
+        .onSnapshot(snap => {
+            gtChannelReads = {};
+            snap.forEach(d => {
+                gtChannelReads[d.id] = d.data();
+                const r = d.data();
+                if (r.userName) gtMembers[d.id] = { name: r.userName, role: r.role || '' };
+            });
+            renderTyping();
+            const panel = document.getElementById('side-panel');
+            if (panel && !panel.classList.contains('hidden') && panel.dataset.mode === 'receipts') renderReceipts();
+        }, err => {
+            console.warn('既読情報の読み込みに失敗しました:', err);
+        });
+}
+
+function gtPingTyping() {
+    if (!currentChannelId || !currentUser) return;
+    const now = Date.now();
+    if (now - lastTypingSentAt > 4000) {
+        lastTypingSentAt = now;
+        gtReadsRef(currentChannelId).set({
+            typingAt: firebase.firestore.FieldValue.serverTimestamp(),
+            userName: userData.name,
+            role: userData.role
+        }, { merge: true }).catch(e => console.warn('入力中表示の更新に失敗しました:', e));
+    }
+    if (typingIdleTimer) clearTimeout(typingIdleTimer);
+    typingIdleTimer = setTimeout(gtClearTyping, 3000);
+}
+
+function gtClearTyping() {
+    if (typingIdleTimer) { clearTimeout(typingIdleTimer); typingIdleTimer = null; }
+    if (!currentChannelId || !currentUser || !lastTypingSentAt) return;
+    lastTypingSentAt = 0;
+    gtReadsRef(currentChannelId).set({ typingAt: null }, { merge: true })
+        .catch(e => console.warn('入力中表示の消去に失敗しました:', e));
+}
+
+function renderTyping() {
+    const bar = document.getElementById('typing-bar');
+    if (!bar) return;
+    const now = Date.now();
+    const names = [];
+    Object.keys(gtChannelReads).forEach(uid => {
+        if (uid === currentUser.uid) return;
+        const r = gtChannelReads[uid];
+        if (r.typingAt && typeof r.typingAt.toMillis === 'function' && now - r.typingAt.toMillis() < 8000) {
+            names.push(r.userName || 'メンバー');
+        }
+    });
+    if (names.length > 0) {
+        bar.textContent = names.join('、') + ' さんが入力中…';
+        bar.classList.remove('hidden');
+    } else {
+        bar.classList.add('hidden');
+    }
+}
+
+// ============================================================
+// メッセージの読み込みと描画
+// ============================================================
 function loadMessages(chanId) {
     if (msgUnsubscribe) msgUnsubscribe();
+    msgFirstSnapshot = true;
 
     const container = document.getElementById('chat-messages');
     container.innerHTML = '<p class="text-center py-10 text-gray-400">メッセージを読み込み中...</p>';
 
     msgUnsubscribe = db.collection('channels').doc(chanId).collection('messages')
         .orderBy('createdAt', 'asc')
-        .limitToLast(100)
+        .limitToLast(msgLimit)
         .onSnapshot(snap => {
-            container.innerHTML = '';
-            if (snap.empty) {
-                container.innerHTML = '<p class="text-center py-10 text-gray-400">メッセージがありません</p>';
-                return;
-            }
-
+            currentMessages = [];
             snap.forEach(doc => {
                 const data = doc.data();
-                const isMe = data.senderId === currentUser.uid;
-
-                const div = document.createElement('div');
-                div.className = `flex ${isMe ? 'justify-end' : 'justify-start'}`;
-
-                const time = data.createdAt ? data.createdAt.toDate().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : '';
-
-                const wrapper = document.createElement('div');
-                wrapper.className = `max-w-xs md:max-w-md ${isMe ? 'bg-indigo-600 text-white rounded-l-xl rounded-tr-xl' : 'bg-white border text-gray-800 rounded-r-xl rounded-tl-xl'} p-3 shadow-sm relative`;
-
-                if (!isMe) {
-                    const name = document.createElement('p');
-                    name.className = "text-xs font-bold text-indigo-600 mb-1";
-                    name.textContent = data.senderName;
-                    wrapper.appendChild(name);
+                currentMessages.push({ id: doc.id, data: data });
+                if (data.senderId && data.senderName) {
+                    gtMembers[data.senderId] = { name: data.senderName, role: gtMembers[data.senderId] ? gtMembers[data.senderId].role : '' };
                 }
-
-                const msgBody = document.createElement('p');
-                msgBody.className = "text-sm whitespace-pre-wrap";
-                msgBody.textContent = data.text;
-                wrapper.appendChild(msgBody);
-
-                const timeEl = document.createElement('p');
-                timeEl.className = `text-right text-xs mt-1 ${isMe ? 'text-indigo-200' : 'text-gray-400'}`;
-                timeEl.textContent = time;
-                wrapper.appendChild(timeEl);
-
-                div.appendChild(wrapper);
-                container.appendChild(div);
             });
-            container.scrollTop = container.scrollHeight;
+            // メンション通知 (強化16): 初回スナップショット以降の新規分だけ
+            if (!msgFirstSnapshot && snap.docChanges) {
+                snap.docChanges().forEach(change => {
+                    if (change.type !== 'added') return;
+                    const d = change.doc.data();
+                    if (d.senderId !== currentUser.uid && d.mentions && d.mentions.includes(currentUser.uid) && !gtMuted[chanId]) {
+                        gtNotifyMention(d);
+                    }
+                });
+            }
+            msgFirstSnapshot = false;
+            renderMessages();
+            // 開いているチャンネルは自動で既読にする (スロットル付き)
+            if (currentMessages.length > 0) gtMarkRead(false);
         }, err => {
             console.error(err);
             container.innerHTML = '<p class="text-center py-10 text-red-500">メッセージの読み込みに失敗しました: ' + escapeHtml(err.message) + '</p>';
         });
+}
+
+function renderMessages() {
+    const container = document.getElementById('chat-messages');
+    const wasNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 140;
+    const hadMessages = container.querySelector('.gt-msg') !== null;
+
+    const filtered = announceOnly ? currentMessages.filter(m => m.data.announce === true) : currentMessages;
+
+    container.innerHTML = '';
+    if (filtered.length === 0) {
+        container.innerHTML = `<p class="text-center py-10 text-gray-400">${announceOnly ? 'お知らせはありません' : 'メッセージがありません'}</p>`;
+        renderPinnedBar();
+        return;
+    }
+
+    filtered.forEach(({ id, data }) => {
+        container.appendChild(buildMessageElement(id, data));
+    });
+    renderPinnedBar();
+
+    if (pendingJumpId) {
+        const el = document.getElementById('msg-' + pendingJumpId);
+        if (el) {
+            el.scrollIntoView({ block: 'center' });
+            el.classList.remove('gt-highlight');
+            void el.offsetWidth;
+            el.classList.add('gt-highlight');
+            pendingJumpId = null;
+            return;
+        }
+    }
+    if (wasNearBottom || !hadMessages) {
+        container.scrollTop = container.scrollHeight;
+    }
+}
+
+// 簡易書式 (強化14): エスケープ済み文字列に対してのみ適用する。
+// **太字** / *斜体* / ~~取消~~ / `コード` / URL のリンク化 / 行頭 "- " の箇条書き化。
+// escapeHtml は '/' を &#x2F; に変えるため、URL はその形で検出する (href 内の
+// エンティティはブラウザが属性値として解釈する)。
+function gtFormatTextHtml(data) {
+    let html = escapeHtml(data.text || '');
+    const codeSpans = [];
+    html = html.replace(/`([^`\n]+)`/g, (m, p1) => { codeSpans.push(p1); return '\u0001' + (codeSpans.length - 1) + '\u0002'; });
+    html = html.replace(/https?:(?:&#x2F;){2}[^\s<]+/g, u =>
+        '<a href="' + u + '" target="_blank" rel="noopener noreferrer" class="underline break-all">' + u + '</a>');
+    html = html.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    html = html.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+    html = html.replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+    html = html.replace(/^- /gm, '・ ');
+    // メンションの強調 (強化3)
+    if (data.mentions && data.mentionNames) {
+        data.mentions.forEach(uid => {
+            const name = data.mentionNames[uid];
+            if (!name) return;
+            const pattern = '@' + escapeHtml(name);
+            html = html.split(pattern).join('<span class="gt-mention">' + pattern + '</span>');
+        });
+    }
+    html = html.replace(/\u0001(\d+)\u0002/g, (m, i) => '<code class="bg-black bg-opacity-10 rounded px-1">' + codeSpans[Number(i)] + '</code>');
+    return html;
+}
+
+let gtEditingId = null;
+
+function buildMessageElement(id, data) {
+    const isMe = data.senderId === currentUser.uid;
+    const isAnnounce = data.announce === true;
+    const mentionMe = !!(data.mentions && data.mentions.includes(currentUser.uid));
+
+    const outer = document.createElement('div');
+    outer.id = 'msg-' + id;
+    outer.className = `gt-msg flex ${isAnnounce ? 'justify-center' : (isMe ? 'justify-end' : 'justify-start')}`;
+
+    const time = data.createdAt ? data.createdAt.toDate().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : '';
+
+    const wrapper = document.createElement('div');
+    if (isAnnounce) {
+        wrapper.className = "w-full bg-amber-50 border border-amber-300 rounded-xl p-3 shadow-sm relative";
+    } else {
+        wrapper.className = `max-w-xs md:max-w-md ${isMe ? 'bg-indigo-600 text-white rounded-l-xl rounded-tr-xl' : 'bg-white border text-gray-800 rounded-r-xl rounded-tl-xl'} p-3 shadow-sm relative ${mentionMe ? 'gt-mention-me' : ''}`;
+    }
+
+    if (isAnnounce) {
+        const label = document.createElement('p');
+        label.className = "text-xs font-bold text-amber-600 mb-1";
+        label.textContent = '📢 お知らせ';
+        wrapper.appendChild(label);
+    }
+    if (data.pinned) {
+        const pin = document.createElement('p');
+        pin.className = `text-xs font-bold mb-1 ${isMe && !isAnnounce ? 'text-indigo-200' : 'text-yellow-600'}`;
+        pin.textContent = '📌 ピン留め';
+        wrapper.appendChild(pin);
+    }
+    if (!isMe || isAnnounce) {
+        const name = document.createElement('p');
+        name.className = "text-xs font-bold text-indigo-600 mb-1";
+        name.textContent = data.senderName || '';
+        wrapper.appendChild(name);
+    }
+
+    // 引用 (強化4)
+    if (data.replyTo) {
+        const quote = document.createElement('div');
+        quote.className = `rounded-lg px-2 py-1 mb-2 text-xs cursor-pointer ${isMe && !isAnnounce ? 'bg-white bg-opacity-20' : 'bg-gray-100'}`;
+        quote.innerHTML = `<span class="font-bold">${escapeHtml(data.replyTo.senderName || '')}</span><br>${escapeHtml(gtExcerpt(data.replyTo.text || '', 80))}`;
+        quote.title = 'クリックで元のメッセージへ移動';
+        quote.onclick = () => jumpToMessage(data.replyTo.id);
+        wrapper.appendChild(quote);
+    }
+
+    // 本文
+    if (gtEditingId === id) {
+        const ta = document.createElement('textarea');
+        ta.className = "w-full text-sm text-gray-800 border rounded-lg p-2";
+        ta.rows = 3;
+        ta.value = data.text || '';
+        ta.id = 'edit-area-' + id;
+        wrapper.appendChild(ta);
+        const row = document.createElement('div');
+        row.className = "flex gap-2 mt-2";
+        const saveBtn = document.createElement('button');
+        saveBtn.className = "text-xs bg-indigo-600 text-white rounded-lg px-3 py-1 font-bold";
+        saveBtn.textContent = '保存';
+        saveBtn.onclick = () => gtSaveEdit(id);
+        const cancelBtn = document.createElement('button');
+        cancelBtn.className = "text-xs border rounded-lg px-3 py-1 text-gray-500 bg-white";
+        cancelBtn.textContent = 'キャンセル';
+        cancelBtn.onclick = () => { gtEditingId = null; renderMessages(); };
+        row.appendChild(saveBtn);
+        row.appendChild(cancelBtn);
+        wrapper.appendChild(row);
+    } else if (data.type === 'poll') {
+        wrapper.appendChild(buildPollElement(id, data));
+    } else if (data.audioData) {
+        const audio = document.createElement('audio');
+        audio.controls = true;
+        audio.preload = 'metadata';
+        const mime = /^audio\/[a-z0-9.+-]+$/i.test(data.audioMime || '') ? data.audioMime : 'audio/webm';
+        audio.src = 'data:' + mime + ';base64,' + data.audioData;
+        audio.className = "w-56 max-w-full";
+        wrapper.appendChild(audio);
+        const dur = document.createElement('p');
+        dur.className = `text-xs mt-1 ${isMe && !isAnnounce ? 'text-indigo-200' : 'text-gray-400'}`;
+        dur.textContent = '音声メッセージ' + (data.audioDuration ? `（${Math.round(data.audioDuration)}秒）` : '');
+        wrapper.appendChild(dur);
+        if (data.text) {
+            const msgBody = document.createElement('p');
+            msgBody.className = "text-sm whitespace-pre-wrap mt-1";
+            msgBody.innerHTML = gtFormatTextHtml(data);
+            wrapper.appendChild(msgBody);
+        }
+    } else {
+        const msgBody = document.createElement('p');
+        msgBody.className = "text-sm whitespace-pre-wrap";
+        msgBody.innerHTML = gtFormatTextHtml(data);
+        wrapper.appendChild(msgBody);
+    }
+
+    // リアクションのチップ (強化5)
+    const reactions = data.reactions || {};
+    const activeEmojis = GT_REACTION_EMOJIS.filter(e => Array.isArray(reactions[e]) && reactions[e].length > 0);
+    if (activeEmojis.length > 0) {
+        const row = document.createElement('div');
+        row.className = "flex flex-wrap gap-1 mt-2";
+        activeEmojis.forEach(emoji => {
+            const uids = reactions[emoji];
+            const chip = document.createElement('button');
+            chip.className = 'gt-reaction-chip' + (uids.includes(currentUser.uid) ? ' mine' : '');
+            chip.textContent = `${emoji} ${uids.length}`;
+            chip.onclick = () => gtToggleReaction(id, emoji);
+            row.appendChild(chip);
+        });
+        wrapper.appendChild(row);
+    }
+
+    const timeEl = document.createElement('p');
+    timeEl.className = `text-right text-xs mt-1 ${isMe && !isAnnounce ? 'text-indigo-200' : 'text-gray-400'}`;
+    timeEl.textContent = (data.editedAt ? '（編集済み） ' : '') + time;
+    wrapper.appendChild(timeEl);
+
+    // アクション行
+    const actions = document.createElement('div');
+    actions.className = "gt-msg-actions flex flex-wrap gap-1 mt-1";
+    const addAction = (label, fn) => {
+        const b = document.createElement('button');
+        b.textContent = label;
+        b.onclick = (e) => { e.stopPropagation(); fn(e); };
+        actions.appendChild(b);
+    };
+    addAction('返信', () => gtStartReply(id, data));
+    addAction('リアクション', (e) => gtShowReactionPopup(id, e.currentTarget));
+    const bmKey = currentChannelId + '_' + id;
+    addAction(gtBookmarks[bmKey] ? '保存済み' : '保存', () => gtToggleBookmark(id, data));
+    addAction('リンク', () => gtCopyMessageLink(id));
+    if (isMe && data.type !== 'poll' && !data.audioData) {
+        addAction('編集', () => { gtEditingId = id; renderMessages(); });
+    }
+    if (gtCanModerate()) {
+        addAction(data.pinned ? 'ピン解除' : 'ピン留め', () => gtTogglePin(id, data));
+    }
+    if (isMe || gtCanModerate()) {
+        addAction('削除', () => gtDeleteMessage(id));
+    }
+    wrapper.appendChild(actions);
+
+    outer.appendChild(wrapper);
+    return outer;
+}
+
+// 投票 (強化10)
+function buildPollElement(id, data) {
+    const box = document.createElement('div');
+    const question = document.createElement('p');
+    question.className = "text-sm whitespace-pre-wrap font-bold mb-2";
+    question.innerHTML = gtFormatTextHtml(data);
+    box.appendChild(question);
+
+    const votes = data.pollVotes || {};
+    const total = Object.keys(votes).length;
+    const myVote = votes[currentUser.uid];
+    (data.pollOptions || []).forEach(opt => {
+        const count = Object.values(votes).filter(v => v === opt.id).length;
+        const pct = total > 0 ? Math.round(count * 100 / total) : 0;
+        const btn = document.createElement('button');
+        btn.className = "block w-full text-left mb-1.5 rounded-lg border overflow-hidden relative bg-white";
+        btn.innerHTML = `
+            <span class="gt-poll-bar absolute inset-y-0 left-0" style="width:${pct}%"></span>
+            <span class="relative flex justify-between px-2 py-1.5 text-xs text-gray-800">
+                <span>${myVote === opt.id ? '✓ ' : ''}${escapeHtml(opt.text)}</span>
+                <span>${count}票 (${pct}%)</span>
+            </span>`;
+        btn.onclick = () => gtVote(id, opt.id);
+        box.appendChild(btn);
+    });
+    const totalEl = document.createElement('p');
+    totalEl.className = "text-xs text-gray-400";
+    totalEl.textContent = `合計 ${total} 票`;
+    box.appendChild(totalEl);
+    return box;
+}
+
+async function gtVote(msgId, optId) {
+    const msg = currentMessages.find(m => m.id === msgId);
+    if (!msg) return;
+    const votes = Object.assign({}, msg.data.pollVotes || {});
+    if (votes[currentUser.uid] === optId) delete votes[currentUser.uid];
+    else votes[currentUser.uid] = optId;
+    try {
+        await db.collection('channels').doc(currentChannelId).collection('messages').doc(msgId).update({ pollVotes: votes });
+    } catch (e) {
+        await showDialog('投票に失敗しました: ' + e.message);
+    }
+}
+
+// リアクション (強化5): reactions マップ (絵文字 -> uid 配列) を丸ごと更新する。
+// ルール側は所属者が reactions / pollVotes だけを変える update を許可している。
+async function gtToggleReaction(msgId, emoji) {
+    const msg = currentMessages.find(m => m.id === msgId);
+    if (!msg) return;
+    const reactions = JSON.parse(JSON.stringify(msg.data.reactions || {}));
+    let arr = Array.isArray(reactions[emoji]) ? reactions[emoji] : [];
+    if (arr.includes(currentUser.uid)) arr = arr.filter(u => u !== currentUser.uid);
+    else arr.push(currentUser.uid);
+    if (arr.length > 0) reactions[emoji] = arr; else delete reactions[emoji];
+    try {
+        await db.collection('channels').doc(currentChannelId).collection('messages').doc(msgId).update({ reactions: reactions });
+    } catch (e) {
+        await showDialog('リアクションに失敗しました: ' + e.message);
+    }
+}
+
+let gtReactionPopup = null;
+let gtReactionTargetId = null;
+function gtShowReactionPopup(msgId, anchorEl) {
+    gtCloseReactionPopup();
+    gtReactionTargetId = msgId;
+    const popup = document.createElement('div');
+    popup.id = 'gt-reaction-popup';
+    popup.className = "fixed bg-white border rounded-full shadow-lg px-2 py-1 flex gap-1 z-50";
+    GT_REACTION_EMOJIS.forEach(emoji => {
+        const b = document.createElement('button');
+        b.className = "text-xl hover:scale-125 transition px-0.5";
+        b.textContent = emoji;
+        b.onclick = () => { gtToggleReaction(msgId, emoji); gtCloseReactionPopup(); };
+        popup.appendChild(b);
+    });
+    document.body.appendChild(popup);
+    const rect = anchorEl.getBoundingClientRect();
+    popup.style.left = Math.max(8, rect.left) + 'px';
+    popup.style.top = Math.max(8, rect.top - 48) + 'px';
+    gtReactionPopup = popup;
+    setTimeout(() => document.addEventListener('click', gtReactionOutsideClick), 0);
+}
+function gtReactionOutsideClick(e) {
+    if (gtReactionPopup && !gtReactionPopup.contains(e.target)) gtCloseReactionPopup();
+}
+function gtCloseReactionPopup() {
+    if (gtReactionPopup) { gtReactionPopup.remove(); gtReactionPopup = null; }
+    document.removeEventListener('click', gtReactionOutsideClick);
+}
+
+// 返信 (強化4)
+function gtStartReply(id, data) {
+    replyTarget = { id: id, senderName: data.senderName || '', text: data.text || (data.type === 'poll' ? '（投票）' : (data.audioData ? '（音声メッセージ）' : '')) };
+    gtUpdateReplyBanner();
+    document.getElementById('msg-input').focus();
+}
+function gtUpdateReplyBanner() {
+    const banner = document.getElementById('reply-banner');
+    if (!replyTarget) { banner.classList.add('hidden'); return; }
+    document.getElementById('reply-banner-name').textContent = replyTarget.senderName + ' さんへの返信';
+    document.getElementById('reply-banner-text').textContent = gtExcerpt(replyTarget.text, 100);
+    banner.classList.remove('hidden');
+}
+
+// ピン留め (強化6): モデレーション update 分岐の範囲で pinned を切り替える
+async function gtTogglePin(msgId, data) {
+    try {
+        await db.collection('channels').doc(currentChannelId).collection('messages').doc(msgId)
+            .update({ pinned: !(data.pinned === true) });
+    } catch (e) {
+        await showDialog('ピン留めの変更に失敗しました: ' + e.message);
+    }
+}
+
+function renderPinnedBar() {
+    const bar = document.getElementById('pinned-bar');
+    const pinned = currentMessages.filter(m => m.data.pinned === true);
+    if (pinned.length === 0) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+    bar.innerHTML = '';
+    pinned.slice(-3).forEach(({ id, data }) => {
+        const chip = document.createElement('button');
+        chip.className = "text-xs bg-white border border-yellow-300 rounded-full px-3 py-1 truncate max-w-xs text-left hover:bg-yellow-100";
+        chip.textContent = `📌 ${data.senderName || ''}: ${gtExcerpt(data.text || (data.type === 'poll' ? '投票' : '音声メッセージ'), 40)}`;
+        chip.onclick = () => jumpToMessage(id);
+        bar.appendChild(chip);
+    });
+    bar.classList.remove('hidden');
+}
+
+// メッセージへジャンプ (強化7・19)。読み込み範囲外なら上限を広げて再購読する。
+function jumpToMessage(msgId) {
+    const el = document.getElementById('msg-' + msgId);
+    if (el) {
+        el.scrollIntoView({ block: 'center' });
+        el.classList.remove('gt-highlight');
+        void el.offsetWidth;
+        el.classList.add('gt-highlight');
+        return;
+    }
+    pendingJumpId = msgId;
+    if (msgLimit < 500 && currentChannelId) {
+        msgLimit = 500;
+        loadMessages(currentChannelId);
+    }
+    setTimeout(() => { if (pendingJumpId === msgId) pendingJumpId = null; }, 8000);
+}
+
+// ブックマーク (強化8): users 文書の gakutalkBookmarks にスナップショットを保存する
+async function gtToggleBookmark(msgId, data) {
+    const key = currentChannelId + '_' + msgId;
+    if (gtBookmarks[key]) {
+        delete gtBookmarks[key];
+        if (userData) userData.gakutalkBookmarks = gtBookmarks;
+        await gtUpdateMyPref('gakutalkBookmarks.' + key, firebase.firestore.FieldValue.delete());
+    } else {
+        gtBookmarks[key] = {
+            channelId: currentChannelId,
+            messageId: msgId,
+            groupId: isDmMode ? null : currentGroupId,
+            dm: isDmMode,
+            groupName: document.getElementById('selected-group-name').textContent || '',
+            channelName: gtChannelNames[currentChannelId] || '',
+            senderName: data.senderName || '',
+            text: gtExcerpt(data.text || (data.type === 'poll' ? '（投票）' : (data.audioData ? '（音声メッセージ）' : '')), 120),
+            createdAtMs: gtMsgTimeMs(data),
+            savedAtMs: Date.now()
+        };
+        if (userData) userData.gakutalkBookmarks = gtBookmarks;
+        await gtUpdateMyPref('gakutalkBookmarks.' + key, gtBookmarks[key]);
+    }
+    if (currentUser) gtWriteCache('profile', currentUser.uid, userData);
+    renderMessages();
+}
+
+// メッセージへのリンク (強化19)
+async function gtCopyMessageLink(msgId) {
+    const base = window.location.origin + window.location.pathname;
+    const url = isDmMode
+        ? `${base}?dm=${encodeURIComponent(currentChannelId)}&message=${encodeURIComponent(msgId)}`
+        : `${base}?group=${encodeURIComponent(currentGroupId)}&channel=${encodeURIComponent(currentChannelId)}&message=${encodeURIComponent(msgId)}`;
+    try {
+        await navigator.clipboard.writeText(url);
+        await showDialog('メッセージへのリンクをコピーしました');
+    } catch (e) {
+        await showDialog('リンクは次のとおりです:\n' + url);
+    }
+}
+
+// 自分のメッセージの編集 (送信者本人 update 分岐の範囲)
+async function gtSaveEdit(msgId) {
+    const ta = document.getElementById('edit-area-' + msgId);
+    if (!ta) return;
+    const text = ta.value.trim();
+    if (!text) { await showDialog('メッセージが空です'); return; }
+    try {
+        await db.collection('channels').doc(currentChannelId).collection('messages').doc(msgId)
+            .update({ text: text, editedAt: firebase.firestore.FieldValue.serverTimestamp() });
+        gtEditingId = null;
+    } catch (e) {
+        await showDialog('編集に失敗しました: ' + e.message);
+    }
+}
+
+async function gtDeleteMessage(msgId) {
+    if (!(await showConfirm('このメッセージを削除しますか？'))) return;
+    try {
+        await db.collection('channels').doc(currentChannelId).collection('messages').doc(msgId).delete();
+    } catch (e) {
+        await showDialog('削除に失敗しました: ' + e.message);
+    }
+}
+
+// ============================================================
+// 送信
+// ============================================================
+function gtCollectMentions(text) {
+    const uids = [];
+    const names = {};
+    const addUid = (uid, name) => {
+        if (uid && !uids.includes(uid)) { uids.push(uid); names[uid] = name; }
+    };
+    Object.keys(pendingMentions).forEach(name => {
+        if (text.includes('@' + name)) addUid(pendingMentions[name], name);
+    });
+    Object.keys(gtMembers).forEach(uid => {
+        const name = gtMembers[uid].name;
+        if (name && text.includes('@' + name)) addUid(uid, name);
+    });
+    return { uids: uids, names: names };
 }
 
 async function sendMessage() {
@@ -558,16 +1596,33 @@ async function sendMessage() {
     const text = input.value.trim();
     if (!text || !currentChannelId) return;
 
+    const chanId = currentChannelId;
     input.value = '';
+    gtClearDraft(chanId);
     const sendBtn = document.getElementById('btn-send-message');
     if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = '送信中...'; }
     try {
-        await db.collection('channels').doc(currentChannelId).collection('messages').add({
+        const payload = {
             senderId: currentUser.uid,
             senderName: userData.name,
             text: text,
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
-        });
+        };
+        if (replyTarget) {
+            payload.replyTo = { id: replyTarget.id, senderName: replyTarget.senderName, text: gtExcerpt(replyTarget.text, 80) };
+        }
+        const men = gtCollectMentions(text);
+        if (men.uids.length > 0) { payload.mentions = men.uids; payload.mentionNames = men.names; }
+        const announceToggle = document.getElementById('announce-toggle');
+        if (announceToggle && announceToggle.checked && (gtIsStaffRole(userData.role) || userData.role === 'super_admin')) {
+            payload.announce = true;
+            announceToggle.checked = false;
+        }
+        await db.collection('channels').doc(chanId).collection('messages').add(payload);
+        replyTarget = null;
+        gtUpdateReplyBanner();
+        pendingMentions = {};
+        gtClearTyping();
     } catch (e) {
         console.error(e);
         await showDialog("送信に失敗しました: " + e.message);
@@ -576,9 +1631,580 @@ async function sendMessage() {
     }
 }
 
+// 投票の送信 (強化10)
+async function gtSendPoll() {
+    if (!currentChannelId) return;
+    const question = document.getElementById('poll-question').value.trim();
+    const options = Array.from(document.querySelectorAll('.poll-opt-input'))
+        .map(i => i.value.trim()).filter(t => t.length > 0);
+    if (!question) { await showDialog('質問を入力してください'); return; }
+    if (options.length < 2) { await showDialog('選択肢を2つ以上入力してください'); return; }
+    try {
+        await db.collection('channels').doc(currentChannelId).collection('messages').add({
+            senderId: currentUser.uid,
+            senderName: userData.name,
+            text: question,
+            type: 'poll',
+            pollOptions: options.map((t, i) => ({ id: 'o' + (i + 1), text: t })),
+            pollVotes: {},
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        document.getElementById('poll-panel').classList.add('hidden');
+        document.getElementById('poll-question').value = '';
+        document.getElementById('poll-options').innerHTML = '';
+        gtInitPollOptions();
+    } catch (e) {
+        await showDialog('投票の送信に失敗しました: ' + e.message);
+    }
+}
+
+function gtInitPollOptions() {
+    const box = document.getElementById('poll-options');
+    if (!box || box.children.length > 0) return;
+    for (let i = 0; i < 2; i++) gtAddPollOption();
+}
+function gtAddPollOption() {
+    const box = document.getElementById('poll-options');
+    if (box.children.length >= 6) return;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'poll-opt-input w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
+    input.placeholder = '選択肢';
+    box.appendChild(input);
+}
+
+// ============================================================
+// 音声メッセージ (強化20): 最大30秒。Firestore 文書上限に収めるため、
+// 本体サイズと Base64 長の両方にガードをかける。
+// ============================================================
+let gtRecorder = null;
+let gtRecChunks = [];
+let gtRecStream = null;
+let gtRecMime = '';
+let gtRecStartedAt = 0;
+let gtRecTimer = null;
+let gtRecSend = false;
+
+async function gtStartRecording() {
+    if (gtRecorder) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+        await showDialog('このブラウザでは音声の録音ができません');
+        return;
+    }
+    let stream;
+    try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+        await showDialog('マイクの使用が許可されませんでした');
+        return;
+    }
+    gtRecStream = stream;
+    const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    gtRecMime = candidates.find(m => { try { return MediaRecorder.isTypeSupported(m); } catch (e) { return false; } }) || '';
+    gtRecChunks = [];
+    gtRecorder = new MediaRecorder(stream, gtRecMime ? { mimeType: gtRecMime } : undefined);
+    gtRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) gtRecChunks.push(e.data); };
+    gtRecorder.onstop = gtOnRecordingStop;
+    gtRecSend = false;
+    gtRecStartedAt = Date.now();
+    gtRecorder.start(250);
+    document.getElementById('recording-bar').classList.remove('hidden');
+    document.getElementById('recording-time').textContent = '0:00';
+    gtRecTimer = setInterval(() => {
+        const sec = Math.floor((Date.now() - gtRecStartedAt) / 1000);
+        document.getElementById('recording-time').textContent = '0:' + String(sec).padStart(2, '0');
+        if (sec >= 30) { gtRecSend = true; gtStopRecording(); }
+    }, 250);
+}
+
+function gtStopRecording() {
+    if (gtRecTimer) { clearInterval(gtRecTimer); gtRecTimer = null; }
+    if (gtRecorder && gtRecorder.state !== 'inactive') gtRecorder.stop();
+    gtRecorder = null;
+    document.getElementById('recording-bar').classList.add('hidden');
+}
+
+async function gtOnRecordingStop() {
+    const durationSec = (Date.now() - gtRecStartedAt) / 1000;
+    if (gtRecStream) { gtRecStream.getTracks().forEach(t => t.stop()); gtRecStream = null; }
+    const shouldSend = gtRecSend;
+    gtRecSend = false;
+    if (!shouldSend || !currentChannelId) return;
+    const blob = new Blob(gtRecChunks, { type: gtRecMime || 'audio/webm' });
+    gtRecChunks = [];
+    if (blob.size === 0) { await showDialog('録音データが空でした'); return; }
+    // Firestore 文書は約 1MiB が上限。Base64 は元の約 1.33 倍になるため余裕を見る。
+    if (blob.size > 500 * 1024) {
+        await showDialog('音声が大きすぎて送信できませんでした（録音環境のビットレートが高いようです）');
+        return;
+    }
+    const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+    });
+    const base64 = String(dataUrl).split(',')[1] || '';
+    if (base64.length > 700000) {
+        await showDialog('音声データが上限を超えたため送信できませんでした');
+        return;
+    }
+    try {
+        await db.collection('channels').doc(currentChannelId).collection('messages').add({
+            senderId: currentUser.uid,
+            senderName: userData.name,
+            text: '',
+            audioData: base64,
+            audioMime: (blob.type || 'audio/webm').split(';')[0],
+            audioDuration: Math.round(durationSec),
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+    } catch (e) {
+        await showDialog('音声メッセージの送信に失敗しました: ' + e.message);
+    }
+}
+
+// ============================================================
+// 下書き (強化9): 端末の localStorage にチャンネル単位で自動保存する
+// ============================================================
+function gtDraftKey(chanId) { return 'gtdraft:' + (currentUser ? currentUser.uid : '') + ':' + chanId; }
+function gtSaveDraft() {
+    if (!currentChannelId || !currentUser) return;
+    const input = document.getElementById('msg-input');
+    if (!input) return;
+    try {
+        if (input.value) localStorage.setItem(gtDraftKey(currentChannelId), input.value);
+        else localStorage.removeItem(gtDraftKey(currentChannelId));
+    } catch (e) { /* 保存失敗は無視 */ }
+}
+function gtLoadDraft(chanId) {
+    try { return localStorage.getItem(gtDraftKey(chanId)) || ''; } catch (e) { return ''; }
+}
+function gtClearDraft(chanId) {
+    try { localStorage.removeItem(gtDraftKey(chanId)); } catch (e) { /* 無視 */ }
+}
+
+// ============================================================
+// メッセージ検索 (強化7): 読み込み済み＋追加取得 (最大500件) の範囲で検索する
+// ============================================================
+async function gtRunSearch() {
+    const kw = document.getElementById('search-input').value.trim();
+    const box = document.getElementById('search-results');
+    if (!kw || !currentChannelId) return;
+    box.innerHTML = '<p class="text-xs text-gray-400 py-2">検索中...</p>';
+    try {
+        const merged = {};
+        currentMessages.forEach(m => { merged[m.id] = m; });
+        const snap = await db.collection('channels').doc(currentChannelId).collection('messages')
+            .orderBy('createdAt', 'desc').limit(500).get();
+        snap.forEach(d => { if (!merged[d.id]) merged[d.id] = { id: d.id, data: d.data() }; });
+        const hits = Object.values(merged)
+            .filter(m => (m.data.text || '').includes(kw))
+            .sort((a, b) => gtMsgTimeMs(a.data) - gtMsgTimeMs(b.data));
+        box.innerHTML = '';
+        if (hits.length === 0) {
+            box.innerHTML = '<p class="text-xs text-gray-400 py-2">見つかりませんでした</p>';
+            return;
+        }
+        const escKw = escapeHtml(kw).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const kwRe = new RegExp('(' + escKw + ')', 'gi');
+        hits.slice(0, 50).forEach(({ id, data }) => {
+            const time = data.createdAt ? data.createdAt.toDate().toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+            const excerptHtml = escapeHtml(gtExcerpt(data.text || '', 140)).replace(kwRe, '<mark>$1</mark>');
+            const row = document.createElement('button');
+            row.className = "w-full text-left py-2 px-1 hover:bg-indigo-50 rounded";
+            row.innerHTML = `<p class="text-xs text-gray-400">${escapeHtml(data.senderName || '')} ・ ${escapeHtml(time)}</p><p class="text-sm text-gray-700">${excerptHtml}</p>`;
+            row.onclick = () => jumpToMessage(id);
+            box.appendChild(row);
+        });
+        if (hits.length > 50) {
+            const note = document.createElement('p');
+            note.className = "text-xs text-gray-400 py-1";
+            note.textContent = `他 ${hits.length - 50} 件（新しい順に 50 件まで表示）`;
+            box.appendChild(note);
+        }
+    } catch (e) {
+        console.error(e);
+        box.innerHTML = '<p class="text-xs text-red-500 py-2">検索に失敗しました: ' + escapeHtml(e.message) + '</p>';
+    }
+}
+
+// ============================================================
+// サイドパネル (ブックマーク一覧 / 既読状況)
+// ============================================================
+function gtOpenSidePanel(title, mode) {
+    const panel = document.getElementById('side-panel');
+    document.getElementById('side-panel-title').textContent = title;
+    panel.dataset.mode = mode;
+    panel.classList.remove('hidden');
+}
+function gtCloseSidePanel() {
+    document.getElementById('side-panel').classList.add('hidden');
+}
+
+function renderBookmarksPanel() {
+    gtOpenSidePanel('ブックマーク', 'bookmarks');
+    const body = document.getElementById('side-panel-body');
+    body.innerHTML = '';
+    const items = Object.values(gtBookmarks).sort((a, b) => (b.savedAtMs || 0) - (a.savedAtMs || 0));
+    if (items.length === 0) {
+        body.innerHTML = '<p class="text-sm text-gray-400">保存したメッセージはありません。メッセージの「保存」から追加できます。</p>';
+        return;
+    }
+    items.forEach(bm => {
+        const key = bm.channelId + '_' + bm.messageId;
+        const row = document.createElement('div');
+        row.className = "border rounded-xl p-3 hover:border-indigo-300 cursor-pointer";
+        const context = bm.dm ? 'DM' : `${bm.groupName || ''} / #${bm.channelName || ''}`;
+        row.innerHTML = `
+            <div class="flex justify-between items-start gap-2">
+                <p class="text-xs font-bold text-indigo-600">${escapeHtml(bm.senderName || '')}</p>
+                <button class="text-gray-300 hover:text-red-500 text-sm leading-none" title="ブックマークを削除">×</button>
+            </div>
+            <p class="text-sm text-gray-700 mt-1">${escapeHtml(bm.text || '')}</p>
+            <p class="text-xs text-gray-400 mt-1">${escapeHtml(context)}</p>`;
+        row.querySelector('button').onclick = async (e) => {
+            e.stopPropagation();
+            delete gtBookmarks[key];
+            if (userData) userData.gakutalkBookmarks = gtBookmarks;
+            await gtUpdateMyPref('gakutalkBookmarks.' + key, firebase.firestore.FieldValue.delete());
+            renderBookmarksPanel();
+            if (currentChannelId) renderMessages();
+        };
+        row.onclick = async () => {
+            gtCloseSidePanel();
+            pendingJumpId = bm.messageId;
+            if (bm.dm) {
+                if (!gtDmChannels[bm.channelId]) {
+                    try {
+                        const d = await db.collection('channels').doc(bm.channelId).get();
+                        if (d.exists) gtDmChannels[bm.channelId] = d.data();
+                    } catch (e) { console.warn('ブックマーク先 DM の取得に失敗しました:', e); }
+                }
+                if (gtDmChannels[bm.channelId]) enterDm(bm.channelId);
+            } else if (bm.groupId) {
+                pendingChannelSelect = { chanId: bm.channelId, msgId: bm.messageId };
+                const g = gtLastGroups.find(x => x.id === bm.groupId);
+                enterGroup(bm.groupId, bm.groupName || (g ? g.name : 'グループ'));
+            }
+        };
+        body.appendChild(row);
+    });
+}
+
+// 既読状況 (強化13): reads の lastReadAt と最新メッセージ時刻を比べる
+function renderReceipts() {
+    const body = document.getElementById('side-panel-body');
+    if (!body) return;
+    const latestMs = currentMessages.length > 0 ? gtMsgTimeMs(currentMessages[currentMessages.length - 1].data) : 0;
+    const roster = {};
+    Object.keys(gtChannelReads).forEach(uid => {
+        const r = gtChannelReads[uid];
+        roster[uid] = { name: r.userName || 'メンバー', lastReadAt: r.lastReadAt ? gtMsgTimeMs(r) : 0, hasDoc: true };
+    });
+    if (isDmMode) {
+        const data = gtDmChannels[currentChannelId];
+        if (data && data.memberNames) {
+            Object.keys(data.memberNames).forEach(uid => {
+                if (!roster[uid]) roster[uid] = { name: data.memberNames[uid], lastReadAt: 0, hasDoc: false };
+            });
+        }
+    } else if (gtIsStaffRole(userData.role)) {
+        Object.keys(gtMembers).forEach(uid => {
+            if (!roster[uid]) roster[uid] = { name: gtMembers[uid].name, lastReadAt: 0, hasDoc: false };
+        });
+    }
+    if (currentUser && !roster[currentUser.uid]) {
+        roster[currentUser.uid] = { name: userData.name, lastReadAt: Date.now(), hasDoc: true };
+    }
+    body.innerHTML = '';
+    const head = document.createElement('p');
+    head.className = "text-xs text-gray-400";
+    head.textContent = latestMs > 0
+        ? '最新メッセージ: ' + new Date(latestMs).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+        : 'このチャンネルにはまだメッセージがありません';
+    body.appendChild(head);
+    const rows = Object.values(roster).sort((a, b) => a.name < b.name ? -1 : 1);
+    if (rows.length === 0) {
+        body.innerHTML += '<p class="text-sm text-gray-400">メンバー情報がありません</p>';
+        return;
+    }
+    rows.forEach(r => {
+        let status, cls;
+        if (latestMs === 0) { status = '—'; cls = 'text-gray-400'; }
+        else if (r.hasDoc && r.lastReadAt >= latestMs) { status = '既読'; cls = 'text-green-600 font-bold'; }
+        else if (r.hasDoc) { status = '未読あり'; cls = 'text-amber-600 font-bold'; }
+        else { status = '未開封'; cls = 'text-gray-400'; }
+        const timeStr = r.hasDoc && r.lastReadAt ? new Date(r.lastReadAt).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+        const row = document.createElement('div');
+        row.className = "flex items-center justify-between border rounded-xl px-3 py-2";
+        row.innerHTML = `<span class="text-sm font-medium text-gray-800">${escapeHtml(r.name)}</span><span class="text-xs ${cls}">${status}${timeStr ? ` ・ ${escapeHtml(timeStr)}` : ''}</span>`;
+        body.appendChild(row);
+    });
+}
+
+// ============================================================
+// メンション通知 (強化16): 通知音＋ブラウザ通知
+// ============================================================
+function gtBeep() {
+    try {
+        if (!gtAudioCtx) gtAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const ctx = gtAudioCtx;
+        if (ctx.state === 'suspended') ctx.resume();
+        const t = ctx.currentTime;
+        [880, 1174].forEach((f, i) => {
+            const o = ctx.createOscillator();
+            const g = ctx.createGain();
+            o.type = 'sine';
+            o.frequency.value = f;
+            g.gain.setValueAtTime(0.0001, t + i * 0.15);
+            g.gain.exponentialRampToValueAtTime(0.1, t + i * 0.15 + 0.02);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.15 + 0.18);
+            o.connect(g);
+            g.connect(ctx.destination);
+            o.start(t + i * 0.15);
+            o.stop(t + i * 0.15 + 0.2);
+        });
+    } catch (e) { /* 音が出ない環境では無視 */ }
+}
+
+function gtNotifyMention(data) {
+    gtBeep();
+    try {
+        if (window.Notification && Notification.permission === 'granted') {
+            new Notification('GakuTalk: メンションされました', {
+                body: (data.senderName || '') + ': ' + gtExcerpt(data.text || '', 60)
+            });
+        }
+    } catch (e) { /* 通知が使えない環境では無視 */ }
+}
+
+// チャンネルの説明の編集 (強化17): チャンネル update 権限の範囲 (先生・学校管理者は
+// schoolId 一致、tenant_admin は tenantId 一致の既存分岐) で topic を更新する。
+async function gtEditTopic() {
+    if (isDmMode || !currentChannelId || !gtCanModerate()) return;
+    const current = gtChannelTopics[currentChannelId] || '';
+    const value = await showInputDialog('チャンネルの説明（トピック）を入力してください', {
+        title: 'チャンネルの説明', defaultValue: current, okText: '保存'
+    });
+    if (value === null) return;
+    const topic = value.trim();
+    try {
+        await db.collection('channels').doc(currentChannelId).update({ topic: topic });
+        gtChannelTopics[currentChannelId] = topic;
+        const el = document.getElementById('channel-topic');
+        el.textContent = topic || '（説明はありません）';
+    } catch (e) {
+        await showDialog('説明の保存に失敗しました: ' + e.message);
+    }
+}
+
+// ============================================================
+// 入力欄まわりの初期化 (一度だけ)
+// ============================================================
+function initComposer() {
+    if (gtComposerInited) return;
+    gtComposerInited = true;
+    const input = document.getElementById('msg-input');
+    if (!input) return;
+
+    let mentionIndex = 0;
+    const mentionPopup = document.getElementById('mention-popup');
+
+    const closeMentionPopup = () => { mentionPopup.classList.add('hidden'); mentionPopup.innerHTML = ''; };
+
+    const selectMention = (uid, name) => {
+        const cursor = input.selectionStart || input.value.length;
+        const before = input.value.slice(0, cursor);
+        const m = before.match(/@([^\s@]*)$/);
+        if (!m) { closeMentionPopup(); return; }
+        const start = cursor - m[0].length;
+        input.value = input.value.slice(0, start) + '@' + name + ' ' + input.value.slice(cursor);
+        const pos = start + name.length + 2;
+        input.focus();
+        input.selectionStart = input.selectionEnd = pos;
+        pendingMentions[name] = uid;
+        closeMentionPopup();
+    };
+
+    const updateMentionPopup = () => {
+        const cursor = input.selectionStart || 0;
+        const before = input.value.slice(0, cursor);
+        const m = before.match(/@([^\s@]*)$/);
+        if (!m) { closeMentionPopup(); return; }
+        const query = m[1];
+        const candidates = Object.keys(gtMembers)
+            .map(uid => ({ uid: uid, name: gtMembers[uid].name }))
+            .filter(c => c.name && (query === '' || c.name.includes(query)))
+            .slice(0, 8);
+        if (candidates.length === 0) { closeMentionPopup(); return; }
+        mentionIndex = 0;
+        mentionPopup.innerHTML = '';
+        candidates.forEach((c, i) => {
+            const row = document.createElement('button');
+            row.className = "block w-full text-left px-3 py-2 text-sm hover:bg-indigo-50" + (i === 0 ? ' bg-indigo-50' : '');
+            row.dataset.uid = c.uid;
+            row.dataset.name = c.name;
+            row.textContent = '@' + c.name;
+            row.onmousedown = (e) => { e.preventDefault(); selectMention(c.uid, c.name); };
+            mentionPopup.appendChild(row);
+        });
+        mentionPopup.classList.remove('hidden');
+    };
+
+    input.addEventListener('keydown', e => {
+        // メンション補完が開いている間は Enter 等を補完の操作に使う (強化3)
+        if (!mentionPopup.classList.contains('hidden')) {
+            const rows = mentionPopup.querySelectorAll('button');
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                mentionIndex = (mentionIndex + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+                rows.forEach((r, i) => r.classList.toggle('bg-indigo-50', i === mentionIndex));
+                return;
+            }
+            if ((e.key === 'Enter' || e.key === 'Tab') && rows[mentionIndex]) {
+                e.preventDefault();
+                selectMention(rows[mentionIndex].dataset.uid, rows[mentionIndex].dataset.name);
+                return;
+            }
+            if (e.key === 'Escape') { closeMentionPopup(); return; }
+        }
+        // Enter 送信。日本語IMEの変換確定 Enter (isComposing 中) では送信しない。
+        // Shift+Enter は送信しない (将来の複数行化でも改行として残す)。
+        if (e.key !== 'Enter' || e.shiftKey) return;
+        if (e.isComposing || e.keyCode === 229) return;
+        e.preventDefault();
+        sendMessage();
+    });
+
+    let draftTimer = null;
+    input.addEventListener('input', () => {
+        gtPingTyping();
+        if (draftTimer) clearTimeout(draftTimer);
+        draftTimer = setTimeout(gtSaveDraft, 300);
+        updateMentionPopup();
+    });
+    input.addEventListener('blur', () => setTimeout(closeMentionPopup, 200));
+
+    // 返信バナー
+    document.getElementById('btn-cancel-reply').addEventListener('click', () => {
+        replyTarget = null;
+        gtUpdateReplyBanner();
+    });
+
+    // 絵文字ピッカー (強化15)
+    const emojiPanel = document.getElementById('emoji-panel');
+    const renderEmojis = () => {
+        const recentsBox = document.getElementById('emoji-recents');
+        const grid = document.getElementById('emoji-grid');
+        let recents = [];
+        try { recents = JSON.parse(localStorage.getItem('gakutalk:recentEmojis') || '[]'); } catch (e) { recents = []; }
+        recentsBox.innerHTML = '';
+        if (recents.length > 0) {
+            const label = document.createElement('span');
+            label.className = "text-xs text-gray-400 w-full";
+            label.textContent = '最近使った絵文字';
+            recentsBox.appendChild(label);
+            recents.forEach(em => recentsBox.appendChild(makeEmojiButton(em)));
+        }
+        grid.innerHTML = '';
+        GT_EMOJI_LIST.forEach(em => grid.appendChild(makeEmojiButton(em)));
+    };
+    const makeEmojiButton = (em) => {
+        const b = document.createElement('button');
+        b.className = "text-xl p-1 hover:bg-indigo-50 rounded";
+        b.textContent = em;
+        b.onclick = () => {
+            const s = input.selectionStart || input.value.length;
+            const en = input.selectionEnd || s;
+            input.value = input.value.slice(0, s) + em + input.value.slice(en);
+            input.focus();
+            input.selectionStart = input.selectionEnd = s + em.length;
+            let recents = [];
+            try { recents = JSON.parse(localStorage.getItem('gakutalk:recentEmojis') || '[]'); } catch (e) { recents = []; }
+            recents = [em].concat(recents.filter(x => x !== em)).slice(0, 12);
+            try { localStorage.setItem('gakutalk:recentEmojis', JSON.stringify(recents)); } catch (e) { /* 無視 */ }
+            renderEmojis();
+            gtSaveDraft();
+        };
+        return b;
+    };
+    document.getElementById('btn-emoji').addEventListener('click', () => {
+        if (emojiPanel.classList.contains('hidden')) { renderEmojis(); emojiPanel.classList.remove('hidden'); }
+        else emojiPanel.classList.add('hidden');
+    });
+
+    // 音声メッセージ (強化20)
+    document.getElementById('btn-record').addEventListener('click', gtStartRecording);
+    document.getElementById('btn-recording-send').addEventListener('click', () => { gtRecSend = true; gtStopRecording(); });
+    document.getElementById('btn-recording-cancel').addEventListener('click', () => { gtRecSend = false; gtStopRecording(); });
+
+    // 投票 (強化10)
+    document.getElementById('btn-poll').addEventListener('click', () => {
+        const panel = document.getElementById('poll-panel');
+        panel.classList.toggle('hidden');
+        if (!panel.classList.contains('hidden')) gtInitPollOptions();
+    });
+    document.getElementById('btn-add-poll-option').addEventListener('click', gtAddPollOption);
+    document.getElementById('btn-send-poll').addEventListener('click', gtSendPoll);
+    document.getElementById('btn-cancel-poll').addEventListener('click', () => {
+        document.getElementById('poll-panel').classList.add('hidden');
+    });
+
+    // 検索 (強化7)
+    document.getElementById('btn-toggle-search').addEventListener('click', () => {
+        const bar = document.getElementById('search-bar');
+        bar.classList.toggle('hidden');
+        if (!bar.classList.contains('hidden')) document.getElementById('search-input').focus();
+    });
+    document.getElementById('btn-do-search').addEventListener('click', gtRunSearch);
+    document.getElementById('search-input').addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); gtRunSearch(); }
+    });
+    document.getElementById('btn-clear-search').addEventListener('click', () => {
+        document.getElementById('search-bar').classList.add('hidden');
+        document.getElementById('search-results').innerHTML = '';
+        document.getElementById('search-input').value = '';
+    });
+
+    // お知らせのみ表示 (強化11)
+    document.getElementById('btn-announce-only').addEventListener('click', (e) => {
+        announceOnly = !announceOnly;
+        e.currentTarget.classList.toggle('bg-amber-100', announceOnly);
+        e.currentTarget.classList.toggle('border-amber-300', announceOnly);
+        renderMessages();
+    });
+
+    // パネル類
+    document.getElementById('btn-bookmarks').addEventListener('click', renderBookmarksPanel);
+    document.getElementById('btn-read-receipts').addEventListener('click', () => {
+        gtOpenSidePanel('既読状況', 'receipts');
+        renderReceipts();
+    });
+    document.getElementById('btn-close-side-panel').addEventListener('click', gtCloseSidePanel);
+
+    // DM
+    document.getElementById('btn-new-dm').addEventListener('click', gtOpenDmPicker);
+    document.getElementById('btn-close-dm-picker').addEventListener('click', () => {
+        document.getElementById('dm-picker').classList.add('hidden');
+    });
+
+    // チャンネルの説明 (強化17)
+    document.getElementById('channel-topic').addEventListener('click', gtEditTopic);
+
+    // ブラウザ通知の許可はユーザー操作のタイミングで求める (強化16)
+    document.addEventListener('pointerdown', () => {
+        try {
+            if (window.Notification && Notification.permission === 'default') {
+                Notification.requestPermission().catch(() => {});
+            }
+        } catch (e) { /* 無視 */ }
+    }, { once: true });
+}
+
 // Meeting
 function startMeeting() {
-    if (!currentChannelId) return;
+    if (!currentChannelId || isDmMode) return;
     const url = `meeting.html?groupId=${encodeURIComponent(currentGroupId)}&channelId=${encodeURIComponent(currentChannelId)}`;
     window.open(url, '_blank', 'width=1200,height=800');
 }

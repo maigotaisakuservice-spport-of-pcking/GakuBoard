@@ -13,6 +13,21 @@
     <style>
         .chat-container { height: calc(100vh - 180px); }
         .group-card:hover { transform: translateY(-2px); }
+        .gt-badge { display:inline-flex; align-items:center; justify-content:center; min-width:1.25rem; height:1.25rem; padding:0 0.3rem; border-radius:9999px; background:#dc2626; color:#fff; font-size:0.65rem; font-weight:700; line-height:1; }
+        .gt-badge-muted { background:#d1d5db; color:#6b7280; }
+        .gt-msg-actions { opacity:0; transition:opacity .15s; }
+        .gt-msg:hover .gt-msg-actions { opacity:1; }
+        .gt-msg-actions button { font-size:0.65rem; padding:0.1rem 0.4rem; border-radius:0.375rem; color:#6b7280; background:rgba(255,255,255,.85); border:1px solid #e5e7eb; }
+        .gt-msg-actions button:hover { color:#4f46e5; border-color:#c7d2fe; }
+        .gt-highlight { animation: gtHighlight 2.2s ease-out; }
+        @keyframes gtHighlight { 0% { box-shadow:0 0 0 3px #f59e0b; } 100% { box-shadow:0 0 0 0 transparent; } }
+        .gt-mention { background:#fef3c7; color:#92400e; border-radius:0.25rem; padding:0 0.15rem; font-weight:700; }
+        .gt-mention-me { outline:2px solid #f59e0b; }
+        .gt-reaction-chip { display:inline-flex; align-items:center; gap:0.2rem; font-size:0.7rem; padding:0.05rem 0.45rem; border-radius:9999px; border:1px solid #e5e7eb; background:#fff; cursor:pointer; }
+        .gt-reaction-chip.mine { background:#eef2ff; border-color:#a5b4fc; font-weight:700; }
+        .gt-poll-bar { height:100%; background:#818cf8; border-radius:9999px; }
+        .gt-side-panel { position:fixed; top:0; right:0; height:100%; width:22rem; max-width:90vw; background:#fff; box-shadow:-8px 0 24px rgba(0,0,0,.15); z-index:40; display:flex; flex-direction:column; }
+        mark { background:#fde68a; border-radius:0.15rem; padding:0 0.1rem; }
     </style>
 </head>
 <body class="bg-gray-100 h-screen flex flex-col overflow-hidden">
@@ -27,7 +42,10 @@
             </button>
             <h1 class="text-xl font-bold">GakuTalk</h1>
         </div>
-        <div id="user-info" class="text-sm font-medium"></div>
+        <div class="flex items-center gap-3">
+            <button id="btn-bookmarks" class="text-sm bg-white bg-opacity-20 hover:bg-opacity-30 rounded-lg px-3 py-1 transition" title="保存したメッセージ">ブックマーク</button>
+            <div id="user-info" class="text-sm font-medium"></div>
+        </div>
     </nav>
 
     <main class="flex-grow flex overflow-hidden">
@@ -37,6 +55,24 @@
             <div id="groups-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 <!-- Cards injected here -->
                 <p class="text-gray-500">読み込み中...</p>
+            </div>
+
+            <!-- DM Section -->
+            <div class="flex items-center justify-between mt-10 mb-4">
+                <h2 class="text-xl font-bold text-gray-800">ダイレクトメッセージ</h2>
+                <button id="btn-new-dm" class="bg-indigo-600 text-white text-sm px-4 py-2 rounded-lg font-bold hover:bg-indigo-700 shadow-sm transition">DMを始める</button>
+            </div>
+            <div id="dm-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <p class="text-gray-400 text-sm">読み込み中...</p>
+            </div>
+            <div id="dm-picker" class="hidden mt-4 bg-white rounded-2xl shadow-sm border border-gray-100 p-4">
+                <div class="flex justify-between items-center mb-2">
+                    <h3 class="font-bold text-gray-800">相手を選んでください（同じ学校のメンバー）</h3>
+                    <button id="btn-close-dm-picker" class="text-gray-400 hover:text-gray-600 text-lg leading-none">×</button>
+                </div>
+                <div id="dm-candidates" class="max-h-64 overflow-y-auto divide-y divide-gray-100">
+                    <p class="text-gray-400 text-sm py-2">読み込み中...</p>
+                </div>
             </div>
         </div>
 
@@ -67,32 +103,106 @@
             </aside>
 
             <!-- Chat Area -->
-            <div class="flex-grow flex flex-col bg-white">
-                <header class="p-4 border-b flex justify-between items-center shadow-sm">
-                    <div>
-                        <h2 id="current-channel-name" class="font-bold text-lg text-gray-800"># 一般</h2>
+            <div class="flex-grow flex flex-col bg-white min-w-0">
+                <header class="p-4 border-b shadow-sm">
+                    <div class="flex justify-between items-start gap-2">
+                        <div class="min-w-0">
+                            <h2 id="current-channel-name" class="font-bold text-lg text-gray-800"># 一般</h2>
+                            <p id="channel-topic" class="text-xs text-gray-500 truncate" title="チャンネルの説明"></p>
+                        </div>
+                        <div class="flex items-center gap-2 flex-shrink-0 flex-wrap justify-end">
+                            <button id="btn-toggle-search" class="text-sm border rounded-lg px-3 py-2 text-gray-600 hover:bg-gray-50" title="チャンネル内を検索">検索</button>
+                            <button id="btn-announce-only" class="text-sm border rounded-lg px-3 py-2 text-gray-600 hover:bg-gray-50" title="お知らせだけを表示">お知らせのみ</button>
+                            <button id="btn-read-receipts" class="text-sm border rounded-lg px-3 py-2 text-gray-600 hover:bg-gray-50 hidden" title="メンバーの既読状況">既読状況</button>
+                            <button id="btn-start-meeting" onclick="startMeeting()" class="bg-green-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-green-700 flex items-center gap-2 shadow-sm transition">
+                                <span><i class="fa-solid fa-video"></i></span> 会議を開始
+                            </button>
+                        </div>
                     </div>
-                    <div class="flex items-center gap-2">
-                        <button id="btn-start-meeting" onclick="startMeeting()" class="bg-green-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-green-700 flex items-center gap-2 shadow-sm transition">
-                            <span><i class="fa-solid fa-video"></i></span> 会議を開始
-                        </button>
+                    <!-- Search bar -->
+                    <div id="search-bar" class="hidden mt-3">
+                        <div class="flex gap-2">
+                            <input type="text" id="search-input" placeholder="このチャンネルのメッセージを検索..." class="flex-grow border rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                            <button id="btn-do-search" class="bg-indigo-600 text-white text-sm px-4 py-1.5 rounded-lg font-bold hover:bg-indigo-700">検索</button>
+                            <button id="btn-clear-search" class="text-sm border rounded-lg px-3 py-1.5 text-gray-500 hover:bg-gray-50">閉じる</button>
+                        </div>
+                        <div id="search-results" class="mt-2 max-h-56 overflow-y-auto divide-y divide-gray-100"></div>
                     </div>
                 </header>
+
+                <!-- Pinned bar -->
+                <div id="pinned-bar" class="hidden border-b bg-yellow-50 px-4 py-2 flex items-center gap-2 overflow-x-auto"></div>
 
                 <div id="chat-messages" class="flex-grow overflow-y-auto p-4 space-y-4 bg-gray-50">
                     <!-- Messages -->
                     <div class="text-center text-gray-400 mt-10">チャネルを選択してください</div>
                 </div>
 
-                <div class="p-4 border-t bg-white">
-                    <div class="flex gap-2">
+                <!-- Typing indicator -->
+                <div id="typing-bar" class="hidden px-4 py-1 text-xs text-gray-500 bg-gray-50 border-t"></div>
+
+                <div class="p-4 border-t bg-white relative">
+                    <!-- Reply banner -->
+                    <div id="reply-banner" class="hidden mb-2 bg-indigo-50 border border-indigo-100 rounded-lg px-3 py-2 flex items-start gap-2">
+                        <div class="flex-grow min-w-0">
+                            <p class="text-xs font-bold text-indigo-600" id="reply-banner-name"></p>
+                            <p class="text-xs text-gray-600 truncate" id="reply-banner-text"></p>
+                        </div>
+                        <button id="btn-cancel-reply" class="text-gray-400 hover:text-gray-600 leading-none">×</button>
+                    </div>
+
+                    <!-- Poll panel -->
+                    <div id="poll-panel" class="hidden mb-3 border rounded-xl p-3 bg-gray-50">
+                        <p class="text-sm font-bold text-gray-700 mb-2">投票を作成</p>
+                        <input type="text" id="poll-question" placeholder="質問を入力..." class="w-full border rounded-lg px-3 py-2 text-sm mb-2 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                        <div id="poll-options" class="space-y-2"></div>
+                        <div class="flex gap-2 mt-2">
+                            <button id="btn-add-poll-option" class="text-xs border rounded-lg px-3 py-1.5 text-gray-600 hover:bg-white">選択肢を追加</button>
+                            <button id="btn-send-poll" class="text-xs bg-indigo-600 text-white rounded-lg px-3 py-1.5 font-bold hover:bg-indigo-700">投票を送信</button>
+                            <button id="btn-cancel-poll" class="text-xs border rounded-lg px-3 py-1.5 text-gray-500 hover:bg-white">やめる</button>
+                        </div>
+                    </div>
+
+                    <!-- Recording bar -->
+                    <div id="recording-bar" class="hidden mb-2 bg-red-50 border border-red-100 rounded-lg px-3 py-2 flex items-center gap-3">
+                        <span class="text-red-600 text-sm font-bold">● 録音中 <span id="recording-time">0:00</span> / 0:30</span>
+                        <button id="btn-recording-send" class="text-xs bg-red-600 text-white rounded-lg px-3 py-1.5 font-bold hover:bg-red-700">送信</button>
+                        <button id="btn-recording-cancel" class="text-xs border rounded-lg px-3 py-1.5 text-gray-500 bg-white">キャンセル</button>
+                    </div>
+
+                    <!-- Emoji panel -->
+                    <div id="emoji-panel" class="hidden absolute bottom-full left-4 mb-1 bg-white border rounded-xl shadow-lg p-3 w-80 max-w-[90vw] z-30">
+                        <div id="emoji-recents" class="flex flex-wrap gap-1 mb-2"></div>
+                        <div id="emoji-grid" class="flex flex-wrap gap-1 max-h-48 overflow-y-auto"></div>
+                    </div>
+
+                    <!-- Mention popup -->
+                    <div id="mention-popup" class="hidden absolute bottom-full left-4 mb-1 bg-white border rounded-xl shadow-lg z-30 min-w-[12rem] max-h-56 overflow-y-auto"></div>
+
+                    <div class="flex gap-2 items-end">
+                        <button id="btn-emoji" class="border rounded-xl px-3 py-2 text-lg hover:bg-gray-50" title="絵文字">😀</button>
+                        <button id="btn-record" class="border rounded-xl px-3 py-2 hover:bg-gray-50" title="音声メッセージを録音（最大30秒）"><i class="fa-solid fa-microphone text-gray-600"></i></button>
+                        <button id="btn-poll" class="border rounded-xl px-3 py-2 hover:bg-gray-50" title="投票を作成"><i class="fa-solid fa-chart-bar text-gray-600"></i></button>
                         <input type="text" id="msg-input" placeholder="メッセージを入力..." class="flex-grow border rounded-xl px-4 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-inner">
                         <button onclick="sendMessage()" id="btn-send-message" class="bg-indigo-600 text-white px-6 py-2 rounded-xl font-bold hover:bg-indigo-700 shadow-md transition">送信</button>
                     </div>
+                    <label id="announce-wrap" class="hidden mt-2 items-center gap-2 text-xs text-gray-600 cursor-pointer">
+                        <input type="checkbox" id="announce-toggle" class="rounded">
+                        お知らせとして送信する（目立つ表示になります）
+                    </label>
                 </div>
             </div>
         </div>
     </main>
+
+    <!-- Side panel (bookmarks / read receipts) -->
+    <div id="side-panel" class="gt-side-panel hidden">
+        <div class="p-4 border-b flex justify-between items-center bg-gray-50">
+            <h3 id="side-panel-title" class="font-bold text-gray-800">一覧</h3>
+            <button id="btn-close-side-panel" class="text-gray-400 hover:text-gray-600 text-xl leading-none">×</button>
+        </div>
+        <div id="side-panel-body" class="flex-grow overflow-y-auto p-4 space-y-3"></div>
+    </div>
 
     <script src="js/dialog.js"></script>
     <script src="js/gakutalk.js"></script>

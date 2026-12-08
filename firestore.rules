@@ -88,6 +88,19 @@ match /databases/{database}/documents {
 //   旧チャンネルでも、所属校の先生・生徒がルール上たどれるようにする（messages 側は v3.4 の
 //   channelIsMine() に同等の分岐が既にある）。※ 一覧に出るかはアプリ側クエリ
 //   （gakutalk.js の schoolId 絞り込み）にも依存するため、アプリ側の追随が別途必要。
+// GAKU-Talk 強化 (iii)（2026-12-08, Teams 化 20件対応。いずれも最小追加で既存分岐は不変）:
+//   ・既読/入力中: channels/{channelId}/reads/{uid} を新設。本人の文書のみ作成・更新可、
+//     読み取りは本人＋チャンネル所属者（channelIsMine / DM メンバー）。lastReadAt と
+//     typingAt（入力中の短命フラグ）を保持し、未読バッジ・入力中表示・先生向け既読状況に使う。
+//   ・リアクション/投票: messages の update に「所属者が reactions / pollVotes フィールド
+//     だけを変更する」分岐を追加（diff().affectedKeys().hasOnly で他フィールドの変更は不可）。
+//   ・DM: channels に type == 'dm' + memberUids 方式の 1 対 1 チャンネルを追加。読み書きは
+//     memberUids に自分が含まれる場合のみ。作成時は相手が同校であることを相手の users
+//     文書で照合する。DM 文書には schoolId / classId / tenantId を入れないため、学校・
+//     クラス単位の既存分岐（channelIsMine 含む）では DM が他者に開かない。
+//   ・messages の create に小さなガードを追加: announce / pinned を true で作れるのは
+//     teacher / school_admin / super_admin のみ。audioData（音声メッセージ）は文字列かつ
+//     800,000 文字未満（Firestore 文書上限に収めるためのアプリ側ガードの裏付け）。
 // 5. meetings / activities の全面書き込みを廃止。meetings/{id}/participants 等、
 // ルールが無かった保存先にも明示ルールを追加（無ければ全拒否のまま）。
 // 6. 全コレクションに所属（tenantId / schoolId / classId）照合を追加。ロール名だけの判定をやめた。
@@ -305,6 +318,40 @@ return hasUserDoc() && (
 function amStaffOfClass(classId) {
 return hasUserDoc() && userData().schoolId == classSchoolId(classId)
 && (hasRole('teacher') || hasRole('school_admin'));
+}
+
+// GAKU-Talk 強化 (iii): DM チャンネル（type == 'dm'）のメンバー判定。DM 文書は schoolId /
+// classId / tenantId を持たないため channelIsMine() では常に不一致になり、DM の読み書きは
+// このヘルパーの分岐でのみ許可される。全参照に 'in' ガード付き（fail-closed）。
+function dmChannelIsMember(channelId) {
+return isAuthenticated() && channelDocExists(channelId)
+&& ('type' in channelData(channelId)) && channelData(channelId).type == 'dm'
+&& ('memberUids' in channelData(channelId)) && (channelData(channelId).memberUids is list)
+&& (request.auth.uid in channelData(channelId).memberUids);
+}
+
+// GAKU-Talk 強化 (iii): DM 作成時、相手メンバーが自分と同じ学校に所属するかを相手の
+// users 文書で照合する（自分の schoolId はトップレベル → affiliations 先頭の順に見る）。
+function dmPartnerSameSchool(partnerUid) {
+return hasUserDoc()
+&& exists(/databases/$(database)/documents/users/$(partnerUid))
+&& ('schoolId' in get(/databases/$(database)/documents/users/$(partnerUid)).data)
+&& ((('schoolId' in userData()) && get(/databases/$(database)/documents/users/$(partnerUid)).data.schoolId == userData().schoolId)
+|| (('affiliations' in userData()) && (userData().affiliations is list) && userData().affiliations.size() > 0
+&& (userData().affiliations[0] is map) && ('schoolId' in userData().affiliations[0])
+&& get(/databases/$(database)/documents/users/$(partnerUid)).data.schoolId == userData().affiliations[0].schoolId));
+}
+
+// GAKU-Talk 強化 (iii): DM 作成の検証。memberUids は [自分, 相手] か [相手, 自分] の
+// 2 名ちょうどで、自分を含み、相手が同校であること。
+function dmCreateIsValid() {
+return hasUserDoc()
+&& ('type' in request.resource.data) && request.resource.data.type == 'dm'
+&& ('memberUids' in request.resource.data) && (request.resource.data.memberUids is list)
+&& request.resource.data.memberUids.size() == 2
+&& (request.auth.uid in request.resource.data.memberUids)
+&& ((request.resource.data.memberUids[0] == request.auth.uid && dmPartnerSameSchool(request.resource.data.memberUids[1]))
+|| (request.resource.data.memberUids[1] == request.auth.uid && dmPartnerSameSchool(request.resource.data.memberUids[0])));
 }
 
 // v3: 招待文書（whitelist の文書ID = 招待先メールアドレス）
@@ -680,26 +727,50 @@ match /channels/{channelId} {
 allow read: if isSuperAdmin() || docSchoolIsMine() || docClassIsMine() || (hasRole('tenant_admin') && docTenantIsMine())
 || channelClassSchoolIsMine()
 || channelAffiliationClassIsMine()
-|| (hasRole('tenant_admin') && channelClassTenantIsMine());
+|| (hasRole('tenant_admin') && channelClassTenantIsMine())
+// GAKU-Talk 強化 (iii): DM は memberUids に自分が含まれる場合のみ
+|| (isAuthenticated() && ('type' in resource.data) && resource.data.type == 'dm'
+&& ('memberUids' in resource.data) && (resource.data.memberUids is list)
+&& (request.auth.uid in resource.data.memberUids));
 allow create: if isSuperAdmin()
 || (hasRole('tenant_admin') && newDocTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine());
+|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine())
+// GAKU-Talk 強化 (iii): DM の作成（メンバー2名・相手は同校）
+|| dmCreateIsValid();
 allow update, delete: if isSuperAdmin()
 || (hasRole('tenant_admin') && docTenantIsMine())
 || ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine());
+// GAKU-Talk 強化 (iii): DM のメンバーは削除可。update は type / memberUids を変えない場合のみ
+// （トピック等の表示情報だけを想定。メンバー構成の書き換えは不可）
+allow delete: if isAuthenticated() && ('type' in resource.data) && resource.data.type == 'dm'
+&& ('memberUids' in resource.data) && (resource.data.memberUids is list)
+&& (request.auth.uid in resource.data.memberUids);
+allow update: if isAuthenticated() && ('type' in resource.data) && resource.data.type == 'dm'
+&& ('memberUids' in resource.data) && (resource.data.memberUids is list)
+&& (request.auth.uid in resource.data.memberUids)
+&& request.resource.data.type == resource.data.type
+&& request.resource.data.memberUids == resource.data.memberUids;
 
 match /messages/{messageId} {
 // 所属判定は親チャンネル文書で行う（メッセージ文書自体に schoolId が無い場合があるため）
 // v3.4: 厳密な schoolId 一致のみだった所属判定を channelIsMine() に置き換え、
 // channels 本体の read と揃えた（トップレベル schoolId の無いユーザーでも所属で通る）。
-allow read: if isSuperAdmin() || channelIsMine(channelId);
+allow read: if isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId);
 // 送信者は本人限定。senderId / senderName の偽装と createdAt の時刻偽装を防ぐ。
 // ※ createdAt == request.time はアプリが serverTimestamp() を使う前提。
 // アプリがクライアント時刻を送っている場合はここだけ `is timestamp` に緩める必要がある（その場合は時刻偽装が残る）。
+// GAKU-Talk 強化 (iii): お知らせ (announce) / ピン留め (pinned) を付けた作成は先生・
+// 学校管理者・super_admin のみ。音声 (audioData) は文字列かつ 800,000 文字未満に制限する。
 allow create: if hasUserDoc()
 && request.resource.data.senderId == request.auth.uid
 && request.resource.data.createdAt == request.time
-&& (isSuperAdmin() || channelIsMine(channelId));
+&& (!('announce' in request.resource.data) || request.resource.data.announce != true
+|| hasRole('teacher') || hasRole('school_admin') || isSuperAdmin())
+&& (!('pinned' in request.resource.data) || request.resource.data.pinned != true
+|| hasRole('teacher') || hasRole('school_admin') || isSuperAdmin())
+&& (!('audioData' in request.resource.data)
+|| (request.resource.data.audioData is string && request.resource.data.audioData.size() < 800000))
+&& (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId));
 allow update, delete: if isAuthenticated() && hasUserDoc() && (
 request.auth.uid == resource.data.senderId
 || isSuperAdmin()
@@ -709,6 +780,23 @@ request.auth.uid == resource.data.senderId
 || (('classId' in channelData(channelId)) && classSchoolIsMine(channelData(channelId).classId))
 ))
 );
+// GAKU-Talk 強化 (iii): リアクションと投票は、チャンネル所属者（DM はメンバー）が
+// reactions / pollVotes フィールドだけを変更する update に限り許可する。本文・送信者・
+// 時刻など他のフィールドの変更はこの分岐では通らない（diff の affectedKeys で限定）。
+allow update: if isAuthenticated() && hasUserDoc()
+&& (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId))
+&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions', 'pollVotes']);
+}
+
+// --- GAKU-Talk: 既読・入力中（強化 (iii) で新設）---
+// 文書は本人のものだけ作成・更新できる。読み取りは本人とチャンネル所属者
+// （未読計算・入力中表示・先生向け既読状況のため）。typingAt は入力中の短命フラグ。
+match /reads/{readerUid} {
+allow read: if isSuperAdmin() || request.auth.uid == readerUid
+|| channelIsMine(channelId) || dmChannelIsMember(channelId);
+allow create, update: if request.auth.uid == readerUid
+&& (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId));
+allow delete: if isSuperAdmin() || request.auth.uid == readerUid;
 }
 }
 

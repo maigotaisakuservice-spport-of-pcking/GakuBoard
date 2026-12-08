@@ -17,6 +17,64 @@ let isMicOn = true;
 let isCamOn = isTeacher;
 let isSharing = false;
 
+// --- 会議強化の状態 ---
+let isHandRaised = false; // 自分の挙手状態 (参加者文書の handRaised と同期)
+const participantsState = new Map(); // pid -> 参加者文書データ (鮮度内の参加者のみ。自分を含む)
+let participantsInitialized = false; // 初回スナップショット済みか (参加/退出トーストの判定用)
+let prevActiveIds = new Set(); // 前回スナップショットの参加中 pid 集合
+const sharingPrev = new Map(); // pid -> 前回の isSharing (共有開始/停止の検知用)
+let pinnedKey = null; // ピン留め中のタイル ('local' または pid)。null は未ピン
+let pinnedAuto = false; // ピンが画面共有による自動ピンかどうか
+let pinnedOriginalIndex = -1; // ピンしたタイルのグリッド内元の位置 (戻すときに使う)
+let meetingStartTime = null; // 自分が参加した時刻 (経過時間表示用)
+let elapsedTimer = null;
+let meetingDocUnsub = null; // 会議文書 (終了フラグ) の購読解除用
+let meetingEnded = false; // 終了フラグを検知済みか
+
+// --- 会議強化 第2弾の状態 ---
+let meetingDocData = null; // 会議文書の最新データ (muteRequests / removedUids / spotlightUid / lobby 等)
+let lastParticipantsSnap = null; // 参加者スナップショットの再処理用
+let lastAdmissionSignature = null; // 入室状態に関わる会議文書フィールドの署名 (変化時のみ再処理)
+const waitingState = new Map(); // pid -> 参加者文書データ (鮮度内だが未入室 = 待機中)
+let selfAdmitted = true; // 自分が入室済みか (待機室が有効な場合のみ false になりうる)
+let handQueueNumbers = new Map(); // pid -> 挙手キューの順番 (1始まり)
+let hasJoined = false; // PeerJS 再接続時に joinMeetingRoom を再実行しないためのガード
+// チャット
+let chatUnsub = null;
+let chatInitialized = false;
+let chatOpen = false;
+let chatUnread = 0;
+const chatSeenIds = new Set();
+// ホスト機能
+let pendingMuteRequestAt = 0; // 表示中のミュート依頼の時刻
+let lastMuteRequestAt = 0; // 処理済み (ミュート/却下) のミュート依頼の時刻
+let lastMuteCleanupSig = ''; // ミュート依頼クリーンアップの二重書き込み防止
+let removedHandled = false; // 退出させられた場合の処理済みフラグ
+let prevSpotlightUid = null; // 前回の指名先 uid
+let pinnedSpotlight = false; // 現在のピンが指名によるものか
+// 発言者ハイライト / 接続品質
+const audioMonitors = new Map(); // key ('local' or pid) -> { source, analyser, data }
+let sharedAudioCtx = null;
+let speakerTimer = null;
+const qualityState = new Map(); // pid -> 'good' | 'mid' | 'bad'
+let qualityTimer = null;
+// 録画
+let mediaRecorder = null;
+let recordedChunks = [];
+let recordingStartAt = null;
+let recordingTimer = null;
+// ライブ字幕 (実験的)
+let captionOn = false;
+let captionRecognition = null;
+let ownCaptionText = '';
+let ownCaptionAt = 0;
+let captionSentText = '';
+let captionFlushTimer = null;
+let captionSweepTimer = null;
+const CAPTION_FRESH_MS = 9000;
+// リアクション
+const reactionPrevAt = new Map(); // key -> lastReaction.at (表示済み判定)
+
 // Optimization logic:
 // 38 people mesh is impossible. We implement "Teacher/Speaker Broadcast" logic.
 // All students start with camera OFF.
@@ -45,6 +103,12 @@ auth.onAuthStateChanged(async user => {
             if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
             isTeacher = userData.role === 'teacher' || userData.role === 'school_admin' || userData.role === 'tenant_admin' || userData.role === 'super_admin';
             isCamOn = isTeacher;
+            // 会議の全員終了はホスト/先生・管理者のみ (ルール上も meetings 文書の
+            // update は先生・学校管理者・テナント管理者・スーパー管理者に限られる)
+            if (isTeacher) {
+                const endBtn = document.getElementById('btn-end-meeting');
+                if (endBtn) endBtn.classList.remove('hidden');
+            }
             init();
         } else {
             // プロフィールが読めない場合は生徒扱い (最小権限) で初期化する
@@ -71,11 +135,9 @@ async function init() {
     document.getElementById('room-name').textContent = "接続準備中...";
     try {
         // Reduced resolution for scalability
-        myStream = await navigator.mediaDevices.getUserMedia({
-            video: isCamOn ? { width: 426, height: 240, frameRate: 15 } : false,
-            audio: true
-        });
+        myStream = await acquireLocalStream();
         document.getElementById('local-video').srcObject = myStream;
+        attachAudioMonitor('local', myStream);
     } catch (e) {
         console.warn("Media failed", e);
         // カメラ/マイクが無い環境では壊れた映像タイルの代わりに案内を出す
@@ -103,7 +165,29 @@ async function init() {
             }
         }
     }, 15000);
-    peer.on('open', id => { clearTimeout(peerOpenTimeout); myId = id; joinMeetingRoom(); });
+    peer.on('open', id => {
+        clearTimeout(peerOpenTimeout);
+        myId = id;
+        if (!hasJoined) {
+            hasJoined = true;
+            joinMeetingRoom();
+        } else {
+            // 再接続が成功した: 既存の通話は切れているため張り直す
+            showReconnectBanner(false);
+            Object.keys(peers).forEach(pid => removeVideoStream(pid));
+            sendPresenceHeartbeat();
+            if (lastParticipantsSnap) processParticipantsSnapshot(lastParticipantsSnap);
+            showToast('再接続しました');
+        }
+    });
+    peer.on('disconnected', () => {
+        // シグナリング切断: 同じ Peer ID のまま再接続を試みる
+        showReconnectBanner(true);
+        try { peer.reconnect(); } catch (e) { console.warn('Peer reconnect failed:', e); }
+    });
+    peer.on('close', () => {
+        showReconnectBanner(true, '接続が切断されました。ページを再読み込みしてください。');
+    });
     peer.on('error', err => {
         console.error('Peer error:', err);
         const roomEl = document.getElementById('room-name');
@@ -113,6 +197,26 @@ async function init() {
         call.answer(myStream);
         handleIncomingStream(call);
     });
+
+    // ライブ字幕: Web Speech API に対応するブラウザでのみボタンを出す
+    if (window.SpeechRecognition || window.webkitSpeechRecognition) {
+        const captionBtn = document.getElementById('btn-caption');
+        if (captionBtn) captionBtn.classList.remove('hidden');
+    }
+
+    // ピン留め: タイルのクリックでステージ表示/解除 (イベント委譲で一括登録)
+    const mainEl = document.getElementById('meeting-main');
+    if (mainEl && !mainEl.dataset.pinHandlerAttached) {
+        mainEl.dataset.pinHandlerAttached = '1';
+        mainEl.addEventListener('click', e => {
+            const wrapper = e.target.closest('.video-wrapper');
+            if (!wrapper) return;
+            const key = wrapper.id === 'local-video-container'
+                ? 'local'
+                : (wrapper.id.startsWith('video-wrapper-') ? wrapper.id.substring('video-wrapper-'.length) : null);
+            if (key) togglePin(key);
+        });
+    }
 }
 
 // 参加者の鮮度判定: 最終活動からこの秒数以内なら「現在参加中」とみなす。
@@ -154,16 +258,48 @@ async function joinMeetingRoom() {
     };
     if (userData && userData.schoolId) parentData.schoolId = userData.schoolId;
     if (userData && userData.tenantId) parentData.tenantId = userData.tenantId;
+    // 会議の開始/再開の記録: 文書が無い、または前回が終了済みのときだけ
+    // 終了フラグを解除し、開始者 (ホスト) を記録する。開催中の会議に途中
+    // 参加した場合は既存の開始記録に触れない。
+    let startedMeeting = false;
+    try {
+        const existingSnap = await meetingRef.get();
+        const existing = existingSnap && existingSnap.exists ? existingSnap.data() : null;
+        if (existing) meetingDocData = existing;
+        if (!existing || existing.ended) {
+            parentData.ended = false;
+            parentData.startedAt = firebase.firestore.FieldValue.serverTimestamp();
+            parentData.hostUid = currentUser.uid;
+            parentData.hostName = userData.name || '';
+            // 前回の会議のホスト機能の状態 (指名・ミュート依頼・退出リスト) は引き継がない
+            parentData.spotlightUid = null;
+            parentData.muteRequests = firebase.firestore.FieldValue.delete();
+            parentData.removedUids = [];
+            startedMeeting = true;
+        }
+    } catch (e) {
+        // 読めない場合は従来どおり merge セットのみで続行する
+        console.warn('Meeting parent doc read skipped:', e);
+    }
+    let parentSetOk = false;
     try {
         await meetingRef.set(parentData, { merge: true });
+        parentSetOk = true;
     } catch (e) {
         console.warn('Meeting parent doc setup skipped:', e);
     }
+    // 会議を新規に開始した本人だけが、チャンネルへ開始通知を1回投稿する
+    if (startedMeeting && parentSetOk) postMeetingStartMessage();
+
+    // 待機室: 現時点の会議文書から自分の入室状態を先に確定させる
+    selfAdmitted = computeSelfAdmitted();
+    if (!selfAdmitted) updateWaitingOverlay();
 
     // 自分の参加登録 (ホスト自身も参加者に含める)
     try {
         await meetingRef.collection('participants').doc(myId).set({
             userId: currentUser.uid, uid: currentUser.uid, name: userData.name, isTeacher, isCameraOn: isCamOn, isMicOn,
+            handRaised: false, isSharing: false, waiting: !selfAdmitted,
             lastActive: firebase.firestore.FieldValue.serverTimestamp()
         });
     } catch (e) {
@@ -178,6 +314,50 @@ async function joinMeetingRoom() {
     // 参加中を示す (接続準備中表示を解除する)
     const roomEl = document.getElementById('room-name');
     if (roomEl) roomEl.textContent = '会議中';
+
+    // 経過時間表示 (自分が参加してからの時間)
+    meetingStartTime = Date.now();
+    updateElapsedTime();
+    if (elapsedTimer) clearInterval(elapsedTimer);
+    elapsedTimer = setInterval(updateElapsedTime, 1000);
+
+    // 会議文書の購読: ホストが「全員終了」を押すと ended が立つので、
+    // 全参加者の画面に終了表示を出す (読み取りは所属校の全員に許可されている)。
+    if (meetingDocUnsub) meetingDocUnsub();
+    meetingDocUnsub = meetingRef.onSnapshot(doc => {
+        if (!doc || !doc.exists) return;
+        const data = doc.data() || {};
+        meetingDocData = data;
+        if (data.ended && !meetingEnded) {
+            meetingEnded = true;
+            if (presenceHeartbeat) { clearInterval(presenceHeartbeat); presenceHeartbeat = null; }
+            const overlay = document.getElementById('meeting-ended-overlay');
+            if (overlay) overlay.classList.remove('hidden');
+        } else if (!data.ended && meetingEnded) {
+            // 終了後に会議が再開された場合 (開始者が入り直した等) は表示を戻す
+            meetingEnded = false;
+            const overlay = document.getElementById('meeting-ended-overlay');
+            if (overlay) overlay.classList.add('hidden');
+            if (!presenceHeartbeat) {
+                presenceHeartbeat = setInterval(sendPresenceHeartbeat, PRESENCE_HEARTBEAT_MS);
+                sendPresenceHeartbeat();
+            }
+        }
+        // --- 会議強化 第2弾: ミュート依頼・退出・指名・待機室 ---
+        handleMeetingDocFeatures(data);
+        const admittedNow = computeSelfAdmitted();
+        const admittedChanged = admittedNow !== selfAdmitted;
+        if (admittedChanged) {
+            selfAdmitted = admittedNow;
+            updateWaitingOverlay();
+            if (selfAdmitted) updatePresence({ waiting: false });
+        }
+        const sig = admissionSignature(data);
+        if (admittedChanged || sig !== lastAdmissionSignature) {
+            lastAdmissionSignature = sig;
+            if (lastParticipantsSnap) processParticipantsSnapshot(lastParticipantsSnap);
+        }
+    }, err => { console.warn('Meeting doc watch failed:', err); });
 
     // ハートビート: 定期的に最終活動を更新し、自分の presence を生かす。
     if (presenceHeartbeat) clearInterval(presenceHeartbeat);
@@ -200,26 +380,20 @@ async function joinMeetingRoom() {
     }).catch(() => {});
 
     meetingRef.collection('participants').onSnapshot(snap => {
-        // 現在参加中 (鮮度内) の集合。人数表示とタイル表示はこの集合で一致させる。
-        const activeIds = snap.docs.filter(d => isPresenceFresh(d.data())).map(d => d.id);
-        document.getElementById('participant-count').textContent = `参加者: ${activeIds.length}名`;
-        snap.forEach(doc => {
-            const pid = doc.id;
-            if (pid === myId || !activeIds.includes(pid)) return;
-            // メディアストリームが届いていなくても名前タイルを出す (映像が来たら差し替わる)
-            ensurePlaceholderTile(pid, doc.data());
-            if (!peers[pid]) { setTimeout(() => connectToNewUser(pid), 500); }
-        });
-        // 集合から外れた参加者のタイル (映像・プレースホルダとも) と接続を掃除する
-        document.querySelectorAll('[id^="video-wrapper-"]').forEach(el => {
-            const pid = el.id.substring('video-wrapper-'.length);
-            if (!activeIds.includes(pid)) removeVideoStream(pid);
-        });
-        Object.keys(peers).forEach(pid => { if (!activeIds.includes(pid)) removeVideoStream(pid); });
+        processParticipantsSnapshot(snap);
     }, err => {
         console.error(err);
         document.getElementById('participant-count').textContent = '参加者: 取得エラー';
     });
+
+    // 会議内チャット (GAKU-Talk の同じチャンネル) の購読を開始する
+    initChat();
+
+    // 接続品質の定期チェックと、字幕の鮮度チェックを開始する
+    if (qualityTimer) clearInterval(qualityTimer);
+    qualityTimer = setInterval(updateConnectionQuality, 5000);
+    if (captionSweepTimer) clearInterval(captionSweepTimer);
+    captionSweepTimer = setInterval(refreshRemoteCaptions, 2000);
 
     const removePresence = () => { meetingRef.collection('participants').doc(myId).delete().catch(() => {}); };
     window.addEventListener('beforeunload', removePresence);
@@ -316,10 +490,27 @@ function addVideoStream(pid, stream) {
     }, err => { console.error(err); });
     wrapper.appendChild(video); wrapper.appendChild(nameTag);
     if (!existing) grid.appendChild(wrapper);
+    attachAudioMonitor(pid, stream);
+    // プレースホルダから差し替えた直後はバッジが消えているため、保持中の状態で付け直す
+    if (participantsState.has(pid)) {
+        updateTileBadges(pid, participantsState.get(pid));
+        updateTileCaption(pid, participantsState.get(pid));
+        if (qualityState.has(pid)) updateQualityBadge(pid, qualityState.get(pid));
+    }
 }
 
 function removeVideoStream(pid) {
     const el = document.getElementById(`video-wrapper-${pid}`); if (el) el.remove();
+    detachAudioMonitor(pid);
+    qualityState.delete(pid);
+    if (pinnedKey === pid) {
+        // ピン留め中の参加者が退出した場合はステージ表示を解除する
+        pinnedKey = null; pinnedAuto = false; pinnedSpotlight = false; pinnedOriginalIndex = -1;
+        const stage = document.getElementById('stage-area');
+        if (stage) stage.classList.add('hidden');
+        const grid = document.getElementById('video-grid');
+        if (grid) grid.classList.remove('strip-mode');
+    }
     if (participantDocUnsubs[pid]) { participantDocUnsubs[pid](); delete participantDocUnsubs[pid]; }
     if (peers[pid]) { peers[pid].close(); delete peers[pid]; }
 }
@@ -330,9 +521,12 @@ function toggleMic() {
     document.getElementById('btn-mic').classList.toggle('bg-red-600', !isMicOn);
     document.getElementById('icon-mic').innerHTML = isMicOn ? '<i class="fa-solid fa-microphone"></i>' : '<i class="fa-solid fa-microphone-slash"></i>';
     updatePresence({ isMicOn });
+    updateLocalBadges();
 }
 
 async function toggleCam() {
+    // 映像トラックが入れ替わると録画が壊れるため、録画中なら先に終了する
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') { stopRecording(); showToast('映像の切り替えのため録画を終了しました'); }
     isCamOn = !isCamOn;
     if (isCamOn) {
         try {
@@ -358,14 +552,21 @@ async function toggleCam() {
     document.getElementById('btn-cam').classList.toggle('bg-red-600', !isCamOn);
     document.getElementById('icon-cam').innerHTML = isCamOn ? '<i class="fa-solid fa-video"></i>' : '<i class="fa-solid fa-video-slash"></i>';
     updatePresence({ isCameraOn: isCamOn });
+    attachAudioMonitor('local', myStream);
+    updateLocalBadges();
 }
 
 async function toggleShare() {
+    // 映像トラックが入れ替わると録画が壊れるため、録画中なら先に終了する
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') { stopRecording(); showToast('映像の切り替えのため録画を終了しました'); }
     if (isSharing) {
         // Stop sharing
         if (myStream) myStream.getVideoTracks().forEach(t => { t.stop(); myStream.removeTrack(t); });
         isSharing = false;
         document.getElementById('btn-share').classList.remove('bg-indigo-600');
+        updatePresence({ isSharing: false });
+        if (pinnedKey === 'local' && pinnedAuto) unpinTile();
+        updateLocalBadges();
         // If camera was on, restart it, else just go audio-only
         if (isCamOn) {
             isCamOn = false; toggleCam(); // Re-toggle will do it
@@ -387,10 +588,14 @@ async function toggleShare() {
             replaceStream(myStream);
             isSharing = true;
             document.getElementById('btn-share').classList.add('bg-indigo-600');
+            updatePresence({ isSharing: true });
+            if (!pinnedKey) pinTile('local', true);
+            updateLocalBadges();
             screenTrack.onended = () => { if(isSharing) toggleShare(); };
         } catch (e) { console.error(e); }
     }
     document.getElementById('local-video').srcObject = myStream;
+    attachAudioMonitor('local', myStream);
     if (isSharing) {
         // カメラ・マイクなしで参加していた場合は、案内を消して共有画面を出す
         const videoEl = document.getElementById('local-video');
@@ -423,7 +628,17 @@ function updatePresence(data) {
 }
 
 function hangup() {
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') stopRecording();
+    if (captionOn) stopCaptions();
+    if (qualityTimer) { clearInterval(qualityTimer); qualityTimer = null; }
+    if (captionSweepTimer) { clearInterval(captionSweepTimer); captionSweepTimer = null; }
+    if (speakerTimer) { clearInterval(speakerTimer); speakerTimer = null; }
+    if (chatUnsub) { chatUnsub(); chatUnsub = null; }
+    audioMonitors.forEach((_, key) => detachAudioMonitor(key));
+    if (sharedAudioCtx) { sharedAudioCtx.close().catch(() => {}); sharedAudioCtx = null; }
     if (presenceHeartbeat) { clearInterval(presenceHeartbeat); presenceHeartbeat = null; }
+    if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null; }
+    if (meetingDocUnsub) { meetingDocUnsub(); meetingDocUnsub = null; }
     // 退出時に自分の presence を明示的に除去する (beforeunload だけでは残る場合があるため)
     if (myId && channelId) {
         db.collection('meetings').doc(channelId).collection('participants').doc(myId).delete().catch(() => {});
@@ -436,4 +651,1217 @@ function hangup() {
             window.location.href = isTeacher ? 'teacher-dashboard.html' : 'student-dashboard.html';
         }
     }, 300);
+}
+
+// ============================================================
+// 会議強化: 挙手 / 参加者パネル / 状態バッジ / ピン留め /
+//           全員終了 / 参加・退出トースト / 経過時間・リンクコピー
+// 状態共有は参加者文書 (meetings/{channelId}/participants/{pid}) の
+// handRaised / isMicOn / isCameraOn / isSharing を使う。自分の分の
+// 書き込みはルール上本人に許可されている。
+// ============================================================
+
+// --- 挙手 ---
+function toggleHand() {
+    isHandRaised = !isHandRaised;
+    const btn = document.getElementById('btn-hand');
+    btn.classList.toggle('bg-yellow-500', isHandRaised);
+    btn.classList.toggle('bg-gray-700', !isHandRaised);
+    btn.classList.toggle('text-gray-900', isHandRaised);
+    updatePresence({
+        handRaised: isHandRaised,
+        // 挙手キューの順番付けに使う。おろしたときは null で消す
+        raisedAt: isHandRaised ? firebase.firestore.FieldValue.serverTimestamp() : null
+    });
+    updateLocalBadges();
+}
+
+// 自分のタイルのバッジ (挙手・マイクOFF・画面共有)
+function updateLocalBadges() {
+    const hand = document.getElementById('local-hand-badge');
+    if (hand) hand.style.display = isHandRaised ? '' : 'none';
+    const handNum = document.getElementById('local-hand-num');
+    if (handNum) handNum.textContent = (isHandRaised && handQueueNumbers.has(myId)) ? String(handQueueNumbers.get(myId)) : '';
+    const mic = document.getElementById('local-mic-badge');
+    if (mic) mic.style.display = isMicOn ? 'none' : '';
+    const share = document.getElementById('local-share-badge');
+    if (share) share.style.display = isSharing ? '' : 'none';
+    const local = document.getElementById('local-video-container');
+    if (local) local.classList.toggle('hand-raised', isHandRaised);
+}
+
+// リモート参加者のタイルのバッジと挙手強調
+function updateTileBadges(pid, data) {
+    const wrapper = document.getElementById(`video-wrapper-${pid}`);
+    if (!wrapper || !data) return;
+    let badges = wrapper.querySelector('.tile-badges');
+    if (!badges) {
+        badges = document.createElement('div');
+        badges.className = 'tile-badges';
+        wrapper.appendChild(badges);
+    }
+    // バッジは固定文字列とキューの番号のみで組み立てる (ユーザー入力は含まない)
+    let html = '';
+    if (data.handRaised) {
+        const n = handQueueNumbers.get(pid);
+        html += '<span class="tile-badge hand" title="手を挙げています"><i class="fa-solid fa-hand"></i>' + (n ? `<span class="hand-queue-num">${n}</span>` : '') + '</span>';
+    }
+    if (data.isMicOn === false) html += '<span class="tile-badge micoff" title="マイクOFF"><i class="fa-solid fa-microphone-slash"></i></span>';
+    if (data.isSharing) html += '<span class="tile-badge share" title="画面共有中"><i class="fa-solid fa-display"></i></span>';
+    badges.innerHTML = html;
+    wrapper.classList.toggle('hand-raised', !!data.handRaised);
+}
+
+// --- 参加者パネル ---
+function togglePanel() {
+    const panel = document.getElementById('participant-panel');
+    if (!panel) return;
+    const willShow = panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !willShow);
+    panel.classList.toggle('flex', willShow);
+    if (willShow) {
+        // チャットパネルとは同時に開かない
+        const chatPanel = document.getElementById('chat-panel');
+        if (chatPanel && !chatPanel.classList.contains('hidden')) toggleChatPanel();
+        renderParticipantPanel();
+    }
+}
+
+function renderParticipantPanel() {
+    const list = document.getElementById('participant-list');
+    if (!list) return;
+    // ホスト操作のクリックはイベント委譲で受ける (一度だけ登録)
+    if (!list.dataset.hostHandlerAttached) {
+        list.dataset.hostHandlerAttached = '1';
+        list.addEventListener('click', onPanelActionClick);
+    }
+    // ホスト用バー (全員ミュート依頼・指名解除) の表示制御
+    const hostBar = document.getElementById('panel-host-bar');
+    if (hostBar) {
+        hostBar.classList.toggle('hidden', !(isTeacher && participantsState.size > 1));
+        const spotBtn = document.getElementById('btn-clear-spotlight');
+        if (spotBtn) spotBtn.classList.toggle('hidden', !(meetingDocData && meetingDocData.spotlightUid));
+    }
+
+    let html = '';
+
+    // 待機室: 承認待ち一覧 (ホストのみ)
+    if (isTeacher && waitingState.size > 0) {
+        html += '<li class="px-2 pt-2 pb-1 text-xs font-bold text-yellow-300">入室許可待ち</li>';
+        waitingState.forEach((data, pid) => {
+            const uid = participantUid(data);
+            html += `<li class="participant-row"><span class="text-sm truncate">${escapeHtml(formatParticipantName(data))}</span>`
+                + `<span class="p-controls">${uid ? `<button data-action="admit" data-uid="${escapeHtml(uid)}">承認</button>` : ''}</span></li>`;
+        });
+        html += '<li class="border-b border-gray-700 my-1"></li>';
+    }
+
+    const entries = [];
+    participantsState.forEach((data, pid) => entries.push({ pid, data: data || {}, isSelf: pid === myId }));
+    // 挙手者はキューの順番どおり一番上。次いで先生、その中で名前順
+    entries.sort((a, b) => {
+        const qa = handQueueNumbers.get(a.pid) || 0;
+        const qb = handQueueNumbers.get(b.pid) || 0;
+        if (qa && qb) return qa - qb;
+        if (qa) return -1;
+        if (qb) return 1;
+        return ((b.data.isTeacher ? 1 : 0) - (a.data.isTeacher ? 1 : 0))
+            || String(a.data.name || '').localeCompare(String(b.data.name || ''), 'ja');
+    });
+    html += entries.map(e => {
+        const name = formatParticipantName(e.data) + (e.isSelf ? ' (自分)' : '');
+        const queueNum = handQueueNumbers.get(e.pid);
+        let state = '';
+        if (e.data.handRaised) state += `<span class="on-hand" title="手を挙げています"><i class="fa-solid fa-hand"></i>${queueNum ? ` ${queueNum}` : ''}</span>`;
+        state += e.data.isMicOn === false
+            ? '<span class="off" title="マイクOFF"><i class="fa-solid fa-microphone-slash"></i></span>'
+            : '<span title="マイクON"><i class="fa-solid fa-microphone"></i></span>';
+        state += e.data.isCameraOn
+            ? '<span title="カメラON"><i class="fa-solid fa-video"></i></span>'
+            : '<span class="off" title="カメラOFF"><i class="fa-solid fa-video-slash"></i></span>';
+        if (e.data.isSharing) state += '<span title="画面共有中"><i class="fa-solid fa-display"></i></span>';
+        // ホスト操作 (指名・ミュート依頼・退出させる)。自分の行には出さない
+        let controls = '';
+        if (isTeacher && !e.isSelf) {
+            const uid = participantUid(e.data);
+            if (uid) {
+                const spotlit = meetingDocData && meetingDocData.spotlightUid === uid;
+                controls = '<span class="p-controls">'
+                    + (e.data.isMicOn === false ? '' : `<button data-action="mute" data-uid="${escapeHtml(uid)}" title="ミュートを依頼する">ミュート依頼</button>`)
+                    + `<button data-action="nominate" data-uid="${escapeHtml(uid)}" title="指名して大きく表示する">${spotlit ? '指名解除' : '指名'}</button>`
+                    + `<button data-action="remove" data-uid="${escapeHtml(uid)}" class="danger" title="この参加者を退出させる">退出</button>`
+                    + '</span>';
+            }
+        }
+        return `<li class="participant-row"><span class="text-sm truncate">${escapeHtml(name)}</span>${controls}<span class="p-state">${state}</span></li>`;
+    }).join('');
+    list.innerHTML = html;
+}
+
+// 参加者パネルのホスト操作ボタン (イベント委譲)
+function onPanelActionClick(e) {
+    const btn = e.target.closest('button[data-action]');
+    if (!btn) return;
+    const uid = btn.dataset.uid;
+    if (!uid) return;
+    if (btn.dataset.action === 'mute') requestMute(uid);
+    else if (btn.dataset.action === 'nominate') toggleSpotlight(uid);
+    else if (btn.dataset.action === 'remove') removeParticipant(uid);
+    else if (btn.dataset.action === 'admit') admitParticipant(uid);
+}
+
+// --- ピン留め (ステージ表示) ---
+function getTileElement(key) {
+    return key === 'local'
+        ? document.getElementById('local-video-container')
+        : document.getElementById(`video-wrapper-${key}`);
+}
+
+function togglePin(key) {
+    // 手動のピンは指名ピンより優先する (指名フラグは解除する)
+    pinnedSpotlight = false;
+    if (pinnedKey === key) { unpinTile(); return; }
+    pinTile(key, false);
+}
+
+function pinTile(key, auto) {
+    const el = getTileElement(key);
+    if (!el) return;
+    if (pinnedKey) unpinTile();
+    const grid = document.getElementById('video-grid');
+    const stage = document.getElementById('stage-area');
+    if (!grid || !stage) return;
+    pinnedOriginalIndex = Array.prototype.indexOf.call(grid.children, el);
+    stage.appendChild(el);
+    stage.classList.remove('hidden');
+    grid.classList.add('strip-mode');
+    pinnedKey = key;
+    pinnedAuto = !!auto;
+}
+
+function unpinTile() {
+    if (!pinnedKey) return;
+    const el = getTileElement(pinnedKey);
+    const grid = document.getElementById('video-grid');
+    const stage = document.getElementById('stage-area');
+    if (el && grid) {
+        const ref = grid.children[Math.min(Math.max(pinnedOriginalIndex, 0), grid.children.length)] || null;
+        grid.insertBefore(el, ref);
+    }
+    if (stage) stage.classList.add('hidden');
+    if (grid) grid.classList.remove('strip-mode');
+    pinnedKey = null;
+    pinnedAuto = false;
+    pinnedSpotlight = false;
+    pinnedOriginalIndex = -1;
+}
+
+// --- ホストによる会議終了 ---
+// meetings 文書への ended 書き込みは、ルール上 先生・学校管理者
+// (所属校が一致) とテナント管理者・スーパー管理者に許可されている。
+async function endMeeting() {
+    if (!isTeacher || !channelId) return;
+    if (typeof showConfirm === 'function') {
+        const ok = await showConfirm('会議を全員終了しますか？\n全参加者に「会議は終了しました」と表示されます。');
+        if (!ok) return;
+    }
+    try {
+        await db.collection('meetings').doc(channelId).set({
+            ended: true,
+            endedAt: firebase.firestore.FieldValue.serverTimestamp(),
+            endedBy: currentUser ? currentUser.uid : '',
+            endedByName: userData ? (userData.name || '') : ''
+        }, { merge: true });
+        // 自分にも終了表示が出る (会議文書の購読が検知する)。購読が
+        // 効いていない場合に備えて直接も出す。
+        if (!meetingEnded) {
+            meetingEnded = true;
+            const overlay = document.getElementById('meeting-ended-overlay');
+            if (overlay) overlay.classList.remove('hidden');
+        }
+    } catch (e) {
+        console.error('End meeting failed:', e);
+        if (typeof showDialog === 'function') {
+            showDialog('会議の終了に失敗しました。\n(' + (e && e.message ? e.message : e) + ')');
+        }
+    }
+}
+
+// --- 参加・退出トースト ---
+function showToast(message) {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+    const el = document.createElement('div');
+    el.className = 'bg-gray-800 border border-gray-600 text-white text-sm px-4 py-2 rounded shadow-lg opacity-0 transition-opacity duration-300';
+    el.textContent = message;
+    container.appendChild(el);
+    requestAnimationFrame(() => { el.classList.remove('opacity-0'); });
+    setTimeout(() => {
+        el.classList.add('opacity-0');
+        setTimeout(() => el.remove(), 350);
+    }, 4000);
+}
+
+// --- 経過時間 ---
+function updateElapsedTime() {
+    const el = document.getElementById('elapsed-time');
+    if (!el || !meetingStartTime) return;
+    const sec = Math.max(0, Math.floor((Date.now() - meetingStartTime) / 1000));
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    const mm = String(m).padStart(2, '0');
+    const ss = String(s).padStart(2, '0');
+    el.textContent = h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+// --- 会議リンクのコピー ---
+async function copyMeetingLink() {
+    const url = window.location.href;
+    try {
+        await navigator.clipboard.writeText(url);
+        showToast('会議リンクをコピーしました');
+    } catch (e) {
+        // clipboard API が使えない環境向けのフォールバック
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        let copied = false;
+        try { copied = document.execCommand('copy'); } catch (_) { copied = false; }
+        ta.remove();
+        if (copied) showToast('会議リンクをコピーしました');
+        else if (typeof showDialog === 'function') showDialog('リンクのコピーに失敗しました。アドレスバーのURLをコピーしてください。');
+    }
+}
+
+// ============================================================
+// 会議強化 第2弾: 会議内チャット / ミュート依頼 / 退出させる /
+// 発言者ハイライト / 全画面表示 / 音声設定 / 再接続・接続品質 /
+// 会議開始の通知 / ローカル録画 / ライブ字幕 (実験的) /
+// その場リアクション / 挙手キューと指名 / 待機室 (ロビー)
+// 追加の状態は「会議文書 (meetings/{channelId})」と「自分の
+// 参加者文書」の範囲で持ち、他人の参加者文書には書かない。
+// 会議文書への書き込みはルール上 先生・管理者のみ (ホスト機能)。
+// ============================================================
+
+let spotlightAppliedFor = null; // ステージ表示まで適用済みの指名先 uid
+
+// --- 参加者スナップショットの処理 (会議文書の変化時にも再実行する) ---
+function processParticipantsSnapshot(snap) {
+    if (!snap) return;
+    lastParticipantsSnap = snap;
+    // 現在参加中 (鮮度内) の集合。待機中・退出済みの参加者は含めない。
+    // 人数表示とタイル表示はこの集合で一致させる。
+    const freshDocs = snap.docs.filter(d => isPresenceFresh(d.data()));
+    const activeDocs = freshDocs.filter(d => isParticipantActive(d.data()));
+    const activeIds = activeDocs.map(d => d.id);
+    waitingState.clear();
+    freshDocs.forEach(d => { if (!isParticipantActive(d.data())) waitingState.set(d.id, d.data()); });
+
+    document.getElementById('participant-count').textContent = `参加者: ${activeIds.length}名`;
+    snap.forEach(doc => {
+        const pid = doc.id;
+        if (pid === myId || !activeIds.includes(pid)) return;
+        // メディアストリームが届いていなくても名前タイルを出す (映像が来たら差し替わる)
+        ensurePlaceholderTile(pid, doc.data());
+        // 自分が待機中の間は接続しない (承認されたら会議文書の変化で再処理される)
+        if (selfAdmitted && !peers[pid]) { setTimeout(() => connectToNewUser(pid), 500); }
+    });
+    // 集合から外れた参加者のタイル (映像・プレースホルダとも) と接続を掃除する
+    document.querySelectorAll('[id^="video-wrapper-"]').forEach(el => {
+        const pid = el.id.substring('video-wrapper-'.length);
+        if (!activeIds.includes(pid)) removeVideoStream(pid);
+    });
+    Object.keys(peers).forEach(pid => { if (!activeIds.includes(pid)) removeVideoStream(pid); });
+
+    // --- 状態の集約 (バッジ・パネル・挙手人数・トースト・自動ピン) ---
+    const activeData = new Map();
+    activeDocs.forEach(d => activeData.set(d.id, d.data()));
+
+    // 参加/退出トースト (初回スナップショットでは出さない。自分は対象外)
+    if (participantsInitialized) {
+        activeIds.forEach(pid => {
+            if (pid !== myId && !prevActiveIds.has(pid)) {
+                showToast(`${formatParticipantName(activeData.get(pid))} さんが参加しました`);
+            }
+        });
+        prevActiveIds.forEach(pid => {
+            if (pid !== myId && !activeData.has(pid)) {
+                showToast(`${formatParticipantName(participantsState.get(pid))} さんが退出しました`);
+            }
+        });
+    }
+    participantsState.clear();
+    activeData.forEach((data, pid) => participantsState.set(pid, data));
+    prevActiveIds = new Set(activeIds);
+    participantsInitialized = true;
+
+    // 挙手キューの順番 (raisedAt 昇順。時刻が無い旧データは後ろ)
+    handQueueNumbers = computeHandQueueNumbers();
+
+    // 挙手人数 (ヘッダー)
+    let handCount = 0;
+    participantsState.forEach(data => { if (data && data.handRaised) handCount++; });
+    const handCountEl = document.getElementById('hand-count');
+    if (handCountEl) handCountEl.textContent = String(handCount);
+
+    // 各タイルの状態バッジ・字幕・リアクションと、画面共有の自動ピン
+    participantsState.forEach((data, pid) => {
+        if (pid === myId) { updateLocalBadges(); renderLocalCaption(); checkReaction('local', data); return; }
+        updateTileBadges(pid, data);
+        updateTileCaption(pid, data);
+        checkReaction(pid, data);
+        if (qualityState.has(pid)) updateQualityBadge(pid, qualityState.get(pid));
+        const wasSharing = sharingPrev.get(pid) === true;
+        const nowSharing = !!(data && data.isSharing);
+        if (nowSharing && !wasSharing && !pinnedKey) pinTile(pid, true);
+        if (!nowSharing && wasSharing && pinnedKey === pid && pinnedAuto) unpinTile();
+        sharingPrev.set(pid, nowSharing);
+    });
+    // 退出した参加者の共有状態キャッシュを掃除する
+    sharingPrev.forEach((_, pid) => { if (!participantsState.has(pid)) sharingPrev.delete(pid); });
+
+    // 指名先が後から参加してきた場合はステージ表示を追随させる
+    // (適用済みの指名では再適用しないので、手動でピンを外しても戻らない)
+    if (prevSpotlightUid && spotlightAppliedFor !== prevSpotlightUid && !pinnedKey) applySpotlight(prevSpotlightUid);
+
+    // ホスト: 役目を終えたミュート依頼を会議文書から片付ける
+    cleanupMuteRequests();
+
+    renderParticipantPanel();
+}
+
+// --- 待機室 (ロビー) と入室判定 ---
+function meetingLobbyEnabled() { return !!(meetingDocData && meetingDocData.lobbyEnabled); }
+
+function admittedUidSet() { return new Set((meetingDocData && meetingDocData.admittedUids) || []); }
+
+function participantUid(data) { return data ? (data.uid || data.userId || null) : null; }
+
+function computeSelfAdmitted() {
+    if (!meetingLobbyEnabled()) return true;
+    if (isTeacher) return true;
+    if (!currentUser) return true;
+    if (meetingDocData && meetingDocData.hostUid === currentUser.uid) return true;
+    return admittedUidSet().has(currentUser.uid);
+}
+
+// 参加者文書が「入室済み (タイル・人数に含める)」かどうか
+function isParticipantActive(data) {
+    const uid = participantUid(data);
+    if (uid && meetingDocData && Array.isArray(meetingDocData.removedUids) && meetingDocData.removedUids.includes(uid)) return false;
+    if (!meetingLobbyEnabled()) return true;
+    if (!uid) return true; // uid を持たない旧データは従来どおり表示する
+    if (data && data.isTeacher) return true;
+    if (meetingDocData && meetingDocData.hostUid === uid) return true;
+    return admittedUidSet().has(uid);
+}
+
+function admissionSignature(data) {
+    const admitted = [...(data.admittedUids || [])].sort();
+    const removed = [...(data.removedUids || [])].sort();
+    return JSON.stringify([!!data.lobbyEnabled, admitted, removed]);
+}
+
+function updateWaitingOverlay() {
+    const ov = document.getElementById('meeting-waiting-overlay');
+    if (!ov) return;
+    ov.classList.toggle('hidden', selfAdmitted || meetingEnded || removedHandled);
+}
+
+// --- 時刻ヘルパと挙手キュー ---
+function tsMillis(ts) {
+    if (!ts) return null;
+    if (typeof ts.toMillis === 'function') return ts.toMillis();
+    if (typeof ts.seconds === 'number') return ts.seconds * 1000;
+    if (typeof ts === 'number') return ts;
+    return null;
+}
+
+function isTimestampFresh(ts, windowMs) {
+    if (!ts) return true; // サーバータイムスタンプ反映待ちは新しいものとして扱う
+    const ms = tsMillis(ts);
+    if (!ms) return true;
+    return (Date.now() - ms) <= windowMs;
+}
+
+function computeHandQueueNumbers() {
+    const raised = [];
+    participantsState.forEach((data, pid) => {
+        if (data && data.handRaised) raised.push({ pid, at: tsMillis(data.raisedAt) });
+    });
+    raised.sort((a, b) => {
+        if (a.at === null && b.at === null) return 0;
+        if (a.at === null) return 1;
+        if (b.at === null) return -1;
+        return a.at - b.at;
+    });
+    const map = new Map();
+    raised.forEach((r, i) => map.set(r.pid, i + 1));
+    return map;
+}
+
+// --- 会議文書への書き込み (ホスト機能共通) ---
+// update を優先し、文書が無い等の場合は set (merge) にフォールバックする。
+async function updateMeetingDoc(patch) {
+    const ref = db.collection('meetings').doc(channelId);
+    try {
+        await ref.update(patch);
+    } catch (e) {
+        // update が使えない場合 (文書が無い等) は、ドットパスをネストした
+        // オブジェクトに戻してから set (merge) する
+        const nested = {};
+        Object.keys(patch).forEach(k => {
+            const parts = k.split('.');
+            let cur = nested;
+            for (let i = 0; i < parts.length - 1; i++) {
+                if (!cur[parts[i]]) cur[parts[i]] = {};
+                cur = cur[parts[i]];
+            }
+            cur[parts[parts.length - 1]] = patch[k];
+        });
+        await ref.set(nested, { merge: true });
+    }
+}
+
+// --- 会議文書の変化に対する第2弾機能の処理 ---
+function handleMeetingDocFeatures(data) {
+    if (!currentUser) return;
+    const myUid = currentUser.uid;
+
+    // 退出させられた場合: オーバーレイを出して presence を消す
+    if (Array.isArray(data.removedUids) && data.removedUids.includes(myUid)) {
+        if (!removedHandled) {
+            removedHandled = true;
+            if (presenceHeartbeat) { clearInterval(presenceHeartbeat); presenceHeartbeat = null; }
+            if (myId && channelId) {
+                db.collection('meetings').doc(channelId).collection('participants').doc(myId).delete().catch(() => {});
+            }
+            const wov = document.getElementById('meeting-waiting-overlay');
+            if (wov) wov.classList.add('hidden');
+            const ov = document.getElementById('meeting-removed-overlay');
+            if (ov) ov.classList.remove('hidden');
+        }
+        return;
+    }
+
+    // ミュート依頼: 自分宛ての新しい依頼があり、まだミュートしていなければ知らせる
+    const reqAt = (data.muteRequests && typeof data.muteRequests[myUid] === 'number') ? data.muteRequests[myUid] : null;
+    if (reqAt !== null && reqAt > lastMuteRequestAt) {
+        if (isMicOn) {
+            pendingMuteRequestAt = reqAt;
+            showMuteRequestBanner(true);
+        } else {
+            lastMuteRequestAt = reqAt; // 既にミュート済みなら依頼は満たされたものとして処理する
+        }
+    }
+
+    // 指名 (スポットライト)
+    const spot = data.spotlightUid || null;
+    if (spot !== prevSpotlightUid) {
+        prevSpotlightUid = spot;
+        applySpotlight(spot);
+    }
+}
+
+function showMuteRequestBanner(show) {
+    const banner = document.getElementById('mute-request-banner');
+    if (banner) banner.classList.toggle('hidden', !show);
+}
+
+function acceptMuteRequest() {
+    if (isMicOn) toggleMic();
+    lastMuteRequestAt = pendingMuteRequestAt;
+    pendingMuteRequestAt = 0;
+    showMuteRequestBanner(false);
+}
+
+function dismissMuteRequest() {
+    lastMuteRequestAt = pendingMuteRequestAt;
+    pendingMuteRequestAt = 0;
+    showMuteRequestBanner(false);
+}
+
+// --- ホスト操作: ミュート依頼 / 退出させる / 指名 / 承認 / 待機室 ---
+function requestMute(uid) {
+    if (!isTeacher || !uid) return;
+    updateMeetingDoc({ ['muteRequests.' + uid]: Date.now() })
+        .then(() => showToast('ミュートを依頼しました'))
+        .catch(e => { console.error('Mute request failed:', e); if (typeof showDialog === 'function') showDialog('ミュート依頼に失敗しました。'); });
+}
+
+function requestMuteAll() {
+    if (!isTeacher) return;
+    const patch = {};
+    const now = Date.now();
+    let count = 0;
+    participantsState.forEach((data, pid) => {
+        if (pid === myId || !data || data.isMicOn === false) return;
+        const uid = participantUid(data);
+        if (uid) { patch['muteRequests.' + uid] = now; count++; }
+    });
+    if (!count) { showToast('ミュートを依頼できる参加者がいません'); return; }
+    updateMeetingDoc(patch)
+        .then(() => showToast('全員にミュートを依頼しました'))
+        .catch(e => { console.error('Mute request (all) failed:', e); if (typeof showDialog === 'function') showDialog('ミュート依頼に失敗しました。'); });
+}
+
+// ミュート済み・退出済みの宛先の依頼は会議文書から消す (ホストのクライアントが実施)
+function cleanupMuteRequests() {
+    if (!isTeacher || !meetingDocData || !meetingDocData.muteRequests) return;
+    const reqs = meetingDocData.muteRequests;
+    const targetUids = Object.keys(reqs);
+    if (!targetUids.length) return;
+    const byUid = new Map();
+    participantsState.forEach(d => { const u = participantUid(d); if (u) byUid.set(u, d); });
+    waitingState.forEach(d => { const u = participantUid(d); if (u) byUid.set(u, d); });
+    const patch = {};
+    targetUids.forEach(uid => {
+        const d = byUid.get(uid);
+        if (!d || d.isMicOn === false) patch['muteRequests.' + uid] = firebase.firestore.FieldValue.delete();
+    });
+    if (!Object.keys(patch).length) return;
+    const sig = JSON.stringify(Object.keys(patch).sort());
+    if (sig === lastMuteCleanupSig) return;
+    lastMuteCleanupSig = sig;
+    updateMeetingDoc(patch).catch(e => console.warn('Mute request cleanup failed:', e));
+}
+
+async function removeParticipant(uid) {
+    if (!isTeacher || !uid) return;
+    let name = '';
+    participantsState.forEach(d => { if (participantUid(d) === uid) name = formatParticipantName(d); });
+    if (typeof showConfirm === 'function') {
+        const ok = await showConfirm(`「${name || 'この参加者'}」さんを退出させますか？`);
+        if (!ok) return;
+    }
+    const patch = {};
+    const cur = (meetingDocData && meetingDocData.removedUids) || [];
+    if (!cur.includes(uid)) patch.removedUids = [...cur, uid];
+    if (meetingDocData && meetingDocData.spotlightUid === uid) patch.spotlightUid = null;
+    if (!Object.keys(patch).length) return;
+    try {
+        await updateMeetingDoc(patch);
+        showToast('退出させました');
+    } catch (e) {
+        console.error('Remove participant failed:', e);
+        if (typeof showDialog === 'function') showDialog('退出処理に失敗しました。');
+    }
+}
+
+async function toggleSpotlight(uid) {
+    if (!isTeacher || !uid) return;
+    const next = (meetingDocData && meetingDocData.spotlightUid === uid) ? null : uid;
+    try {
+        await updateMeetingDoc({ spotlightUid: next });
+    } catch (e) {
+        console.error('Spotlight update failed:', e);
+        if (typeof showDialog === 'function') showDialog('指名に失敗しました。');
+    }
+}
+
+function clearSpotlight() {
+    if (meetingDocData && meetingDocData.spotlightUid) toggleSpotlight(meetingDocData.spotlightUid);
+}
+
+// 指名の適用: 対象者を全員の画面でステージ表示にする
+function applySpotlight(uid) {
+    // 指名された本人は挙手をおろす (他人の参加者文書には書かないため、本人のクライアントが行う)
+    if (uid && currentUser && uid === currentUser.uid && isHandRaised) {
+        isHandRaised = false;
+        const btn = document.getElementById('btn-hand');
+        if (btn) { btn.classList.remove('bg-yellow-500', 'text-gray-900'); btn.classList.add('bg-gray-700'); }
+        updatePresence({ handRaised: false, raisedAt: null });
+        updateLocalBadges();
+    }
+    if (pinnedSpotlight) unpinTile();
+    if (!uid) { spotlightAppliedFor = null; return; }
+    let key = null;
+    if (currentUser && uid === currentUser.uid) key = 'local';
+    else participantsState.forEach((data, pid) => { if (participantUid(data) === uid) key = pid; });
+    if (key) {
+        pinTile(key, false);
+        pinnedSpotlight = true;
+        spotlightAppliedFor = uid;
+    }
+}
+
+async function admitParticipant(uid) {
+    if (!isTeacher || !uid) return;
+    const cur = (meetingDocData && meetingDocData.admittedUids) || [];
+    if (cur.includes(uid)) return;
+    try {
+        await updateMeetingDoc({ admittedUids: [...cur, uid] });
+        showToast('入室を承認しました');
+    } catch (e) {
+        console.error('Admit participant failed:', e);
+        if (typeof showDialog === 'function') showDialog('承認に失敗しました。');
+    }
+}
+
+async function setLobbyEnabled(enabled) {
+    const patch = { lobbyEnabled: !!enabled };
+    if (enabled) {
+        // 有効化の時点で参加中の人は入室済みのままにする
+        const uids = new Set((meetingDocData && meetingDocData.admittedUids) || []);
+        participantsState.forEach(d => { const u = participantUid(d); if (u) uids.add(u); });
+        waitingState.forEach(d => { const u = participantUid(d); if (u) uids.add(u); });
+        if (currentUser) uids.add(currentUser.uid);
+        patch.admittedUids = Array.from(uids);
+    }
+    await updateMeetingDoc(patch);
+}
+
+// --- 会議内チャット (GAKU-Talk と同じチャンネルのメッセージを読み書きする) ---
+function toggleChatPanel() {
+    const panel = document.getElementById('chat-panel');
+    if (!panel) return;
+    const willShow = panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !willShow);
+    panel.classList.toggle('flex', willShow);
+    chatOpen = willShow;
+    if (willShow) {
+        // 参加者パネルとは同時に開かない
+        const pPanel = document.getElementById('participant-panel');
+        if (pPanel && !pPanel.classList.contains('hidden')) togglePanel();
+        chatUnread = 0;
+        updateChatBadge();
+        const box = document.getElementById('chat-messages');
+        if (box) box.scrollTop = box.scrollHeight;
+    }
+}
+
+function updateChatBadge() {
+    const badge = document.getElementById('chat-unread');
+    if (!badge) return;
+    badge.textContent = String(chatUnread);
+    badge.classList.toggle('hidden', chatUnread <= 0);
+}
+
+function initChat() {
+    if (chatUnsub || !channelId) return;
+    const input = document.getElementById('chat-input');
+    if (input && !input.dataset.enterHandlerAttached) {
+        input.dataset.enterHandlerAttached = '1';
+        input.addEventListener('keydown', e => {
+            // 日本語入力の変換確定 Enter では送信しない (gakutalk.js と同じ判定)
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+                e.preventDefault();
+                sendChatMessage();
+            }
+        });
+    }
+    chatUnsub = db.collection('channels').doc(channelId).collection('messages')
+        .orderBy('createdAt', 'asc').limitToLast(100)
+        .onSnapshot(snap => { renderChatMessages(snap); }, err => { console.warn('Chat watch failed:', err); });
+}
+
+function renderChatMessages(snap) {
+    const box = document.getElementById('chat-messages');
+    if (!box) return;
+    let newFromOthers = 0;
+    const parts = [];
+    snap.forEach(doc => {
+        const d = doc.data() || {};
+        if (!chatSeenIds.has(doc.id)) {
+            chatSeenIds.add(doc.id);
+            if (chatInitialized && currentUser && d.senderId !== currentUser.uid) newFromOthers++;
+        }
+        const isMe = currentUser && d.senderId === currentUser.uid;
+        const time = d.createdAt && typeof d.createdAt.toDate === 'function'
+            ? d.createdAt.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        const name = isMe ? 'あなた' : (d.senderName || '参加者');
+        parts.push(
+            `<div class="${isMe ? 'text-right' : ''}">`
+            + `<div class="text-xs text-gray-400 mb-0.5">${escapeHtml(name)}${time ? ` ・ ${time}` : ''}</div>`
+            + `<div class="inline-block px-3 py-2 rounded-lg ${isMe ? 'bg-indigo-600' : 'bg-gray-700'} whitespace-pre-wrap break-words text-left max-w-full">${escapeHtml(d.text || '')}</div>`
+            + '</div>');
+    });
+    box.innerHTML = parts.join('');
+    chatInitialized = true;
+    if (chatOpen) {
+        box.scrollTop = box.scrollHeight;
+        chatUnread = 0;
+    } else if (newFromOthers > 0) {
+        chatUnread += newFromOthers;
+    }
+    updateChatBadge();
+}
+
+async function sendChatMessage() {
+    const input = document.getElementById('chat-input');
+    if (!input) return;
+    const text = input.value.trim();
+    if (!text || !channelId || !currentUser) return;
+    input.value = '';
+    try {
+        // GAKU-Talk の送信と同一形式 (senderId は自分、createdAt はサーバ時刻)
+        await db.collection('channels').doc(channelId).collection('messages').add({
+            senderId: currentUser.uid,
+            senderName: userData ? (userData.name || '') : '',
+            text: text,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+    } catch (e) {
+        console.error('Chat send failed:', e);
+        input.value = text;
+        if (typeof showDialog === 'function') showDialog('チャットの送信に失敗しました。\n(' + (e && e.message ? e.message : e) + ')');
+    }
+}
+
+// --- 会議開始の通知メッセージ (開始した本人が1回だけ投稿する) ---
+async function postMeetingStartMessage() {
+    if (!channelId || !currentUser) return;
+    try {
+        const url = new URL(`meeting.html?groupId=${encodeURIComponent(groupId || '')}&channelId=${encodeURIComponent(channelId)}`, window.location.href).href;
+        await db.collection('channels').doc(channelId).collection('messages').add({
+            senderId: currentUser.uid,
+            senderName: userData ? (userData.name || '') : '',
+            text: `会議が開始されました。参加はこちらから: ${url}`,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+    } catch (e) {
+        console.warn('Meeting start message skipped:', e);
+    }
+}
+
+// --- 音声設定 (エコー除去・ノイズ抑制・自動音量) ---
+const AUDIO_SETTINGS_KEY = 'gakuboard.meetingAudioSettings';
+let audioSettings = loadAudioSettings();
+
+function loadAudioSettings() {
+    try {
+        const raw = localStorage.getItem(AUDIO_SETTINGS_KEY);
+        if (raw) {
+            const p = JSON.parse(raw);
+            return { echo: p.echo !== false, noise: p.noise !== false, gain: p.gain !== false };
+        }
+    } catch (e) { /* 保存値が読めない場合は既定値 */ }
+    return { echo: true, noise: true, gain: true };
+}
+
+function saveAudioSettings() {
+    try { localStorage.setItem(AUDIO_SETTINGS_KEY, JSON.stringify(audioSettings)); } catch (e) {}
+}
+
+function audioConstraints() {
+    return {
+        echoCancellation: audioSettings.echo,
+        noiseSuppression: audioSettings.noise,
+        autoGainControl: audioSettings.gain
+    };
+}
+
+// ローカルストリームの取得 (音声設定を反映。詳細制約で失敗したら素の audio で取り直す)
+async function acquireLocalStream() {
+    const video = isCamOn ? { width: 426, height: 240, frameRate: 15 } : false;
+    try {
+        return await navigator.mediaDevices.getUserMedia({ video, audio: audioConstraints() });
+    } catch (e) {
+        return await navigator.mediaDevices.getUserMedia({ video, audio: true });
+    }
+}
+
+// 設定変更をマイクに反映する (音声トラックを取り直して全ピアに差し替える)
+async function applyAudioSettings() {
+    if (!myStream) return;
+    try {
+        const s = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints() });
+        const newTrack = s.getAudioTracks()[0];
+        if (!newTrack) return;
+        const oldTracks = myStream.getAudioTracks();
+        oldTracks.forEach(t => { myStream.removeTrack(t); });
+        myStream.addTrack(newTrack);
+        oldTracks.forEach(t => { try { t.stop(); } catch (e) {} });
+        newTrack.enabled = isMicOn;
+        Object.values(peers).forEach(call => {
+            if (!call.peerConnection) return;
+            const sender = call.peerConnection.getSenders().find(x => x.track && x.track.kind === 'audio');
+            if (sender) sender.replaceTrack(newTrack).catch(() => {});
+            else call.peerConnection.addTrack(newTrack, myStream);
+        });
+        const videoEl = document.getElementById('local-video');
+        if (videoEl) videoEl.srcObject = myStream;
+        attachAudioMonitor('local', myStream);
+    } catch (e) {
+        console.error('Apply audio settings failed:', e);
+        if (typeof showDialog === 'function') showDialog('音声設定の適用に失敗しました。');
+    }
+}
+
+function toggleSettings(show) {
+    const modal = document.getElementById('settings-modal');
+    if (!modal) return;
+    if (show) {
+        const echoEl = document.getElementById('set-echo');
+        if (echoEl) echoEl.checked = audioSettings.echo;
+        const noiseEl = document.getElementById('set-noise');
+        if (noiseEl) noiseEl.checked = audioSettings.noise;
+        const gainEl = document.getElementById('set-gain');
+        if (gainEl) gainEl.checked = audioSettings.gain;
+        const hostSection = document.getElementById('settings-host-section');
+        if (hostSection) hostSection.classList.toggle('hidden', !isTeacher);
+        const lobbyEl = document.getElementById('set-lobby');
+        if (lobbyEl) lobbyEl.checked = meetingLobbyEnabled();
+    }
+    modal.classList.toggle('hidden', !show);
+}
+
+function onAudioSettingChange() {
+    audioSettings = {
+        echo: document.getElementById('set-echo').checked,
+        noise: document.getElementById('set-noise').checked,
+        gain: document.getElementById('set-gain').checked
+    };
+    saveAudioSettings();
+    applyAudioSettings();
+}
+
+async function onLobbySettingChange() {
+    const checkbox = document.getElementById('set-lobby');
+    if (!checkbox) return;
+    try {
+        await setLobbyEnabled(checkbox.checked);
+        showToast(checkbox.checked ? '待機室を有効にしました' : '待機室を無効にしました');
+    } catch (e) {
+        console.error('Lobby setting failed:', e);
+        checkbox.checked = !checkbox.checked;
+        if (typeof showDialog === 'function') showDialog('待機室の設定に失敗しました。');
+    }
+}
+
+// --- 接続状態の表示 (再接続バナー) ---
+function showReconnectBanner(show, text) {
+    const banner = document.getElementById('reconnect-banner');
+    if (!banner) return;
+    if (text) {
+        const t = document.getElementById('reconnect-banner-text');
+        if (t) t.textContent = text;
+    }
+    banner.classList.toggle('hidden', !show);
+}
+
+// --- 発言者ハイライト (Web Audio の音量解析) ---
+function ensureSharedAudioCtx() {
+    if (!sharedAudioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        try { sharedAudioCtx = new AC(); } catch (e) { return null; }
+    }
+    return sharedAudioCtx;
+}
+
+function attachAudioMonitor(key, stream) {
+    if (!stream || !stream.getAudioTracks || stream.getAudioTracks().length === 0) { detachAudioMonitor(key); return; }
+    const existing = audioMonitors.get(key);
+    if (existing && existing.stream === stream) return;
+    detachAudioMonitor(key);
+    const ctx = ensureSharedAudioCtx();
+    if (!ctx) return;
+    try {
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        source.connect(analyser);
+        audioMonitors.set(key, { source, analyser, stream, data: new Uint8Array(analyser.fftSize) });
+        if (!speakerTimer) speakerTimer = setInterval(updateSpeakingHighlights, 200);
+    } catch (e) { /* 音声解析が使えない環境ではハイライトなしで続行する */ }
+}
+
+function detachAudioMonitor(key) {
+    const m = audioMonitors.get(key);
+    if (!m) return;
+    try { m.source.disconnect(); } catch (e) {}
+    audioMonitors.delete(key);
+    const wrapper = getTileElement(key);
+    if (wrapper) wrapper.classList.remove('speaking');
+}
+
+function updateSpeakingHighlights() {
+    if (sharedAudioCtx && sharedAudioCtx.state === 'suspended') sharedAudioCtx.resume().catch(() => {});
+    audioMonitors.forEach((m, key) => {
+        const wrapper = getTileElement(key);
+        if (!wrapper) return;
+        m.analyser.getByteTimeDomainData(m.data);
+        let sum = 0;
+        for (let i = 0; i < m.data.length; i++) { const v = (m.data[i] - 128) / 128; sum += v * v; }
+        const rms = Math.sqrt(sum / m.data.length);
+        wrapper.classList.toggle('speaking', rms > 0.03);
+    });
+}
+
+// --- 接続品質 (getStats の往復遅延から3段階) ---
+async function updateConnectionQuality() {
+    for (const pid of Object.keys(peers)) {
+        const call = peers[pid];
+        if (!call || !call.peerConnection) continue;
+        try {
+            const stats = await call.peerConnection.getStats();
+            let rtt = null;
+            stats.forEach(report => {
+                if (report.type === 'candidate-pair' && typeof report.currentRoundTripTime === 'number'
+                    && (report.state === 'succeeded' || report.nominated)) {
+                    rtt = report.currentRoundTripTime;
+                }
+            });
+            if (rtt === null) continue;
+            const q = rtt < 0.15 ? 'good' : (rtt < 0.4 ? 'mid' : 'bad');
+            if (qualityState.get(pid) !== q) {
+                qualityState.set(pid, q);
+                updateQualityBadge(pid, q);
+            }
+        } catch (e) { /* 取得できない環境では表示なし */ }
+    }
+}
+
+function updateQualityBadge(pid, q) {
+    const wrapper = document.getElementById(`video-wrapper-${pid}`);
+    if (!wrapper || !q) return;
+    let el = wrapper.querySelector('.tile-quality');
+    if (!el) { el = document.createElement('div'); wrapper.appendChild(el); }
+    el.className = 'tile-quality ' + q;
+    el.textContent = '接続: ' + (q === 'good' ? '良好' : (q === 'mid' ? '普通' : '不安定'));
+}
+
+// --- 全画面表示 (ステージ表示中のタイル) ---
+function toggleStageFullscreen() {
+    const stage = document.getElementById('stage-area');
+    if (!stage) return;
+    if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); }
+    else if (stage.requestFullscreen) { stage.requestFullscreen().catch(() => {}); }
+}
+
+// --- ローカル録画 (MediaRecorder。この端末にだけ保存される) ---
+function toggleRecording() {
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') stopRecording();
+    else startRecording();
+}
+
+function startRecording() {
+    if (typeof MediaRecorder === 'undefined') {
+        if (typeof showDialog === 'function') showDialog('このブラウザは録画に対応していません。');
+        return;
+    }
+    if (!myStream || myStream.getVideoTracks().length === 0) {
+        if (typeof showDialog === 'function') showDialog('録画できる映像がありません。カメラまたは画面共有を開始してから録画してください。');
+        return;
+    }
+    const candidates = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+    const mime = candidates.find(m => { try { return MediaRecorder.isTypeSupported(m); } catch (e) { return false; } }) || '';
+    try {
+        mediaRecorder = new MediaRecorder(myStream, mime ? { mimeType: mime } : undefined);
+    } catch (e) {
+        console.error('Recording start failed:', e);
+        mediaRecorder = null;
+        if (typeof showDialog === 'function') showDialog('録画を開始できませんでした。');
+        return;
+    }
+    recordedChunks = [];
+    mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); };
+    mediaRecorder.onstop = saveRecording;
+    mediaRecorder.start(1000);
+    recordingStartAt = Date.now();
+    updateRecordingUI();
+    if (recordingTimer) clearInterval(recordingTimer);
+    recordingTimer = setInterval(updateRecordingUI, 1000);
+    showToast('録画を開始しました（この端末にのみ保存されます）');
+}
+
+function stopRecording() {
+    if (recordingTimer) { clearInterval(recordingTimer); recordingTimer = null; }
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') { try { mediaRecorder.stop(); } catch (e) {} }
+    mediaRecorder = null;
+    updateRecordingUI();
+}
+
+function updateRecordingUI() {
+    const active = !!mediaRecorder;
+    const indicator = document.getElementById('recording-indicator');
+    if (indicator) indicator.classList.toggle('hidden', !active);
+    const btn = document.getElementById('btn-record');
+    if (btn) { btn.classList.toggle('bg-red-600', active); btn.classList.toggle('bg-gray-700', !active); }
+    const timeEl = document.getElementById('recording-time');
+    if (timeEl && recordingStartAt) {
+        const sec = Math.max(0, Math.floor((Date.now() - recordingStartAt) / 1000));
+        const h = Math.floor(sec / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        const s = sec % 60;
+        timeEl.textContent = h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+}
+
+function saveRecording() {
+    if (!recordedChunks.length) return;
+    const blob = new Blob(recordedChunks, { type: 'video/webm' });
+    recordedChunks = [];
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const filename = `gakuboard-meeting-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.webm`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    showToast('録画を保存しました（この端末にのみ保存されます）');
+}
+
+// --- ライブ字幕 (実験的: Web Speech API で自分の発言を文字起こし) ---
+function toggleCaptions() {
+    if (captionOn) stopCaptions();
+    else startCaptions();
+}
+
+function startCaptions() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return;
+    try {
+        captionRecognition = new SR();
+    } catch (e) { return; }
+    captionRecognition.lang = 'ja-JP';
+    captionRecognition.continuous = true;
+    captionRecognition.interimResults = true;
+    captionRecognition.onresult = e => {
+        const last = e.results[e.results.length - 1];
+        if (!last) return;
+        const text = (last[0].transcript || '').trim();
+        if (!text) return;
+        ownCaptionText = text;
+        ownCaptionAt = Date.now();
+        renderLocalCaption();
+    };
+    captionRecognition.onerror = e => {
+        console.warn('Caption recognition error:', e && e.error);
+        if (e && e.error === 'not-allowed') {
+            stopCaptions();
+            if (typeof showDialog === 'function') showDialog('マイクの使用が許可されていないため、ライブ字幕を開始できません。');
+        } else if (e && e.error === 'network') {
+            stopCaptions();
+            showToast('ライブ字幕を継続できませんでした');
+        }
+    };
+    captionRecognition.onend = () => {
+        // Chrome は定期的に認識を終了するため、ON の間は自動で再開する
+        if (captionOn) { try { captionRecognition.start(); } catch (e) {} }
+    };
+    captionOn = true;
+    try {
+        captionRecognition.start();
+    } catch (e) {
+        captionOn = false;
+        captionRecognition = null;
+        return;
+    }
+    if (captionFlushTimer) clearInterval(captionFlushTimer);
+    captionFlushTimer = setInterval(flushCaption, 900);
+    updateCaptionButton();
+    showToast('ライブ字幕を開始しました（実験的）');
+}
+
+// 自分の字幕テキストを参加者文書へ送る (送りすぎないよう間引く)
+function flushCaption() {
+    if (!captionOn) return;
+    if (ownCaptionText && ownCaptionText !== captionSentText) {
+        captionSentText = ownCaptionText;
+        updatePresence({ caption: ownCaptionText, captionAt: firebase.firestore.FieldValue.serverTimestamp() });
+    }
+}
+
+function stopCaptions() {
+    captionOn = false;
+    if (captionFlushTimer) { clearInterval(captionFlushTimer); captionFlushTimer = null; }
+    if (captionRecognition) { try { captionRecognition.stop(); } catch (e) {} captionRecognition = null; }
+    ownCaptionText = '';
+    captionSentText = '';
+    updatePresence({ caption: '', captionAt: null });
+    renderLocalCaption();
+    updateCaptionButton();
+}
+
+function updateCaptionButton() {
+    const btn = document.getElementById('btn-caption');
+    if (btn) { btn.classList.toggle('bg-indigo-600', captionOn); btn.classList.toggle('bg-gray-700', !captionOn); }
+}
+
+function renderLocalCaption() {
+    const el = document.getElementById('local-caption');
+    if (!el) return;
+    if (ownCaptionText && (Date.now() - ownCaptionAt) <= CAPTION_FRESH_MS) {
+        el.textContent = ownCaptionText;
+        el.style.display = '';
+    } else {
+        el.style.display = 'none';
+    }
+}
+
+function updateTileCaption(pid, data) {
+    const wrapper = document.getElementById(`video-wrapper-${pid}`);
+    if (!wrapper) return;
+    let el = wrapper.querySelector('.tile-caption');
+    const text = data && data.caption ? String(data.caption) : '';
+    const fresh = !!text && isTimestampFresh(data.captionAt, CAPTION_FRESH_MS);
+    if (!fresh) { if (el) el.style.display = 'none'; return; }
+    if (!el) { el = document.createElement('div'); el.className = 'tile-caption'; wrapper.appendChild(el); }
+    el.textContent = text;
+    el.style.display = '';
+}
+
+// 字幕は時間経過でも消えるため、定期的に鮮度を見直す
+function refreshRemoteCaptions() {
+    participantsState.forEach((data, pid) => {
+        if (pid === myId) { renderLocalCaption(); return; }
+        updateTileCaption(pid, data);
+    });
+}
+
+// --- その場リアクション ---
+const REACTION_EMOJIS = ['👍', '❤️', '🎉', '👏', '😮'];
+
+function toggleReactionPopover() {
+    const pop = document.getElementById('reaction-popover');
+    if (!pop) return;
+    if (!pop.dataset.built) {
+        pop.dataset.built = '1';
+        REACTION_EMOJIS.forEach(emoji => {
+            const b = document.createElement('button');
+            b.className = 'text-2xl px-1.5 py-0.5 hover:scale-125 transition';
+            b.textContent = emoji;
+            b.addEventListener('click', () => { sendReaction(emoji); toggleReactionPopover(); });
+            pop.appendChild(b);
+        });
+    }
+    pop.classList.toggle('hidden');
+}
+
+function sendReaction(emoji) {
+    const at = Date.now();
+    // 自分のタイルには即時表示し、購読のエコーでは二重表示しない
+    reactionPrevAt.set('local', at);
+    showReactionFloat('local', emoji);
+    updatePresence({ lastReaction: { emoji: emoji, at: at } });
+}
+
+function checkReaction(key, data) {
+    if (!data || !data.lastReaction) return;
+    const lr = data.lastReaction;
+    if (!lr.emoji || typeof lr.at !== 'number') return;
+    if (reactionPrevAt.get(key) === lr.at) return;
+    reactionPrevAt.set(key, lr.at);
+    if (Date.now() - lr.at > 6000) return; // 古いリアクションは表示しない
+    showReactionFloat(key, lr.emoji);
+}
+
+function showReactionFloat(key, emoji) {
+    const wrapper = getTileElement(key);
+    if (!wrapper) return;
+    const el = document.createElement('div');
+    el.className = 'reaction-float';
+    el.textContent = emoji;
+    wrapper.appendChild(el);
+    setTimeout(() => el.remove(), 2700);
 }
