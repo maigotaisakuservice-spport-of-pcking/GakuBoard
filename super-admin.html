@@ -22,6 +22,7 @@
         <span class="font-bold text-lg">GakuBoard</span>
         <h1 class="text-xl font-bold">GakuBoard スーパー管理</h1>
         <div class="flex items-center gap-3">
+            <a href="audit-log.html" target="_blank" class="text-sm underline hover:text-gray-200">監査ログ</a>
             <a href="qa.html?q=%E3%83%86%E3%83%8A%E3%83%B3%E3%83%88" target="_blank" class="text-sm underline hover:text-gray-200">Q&A・ヘルプ</a>
             <button onclick="openDisplaySettings()" class="text-sm underline hover:text-gray-200">表示設定</button>
             <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
@@ -293,6 +294,8 @@
                     { tenantId: tenantRef.id }
                 );
 
+                await gbAudit('tenant_create', 'tenant', tenantRef.id, tenantName, `管理者: ${adminEmail}`, { tenantId: tenantRef.id });
+
                 await showDialog(`テナントと管理者を作成しました。\nEmail: ${adminEmail}\nPass: ${adminPass}`);
 
                 // Reset form
@@ -323,6 +326,7 @@
             if (trimmed === currentName) return;
             try {
                 await db.collection('tenants').doc(id).update({ name: trimmed });
+                await gbAudit('tenant_rename', 'tenant', id, trimmed, `変更前: ${currentName}`, { tenantId: id });
                 await showDialog('テナント名を変更しました');
                 loadTenants();
             } catch (e) {
@@ -333,9 +337,10 @@
 
         async function deleteTenantFull(id) {
             if(!await showConfirm("警告: テナントを削除すると、紐づく学校、クラス、ユーザー、記録など全てのデータが削除されます。\n\n本当に削除しますか？")) return;
-
+            const tenantName = tenantsCache[id] || '';
             try {
                 await deleteTenantAndData(db, id);
+                await gbAudit('tenant_delete', 'tenant', id, tenantName, '', { tenantId: id });
                 await showDialog("テナントと関連データを全て削除しました。");
                 loadTenants();
                 loadTenantAdmins();
@@ -437,7 +442,11 @@
              const detail = target.name && target.email ? `${target.name} (${target.email})` : (target.name || target.email || uid);
              if(!await showConfirm(`管理者「${detail}」を削除しますか？\nユーザーID: ${uid}\n(アカウント無効化・データ削除)`)) return;
              try {
+                // 監査ログ用に、削除前に所属テナントを引いておく (ベストエフォート)
+                let targetTenantId = null;
+                try { const d = await db.collection('users').doc(uid).get(); if (d.exists) targetTenantId = d.data().tenantId || null; } catch (e) { /* 取得できなくても削除は続行 */ }
                 await deleteUserAndData(db, uid);
+                await gbAudit('user_delete', 'user', uid, target.name || '', target.email || '', targetTenantId ? { tenantId: targetTenantId } : null);
                 delete tenantAdminsCache[uid];
                 loadTenantAdmins();
              } catch(e) {
@@ -557,6 +566,7 @@
                 update['wrappedKeys.' + uid] = wrapped;
                 await aiPrivateDoc().update(update);
                 currentAIEnvelope.wrappedKeys[uid] = wrapped;
+                await gbAudit('ai_settings_change', 'user', uid, userDoc.data().name || userDoc.data().displayName || '', 'AI利用を付与', { tenantId: currentEditingTenantId });
                 await showDialog("AIの利用を付与しました。");
                 await loadGrantList();
             } catch (e) {
@@ -572,6 +582,7 @@
                 update['wrappedKeys.' + uid] = firebase.firestore.FieldValue.delete();
                 await aiPrivateDoc().update(update);
                 if (currentAIEnvelope && currentAIEnvelope.wrappedKeys) delete currentAIEnvelope.wrappedKeys[uid];
+                await gbAudit('ai_settings_change', 'user', uid, '', 'AI利用を取り消し', { tenantId: currentEditingTenantId });
                 await showDialog("AIの利用を取り消しました。");
                 await loadGrantList();
             } catch (e) {
@@ -598,6 +609,7 @@
                     updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
                     apiKey: firebase.firestore.FieldValue.delete()
                 }, { merge: true });
+                await gbAudit('ai_settings_change', 'tenant', currentEditingTenantId, tenantsCache[currentEditingTenantId] || '', '平文キーを暗号化形式へ移行', { tenantId: currentEditingTenantId });
                 await showDialog(`移行しました。暗号化済みの利用者: ${Object.keys(publicJwks).length}名（鍵がまだ無いユーザーは付与一覧から後で付与できます）。`);
                 await openAIConfig(currentEditingTenantId);
             } catch (e) {
@@ -691,6 +703,7 @@
                     }, { merge: true });
                 }
 
+                await gbAudit('ai_settings_change', 'tenant', currentEditingTenantId, tenantsCache[currentEditingTenantId] || '', `契約: ${enabled ? '有効' : '無効'}${apiKey ? ' / APIキー更新' : ''}`, { tenantId: currentEditingTenantId });
                 await showDialog("設定を保存しました");
                 closeAIConfig();
             } catch(e) {

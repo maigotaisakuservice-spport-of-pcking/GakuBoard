@@ -1,0 +1,224 @@
+// 監査ログ閲覧ページ (第3波-b)
+// 管理操作の記録 (auditLogs) を、自分の管理範囲分だけ期間を絞って表示する。
+// ページを開いただけでは読まず、「表示する」を押したときに範囲内の分だけ読む。
+// 購読・定期取得はしない。
+
+let auditUser = null;
+let auditProfile = null;
+let auditRows = []; // { createdAt(Date|null), action, targetType, targetId, targetName, actorName, actorRole, detail }
+
+const AUDIT_MAX_DAYS = 366;   // 期間の上限 (読み取り範囲の上限)
+const AUDIT_LIMIT = 500;      // 1回の表示件数の上限
+
+const AUDIT_ACTION_LABELS = {
+    user_delete: 'ユーザー削除',
+    invite_create: '招待の作成',
+    invite_delete: '招待の削除（取り消し）',
+    tenant_create: 'テナント作成',
+    tenant_delete: 'テナント削除',
+    tenant_rename: 'テナント名の変更',
+    school_create: '学校作成',
+    school_rename: '学校名の変更',
+    school_delete: '学校削除',
+    class_create: 'クラス作成',
+    class_rename: 'クラス名の変更',
+    class_settings_change: 'クラス設定の変更',
+    class_delete: 'クラス削除',
+    ai_settings_change: 'AI設定の変更',
+    password_reset: 'パスワードリセット送信',
+    year_rollover: '年度更新の実行'
+};
+
+const AUDIT_ROLE_LABELS = {
+    super_admin: 'スーパー管理者',
+    tenant_admin: 'テナント管理者',
+    school_admin: '学校管理者',
+    teacher: '先生',
+    student: '生徒'
+};
+
+// ローカル日付 (JST) の YYYY-MM-DD。toISOString() は UTC 基準でずれるため使わない。
+function auditLocalDateStr(d) {
+    const x = d || new Date();
+    const m = String(x.getMonth() + 1).padStart(2, '0');
+    const day = String(x.getDate()).padStart(2, '0');
+    return `${x.getFullYear()}-${m}-${day}`;
+}
+
+function auditParseDateStr(str) {
+    const p = (str || '').split('-').map(Number);
+    if (p.length !== 3 || p.some(isNaN)) return null;
+    return new Date(p[0], p[1] - 1, p[2]);
+}
+
+window.__firebaseReady.then(() => {
+    auth.onAuthStateChanged(async user => {
+        if (!user) { window.location.href = 'login.html'; return; }
+        auditUser = user;
+        let doc;
+        try {
+            doc = await db.collection('users').doc(user.uid).get();
+        } catch (e) {
+            console.error(e);
+            await showDialog('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。');
+            window.location.href = 'login.html';
+            return;
+        }
+        if (!doc.exists) {
+            await showDialog('プロフィールが見つかりませんでした。ログイン画面に戻ります。');
+            window.location.href = 'login.html';
+            return;
+        }
+        auditProfile = doc.data();
+        const role = auditProfile.role;
+        if (role !== 'super_admin' && role !== 'tenant_admin' && role !== 'school_admin') {
+            await showDialog('監査ログは管理者用です');
+            window.location.href = 'login.html';
+            return;
+        }
+        const backMap = { super_admin: 'super-admin.html', tenant_admin: 'tenant-admin.html', school_admin: 'school-admin.html' };
+        document.getElementById('audit-back-link').href = backMap[role];
+        document.getElementById('audit-scope').textContent =
+            role === 'super_admin' ? '（全テナント分）'
+            : role === 'tenant_admin' ? '（自テナント分）'
+            : '（自校分）';
+
+        // 操作フィルターの選択肢
+        const filter = document.getElementById('audit-action-filter');
+        Object.keys(AUDIT_ACTION_LABELS).forEach(key => {
+            const opt = document.createElement('option');
+            opt.value = key;
+            opt.textContent = AUDIT_ACTION_LABELS[key];
+            filter.appendChild(opt);
+        });
+
+        document.getElementById('loading').classList.add('hidden');
+        document.getElementById('main').classList.remove('hidden');
+        auditSetPreset('month');
+    });
+});
+
+function auditSetPreset(kind) {
+    const today = new Date();
+    let start;
+    if (kind === 'today') {
+        start = today;
+    } else if (kind === 'week') {
+        start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 6) % 7));
+    } else {
+        start = new Date(today.getFullYear(), today.getMonth(), 1);
+    }
+    document.getElementById('audit-start').value = auditLocalDateStr(start);
+    document.getElementById('audit-end').value = auditLocalDateStr(today);
+}
+
+async function auditRun() {
+    const startStr = document.getElementById('audit-start').value;
+    const endStr = document.getElementById('audit-end').value;
+    const start = auditParseDateStr(startStr);
+    const end = auditParseDateStr(endStr);
+    if (!start || !end) { await showDialog('期間の開始日と終了日を選んでください'); return; }
+    if (start.getTime() > end.getTime()) { await showDialog('開始日が終了日より後になっています'); return; }
+    const spanDays = Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
+    if (spanDays > AUDIT_MAX_DAYS) { await showDialog('期間は1年（366日）までにしてください'); return; }
+
+    const rangeStart = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    const rangeEndExcl = new Date(end.getFullYear(), end.getMonth(), end.getDate() + 1);
+
+    const status = document.getElementById('audit-status');
+    const btn = document.getElementById('audit-run-btn');
+    status.textContent = '読み込み中...';
+    document.getElementById('audit-result').classList.add('hidden');
+    btn.disabled = true;
+    try {
+        // 自分の管理範囲で絞ってから期間で絞る (範囲外は読まない)
+        let query = db.collection('auditLogs');
+        const role = auditProfile.role;
+        if (role === 'tenant_admin') {
+            if (!auditProfile.tenantId) throw new Error('tenantId がありません');
+            query = query.where('tenantId', '==', auditProfile.tenantId);
+        } else if (role === 'school_admin') {
+            if (!auditProfile.schoolId) throw new Error('schoolId がありません');
+            query = query.where('schoolId', '==', auditProfile.schoolId);
+        }
+        query = query
+            .where('createdAt', '>=', rangeStart)
+            .where('createdAt', '<', rangeEndExcl)
+            .orderBy('createdAt', 'desc')
+            .limit(AUDIT_LIMIT);
+        const snap = await query.get();
+
+        auditRows = [];
+        snap.forEach(doc => {
+            const d = doc.data();
+            auditRows.push({
+                createdAt: d.createdAt ? d.createdAt.toDate() : null,
+                action: d.action || '',
+                targetType: d.targetType || '',
+                targetId: d.targetId || '',
+                targetName: d.targetName || '',
+                actorName: d.actorName || '',
+                actorRole: d.actorRole || '',
+                detail: d.detail || ''
+            });
+        });
+        auditRender();
+        status.textContent = snap.size >= AUDIT_LIMIT
+            ? `表示上限 (${AUDIT_LIMIT}件) に達しています。期間を短くすると、それ以外も確認できます。`
+            : '';
+    } catch (e) {
+        console.error(e);
+        status.textContent = '読み込みに失敗しました。通信環境を確認してください（インデックス作成待ちの場合は少し待ってから再試行してください）。';
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+function auditRender() {
+    const filterValue = document.getElementById('audit-action-filter').value;
+    const rows = filterValue ? auditRows.filter(r => r.action === filterValue) : auditRows;
+    const tbody = document.getElementById('audit-list-body');
+    tbody.innerHTML = '';
+    document.getElementById('audit-summary').textContent = `${rows.length} 件の記録`;
+    if (!rows.length) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 5;
+        td.className = 'p-4 text-center text-gray-400';
+        td.textContent = 'この期間の記録はありません';
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+    }
+    rows.forEach(r => {
+        const tr = document.createElement('tr');
+
+        const tdTime = document.createElement('td');
+        tdTime.className = 'p-2 text-gray-500 whitespace-nowrap';
+        tdTime.textContent = r.createdAt ? r.createdAt.toLocaleString('ja-JP') : '-';
+
+        const tdAction = document.createElement('td');
+        tdAction.className = 'p-2 font-bold whitespace-nowrap';
+        tdAction.textContent = AUDIT_ACTION_LABELS[r.action] || r.action || '-';
+
+        const tdTarget = document.createElement('td');
+        tdTarget.className = 'p-2';
+        tdTarget.textContent = r.targetName || r.targetId || '-';
+
+        const tdActor = document.createElement('td');
+        tdActor.className = 'p-2';
+        const roleLabel = AUDIT_ROLE_LABELS[r.actorRole] || r.actorRole;
+        tdActor.textContent = roleLabel ? `${r.actorName || '-'}（${roleLabel}）` : (r.actorName || '-');
+
+        const tdDetail = document.createElement('td');
+        tdDetail.className = 'p-2 text-gray-600';
+        tdDetail.textContent = r.detail || '';
+
+        tr.appendChild(tdTime);
+        tr.appendChild(tdAction);
+        tr.appendChild(tdTarget);
+        tr.appendChild(tdActor);
+        tr.appendChild(tdDetail);
+        tbody.appendChild(tr);
+    });
+    document.getElementById('audit-result').classList.remove('hidden');
+}

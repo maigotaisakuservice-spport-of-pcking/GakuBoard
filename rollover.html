@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>年度更新 | GakuBoard</title>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="css/common.css">
+    <script src="js/display-settings.js"></script>
+    <script src="js/dialog.js"></script>
+    <script src="js/escape.js"></script>
+    <script src="js/firebase-ready.js"></script>
+    <script src="js/firebase-config.js"></script>
+    <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/auth.js"></script>
+    <script src="js/admin-utils.js"></script>
+</head>
+<body class="bg-gray-50 min-h-screen text-gray-800">
+
+    <header class="gb-header">
+        <span class="gb-logo">GakuBoard</span>
+        <nav>
+            <a href="school-admin.html" class="text-sm">学校管理に戻る</a>
+            <button onclick="handleLogout()" class="gb-btn gb-btn-ghost text-sm">ログアウト</button>
+        </nav>
+    </header>
+
+    <main class="max-w-6xl mx-auto p-4 md:p-8 w-full">
+        <div id="loading" class="text-center text-gray-500 py-10">読み込み中...</div>
+
+        <div id="main" class="hidden space-y-6">
+            <div class="flex flex-wrap items-center gap-3">
+                <h2 class="text-2xl font-bold text-gray-800 flex items-center gap-2"><span class="text-indigo-400"><i class="fa-solid fa-forward"></i></span> 年度更新（進級・クラス替え・卒業）</h2>
+                <span id="ro-school-name" class="text-gray-400"></span>
+            </div>
+
+            <section class="bg-white p-4 md:p-6 rounded-xl shadow-sm space-y-3">
+                <p class="text-sm text-gray-600">クラスごとに「進級先」を指定して、プレビューで内容を確認してから実行します。実行すると、生徒の所属クラスが進級先へ付け替わります。</p>
+                <ul class="text-sm text-gray-600 list-disc pl-5 space-y-1">
+                    <li>対象は<strong>生徒だけ</strong>です。先生アカウントの担当クラスの付け替えは、この画面では行いません（クラス設定や先生のプロフィールから行ってください）。</li>
+                    <li><strong>部活動（クラブ）は対象外</strong>です。クラブの所属は変わりません。</li>
+                    <li>「卒業」を選んだクラスの生徒は、クラス所属を外して卒業扱いにします。アカウント自体は削除しません。</li>
+                    <li>実行は<strong>取り消しが難しい操作</strong>です。プレビューの内容をよく確認してから実行してください。</li>
+                </ul>
+                <div class="flex flex-wrap items-center gap-2 pt-2">
+                    <label class="text-sm font-bold text-gray-700" for="ro-fiscal-year">対象年度</label>
+                    <input type="number" id="ro-fiscal-year" class="border p-2 rounded-lg text-sm bg-white shadow-sm w-28 focus:ring-2 focus:ring-indigo-500 outline-none">
+                    <span class="text-sm text-gray-500">年度（卒業年度の記録に使います）</span>
+                </div>
+            </section>
+
+            <section class="bg-white p-4 md:p-6 rounded-xl shadow-sm">
+                <h3 class="font-bold text-lg text-gray-700 mb-4">クラスごとの進級先</h3>
+                <div id="ro-class-list" class="space-y-4"></div>
+                <div class="flex flex-wrap gap-2 mt-6">
+                    <button type="button" id="ro-preview-btn" onclick="rolloverPreview()" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-700">プレビューを表示</button>
+                </div>
+            </section>
+
+            <section id="ro-preview-section" class="bg-white p-4 md:p-6 rounded-xl shadow-sm hidden">
+                <h3 class="font-bold text-lg text-gray-700 mb-4">プレビュー（実行内容の確認）</h3>
+                <div id="ro-preview" class="space-y-2 text-sm text-gray-700"></div>
+                <div class="flex flex-wrap gap-2 mt-6">
+                    <button type="button" id="ro-execute-btn" onclick="rolloverExecute()" class="bg-red-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-red-700">この内容で年度更新を実行する</button>
+                </div>
+                <p id="ro-progress" class="text-sm text-gray-400 mt-3"></p>
+            </section>
+        </div>
+
+        <div id="empty" class="hidden text-center text-gray-500 py-10">年度更新の対象クラスがありません。</div>
+    </main>
+
+    <script src="js/rollover.js"></script>
+</body>
+</html>

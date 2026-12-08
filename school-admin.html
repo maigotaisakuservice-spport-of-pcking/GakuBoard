@@ -8,6 +8,11 @@
     - 作成・削除の結果は画面内に日本語で表示する (showInviteMessage)。
   - switchTab の対象タブに 'invite' を追加し、タブ表示時に loadInviteClasses() / loadInvites() を呼ぶようにした。
   - 既存機能 (クラス管理・ユーザー作成・部活動・ポータル・要確認・GAKU-Talk) への変更はない。
+  第4波 (2026-12-08) の追加:
+  - 招待作成で役割に「保護者」を追加した。保護者を選ぶと自校の生徒の選択欄が出て、
+    選んだ生徒の uid とクラス ID を linkedStudentIds / linkedClassIds として招待に保存する
+    (登録時に users 文書の studentIds / classIds へ引き継がれる。ルール v3.6 前提)。
+  - CSV一括招待は保護者を対象外とし、その旨をCSV欄に明記した。
 -->
 <html lang="ja">
 <head>
@@ -33,6 +38,11 @@
         <span class="font-bold text-lg">GakuBoard</span>
         <h1 class="text-xl font-bold">学校管理 (クラス・ユーザー)</h1>
         <div class="flex items-center gap-3">
+            <a href="stats.html" target="_blank" class="text-sm underline hover:text-gray-200">出欠・健康の集計</a>
+            <a href="parent-contact.html" target="_blank" class="text-sm underline hover:text-gray-200">保護者連絡</a>
+            <a href="events.html" target="_blank" class="text-sm underline hover:text-gray-200">学校行事</a>
+            <a href="rollover.html" target="_blank" class="text-sm underline hover:text-gray-200">年度更新</a>
+            <a href="audit-log.html" target="_blank" class="text-sm underline hover:text-gray-200">監査ログ</a>
             <a href="qa.html?q=%E5%AD%A6%E6%A0%A1%E7%AE%A1%E7%90%86" target="_blank" class="text-sm underline hover:text-gray-200">Q&A・ヘルプ</a>
             <button onclick="openDisplaySettings()" class="text-sm underline hover:text-gray-200">表示設定</button>
             <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
@@ -150,7 +160,7 @@
         <div id="content-invite" class="hidden">
             <!-- Create Invite Section -->
             <div class="bg-white p-6 rounded shadow mb-8">
-                <h3 class="text-lg font-bold mb-4">招待作成 (先生・生徒)</h3>
+                <h3 class="text-lg font-bold mb-4">招待作成 (先生・生徒・保護者)</h3>
                 <p class="text-sm text-gray-500 mb-4">招待したメールアドレスの本人だけが、初回ログイン時にその役割・所属でアカウントを有効化できます。招待には氏名などの個人情報は保存されません。</p>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
@@ -160,16 +170,25 @@
                     <div class="flex gap-4">
                         <div class="w-1/2">
                             <label class="block text-gray-700 text-sm font-bold mb-2">役割</label>
-                            <select id="invite-role" class="w-full border p-2 rounded">
+                            <select id="invite-role" class="w-full border p-2 rounded" onchange="onInviteRoleChange()">
                                 <option value="student">生徒</option>
                                 <option value="teacher">先生</option>
+                                <option value="parent">保護者</option>
                             </select>
                         </div>
-                        <div class="w-1/2">
+                        <div class="w-1/2" id="invite-class-wrap">
                             <label class="block text-gray-700 text-sm font-bold mb-2">クラス (任意)</label>
                             <select id="invite-class" class="w-full border p-2 rounded">
                                 <option value="">所属なし</option>
                             </select>
+                        </div>
+                    </div>
+                    <!-- 保護者用: 紐づける生徒の選択 (役割で「保護者」を選んだ時だけ表示) -->
+                    <div class="col-span-1 md:col-span-2 hidden" id="invite-parent-wrap">
+                        <label class="block text-gray-700 text-sm font-bold mb-2">お子さん（生徒）を選択</label>
+                        <p class="text-sm text-gray-500 mb-2">保護者が連絡を取れるのは、ここで選んだ生徒の担任の先生だけです。お子さんが複数いる場合は全員にチェックを入れてください。クラスが設定されていない生徒は選べません（先にクラスへ所属させてください）。</p>
+                        <div id="invite-student-list" class="border rounded p-3 max-h-56 overflow-y-auto bg-gray-50">
+                            <p class="text-sm text-gray-400">読み込み中...</p>
                         </div>
                     </div>
                     <div class="col-span-1 md:col-span-2">
@@ -197,6 +216,7 @@
                         <li>クラス名は、この学校にあるクラス名とまったく同じ文字で書いてください（例：1年A組）。見つからないクラス名の行は作れません。</li>
                         <li>1つのファイルは200人分までです。200人を超える場合はファイルを分けてください。</li>
                         <li>すでに招待済みのメールアドレスは、自動でスキップされます（作り直しはされません）。</li>
+                        <li>保護者の招待はCSVではできません。上の「招待作成」から、役割で「保護者」を選んで1人ずつ作成してください（お子さんの選択が必要なためです）。</li>
                         <li>Excelで保存するときは「CSV UTF-8（コンマ区切り）」を選ぶと文字化けしません。Shift_JISで保存されたファイルも読み込めます。</li>
                     </ul>
                 </div>
@@ -311,7 +331,7 @@
                 <p class="mb-4 text-sm text-gray-600">37.5℃以上、または気分が優れない生徒、および先生から通知された生徒が表示されます。(直近24時間)</p>
 
                 <div class="overflow-x-auto">
-                <table class="w-full min-w-[720px] text-sm">
+                <table class="w-full min-w-[900px] text-sm">
                     <thead class="bg-gray-100">
                         <tr>
                             <th class="p-3 text-left">クラス</th>
@@ -321,6 +341,7 @@
                             <th class="p-3 text-left">コメント</th>
                             <th class="p-3 text-left">状況</th>
                             <th class="p-3 text-left">時間</th>
+                            <th class="p-3 text-left">対応状況・対応</th>
                         </tr>
                     </thead>
                     <tbody id="alert-list">
@@ -392,7 +413,7 @@
 
     <!-- Class Settings Modal -->
     <div id="class-settings-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden flex items-center justify-center z-50">
-        <div class="bg-white rounded p-6 w-96 shadow-lg">
+        <div class="bg-white rounded p-6 w-full max-w-2xl mx-4 shadow-lg max-h-[90vh] overflow-y-auto">
             <h3 class="font-bold text-lg mb-4">クラス設定</h3>
             <div class="mb-4">
                 <label class="block text-sm font-bold text-gray-700 mb-1">クラス名</label>
@@ -415,6 +436,15 @@
                 <p class="text-xs text-gray-400 mt-1">ホワイトボード保存時などに通知を送ります (Google Chat/Teamsなど)</p>
             </div>
 
+            <div class="mb-4">
+                <label class="block text-sm font-bold text-gray-700 mb-1">標準の時間割</label>
+                <p class="text-xs text-gray-400 mb-2">曜日ごとの通常の時間割です。特定の日だけの変更は「時間割」ページから行います。</p>
+                <div id="settings-schedule-tabs" class="flex flex-wrap gap-1 mb-2"></div>
+                <div id="settings-schedule-rows" class="space-y-2"></div>
+                <button type="button" onclick="addSettingsScheduleRow('')" class="mt-2 text-sm text-blue-600 hover:text-blue-800">＋ 行を追加</button>
+                <p id="settings-schedule-note" class="text-xs text-gray-400 mt-1">読み込み中...</p>
+            </div>
+
             <div class="flex justify-end gap-2">
                 <button onclick="document.getElementById('class-settings-modal').classList.add('hidden')" class="bg-gray-300 px-4 py-2 rounded text-sm">キャンセル</button>
                 <button onclick="saveClassSettings()" class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">保存</button>
@@ -425,6 +455,7 @@
     <script>
         let currentSchoolId = null;
         let currentTenantId = null;
+        let currentAdminProfile = null; // 自分のプロフィール (SOS対応フローの担当者名に使う)
         const schoolUsersCache = {}; // uid → {name, email} (所属ユーザー一覧の削除確認の表示用)
 
         // Tab Switching
@@ -498,6 +529,7 @@
                     }
                     currentSchoolId = data.schoolId;
                     currentTenantId = data.tenantId;
+                    currentAdminProfile = data;
 
                     // AI 鍵ペアの用意（付与の前提）。失敗しても画面は止めない。
                     if (typeof AIService !== 'undefined' && typeof AIService.prepareKeypair === 'function') {
@@ -615,7 +647,7 @@
             if (!name) return;
             const termType = document.getElementById('new-class-term').value || 'school_year';
             try {
-                await db.collection('classes').add({
+                const classRef = await db.collection('classes').add({
                     name: name,
                     type: 'class', // Explicit type
                     termType: termType, // 'school_year' (年度制) or 'indefinite' (無期限)
@@ -623,6 +655,7 @@
                     tenantId: currentTenantId,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
+                await gbAudit('class_create', 'class', classRef.id, name, termType === 'indefinite' ? '無期限' : '年度制');
                 document.getElementById('new-class-name').value = '';
                 loadClasses();
             } catch (e) {
@@ -633,8 +666,11 @@
 
         async function deleteClassFull(id) {
             if(!await showConfirm("警告: クラスを削除すると、所属する生徒全員とその記録データが削除されます。\n\n本当に削除しますか？")) return;
+            const cachedClass = (window.classListCache || []).find(c => c.id === id);
+            const className = cachedClass ? cachedClass.name : '';
             try {
                 await deleteClassAndData(db, id);
+                await gbAudit('class_delete', 'class', id, className, '');
                 loadClasses();
                 loadUsers();
                 await showDialog("クラスと関連データを削除しました。");
@@ -642,6 +678,123 @@
                 console.error(e);
                 await showDialog("削除エラー: " + e.message);
             }
+        }
+
+        // --- 標準の時間割エディタ (クラス設定モーダル内) ---
+        // 状態は曜日番号キー ('0'=日..'6'=土) → [{subject}] で保持する。
+        // 時限番号は行の並び順で決まり、保存時に 1 から振り直す。
+        const SCHEDULE_DAY_LABELS = ['日', '月', '火', '水', '木', '金', '土'];
+        let settingsSchedule = {};
+        let settingsScheduleDay = 1;
+        let settingsScheduleLoaded = false;
+
+        function initSettingsScheduleEditor() {
+            settingsSchedule = {};
+            settingsScheduleDay = 1;
+            settingsScheduleLoaded = false;
+            document.getElementById('settings-schedule-note').textContent = '読み込み中...';
+            renderSettingsScheduleTabs();
+            renderSettingsScheduleRows();
+        }
+
+        // classes 文書の schedule (寛容な形式) を編集用 state に取り込む
+        function loadSettingsSchedule(scheduleData) {
+            settingsSchedule = {};
+            if (scheduleData && typeof scheduleData === 'object') {
+                for (let d = 0; d <= 6; d++) {
+                    let entries = null;
+                    if (Array.isArray(scheduleData)) entries = scheduleData[d];
+                    else if (Array.isArray(scheduleData[String(d)])) entries = scheduleData[String(d)];
+                    if (Array.isArray(entries)) {
+                        settingsSchedule[String(d)] = entries.map(e => {
+                            if (typeof e === 'string') return { subject: e };
+                            if (e && typeof e === 'object') return { subject: e.subject || e.name || e.title || '' };
+                            return { subject: '' };
+                        });
+                    }
+                }
+            }
+            settingsScheduleLoaded = true;
+            document.getElementById('settings-schedule-note').textContent = '';
+            renderSettingsScheduleTabs();
+            renderSettingsScheduleRows();
+        }
+
+        function renderSettingsScheduleTabs() {
+            const wrap = document.getElementById('settings-schedule-tabs');
+            wrap.innerHTML = '';
+            SCHEDULE_DAY_LABELS.forEach((label, d) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.textContent = label;
+                btn.className = 'px-3 py-1 rounded text-sm border ' + (d === settingsScheduleDay ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50');
+                btn.addEventListener('click', () => switchSettingsScheduleDay(d));
+                wrap.appendChild(btn);
+            });
+        }
+
+        function switchSettingsScheduleDay(d) {
+            flushSettingsScheduleDay();
+            settingsScheduleDay = d;
+            renderSettingsScheduleTabs();
+            renderSettingsScheduleRows();
+        }
+
+        // 表示中の曜日の入力欄を state に取り込む
+        function flushSettingsScheduleDay() {
+            const rows = document.querySelectorAll('#settings-schedule-rows .sched-subject');
+            const arr = [];
+            rows.forEach(inp => arr.push({ subject: inp.value }));
+            settingsSchedule[String(settingsScheduleDay)] = arr;
+        }
+
+        function renderSettingsScheduleRows() {
+            const wrap = document.getElementById('settings-schedule-rows');
+            wrap.innerHTML = '';
+            const arr = settingsSchedule[String(settingsScheduleDay)] || [];
+            arr.forEach(e => addSettingsScheduleRow(e.subject || ''));
+            renumberSettingsScheduleRows();
+        }
+
+        function addSettingsScheduleRow(subject) {
+            const wrap = document.getElementById('settings-schedule-rows');
+            const row = document.createElement('div');
+            row.className = 'flex items-center gap-2';
+            const label = document.createElement('span');
+            label.className = 'sched-period text-sm text-gray-500 w-10 flex-none';
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.className = 'sched-subject flex-grow border p-2 rounded text-sm';
+            input.placeholder = '科目 (例: 国語)';
+            input.value = subject || '';
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'text-red-500 hover:text-red-700 text-sm flex-none px-1';
+            del.textContent = '削除';
+            del.addEventListener('click', () => { row.remove(); renumberSettingsScheduleRows(); });
+            row.appendChild(label);
+            row.appendChild(input);
+            row.appendChild(del);
+            wrap.appendChild(row);
+            renumberSettingsScheduleRows();
+        }
+
+        function renumberSettingsScheduleRows() {
+            document.querySelectorAll('#settings-schedule-rows .sched-period').forEach((el, i) => { el.textContent = (i + 1) + '限'; });
+        }
+
+        // 保存形式に変換する (空の科目は落とし、時限は 1 から振り直す。エントリの無い曜日はキーごと省く)
+        function buildSettingsScheduleForSave() {
+            flushSettingsScheduleDay();
+            const result = {};
+            Object.keys(settingsSchedule).forEach(key => {
+                const entries = (settingsSchedule[key] || [])
+                    .map(e => (e.subject || '').trim())
+                    .filter(s => s)
+                    .map((s, i) => ({ period: i + 1, subject: s }));
+                if (entries.length) result[key] = entries;
+            });
+            return result;
         }
 
         async function openClassSettings(classId, className) {
@@ -653,6 +806,7 @@
             // 既存クラス (termType 未設定) は年度制として扱う
             document.getElementById('settings-term').value = (cachedClass && cachedClass.termType) || 'school_year';
             document.getElementById('class-settings-modal').classList.remove('hidden');
+            initSettingsScheduleEditor();
 
             try {
                 const doc = await db.collection('classes').doc(classId).get();
@@ -660,10 +814,12 @@
                     if (!className) document.getElementById('settings-class-name').value = doc.data().name || '';
                     document.getElementById('settings-term').value = doc.data().termType || 'school_year';
                     document.getElementById('settings-webhook').value = doc.data().webhookUrl || '';
+                    loadSettingsSchedule(doc.data().schedule);
                 }
             } catch(e) {
                 console.error(e);
                 document.getElementById('settings-webhook').value = '';
+                document.getElementById('settings-schedule-note').textContent = '時間割の読み込みに失敗しました（保存しても時間割は変更されません）';
             }
         }
 
@@ -675,11 +831,21 @@
             if (!className) return await showDialog('クラス名を入力してください');
 
             try {
-                await db.collection('classes').doc(classId).update({
+                const updateData = {
                     name: className,
                     termType: termType,
                     webhookUrl: webhookUrl
-                });
+                };
+                // 時間割が読み込めた場合のみ schedule も保存する (読み込み失敗時に既存の時間割を消さないため)
+                if (settingsScheduleLoaded) updateData.schedule = buildSettingsScheduleForSave();
+                await db.collection('classes').doc(classId).update(updateData);
+                const cachedForAudit = (window.classListCache || []).find(c => c.id === classId);
+                const oldClassName = cachedForAudit ? cachedForAudit.name : '';
+                if (oldClassName && oldClassName !== className) {
+                    await gbAudit('class_rename', 'class', classId, className, `変更前: ${oldClassName}`);
+                } else {
+                    await gbAudit('class_settings_change', 'class', classId, className, '');
+                }
                 await showDialog('設定を保存しました');
                 document.getElementById('class-settings-modal').classList.add('hidden');
                 loadClasses();
@@ -784,6 +950,7 @@
             if(!await showConfirm(`ユーザー「${detail}」と、そのユーザーの記録データを完全に削除しますか？\nユーザーID: ${uid}`)) return;
             try {
                 await deleteUserAndData(db, uid);
+                await gbAudit('user_delete', 'user', uid, target.name || '', target.email || '');
                 delete schoolUsersCache[uid];
                 loadUsers();
             } catch(e) {
@@ -877,7 +1044,7 @@
 
         async function loadAlerts() {
             const list = document.getElementById('alert-list');
-            list.innerHTML = '<tr><td colspan="7" class="p-4 text-center">読み込み中...</td></tr>';
+            list.innerHTML = '<tr><td colspan="8" class="p-4 text-center">読み込み中...</td></tr>';
 
             // Query: SchoolId == current, CreatedAt >= 24h ago
             const yesterday = new Date();
@@ -896,7 +1063,7 @@
                     .get();
 
                 if (snap.empty) {
-                    list.innerHTML = '<tr><td colspan="7" class="p-4 text-center text-gray-500">異常なし</td></tr>';
+                    list.innerHTML = '<tr><td colspan="8" class="p-4 text-center text-gray-500">異常なし</td></tr>';
                     return;
                 }
 
@@ -930,6 +1097,20 @@
                             ? '<span class="bg-red-600 text-white px-2 py-1 rounded text-xs">通知あり</span>'
                             : '<span class="bg-yellow-500 text-white px-2 py-1 rounded text-xs">要注意</span>';
 
+                        // SOS 対応フロー (第3波-a): 対応状況バッジ+担当+メモ+操作ボタン
+                        alertRecordMap[doc.id] = d;
+                        const hInfo = alertStatusInfo(d);
+                        const hBadge = `<span class="text-xs px-2 py-0.5 rounded-full font-bold ${hInfo.cls}">${hInfo.label}</span>`;
+                        const hHandler = d.handledByName ? `<div class="text-xs text-gray-500 mt-1">担当: ${escapeHtml(d.handledByName)}</div>` : '';
+                        const hNote = d.handlingNote ? `<div class="text-xs text-gray-500 mt-1">メモ: ${escapeHtml(d.handlingNote)}</div>` : '';
+                        const hBtnCls = 'bg-white border border-gray-300 text-gray-700 text-xs px-2 py-0.5 rounded hover:bg-gray-100';
+                        let hBtns = '<div class="flex flex-wrap gap-1 mt-1">';
+                        if (hInfo.key === 'unhandled') hBtns += `<button onclick="setAlertHandling('${doc.id}','in_progress')" class="${hBtnCls}">対応中にする</button>`;
+                        if (hInfo.key !== 'resolved') hBtns += `<button onclick="setAlertHandling('${doc.id}','resolved')" class="bg-green-600 text-white text-xs px-2 py-0.5 rounded hover:bg-green-700">対応済みにする</button>`;
+                        if (hInfo.key === 'resolved') hBtns += `<button onclick="setAlertHandling('${doc.id}','unhandled')" class="${hBtnCls}">未対応に戻す</button>`;
+                        if (!auth.currentUser || d.handledBy !== auth.currentUser.uid) hBtns += `<button onclick="assignAlertHandler('${doc.id}')" class="${hBtnCls}">担当者になる</button>`;
+                        hBtns += `<button onclick="editAlertNote('${doc.id}')" class="${hBtnCls}">メモ</button></div>`;
+
                         const tr = document.createElement('tr');
                         tr.className = `border-b ${rowClass}`;
                         tr.innerHTML = `
@@ -940,13 +1121,14 @@
                             <td class="p-3 text-gray-600 truncate max-w-xs">${escapeHtml(d.comment || '')}</td>
                             <td class="p-3">${statusBadge}</td>
                             <td class="p-3 text-xs text-gray-400">${time}</td>
+                            <td class="p-3">${hBadge}${hHandler}${hNote}${hBtns}</td>
                         `;
                         list.appendChild(tr);
                     }
                 });
 
                 if (count === 0) {
-                    list.innerHTML = '<tr><td colspan="7" class="p-4 text-center text-gray-500">該当者はいません (直近24時間)</td></tr>';
+                    list.innerHTML = '<tr><td colspan="8" class="p-4 text-center text-gray-500">該当者はいません (直近24時間)</td></tr>';
                 }
 
             } catch (e) {
@@ -955,8 +1137,49 @@
                 const idxMsg = (e && e.code === 'failed-precondition')
                     ? '読み込みに失敗しました。検索用の複合インデックスが未作成の可能性があります。Firebase Console の Firestore「インデックス」から作成してください。'
                     : '読み込みエラー';
-                showLoadError(list, idxMsg, loadAlerts, 7);
+                showLoadError(list, idxMsg, loadAlerts, 8);
             }
+        }
+
+        // --- SOS 対応フロー (第3波-a) ---
+        // 対応状況は daily_records 文書自身に持つ: status ('unhandled'|'in_progress'|'resolved'。
+        // 未設定 = 'unhandled') / handledBy / handledByName / handlingNote / handledAt。
+        // 先生側 (teacher-dashboard) と同じフィールド・同じ意味で更新する。
+        const alertRecordMap = {};
+
+        function alertStatusInfo(d) {
+            const st = (d && d.status) || 'unhandled';
+            if (st === 'resolved') return { key: 'resolved', label: '対応済み', cls: 'bg-green-100 text-green-700' };
+            if (st === 'in_progress') return { key: 'in_progress', label: '対応中', cls: 'bg-yellow-100 text-yellow-800' };
+            return { key: 'unhandled', label: '未対応', cls: 'bg-red-100 text-red-700' };
+        }
+
+        function adminDisplayName() {
+            return (currentAdminProfile && (currentAdminProfile.name || currentAdminProfile.displayName)) || '';
+        }
+
+        async function setAlertHandling(recordId, status) {
+            const data = { status, handledAt: firebase.firestore.FieldValue.serverTimestamp() };
+            if (status === 'unhandled') { data.handledBy = null; data.handledByName = null; }
+            else { data.handledBy = auth.currentUser.uid; data.handledByName = adminDisplayName(); }
+            try { await db.collection('daily_records').doc(recordId).update(data); loadAlerts(); }
+            catch (e) { console.error(e); await showDialog('対応状況の更新に失敗しました'); }
+        }
+
+        async function assignAlertHandler(recordId) {
+            const d = alertRecordMap[recordId] || {};
+            const data = { handledBy: auth.currentUser.uid, handledByName: adminDisplayName(), handledAt: firebase.firestore.FieldValue.serverTimestamp() };
+            if (!d.status || d.status === 'unhandled') data.status = 'in_progress';
+            try { await db.collection('daily_records').doc(recordId).update(data); loadAlerts(); }
+            catch (e) { console.error(e); await showDialog('担当者の設定に失敗しました'); }
+        }
+
+        async function editAlertNote(recordId) {
+            const d = alertRecordMap[recordId] || {};
+            const note = await showInputDialog('対応メモを入力してください（空にするとメモを消します）', { title: '対応メモ', defaultValue: d.handlingNote || '', okText: '保存' });
+            if (note === null) return;
+            try { await db.collection('daily_records').doc(recordId).update({ handlingNote: note }); loadAlerts(); }
+            catch (e) { console.error(e); await showDialog('メモの保存に失敗しました'); }
         }
 
         // SOS分析ボタンの有効・無効を切り替える（無効時は理由を表示する。隠さない）。
@@ -1250,6 +1473,94 @@
             });
         }
 
+        // --- 保護者招待 (第4波): 役割で「保護者」を選んだら生徒選択を表示する ---
+        let inviteStudentsCache = null; // [{ id, name, classId, className }]
+
+        function inviteStudentClassId(d) {
+            if (d.classId) return d.classId;
+            if (Array.isArray(d.affiliations)) {
+                const cur = d.affiliations.find(a => a && a.classId && a.yearType === 'current');
+                if (cur) return cur.classId;
+                const any = d.affiliations.find(a => a && a.classId);
+                if (any) return any.classId;
+            }
+            return null;
+        }
+
+        function onInviteRoleChange() {
+            const role = document.getElementById('invite-role').value;
+            const isParent = role === 'parent';
+            document.getElementById('invite-parent-wrap').classList.toggle('hidden', !isParent);
+            document.getElementById('invite-class-wrap').classList.toggle('hidden', isParent);
+            if (isParent) loadInviteStudents();
+        }
+
+        async function loadInviteStudents() {
+            const wrap = document.getElementById('invite-student-list');
+            if (inviteStudentsCache) { renderInviteStudents(); return; }
+            wrap.innerHTML = '<p class="text-sm text-gray-400">読み込み中...</p>';
+            try {
+                if (!window.classListCache) await loadInviteClasses();
+                const classNameById = {};
+                (window.classListCache || []).forEach(c => { classNameById[c.id] = c.name; });
+                const snap = await db.collection('users')
+                    .where('schoolId', '==', currentSchoolId)
+                    .where('role', '==', 'student')
+                    .get();
+                const students = [];
+                snap.forEach(doc => {
+                    const d = doc.data();
+                    const cid = inviteStudentClassId(d);
+                    students.push({
+                        id: doc.id,
+                        name: d.name || d.displayName || '(名前未設定)',
+                        classId: cid,
+                        className: cid ? (classNameById[cid] || '') : ''
+                    });
+                });
+                students.sort((a, b) => (a.className || '').localeCompare(b.className || '', 'ja') || (a.name || '').localeCompare(b.name || '', 'ja'));
+                inviteStudentsCache = students;
+                renderInviteStudents();
+            } catch (e) {
+                console.error(e);
+                wrap.innerHTML = '';
+                const p = document.createElement('p');
+                p.className = 'text-sm text-red-500';
+                p.textContent = '生徒一覧の読み込みに失敗しました。';
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'text-blue-500 underline text-sm ml-2';
+                btn.textContent = '再試行';
+                btn.addEventListener('click', () => { inviteStudentsCache = null; loadInviteStudents(); });
+                p.appendChild(btn);
+                wrap.appendChild(p);
+            }
+        }
+
+        function renderInviteStudents() {
+            const wrap = document.getElementById('invite-student-list');
+            wrap.innerHTML = '';
+            if (!inviteStudentsCache || inviteStudentsCache.length === 0) {
+                wrap.innerHTML = '<p class="text-sm text-gray-400">この学校には生徒が登録されていません</p>';
+                return;
+            }
+            inviteStudentsCache.forEach(s => {
+                const label = document.createElement('label');
+                label.className = 'flex items-center gap-2 py-1 ' + (s.classId ? 'cursor-pointer' : 'opacity-50');
+                const cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.className = 'invite-student-check w-4 h-4';
+                cb.value = s.id;
+                if (!s.classId) cb.disabled = true;
+                const text = document.createElement('span');
+                text.className = 'text-sm';
+                text.textContent = s.name + (s.className ? `（${s.className}）` : '（クラス未設定のため選択できません）');
+                label.appendChild(cb);
+                label.appendChild(text);
+                wrap.appendChild(label);
+            });
+        }
+
         async function createInvite() {
             const emailInput = document.getElementById('invite-email');
             // メールアドレスは小文字に正規化する (Firebase Auth のメールアドレス照合に合わせる)
@@ -1259,7 +1570,7 @@
 
             if (!email) return showInviteMessage('メールアドレスを入力してください', false);
             if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return showInviteMessage('メールアドレスの形式が正しくありません', false);
-            if (role !== 'student' && role !== 'teacher') return showInviteMessage('役割を選択してください', false);
+            if (role !== 'student' && role !== 'teacher' && role !== 'parent') return showInviteMessage('役割を選択してください', false);
             if (!currentSchoolId || !currentTenantId || !auth.currentUser) return showInviteMessage('学校情報の読み込みが終わっていません。少し待ってから再度お試しください', false);
 
             const inviteData = {
@@ -1270,10 +1581,28 @@
                 createdBy: auth.currentUser.uid,
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
             };
-            if (classId) inviteData.classId = classId;
+            if (role === 'parent') {
+                // 保護者: 紐づける生徒 (1人以上必須) と、その生徒のクラスを招待に持たせる。
+                // 登録時に users 文書の studentIds / classIds へそのまま引き継がれる (ルール v3.6)。
+                const checked = Array.from(document.querySelectorAll('.invite-student-check:checked')).map(cb => cb.value);
+                if (checked.length === 0) return showInviteMessage('お子さん（生徒）を1人以上選択してください', false);
+                const byId = {};
+                (inviteStudentsCache || []).forEach(s => { byId[s.id] = s; });
+                const linkedClassIds = [];
+                for (const sid of checked) {
+                    const st = byId[sid];
+                    if (!st || !st.classId) return showInviteMessage('選択した生徒のクラスが確認できませんでした。画面を再読み込みしてください', false);
+                    linkedClassIds.push(st.classId);
+                }
+                inviteData.linkedStudentIds = checked;
+                inviteData.linkedClassIds = linkedClassIds;
+            } else if (classId) {
+                inviteData.classId = classId;
+            }
 
             try {
                 await db.collection('whitelist').doc(email).set(inviteData);
+                await gbAudit('invite_create', 'invite', email, email, `役割: ${role === 'teacher' ? '先生' : role === 'parent' ? '保護者' : '生徒'}` + (role === 'parent' ? ` / 紐づけ生徒 ${inviteData.linkedStudentIds.length}人` : ''));
                 showInviteMessage(`招待を作成しました: ${email}`, true);
                 emailInput.value = '';
                 loadInvites();
@@ -1307,9 +1636,13 @@
 
                 tbody.innerHTML = '';
                 invites.forEach(({ id, data }) => {
-                    const roleLabel = data.role === 'teacher' ? '先生' : data.role === 'student' ? '生徒' : data.role;
+                    const roleLabel = data.role === 'teacher' ? '先生' : data.role === 'student' ? '生徒' : data.role === 'parent' ? '保護者' : data.role;
                     let className = '-';
-                    if (data.classId && window.classListCache) {
+                    if (data.role === 'parent') {
+                        // 保護者の招待はクラスではなく紐づけ生徒数で表示する (氏名は招待に保存しない)
+                        const n = Array.isArray(data.linkedStudentIds) ? data.linkedStudentIds.length : 0;
+                        className = `お子さん ${n}人`;
+                    } else if (data.classId && window.classListCache) {
                         const cls = window.classListCache.find(c => c.id === data.classId);
                         if (cls) className = cls.name;
                     }
@@ -1360,6 +1693,7 @@
             if (!await showConfirm(`招待を取り消しますか？\n対象: ${email}\n取り消すと、このメールアドレスでは初回ログインできなくなります。`)) return;
             try {
                 await db.collection('whitelist').doc(email).delete();
+                await gbAudit('invite_delete', 'invite', email, email, '');
                 showInviteMessage(`招待を取り消しました: ${email}`, true);
                 loadInvites();
             } catch (e) {
@@ -1588,6 +1922,9 @@
                 renderCsvInvitePreview();
             }
             createBtn.disabled = true;
+            if (created > 0) {
+                await gbAudit('invite_create', 'invite', '', 'CSV一括招待', `${created}件作成` + (failed ? ` / ${failed}件失敗` : ''));
+            }
             showCsvInviteMessage(`${created}件の招待を作成しました` + (failed ? `。${failed}件は作成できませんでした` : ''), failed === 0);
             loadInvites();
         }

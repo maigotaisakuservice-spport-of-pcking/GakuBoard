@@ -63,7 +63,7 @@ function showListError(list, msg, retryFn) {
 // (null=未取得 / {skip:true}=表示なし / {error:true}=失敗 / それ以外=表示データ)、
 // 取得が終わるたびに renderTodayCard() で描き直す (段階的表示)。
 // 失敗した項目だけ「読み込めませんでした」+再試行を出し、カード全体は落とさない。
-const todayState = { schedule: null, assign: null, talk: null, announce: null };
+const todayState = { schedule: null, assign: null, talk: null, announce: null, events: null };
 let todayAssignClassId = null;   // 課題サマリを取得済みのクラス (二重取得防止)
 let classDataById = {};          // resolveAffiliations が既に読んだクラス文書 (追加読み取りなし)
 let gakuTalkEnabled = null;      // checkGakuTalkSettings の結果 (null=未確定)
@@ -88,6 +88,13 @@ function gbTodayScheduleEntries(classData) {
         for (const k of keys) { if (Array.isArray(s[k])) { entries = s[k]; break; } }
     }
     if (!Array.isArray(entries)) return null;
+    return gbNormalizeDayEntries(entries);
+}
+
+// 1日分の時間割エントリを { period, subject } に正規化する (標準・その日だけ変更で共用)。
+// 文字列だけの配列や { subject|name|title } 形式も許容する。空なら null。
+function gbNormalizeDayEntries(entries) {
+    if (!Array.isArray(entries)) return null;
     const norm = [];
     entries.forEach((e, i) => {
         if (typeof e === 'string') { if (e) norm.push({ period: i + 1, subject: e }); return; }
@@ -98,6 +105,14 @@ function gbTodayScheduleEntries(classData) {
     });
     norm.sort((a, b) => a.period - b.period);
     return norm.length ? norm : null;
+}
+
+// ローカル日付 (JST) の YYYY-MM-DD。toISOString() は UTC 基準で日付がずれるため使わない。
+function gbLocalDateStr(d) {
+    const x = d || new Date();
+    const m = String(x.getMonth() + 1).padStart(2, '0');
+    const day = String(x.getDate()).padStart(2, '0');
+    return `${x.getFullYear()}-${m}-${day}`;
 }
 
 // カードの1行を DOM で組み立てる (タイトル等の利用者データは textContent で入れる)
@@ -152,7 +167,11 @@ function renderTodayCard() {
     // 時間割 (データがある時だけ)
     if (st.schedule && !st.schedule.skip) {
         const text = st.schedule.entries.map(e => e.period + '限 ' + e.subject).join(' ・ ');
-        rowsEl.appendChild(buildTodayRow('fa-clock', { text: '今日の時間割: ' + text }));
+        rowsEl.appendChild(buildTodayRow('fa-clock', {
+            text: (st.schedule.overridden ? '今日の時間割 (変更あり): ' : '今日の時間割: ') + text,
+            subText: st.schedule.overridden && st.schedule.note ? 'メモ: ' + st.schedule.note : '',
+            onClick: () => window.open('timetable.html', '_blank')
+        }));
         shown++;
     }
     // 未提出の課題
@@ -187,6 +206,15 @@ function renderTodayCard() {
         }
         shown++;
     }
+    // 学校行事 (今日〜1週間以内に自分のクラス・学校全体の行事がある時だけ)
+    if (st.events && !st.events.skip && st.events.items.length) {
+        const text = st.events.items.map(it => (it.date === gbLocalDateStr() ? '今日' : it.date.slice(5).replace('-', '/')) + ' ' + it.title).join(' ・ ');
+        rowsEl.appendChild(buildTodayRow('fa-calendar-check', {
+            text: '学校行事: ' + text,
+            onClick: () => window.open('events.html', '_blank')
+        }));
+        shown++;
+    }
 
     card.classList.toggle('hidden', shown === 0);
 }
@@ -215,6 +243,35 @@ function refreshTodaySchedule() {
     const entries = gbTodayScheduleEntries(classDataById[primaryClassId]);
     todayState.schedule = entries ? { entries: entries } : { skip: true };
     renderTodayCard();
+    // その日だけの変更 (scheduleOverrides/今日) があれば優先する。
+    // 表示時の取得のみ (1回だけ・購読なし)。失敗しても標準の表示のままにする。
+    if (!isPreview && primaryClassId) loadTodayScheduleOverride(primaryClassId);
+}
+
+// クラス×日付ごとの取得結果キャッシュ (再描画のたびに読み直さない)
+const todayOverrideCache = {};
+async function loadTodayScheduleOverride(classId) {
+    const key = classId + '|' + gbLocalDateStr();
+    if (key in todayOverrideCache) { applyTodayScheduleOverride(classId); return; }
+    try {
+        const doc = await db.collection('classes').doc(classId).collection('scheduleOverrides').doc(gbLocalDateStr()).get();
+        todayOverrideCache[key] = (doc.exists && Array.isArray(doc.data().periods))
+            ? { entries: gbNormalizeDayEntries(doc.data().periods), note: doc.data().note || '' }
+            : null;
+    } catch (e) {
+        // ルール未公開・通信失敗など。標準の時間割表示のままにする
+        todayOverrideCache[key] = null;
+    }
+    applyTodayScheduleOverride(classId);
+}
+
+function applyTodayScheduleOverride(classId) {
+    if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
+    const ov = todayOverrideCache[classId + '|' + gbLocalDateStr()];
+    if (ov && ov.entries) {
+        todayState.schedule = { entries: ov.entries, overridden: true, note: ov.note };
+        renderTodayCard();
+    }
 }
 
 // 未提出の課題サマリ: 課題画面と同じクエリ + 自分の提出有無を新しい順に最大10件まで確認する
@@ -409,6 +466,7 @@ async function initDashboard(data) {
     if(!isPreview) checkDailySubmission();
     loadUnifiedPortal(userData.schoolId);
     loadHomeAnnouncements();
+    loadTodayEvents();
     loadUnifiedActivities();
     showStudentSection('home');
 
@@ -505,6 +563,7 @@ function loadStudentSectionData(id) {
 window.switchStudentContext = function(classId) {
     primaryClassId = classId;
     loadHomeAnnouncements();
+    loadTodayEvents();
     loadUnifiedActivities();
     refreshTodaySchedule();
     // Refresh current view if applicable
@@ -689,6 +748,8 @@ async function loadHomeAnnouncements() {
     // 「今日やること」カードにも同じ取得結果を渡す (追加クエリなし)
     todayState.announce = { count: homeAnnounceDocs.length, latestTitle: homeAnnounceDocs.length ? (homeAnnounceDocs[0].data().title || '') : '' };
     renderTodayCard();
+    // 緊急連絡バナー: 同じ取得結果に相乗りし、未確認の緊急お知らせだけを拾う
+    checkUrgentConfirmations(homeAnnounceDocs.filter(doc => doc.data().urgent === true));
     list.innerHTML = '';
     if(homeAnnounceDocs.length === 0) { list.innerHTML = '<p class="text-gray-400 text-sm">お知らせはありません</p>'; return; }
     homeAnnounceDocs.slice(0, 3).forEach(doc => {
@@ -720,6 +781,116 @@ async function loadAnnouncementsList() {
         list.appendChild(div);
     });
     } catch (e) { console.error(e); showListError(list, undefined, loadAnnouncementsList); }
+}
+
+// --- 緊急連絡バナー (第3波-a) ---
+// 緊急のお知らせ (urgent: true) のうち、自分がまだ確認していないものを
+// ホーム上部に1件ずつ大きく表示する。「確認しました」を押すと
+// announcements/{id}/confirmations/{自分のuid} に記録され、次の未確認が出る。
+// 確認状態の取得は緊急お知らせの件数分だけ (通常は 0〜数件)。購読はしない。
+let urgentQueue = [];
+
+async function checkUrgentConfirmations(urgentDocs) {
+    if (!currentUser || isPreview) { urgentQueue = []; renderUrgentBanner(); return; }
+    const results = await Promise.all(urgentDocs.map(async doc => {
+        try {
+            const conf = await db.collection('announcements').doc(doc.id).collection('confirmations').doc(currentUser.uid).get();
+            return conf.exists ? null : { id: doc.id, title: doc.data().title || '', body: doc.data().body || '', createdAt: doc.data().createdAt || null };
+        } catch (e) {
+            // ルール未公開・通信失敗時はバナーを出さない (通常のお知らせ表示は別途ある)
+            console.warn('Urgent confirmation check failed:', e);
+            return null;
+        }
+    }));
+    urgentQueue = results.filter(Boolean);
+    renderUrgentBanner();
+}
+
+function renderUrgentBanner() {
+    const banner = document.getElementById('urgent-banner');
+    if (!banner) return;
+    banner.innerHTML = '';
+    if (!urgentQueue.length) { banner.classList.add('hidden'); return; }
+    banner.classList.remove('hidden');
+    const item = urgentQueue[0];
+    const box = document.createElement('div');
+    box.className = 'bg-red-50 border-l-8 border-red-500 rounded-2xl p-5 shadow-sm';
+    const head = document.createElement('div');
+    head.className = 'flex flex-wrap items-center gap-2 mb-2';
+    const badge = document.createElement('span');
+    badge.className = 'bg-red-600 text-white text-xs px-2 py-1 rounded-full font-bold';
+    badge.textContent = '緊急連絡';
+    head.appendChild(badge);
+    if (urgentQueue.length > 1) {
+        const count = document.createElement('span');
+        count.className = 'text-xs font-bold text-red-700';
+        count.textContent = `未確認 ${urgentQueue.length} 件`;
+        head.appendChild(count);
+    }
+    const date = document.createElement('span');
+    date.className = 'text-xs text-gray-500 ml-auto';
+    date.textContent = item.createdAt ? item.createdAt.toDate().toLocaleString('ja-JP') : '';
+    head.appendChild(date);
+    box.appendChild(head);
+    const title = document.createElement('div');
+    title.className = 'font-bold text-lg text-red-800 mb-1';
+    title.textContent = item.title;
+    box.appendChild(title);
+    const body = document.createElement('p');
+    body.className = 'text-sm text-gray-700 whitespace-pre-wrap mb-3';
+    body.textContent = item.body;
+    box.appendChild(body);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'bg-red-600 text-white px-5 py-2 rounded-xl font-bold hover:bg-red-700 transition';
+    btn.textContent = '確認しました';
+    btn.addEventListener('click', () => confirmUrgent(item.id));
+    box.appendChild(btn);
+    banner.appendChild(box);
+}
+
+async function confirmUrgent(announceId) {
+    try {
+        await db.collection('announcements').doc(announceId).collection('confirmations').doc(currentUser.uid)
+            .set({ confirmedAt: firebase.firestore.FieldValue.serverTimestamp() });
+        urgentQueue = urgentQueue.filter(a => a.id !== announceId);
+        renderUrgentBanner();
+    } catch (e) {
+        console.error(e);
+        await showDialog('確認の記録に失敗しました。通信環境を確認して、もう一度お試しください。');
+    }
+}
+
+// --- 学校行事サマリ (第3波-a): 今日〜1週間以内の行事を最大2件 ---
+let todayEventsClassId = null;
+async function loadTodayEvents(force) {
+    if (isPreview || !currentUser || !primaryClassId || !userData) { todayState.events = { skip: true }; renderTodayCard(); return; }
+    if (!force && todayEventsClassId === primaryClassId && todayState.events && !todayState.events.skip) return;
+    const classId = primaryClassId;
+    todayEventsClassId = classId;
+    try {
+        const start = gbLocalDateStr();
+        const endDate = new Date();
+        endDate.setDate(endDate.getDate() + 7);
+        const snap = await db.collection('schoolEvents')
+            .where('schoolId', '==', userData.schoolId)
+            .where('date', '>=', start).where('date', '<=', gbLocalDateStr(endDate))
+            .get();
+        if (classId !== primaryClassId) return;
+        const items = [];
+        snap.forEach(d => {
+            const data = d.data();
+            if (!data.classId || data.classId === classId) items.push({ date: data.date || '', title: data.title || '' });
+        });
+        items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+        todayState.events = { items: items.slice(0, 2) };
+    } catch (e) {
+        // ルール未公開の間は行ごと出さない (エラー行でカードを騒がせない)
+        console.warn('Today events load failed:', e);
+        if (classId !== primaryClassId) return;
+        todayState.events = { skip: true };
+    }
+    renderTodayCard();
 }
 
 // Reuse logic from original

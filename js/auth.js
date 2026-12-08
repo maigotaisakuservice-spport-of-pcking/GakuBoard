@@ -24,6 +24,10 @@
 //    （共有端末対策: terminate() → clearPersistence() → signOut の順。
 //     消去に失敗してもログアウト自体は止めない）。
 // 5. 既存ユーザーの通常ログインとロール別リダイレクト先は従来通り。
+// 6. 第4波（2026-12-08）: 保護者 (role 'parent') 対応。招待の linkedStudentIds /
+//    linkedClassIds をプロフィールの studentIds / classIds へそのまま引き継ぎ
+//    （ルール v3.6 の本人作成分岐が完全一致を要求するため）、ログイン後は
+//    parent-home.html へ遷移する。
 // ============================================================
 
 // ------------------------------------------------------------
@@ -212,6 +216,22 @@ function buildProfileData(user, invite, name) {
     // ルール v3: 招待に classId がある場合、プロフィールにも一致する classId が必須
     if (invite.classId !== undefined) {
         profile.classId = invite.classId;
+    }
+    // 第4波 (保護者): 招待の linkedStudentIds / linkedClassIds をそのまま引き継ぐ。
+    // ルール v3.6 の本人作成分岐は「プロフィールの studentIds / classIds が招待と
+    // 完全一致すること」を要求するため、ここで改変・並べ替えをしないこと。
+    // 保護者はトップレベル classId を持たず、affiliations は紐づくクラスごとに1件ずつ持つ。
+    if (invite.role === 'parent') {
+        var studentIds = Array.isArray(invite.linkedStudentIds) ? invite.linkedStudentIds.slice() : [];
+        var classIds = Array.isArray(invite.linkedClassIds) ? invite.linkedClassIds.slice() : [];
+        profile.studentIds = studentIds;
+        profile.classIds = classIds;
+        delete profile.classId;
+        profile.affiliations = classIds.length > 0
+            ? classIds.map(function (cid) {
+                return { schoolId: profile.schoolId, classId: cid, role: 'parent' };
+            })
+            : [{ schoolId: profile.schoolId, classId: null, role: 'parent' }];
     }
     return profile;
 }
@@ -455,6 +475,9 @@ async function redirectBasedOnRole(deleteUninvited) {
                 break;
             case 'student':
                 window.location.href = 'student-dashboard.html';
+                break;
+            case 'parent':
+                window.location.href = 'parent-home.html';
                 break;
             default:
                 console.error("Unknown role:", role);

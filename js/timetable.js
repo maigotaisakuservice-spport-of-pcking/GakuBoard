@@ -1,0 +1,458 @@
+// 時間割ページ (第2波-a)
+// 2層構造: 標準の時間割 = classes 文書の schedule フィールド (曜日ごとの事前設定)、
+// その日だけの変更 = classes/{classId}/scheduleOverrides/{YYYY-MM-DD}。
+// その日の表示は override があればそれを、無ければ標準を使う。
+// 読み取りは表示時の取得のみ (購読・定期取得はしない)。
+
+let ttUser = null;
+let ttProfile = null;
+let ttClasses = [];          // { id, name, schedule, schoolId, tenantId, type }
+let ttClassId = null;
+let ttWeekOffset = 0;        // 表示中の週 (0 = 今週)
+let ttSelectedDate = null;   // 日表示で選択中の日付 (YYYY-MM-DD)
+let ttOverrideCache = {};    // dateStr -> { periods, note } | null (クラス切替でリセット)
+
+const TT_DAY_LABELS = ['日', '月', '火', '水', '木', '金', '土'];
+
+// ローカル日付 (JST) の YYYY-MM-DD。toISOString() は UTC 基準で日付がずれるため使わない。
+function ttLocalDateStr(d) {
+    const x = d || new Date();
+    const m = String(x.getMonth() + 1).padStart(2, '0');
+    const day = String(x.getDate()).padStart(2, '0');
+    return `${x.getFullYear()}-${m}-${day}`;
+}
+
+function ttParseDateStr(str) {
+    const p = (str || '').split('-').map(Number);
+    if (p.length !== 3 || p.some(isNaN)) return new Date();
+    return new Date(p[0], p[1] - 1, p[2]);
+}
+
+// 1日分のエントリを { period, subject } に正規化する (ダッシュボードと同じ寛容な解釈)
+function ttNormalizeDayEntries(entries) {
+    if (!Array.isArray(entries)) return null;
+    const norm = [];
+    entries.forEach((e, i) => {
+        if (typeof e === 'string') { if (e) norm.push({ period: i + 1, subject: e }); return; }
+        if (e && typeof e === 'object') {
+            const subject = e.subject || e.name || e.title || '';
+            if (subject) norm.push({ period: (e.period != null ? e.period : (e.nth != null ? e.nth : i + 1)), subject: subject });
+        }
+    });
+    norm.sort((a, b) => a.period - b.period);
+    return norm.length ? norm : null;
+}
+
+// 標準の時間割から、曜日番号 (0=日..6=土) の分を取り出す
+function ttStandardEntries(classData, day) {
+    const s = classData && classData.schedule;
+    if (!s) return null;
+    let entries = null;
+    if (Array.isArray(s)) {
+        entries = s[day];
+    } else if (typeof s === 'object') {
+        const keys = [String(day),
+            ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][day],
+            TT_DAY_LABELS[day]];
+        for (const k of keys) { if (Array.isArray(s[k])) { entries = s[k]; break; } }
+    }
+    return ttNormalizeDayEntries(entries);
+}
+
+function ttCurrentClass() {
+    return ttClasses.find(c => c.id === ttClassId) || null;
+}
+
+// その日の実効エントリ (override 優先) と、override の有無・メモを返す
+function ttEffectiveFor(dateStr) {
+    const cls = ttCurrentClass();
+    const ov = ttOverrideCache[dateStr];
+    if (ov) return { entries: ttNormalizeDayEntries(ov.periods), overridden: true, note: ov.note || '' };
+    return { entries: ttStandardEntries(cls, ttParseDateStr(dateStr).getDay()), overridden: false, note: '' };
+}
+
+// 編集できるのは担当の先生と学校管理者だけ (生徒・テナント管理者は閲覧のみ)
+function ttCanEdit() {
+    return ttProfile && (ttProfile.role === 'teacher' || ttProfile.role === 'school_admin');
+}
+
+window.__firebaseReady.then(() => {
+    auth.onAuthStateChanged(async user => {
+        if (!user) { window.location.href = 'login.html'; return; }
+        ttUser = user;
+        let doc;
+        try {
+            doc = await db.collection('users').doc(user.uid).get();
+        } catch (e) {
+            console.error(e);
+            await showDialog('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。');
+            window.location.href = 'login.html';
+            return;
+        }
+        if (!doc.exists) {
+            await showDialog('プロフィールが見つかりませんでした。ログイン画面に戻ります。');
+            window.location.href = 'login.html';
+            return;
+        }
+        ttProfile = doc.data();
+        const role = ttProfile.role;
+        if (!['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin'].includes(role)) {
+            await showDialog('権限がありません');
+            window.location.href = 'login.html';
+            return;
+        }
+        const backMap = {
+            teacher: 'teacher-dashboard.html', student: 'student-dashboard.html',
+            school_admin: 'school-admin.html', tenant_admin: 'tenant-admin.html', super_admin: 'super-admin.html'
+        };
+        document.getElementById('tt-back-link').href = backMap[role] || 'index.html';
+
+        try {
+            await ttLoadClasses();
+        } catch (e) {
+            console.error(e);
+            await showDialog('クラスの読み込みに失敗しました。');
+        }
+        document.getElementById('loading').classList.add('hidden');
+        if (!ttClasses.length) {
+            document.getElementById('empty').classList.remove('hidden');
+            return;
+        }
+        document.getElementById('main').classList.remove('hidden');
+
+        const select = document.getElementById('tt-class-select');
+        select.innerHTML = '';
+        ttClasses.forEach(c => {
+            const opt = document.createElement('option');
+            opt.value = c.id;
+            opt.textContent = c.name || '(名称未設定)';
+            select.appendChild(opt);
+        });
+        select.classList.toggle('hidden', ttClasses.length <= 1);
+        select.onchange = e => ttSelectClass(e.target.value);
+
+        const paramClassId = new URLSearchParams(window.location.search).get('classId');
+        const initial = (paramClassId && ttClasses.some(c => c.id === paramClassId)) ? paramClassId : ttClasses[0].id;
+        select.value = initial;
+        ttSelectedDate = ttLocalDateStr();
+        document.getElementById('tt-date').value = ttSelectedDate;
+        await ttSelectClass(initial);
+    });
+});
+
+async function ttLoadClasses() {
+    ttClasses = [];
+    const role = ttProfile.role;
+    const push = d => ttClasses.push({ id: d.id, ...d.data() });
+    if (role === 'student' || role === 'teacher') {
+        const ids = new Set();
+        if (ttProfile.classId) ids.add(ttProfile.classId);
+        if (Array.isArray(ttProfile.affiliations)) ttProfile.affiliations.forEach(a => { if (a && a.classId) ids.add(a.classId); });
+        const arr = Array.from(ids);
+        for (let i = 0; i < arr.length; i += 10) {
+            const chunk = arr.slice(i, i + 10);
+            const snap = await db.collection('classes').where(firebase.firestore.FieldPath.documentId(), 'in', chunk).get();
+            snap.forEach(push);
+        }
+    } else if (role === 'school_admin' && ttProfile.schoolId) {
+        const snap = await db.collection('classes').where('schoolId', '==', ttProfile.schoolId).get();
+        snap.forEach(push);
+    } else if (role === 'tenant_admin' && ttProfile.tenantId) {
+        const snap = await db.collection('classes').where('tenantId', '==', ttProfile.tenantId).get();
+        snap.forEach(push);
+    } else if (role === 'super_admin') {
+        const paramClassId = new URLSearchParams(window.location.search).get('classId');
+        if (paramClassId) {
+            const d = await db.collection('classes').doc(paramClassId).get();
+            if (d.exists) push(d);
+        }
+    }
+    ttClasses.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
+}
+
+async function ttSelectClass(classId) {
+    ttClassId = classId;
+    ttWeekOffset = 0;
+    ttOverrideCache = {};
+    ttCloseEditor();
+    await ttLoadWeek();
+    await ttLoadDay();
+}
+
+// 表示中の週 (月〜金) の日付リスト
+function ttWeekDates() {
+    const base = new Date();
+    base.setDate(base.getDate() + ttWeekOffset * 7);
+    const monday = new Date(base.getFullYear(), base.getMonth(), base.getDate() - ((base.getDay() + 6) % 7));
+    const dates = [];
+    for (let i = 0; i < 5; i++) {
+        const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
+        dates.push({ dateStr: ttLocalDateStr(d), date: d });
+    }
+    return dates;
+}
+
+async function ttLoadWeek() {
+    const dates = ttWeekDates();
+    const missing = dates.map(x => x.dateStr).filter(s => !(s in ttOverrideCache));
+    if (missing.length && ttClassId) {
+        try {
+            const snap = await db.collection('classes').doc(ttClassId).collection('scheduleOverrides')
+                .where(firebase.firestore.FieldPath.documentId(), 'in', missing).get();
+            const found = {};
+            snap.forEach(d => { found[d.id] = d.data(); });
+            missing.forEach(s => { ttOverrideCache[s] = found[s] || null; });
+        } catch (e) {
+            // ルール未公開・通信失敗など。標準の時間割だけで表示する
+            console.warn('scheduleOverrides の読み込みに失敗しました', e);
+            missing.forEach(s => { ttOverrideCache[s] = null; });
+        }
+    }
+    ttRenderWeek(dates);
+}
+
+function ttMoveWeek(delta) {
+    ttWeekOffset = (delta === 0) ? 0 : ttWeekOffset + delta;
+    ttLoadWeek();
+}
+
+function ttRenderWeek(dates) {
+    const wrap = document.getElementById('tt-week');
+    wrap.innerHTML = '';
+    const todayStr = ttLocalDateStr();
+    document.getElementById('tt-week-range').textContent =
+        dates.length ? `${dates[0].date.getMonth() + 1}/${dates[0].date.getDate()} 〜 ${dates[4].date.getMonth() + 1}/${dates[4].date.getDate()}` : '';
+    dates.forEach(({ dateStr, date }) => {
+        const eff = ttEffectiveFor(dateStr);
+        const col = document.createElement('div');
+        col.className = 'border rounded-lg p-3 ' + (dateStr === todayStr ? 'border-indigo-400 bg-indigo-50' : 'border-gray-200 bg-gray-50');
+        const head = document.createElement('div');
+        head.className = 'font-bold text-gray-700 mb-2 flex items-center gap-2';
+        const title = document.createElement('span');
+        title.textContent = `${date.getMonth() + 1}/${date.getDate()} (${TT_DAY_LABELS[date.getDay()]})`;
+        head.appendChild(title);
+        if (dateStr === todayStr) {
+            const badge = document.createElement('span');
+            badge.className = 'text-xs bg-indigo-500 text-white px-2 py-0.5 rounded-full';
+            badge.textContent = '今日';
+            head.appendChild(badge);
+        }
+        if (eff.overridden) {
+            const badge = document.createElement('span');
+            badge.className = 'text-xs bg-amber-500 text-white px-2 py-0.5 rounded-full';
+            badge.textContent = '変更あり';
+            head.appendChild(badge);
+        }
+        col.appendChild(head);
+        if (eff.entries && eff.entries.length) {
+            eff.entries.forEach(e => {
+                const line = document.createElement('div');
+                line.className = 'text-sm text-gray-700 py-0.5';
+                line.textContent = `${e.period}限 ${e.subject}`;
+                col.appendChild(line);
+            });
+        } else {
+            const none = document.createElement('div');
+            none.className = 'text-sm text-gray-400';
+            none.textContent = '設定なし';
+            col.appendChild(none);
+        }
+        if (eff.overridden && eff.note) {
+            const note = document.createElement('div');
+            note.className = 'text-xs text-amber-600 mt-2';
+            note.textContent = 'メモ: ' + eff.note;
+            col.appendChild(note);
+        }
+        // その日を日表示で開く導線
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'mt-2 text-xs text-blue-600 hover:text-blue-800';
+        openBtn.textContent = 'この日を開く';
+        openBtn.addEventListener('click', () => ttSelectDate(dateStr));
+        col.appendChild(openBtn);
+        wrap.appendChild(col);
+    });
+}
+
+async function ttSelectDate(dateStr) {
+    if (!dateStr) return;
+    ttSelectedDate = dateStr;
+    document.getElementById('tt-date').value = dateStr;
+    ttCloseEditor();
+    await ttLoadDay();
+    document.getElementById('tt-day').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function ttLoadDay() {
+    const dateStr = ttSelectedDate;
+    if (!dateStr || !ttClassId) return;
+    if (!(dateStr in ttOverrideCache)) {
+        try {
+            const doc = await db.collection('classes').doc(ttClassId).collection('scheduleOverrides').doc(dateStr).get();
+            ttOverrideCache[dateStr] = doc.exists ? doc.data() : null;
+        } catch (e) {
+            console.warn('scheduleOverrides の読み込みに失敗しました', e);
+            ttOverrideCache[dateStr] = null;
+        }
+    }
+    if (dateStr !== ttSelectedDate) return; // 取得中に日付が切り替わっていたら破棄する
+    ttRenderDay();
+}
+
+function ttRenderDay() {
+    const wrap = document.getElementById('tt-day');
+    wrap.innerHTML = '';
+    const dateStr = ttSelectedDate;
+    const date = ttParseDateStr(dateStr);
+    const eff = ttEffectiveFor(dateStr);
+
+    const head = document.createElement('div');
+    head.className = 'flex flex-wrap items-center gap-2 mb-3';
+    const title = document.createElement('span');
+    title.className = 'font-bold text-gray-800';
+    title.textContent = `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 (${TT_DAY_LABELS[date.getDay()]})`;
+    head.appendChild(title);
+    const source = document.createElement('span');
+    source.className = 'text-xs px-2 py-0.5 rounded-full ' + (eff.overridden ? 'bg-amber-100 text-amber-700' : 'bg-gray-100 text-gray-500');
+    source.textContent = eff.overridden ? 'その日だけの変更' : '標準の時間割';
+    head.appendChild(source);
+    wrap.appendChild(head);
+
+    if (eff.entries && eff.entries.length) {
+        const list = document.createElement('div');
+        list.className = 'space-y-1 max-w-xl';
+        eff.entries.forEach(e => {
+            const line = document.createElement('div');
+            line.className = 'flex items-center gap-3 bg-gray-50 border border-gray-200 rounded px-3 py-2';
+            const period = document.createElement('span');
+            period.className = 'text-sm text-gray-500 w-10 flex-none';
+            period.textContent = e.period + '限';
+            const subject = document.createElement('span');
+            subject.className = 'text-gray-800';
+            subject.textContent = e.subject;
+            line.appendChild(period);
+            line.appendChild(subject);
+            list.appendChild(line);
+        });
+        wrap.appendChild(list);
+    } else {
+        const none = document.createElement('p');
+        none.className = 'text-gray-400 text-sm';
+        none.textContent = 'この日の時間割は設定されていません。';
+        wrap.appendChild(none);
+    }
+
+    if (eff.overridden && eff.note) {
+        const note = document.createElement('p');
+        note.className = 'text-sm text-amber-600 mt-3';
+        note.textContent = 'メモ: ' + eff.note;
+        wrap.appendChild(note);
+    }
+
+    if (ttCanEdit()) {
+        const btns = document.createElement('div');
+        btns.className = 'flex flex-wrap gap-2 mt-4';
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700';
+        editBtn.textContent = eff.overridden ? 'その日だけ変更を編集' : 'その日だけ変更';
+        editBtn.addEventListener('click', ttOpenEditor);
+        btns.appendChild(editBtn);
+        if (eff.overridden) {
+            const revertBtn = document.createElement('button');
+            revertBtn.type = 'button';
+            revertBtn.className = 'bg-white border border-red-300 text-red-600 px-4 py-2 rounded text-sm hover:bg-red-50';
+            revertBtn.textContent = '変更を取り消して標準に戻す';
+            revertBtn.addEventListener('click', ttRevertOverride);
+            btns.appendChild(revertBtn);
+        }
+        wrap.appendChild(btns);
+    }
+}
+
+// --- その日だけ変更の編集 ---
+
+function ttOpenEditor() {
+    const eff = ttEffectiveFor(ttSelectedDate);
+    const rows = document.getElementById('tt-editor-rows');
+    rows.innerHTML = '';
+    (eff.entries || []).forEach(e => ttAddEditorRow(e.subject));
+    if (!eff.entries || !eff.entries.length) ttAddEditorRow('');
+    document.getElementById('tt-editor-note').value = eff.overridden ? (eff.note || '') : '';
+    document.getElementById('tt-editor').classList.remove('hidden');
+}
+
+function ttCloseEditor() {
+    const ed = document.getElementById('tt-editor');
+    if (ed) ed.classList.add('hidden');
+}
+
+function ttAddEditorRow(subject) {
+    const wrap = document.getElementById('tt-editor-rows');
+    const row = document.createElement('div');
+    row.className = 'flex items-center gap-2';
+    const label = document.createElement('span');
+    label.className = 'tt-period text-sm text-gray-500 w-10 flex-none';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'tt-subject flex-grow border p-2 rounded text-sm';
+    input.placeholder = '科目 (例: 国語)';
+    input.value = subject || '';
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'text-red-500 hover:text-red-700 text-sm flex-none px-1';
+    del.textContent = '削除';
+    del.addEventListener('click', () => { row.remove(); ttRenumberEditorRows(); });
+    row.appendChild(label);
+    row.appendChild(input);
+    row.appendChild(del);
+    wrap.appendChild(row);
+    ttRenumberEditorRows();
+}
+
+function ttRenumberEditorRows() {
+    document.querySelectorAll('#tt-editor-rows .tt-period').forEach((el, i) => { el.textContent = (i + 1) + '限'; });
+}
+
+async function ttSaveOverride() {
+    const dateStr = ttSelectedDate;
+    const subjects = [];
+    document.querySelectorAll('#tt-editor-rows .tt-subject').forEach(inp => {
+        const s = inp.value.trim();
+        if (s) subjects.push(s);
+    });
+    const periods = subjects.map((s, i) => ({ period: i + 1, subject: s }));
+    const note = document.getElementById('tt-editor-note').value.trim();
+    try {
+        await db.collection('classes').doc(ttClassId).collection('scheduleOverrides').doc(dateStr).set({
+            periods: periods,
+            note: note,
+            updatedBy: ttUser.uid,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        ttOverrideCache[dateStr] = { periods: periods, note: note };
+        ttCloseEditor();
+        ttRenderDay();
+        await ttLoadWeek();
+        await showDialog('その日だけの変更を保存しました');
+    } catch (e) {
+        console.error(e);
+        await showDialog('保存に失敗しました: ' + (e && e.message ? e.message : e));
+    }
+}
+
+async function ttRevertOverride() {
+    const dateStr = ttSelectedDate;
+    if (!await showConfirm('その日だけの変更を取り消して、標準の時間割に戻しますか？')) return;
+    try {
+        await db.collection('classes').doc(ttClassId).collection('scheduleOverrides').doc(dateStr).delete();
+        ttOverrideCache[dateStr] = null;
+        ttCloseEditor();
+        ttRenderDay();
+        await ttLoadWeek();
+        await showDialog('標準の時間割に戻しました');
+    } catch (e) {
+        console.error(e);
+        await showDialog('取り消しに失敗しました: ' + (e && e.message ? e.message : e));
+    }
+}

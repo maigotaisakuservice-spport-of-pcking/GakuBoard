@@ -252,3 +252,69 @@ async function deleteTenantAndData(db, tenantId) {
     // 5. Delete Tenant Doc
     await db.collection('tenants').doc(tenantId).delete();
 }
+
+// --- 監査ログ (第3波-b) ---
+// 管理操作のときだけ auditLogs に1件書く共通ヘルパー。読み取り・通常操作では呼ばない。
+// 実行者のプロフィール (名前・役割・所属) は初回だけ取得してキャッシュする。
+// 記録に失敗しても本体の操作は止めない (ベストエフォート)。
+// scope: { schoolId, tenantId } を渡すと、対象側の所属で記録する
+// (例: super_admin が特定テナントを操作した場合はそのテナントの ID を渡す)。
+let __gbAuditActorCache = null; // { uid, name, role, schoolId, tenantId }
+
+async function gbAudit(action, targetType, targetId, targetName, detail, scope) {
+    try {
+        if (typeof auth === 'undefined' || typeof db === 'undefined') return;
+        const user = auth.currentUser;
+        if (!user) return;
+        if (!__gbAuditActorCache || __gbAuditActorCache.uid !== user.uid) {
+            const doc = await db.collection('users').doc(user.uid).get();
+            if (!doc.exists) return;
+            const d = doc.data();
+            __gbAuditActorCache = {
+                uid: user.uid,
+                name: d.name || d.displayName || '',
+                role: d.role || '',
+                schoolId: d.schoolId || null,
+                tenantId: d.tenantId || null
+            };
+        }
+        const a = __gbAuditActorCache;
+        await db.collection('auditLogs').add({
+            actorUid: a.uid,
+            actorName: a.name,
+            actorRole: a.role,
+            action: action || '',
+            targetType: targetType || '',
+            targetId: targetId || '',
+            targetName: targetName || '',
+            detail: String(detail || '').slice(0, 500),
+            schoolId: (scope && scope.schoolId) || a.schoolId || null,
+            tenantId: (scope && scope.tenantId) || a.tenantId || null,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+    } catch (e) {
+        console.warn('監査ログの記録に失敗しました (操作自体は継続します):', e);
+    }
+}
+window.gbAudit = gbAudit;
+
+// --- CSV ダウンロード (第3波-b) ---
+// rows: 2次元配列 (1行目が見出し)。UTF-8 BOM 付きで Excel でも文字化けしない。
+function gbCsvCell(v) {
+    const s = (v === null || v === undefined) ? '' : String(v);
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+function gbDownloadCsv(filename, rows) {
+    const csv = '\uFEFF' + rows.map(r => r.map(gbCsvCell).join(',')).join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+window.gbDownloadCsv = gbDownloadCsv;

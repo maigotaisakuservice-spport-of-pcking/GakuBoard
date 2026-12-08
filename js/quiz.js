@@ -1,0 +1,958 @@
+// 小テストページ (第2波-c)
+// データ分離: 正解は quizzes/{quizId}/key/answerKey に置き、生徒からは読めない
+// (ルールで先生・学校管理者のみに制限)。生徒の回答は quizAnswers に本人の分だけ作成可で、
+// 回答文書には点数を持たせない (作成後不変)。
+// 点数は quizzes/{quizId}/scores/{studentUid} に分離する。生徒は結果公開
+// (resultsPublished=true) の後でなければ自分の scores 文書を読めない (ルールで制限) ため、
+// 公開前に点数を見る経路は無い。採点は先生の画面で key と回答を読んで一括実行し、
+// scores へ書き込む。
+// 結果公開の時に、正解を quizzes.publishedAnswers へ写す。
+// 読み取りは画面表示・操作のタイミングだけ (購読・定期取得はしない)。
+
+let qzUser = null;
+let qzProfile = null;
+let qzClasses = [];            // { id, name, schoolId, tenantId, ... }
+let qzClassId = null;          // 先生・学校管理者が選択中のクラス
+let qzQuizzes = [];            // 先生: 選択中クラスのテスト / 生徒: 自分の全クラスのテスト
+let qzMyAnswers = {};          // 生徒: quizId -> { id, ...data }
+let qzMyScores = {};           // 生徒: quizId -> scores 文書の data (結果公開済みのテストだけ読みに行く)
+let qzDetail = null;           // 先生の詳細表示キャッシュ { quiz, roster, answersByStudent, scoresByStudent, keyAnswers }
+let qzTaking = null;           // 生徒が回答中のテスト
+let qzQuestionSeq = 0;         // 作成フォームの問題ブロック採番
+
+function qzIsStaff() {
+    return qzProfile && (qzProfile.role === 'teacher' || qzProfile.role === 'school_admin');
+}
+
+function qzTsMs(d) {
+    const t = d && d.createdAt;
+    if (!t) return 0;
+    if (typeof t.toDate === 'function') return t.toDate().getTime();
+    if (typeof t.seconds === 'number') return t.seconds * 1000;
+    return 0;
+}
+
+function qzFmtDate(ms) {
+    if (!ms) return '';
+    return new Date(ms).toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' });
+}
+
+function qzCurrentClass() {
+    return qzClasses.find(c => c.id === qzClassId) || null;
+}
+
+function qzClassName(classId) {
+    const c = qzClasses.find(x => x.id === classId);
+    return c ? (c.name || '(名称未設定)') : '';
+}
+
+function qzStatusBadge(quiz) {
+    const badge = document.createElement('span');
+    if (quiz.status === 'open') {
+        badge.className = 'text-xs bg-green-500 text-white px-2 py-0.5 rounded-full';
+        badge.textContent = '受付中';
+    } else {
+        badge.className = 'text-xs bg-gray-400 text-white px-2 py-0.5 rounded-full';
+        badge.textContent = '締め切り';
+    }
+    return badge;
+}
+
+window.__firebaseReady.then(() => {
+    auth.onAuthStateChanged(async user => {
+        if (!user) { window.location.href = 'login.html'; return; }
+        qzUser = user;
+        let doc;
+        try {
+            doc = await db.collection('users').doc(user.uid).get();
+        } catch (e) {
+            console.error(e);
+            await showDialog('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。');
+            window.location.href = 'login.html';
+            return;
+        }
+        if (!doc.exists) {
+            await showDialog('プロフィールが見つかりませんでした。ログイン画面に戻ります。');
+            window.location.href = 'login.html';
+            return;
+        }
+        qzProfile = doc.data();
+        const role = qzProfile.role;
+        if (!['student', 'teacher', 'school_admin'].includes(role)) {
+            await showDialog('権限がありません');
+            window.location.href = 'login.html';
+            return;
+        }
+        const backMap = {
+            teacher: 'teacher-dashboard.html', student: 'student-dashboard.html',
+            school_admin: 'school-admin.html'
+        };
+        document.getElementById('qz-back-link').href = backMap[role] || 'index.html';
+
+        try {
+            await qzLoadClasses();
+        } catch (e) {
+            console.error(e);
+            await showDialog('クラスの読み込みに失敗しました。');
+        }
+        document.getElementById('loading').classList.add('hidden');
+        if (!qzClasses.length) {
+            document.getElementById('empty').classList.remove('hidden');
+            return;
+        }
+        document.getElementById('main').classList.remove('hidden');
+
+        const select = document.getElementById('qz-class-select');
+        select.innerHTML = '';
+        qzClasses.forEach(c => {
+            const opt = document.createElement('option');
+            opt.value = c.id;
+            opt.textContent = c.name || '(名称未設定)';
+            select.appendChild(opt);
+        });
+
+        if (qzIsStaff()) {
+            document.getElementById('teacher-area').classList.remove('hidden');
+            select.classList.toggle('hidden', qzClasses.length <= 1);
+            select.onchange = e => qzSelectClass(e.target.value);
+            const paramClassId = new URLSearchParams(window.location.search).get('classId');
+            const initial = (paramClassId && qzClasses.some(c => c.id === paramClassId)) ? paramClassId : qzClasses[0].id;
+            select.value = initial;
+            await qzSelectClass(initial);
+        } else {
+            // 生徒は全クラス分をまとめて表示するのでクラス選択は出さない
+            select.classList.add('hidden');
+            document.getElementById('student-area').classList.remove('hidden');
+            await qzLoadStudentData();
+        }
+    });
+});
+
+// timetable.js と同じ取得方法 (先生・生徒は自分の所属クラス、管理者は自校のクラス)
+async function qzLoadClasses() {
+    qzClasses = [];
+    const role = qzProfile.role;
+    const push = d => qzClasses.push({ id: d.id, ...d.data() });
+    if (role === 'student' || role === 'teacher') {
+        const ids = new Set();
+        if (qzProfile.classId) ids.add(qzProfile.classId);
+        if (Array.isArray(qzProfile.affiliations)) qzProfile.affiliations.forEach(a => { if (a && a.classId) ids.add(a.classId); });
+        const arr = Array.from(ids);
+        for (let i = 0; i < arr.length; i += 10) {
+            const chunk = arr.slice(i, i + 10);
+            const snap = await db.collection('classes').where(firebase.firestore.FieldPath.documentId(), 'in', chunk).get();
+            snap.forEach(push);
+        }
+    } else if (role === 'school_admin' && qzProfile.schoolId) {
+        const snap = await db.collection('classes').where('schoolId', '==', qzProfile.schoolId).get();
+        snap.forEach(push);
+    }
+    qzClasses.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
+}
+
+// ============================================================
+// 先生・学校管理者
+// ============================================================
+
+async function qzSelectClass(classId) {
+    qzClassId = classId;
+    qzCloseEditor();
+    qzCloseDetail();
+    await qzLoadQuizzes();
+}
+
+async function qzLoadQuizzes() {
+    qzQuizzes = [];
+    if (!qzClassId) { qzRenderList(); return; }
+    try {
+        const snap = await db.collection('quizzes').where('classId', '==', qzClassId).get();
+        snap.forEach(d => qzQuizzes.push({ id: d.id, ...d.data() }));
+        qzQuizzes.sort((a, b) => qzTsMs(b) - qzTsMs(a));
+    } catch (e) {
+        console.error(e);
+        await showDialog('テスト一覧の読み込みに失敗しました: ' + (e && e.message ? e.message : e));
+    }
+    qzRenderList();
+}
+
+function qzRenderList() {
+    const wrap = document.getElementById('qz-list');
+    wrap.innerHTML = '';
+    if (!qzQuizzes.length) {
+        const none = document.createElement('p');
+        none.className = 'text-gray-400 text-sm';
+        none.textContent = 'このクラスのテストはまだありません。「新しいテストを作る」から作成できます。';
+        wrap.appendChild(none);
+        return;
+    }
+    qzQuizzes.forEach(quiz => {
+        const card = document.createElement('div');
+        card.className = 'border border-gray-200 rounded-lg p-3 flex flex-wrap items-center gap-2';
+        const title = document.createElement('span');
+        title.className = 'font-bold text-gray-800';
+        title.textContent = quiz.title || '(タイトルなし)';
+        card.appendChild(title);
+        card.appendChild(qzStatusBadge(quiz));
+        if (quiz.resultsPublished) {
+            const pub = document.createElement('span');
+            pub.className = 'text-xs bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full';
+            pub.textContent = '結果公開済み';
+            card.appendChild(pub);
+        }
+        const meta = document.createElement('span');
+        meta.className = 'text-xs text-gray-400';
+        meta.textContent = (Array.isArray(quiz.questions) ? quiz.questions.length : 0) + ' 問' + (qzTsMs(quiz) ? ' ・ ' + qzFmtDate(qzTsMs(quiz)) + ' 作成' : '');
+        card.appendChild(meta);
+        const spacer = document.createElement('span');
+        spacer.className = 'flex-grow';
+        card.appendChild(spacer);
+
+        const detailBtn = document.createElement('button');
+        detailBtn.type = 'button';
+        detailBtn.className = 'gb-btn gb-btn-sm';
+        detailBtn.textContent = '回答状況・結果';
+        detailBtn.addEventListener('click', () => qzOpenDetail(quiz.id));
+        card.appendChild(detailBtn);
+
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'gb-btn gb-btn-sm';
+        toggleBtn.textContent = quiz.status === 'open' ? '締め切る' : '受付を再開';
+        toggleBtn.addEventListener('click', () => qzToggleStatus(quiz));
+        card.appendChild(toggleBtn);
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'text-sm text-red-500 hover:text-red-700 px-2';
+        delBtn.textContent = '削除';
+        delBtn.addEventListener('click', () => qzDeleteQuiz(quiz));
+        card.appendChild(delBtn);
+
+        wrap.appendChild(card);
+    });
+}
+
+async function qzToggleStatus(quiz) {
+    const next = quiz.status === 'open' ? 'closed' : 'open';
+    if (next === 'closed' && !await showConfirm('「' + (quiz.title || '') + '」を受付締め切りにしますか？生徒は回答できなくなります。')) return;
+    try {
+        await db.collection('quizzes').doc(quiz.id).update({ status: next });
+        quiz.status = next;
+        qzRenderList();
+        if (qzDetail && qzDetail.quiz.id === quiz.id) qzDetail.quiz.status = next;
+    } catch (e) {
+        console.error(e);
+        await showDialog('状態の変更に失敗しました: ' + (e && e.message ? e.message : e));
+    }
+}
+
+async function qzDeleteQuiz(quiz) {
+    if (!await showConfirm('「' + (quiz.title || '') + '」を削除しますか？生徒の回答もすべて消えます。')) return;
+    try {
+        const snap = await db.collection('quizAnswers').where('quizId', '==', quiz.id).get();
+        const refs = [];
+        snap.forEach(d => refs.push(db.collection('quizAnswers').doc(d.id)));
+        const scoreSnap = await db.collection('quizzes').doc(quiz.id).collection('scores').get();
+        scoreSnap.forEach(d => refs.push(d.ref));
+        refs.push(db.collection('quizzes').doc(quiz.id).collection('key').doc('answerKey'));
+        refs.push(db.collection('quizzes').doc(quiz.id));
+        for (let i = 0; i < refs.length; i += 400) {
+            const batch = db.batch();
+            refs.slice(i, i + 400).forEach(r => batch.delete(r));
+            await batch.commit();
+        }
+        if (qzDetail && qzDetail.quiz.id === quiz.id) qzCloseDetail();
+        await qzLoadQuizzes();
+        await showDialog('削除しました');
+    } catch (e) {
+        console.error(e);
+        await showDialog('削除に失敗しました: ' + (e && e.message ? e.message : e));
+    }
+}
+
+// --- テスト作成 ---
+
+function qzOpenEditor() {
+    const cls = qzCurrentClass();
+    if (!cls) { showDialog('クラスが選択されていません'); return; }
+    document.getElementById('qz-editor-class').textContent = cls.name || '(名称未設定)';
+    document.getElementById('qz-title').value = '';
+    document.getElementById('qz-questions').innerHTML = '';
+    qzAddQuestion();
+    document.getElementById('qz-editor').classList.remove('hidden');
+    document.getElementById('qz-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function qzCloseEditor() {
+    const ed = document.getElementById('qz-editor');
+    if (ed) ed.classList.add('hidden');
+}
+
+function qzAddQuestion() {
+    const wrap = document.getElementById('qz-questions');
+    if (wrap.children.length >= 20) { showDialog('問題は20問までにしてください'); return; }
+    const seq = ++qzQuestionSeq;
+    const block = document.createElement('div');
+    block.className = 'qz-q border border-gray-200 rounded-lg p-3 space-y-2 bg-gray-50';
+
+    const head = document.createElement('div');
+    head.className = 'flex items-center gap-2';
+    const label = document.createElement('span');
+    label.className = 'qz-q-label font-bold text-sm text-gray-700';
+    head.appendChild(label);
+    const spacer = document.createElement('span');
+    spacer.className = 'flex-grow';
+    head.appendChild(spacer);
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'text-sm text-red-500 hover:text-red-700';
+    delBtn.textContent = 'この問題を削除';
+    delBtn.addEventListener('click', () => { block.remove(); qzRenumberQuestions(); });
+    head.appendChild(delBtn);
+    block.appendChild(head);
+
+    const text = document.createElement('input');
+    text.type = 'text';
+    text.className = 'qz-q-text w-full border p-2 rounded text-sm bg-white';
+    text.placeholder = '問題文';
+    block.appendChild(text);
+
+    const choices = document.createElement('div');
+    choices.className = 'qz-choices space-y-2';
+    block.appendChild(choices);
+
+    const addChoiceBtn = document.createElement('button');
+    addChoiceBtn.type = 'button';
+    addChoiceBtn.className = 'text-sm text-blue-600 hover:text-blue-800';
+    addChoiceBtn.textContent = '＋ 選択肢を追加';
+    addChoiceBtn.addEventListener('click', () => qzAddChoice(block, seq, ''));
+    block.appendChild(addChoiceBtn);
+
+    const hint = document.createElement('p');
+    hint.className = 'text-xs text-gray-400';
+    hint.textContent = '正解の選択肢にチェックを入れてください。';
+    block.appendChild(hint);
+
+    wrap.appendChild(block);
+    qzAddChoice(block, seq, '');
+    qzAddChoice(block, seq, '');
+    qzAddChoice(block, seq, '');
+    qzAddChoice(block, seq, '');
+    qzRenumberQuestions();
+}
+
+function qzAddChoice(block, seq, value) {
+    const choices = block.querySelector('.qz-choices');
+    if (choices.children.length >= 6) { showDialog('選択肢は6つまでにしてください'); return; }
+    const row = document.createElement('div');
+    row.className = 'flex items-center gap-2';
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'qz-correct-' + seq;
+    radio.className = 'qz-choice-correct flex-none';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'qz-choice-text flex-grow border p-2 rounded text-sm bg-white';
+    input.placeholder = '選択肢';
+    input.value = value || '';
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'text-red-500 hover:text-red-700 text-sm flex-none px-1';
+    del.textContent = '削除';
+    del.addEventListener('click', () => {
+        if (choices.children.length <= 2) { showDialog('選択肢は2つ以上必要です'); return; }
+        row.remove();
+    });
+    row.appendChild(radio);
+    row.appendChild(input);
+    row.appendChild(del);
+    choices.appendChild(row);
+}
+
+function qzRenumberQuestions() {
+    document.querySelectorAll('#qz-questions .qz-q').forEach((el, i) => {
+        const label = el.querySelector('.qz-q-label');
+        if (label) label.textContent = '問題 ' + (i + 1);
+    });
+}
+
+async function qzSaveQuiz() {
+    const cls = qzCurrentClass();
+    if (!cls) { await showDialog('クラスが選択されていません'); return; }
+    const title = document.getElementById('qz-title').value.trim();
+    if (!title) { await showDialog('タイトルを入力してください'); return; }
+
+    const questions = [];
+    const answers = [];
+    const blocks = document.querySelectorAll('#qz-questions .qz-q');
+    if (!blocks.length) { await showDialog('問題を1つ以上追加してください'); return; }
+    for (let i = 0; i < blocks.length; i++) {
+        const block = blocks[i];
+        const text = block.querySelector('.qz-q-text').value.trim();
+        if (!text) { await showDialog('問題 ' + (i + 1) + ' の問題文を入力してください'); return; }
+        const choices = [];
+        let correct = -1;
+        block.querySelectorAll('.qz-choices > div').forEach((row, ci) => {
+            const v = row.querySelector('.qz-choice-text').value.trim();
+            if (v) {
+                if (row.querySelector('.qz-choice-correct').checked) correct = choices.length;
+                choices.push(v);
+            }
+        });
+        if (choices.length < 2) { await showDialog('問題 ' + (i + 1) + ' の選択肢は2つ以上入力してください'); return; }
+        if (correct < 0) { await showDialog('問題 ' + (i + 1) + ' の正解を選んでください'); return; }
+        questions.push({ text: text, choices: choices });
+        answers.push(correct);
+    }
+
+    try {
+        const ref = db.collection('quizzes').doc();
+        await ref.set({
+            title: title,
+            classId: cls.id,
+            schoolId: cls.schoolId || qzProfile.schoolId || null,
+            tenantId: cls.tenantId || qzProfile.tenantId || null,
+            createdBy: qzUser.uid,
+            questions: questions,
+            status: 'open',
+            resultsPublished: false,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        try {
+            await ref.collection('key').doc('answerKey').set({ answers: answers });
+        } catch (e) {
+            // 正解の保存に失敗したら、テスト本体だけが残らないよう消してから失敗として扱う
+            try { await ref.delete(); } catch (_) { /* 掃除の失敗は無視 */ }
+            throw e;
+        }
+        qzCloseEditor();
+        await qzLoadQuizzes();
+        await showDialog('テストを作成しました。受付中です。');
+    } catch (e) {
+        console.error(e);
+        await showDialog('作成に失敗しました: ' + (e && e.message ? e.message : e));
+    }
+}
+
+// --- 回答状況・採点・公開 ---
+
+// stats.js と同じ取得方法 (自校・自テナントの生徒から対象クラス分を抜く)
+async function qzLoadRoster(quiz) {
+    const cls = qzClasses.find(c => c.id === quiz.classId);
+    const schoolId = (cls && cls.schoolId) || qzProfile.schoolId;
+    const tenantId = (cls && cls.tenantId) || qzProfile.tenantId;
+    const snap = await db.collection('users')
+        .where('schoolId', '==', schoolId)
+        .where('tenantId', '==', tenantId)
+        .where('role', '==', 'student').get();
+    const students = [];
+    snap.forEach(doc => {
+        const d = doc.data();
+        if (d.classId === quiz.classId || (d.affiliations && d.affiliations.some(a => a.classId === quiz.classId))) {
+            students.push({ id: doc.id, ...d });
+        }
+    });
+    students.sort((a, b) => (a.attendanceNumber || 999) - (b.attendanceNumber || 999));
+    return students;
+}
+
+async function qzFetchKeyAnswers(quizId) {
+    try {
+        const keyDoc = await db.collection('quizzes').doc(quizId).collection('key').doc('answerKey').get();
+        if (keyDoc.exists && Array.isArray(keyDoc.data().answers)) return keyDoc.data().answers;
+    } catch (e) {
+        console.warn('正解の読み込みに失敗しました', e);
+    }
+    return null;
+}
+
+async function qzOpenDetail(quizId) {
+    const quiz = qzQuizzes.find(q => q.id === quizId);
+    if (!quiz) return;
+    document.getElementById('qz-detail-title').textContent = quiz.title || '(タイトルなし)';
+    const body = document.getElementById('qz-detail-body');
+    body.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
+    document.getElementById('qz-detail').classList.remove('hidden');
+    document.getElementById('qz-detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    try {
+        const [roster, ansSnap, scoreSnap, keyAnswers] = await Promise.all([
+            qzLoadRoster(quiz),
+            db.collection('quizAnswers').where('quizId', '==', quizId).get(),
+            db.collection('quizzes').doc(quizId).collection('scores').get(),
+            qzFetchKeyAnswers(quizId)
+        ]);
+        const answersByStudent = {};
+        ansSnap.forEach(d => { answersByStudent[d.data().studentId] = { id: d.id, ...d.data() }; });
+        const scoresByStudent = {};
+        scoreSnap.forEach(d => { scoresByStudent[d.id] = d.data(); });
+        qzDetail = { quiz: quiz, roster: roster, answersByStudent: answersByStudent, scoresByStudent: scoresByStudent, keyAnswers: keyAnswers };
+        qzRenderDetail();
+    } catch (e) {
+        console.error(e);
+        body.innerHTML = '';
+        const p = document.createElement('p');
+        p.className = 'text-red-500 text-sm';
+        p.textContent = '読み込みに失敗しました: ' + (e && e.message ? e.message : e);
+        body.appendChild(p);
+    }
+}
+
+function qzCloseDetail() {
+    const el = document.getElementById('qz-detail');
+    if (el) el.classList.add('hidden');
+    qzDetail = null;
+}
+
+function qzRenderDetail() {
+    if (!qzDetail) return;
+    const { quiz, roster, answersByStudent, scoresByStudent, keyAnswers } = qzDetail;
+    const body = document.getElementById('qz-detail-body');
+    body.innerHTML = '';
+
+    const total = Array.isArray(quiz.questions) ? quiz.questions.length : 0;
+    const answeredCount = Object.keys(answersByStudent).length;
+    const gradedCount = Object.keys(scoresByStudent).length;
+
+    const summary = document.createElement('div');
+    summary.className = 'flex flex-wrap items-center gap-2 mb-4';
+    const sumText = document.createElement('span');
+    sumText.className = 'text-sm text-gray-600';
+    sumText.textContent = '回答済み ' + answeredCount + ' 人（名簿 ' + roster.length + ' 人）・ 採点済み ' + gradedCount + ' 件 ・ 全 ' + total + ' 問';
+    summary.appendChild(sumText);
+    summary.appendChild(qzStatusBadge(quiz));
+    if (quiz.resultsPublished) {
+        const pub = document.createElement('span');
+        pub.className = 'text-xs bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full';
+        pub.textContent = '結果公開済み';
+        summary.appendChild(pub);
+    }
+    const spacer = document.createElement('span');
+    spacer.className = 'flex-grow';
+    summary.appendChild(spacer);
+
+    const gradeBtn = document.createElement('button');
+    gradeBtn.type = 'button';
+    gradeBtn.className = 'bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700';
+    gradeBtn.textContent = '採点する';
+    gradeBtn.disabled = answeredCount === 0;
+    if (answeredCount === 0) gradeBtn.className = 'bg-gray-300 text-gray-500 px-4 py-2 rounded text-sm';
+    gradeBtn.addEventListener('click', qzGrade);
+    summary.appendChild(gradeBtn);
+
+    if (!quiz.resultsPublished) {
+        const pubBtn = document.createElement('button');
+        pubBtn.type = 'button';
+        pubBtn.className = 'bg-indigo-600 text-white px-4 py-2 rounded text-sm hover:bg-indigo-700';
+        pubBtn.textContent = '結果を公開する';
+        pubBtn.disabled = gradedCount === 0;
+        if (gradedCount === 0) pubBtn.className = 'bg-gray-300 text-gray-500 px-4 py-2 rounded text-sm';
+        pubBtn.addEventListener('click', qzPublish);
+        summary.appendChild(pubBtn);
+    }
+    body.appendChild(summary);
+
+    if (!keyAnswers) {
+        const warn = document.createElement('p');
+        warn.className = 'text-sm text-amber-600 mb-3';
+        warn.textContent = '正解データを読み込めませんでした。採点と見直し表示はできません。';
+        body.appendChild(warn);
+    }
+
+    const list = document.createElement('div');
+    list.className = 'space-y-2';
+    const rosterIds = new Set(roster.map(s => s.id));
+    roster.forEach(s => list.appendChild(qzDetailRow(quiz, s, answersByStudent[s.id], scoresByStudent[s.id], keyAnswers)));
+    // 名簿から外れた生徒 (転出等) の回答も落とさない
+    Object.values(answersByStudent).forEach(a => {
+        if (!rosterIds.has(a.studentId)) {
+            list.appendChild(qzDetailRow(quiz, { id: a.studentId, name: a.studentName || '(名前なし)' }, a, scoresByStudent[a.studentId], keyAnswers));
+        }
+    });
+    if (!roster.length && !answeredCount) {
+        const none = document.createElement('p');
+        none.className = 'text-gray-400 text-sm';
+        none.textContent = 'このクラスの生徒が見つかりませんでした。';
+        list.appendChild(none);
+    }
+    body.appendChild(list);
+}
+
+function qzDetailRow(quiz, student, answer, scoreEntry, keyAnswers) {
+    const total = Array.isArray(quiz.questions) ? quiz.questions.length : 0;
+    const row = document.createElement('div');
+    row.className = 'border border-gray-200 rounded-lg p-3';
+    const head = document.createElement('div');
+    head.className = 'flex flex-wrap items-center gap-2';
+    const name = document.createElement('span');
+    name.className = 'font-bold text-gray-800';
+    name.textContent = (student.attendanceNumber ? student.attendanceNumber + '番 ' : '') + (student.name || '(名前なし)');
+    head.appendChild(name);
+    const state = document.createElement('span');
+    if (answer) {
+        state.className = 'text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full';
+        state.textContent = '回答済み';
+    } else {
+        state.className = 'text-xs bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full';
+        state.textContent = '未回答';
+    }
+    head.appendChild(state);
+    if (answer && scoreEntry && scoreEntry.score != null) {
+        const score = document.createElement('span');
+        score.className = 'text-sm font-bold text-indigo-700';
+        score.textContent = scoreEntry.score + ' / ' + total + ' 点';
+        head.appendChild(score);
+    }
+    const spacer = document.createElement('span');
+    spacer.className = 'flex-grow';
+    head.appendChild(spacer);
+    row.appendChild(head);
+
+    if (answer && keyAnswers) {
+        const reviewWrap = document.createElement('div');
+        reviewWrap.className = 'hidden mt-3 space-y-3';
+        (quiz.questions || []).forEach((q, qi) => {
+            reviewWrap.appendChild(qzReviewQuestion(q, qi, answer.answers ? answer.answers[qi] : null, keyAnswers[qi], true));
+        });
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'text-sm text-blue-600 hover:text-blue-800';
+        toggle.textContent = '回答を見る';
+        toggle.addEventListener('click', () => {
+            const opening = reviewWrap.classList.contains('hidden');
+            reviewWrap.classList.toggle('hidden');
+            toggle.textContent = opening ? '回答を閉じる' : '回答を見る';
+        });
+        head.appendChild(toggle);
+        row.appendChild(reviewWrap);
+    }
+    return row;
+}
+
+// 1問分の見直し表示 (先生用・生徒用で共用)。showCorrect=false の場合は正解を出さない。
+function qzReviewQuestion(q, qi, myAnswer, correctAnswer, showCorrect) {
+    const block = document.createElement('div');
+    block.className = 'border border-gray-100 rounded-lg p-3 bg-gray-50';
+    const title = document.createElement('p');
+    title.className = 'font-bold text-sm text-gray-800 mb-2';
+    const isCorrect = myAnswer != null && correctAnswer != null && myAnswer === correctAnswer;
+    title.textContent = '問題 ' + (qi + 1) + ': ' + (q.text || '') + (showCorrect ? (isCorrect ? ' （○）' : ' （×）') : '');
+    block.appendChild(title);
+    (q.choices || []).forEach((choice, ci) => {
+        const line = document.createElement('div');
+        let cls = 'text-sm px-2 py-1 rounded ';
+        let mark = '';
+        if (showCorrect && ci === correctAnswer) { cls += 'bg-green-100 text-green-800'; mark = ' ← 正解'; }
+        if (ci === myAnswer) { cls += (showCorrect && !isCorrect) ? ' bg-red-100 text-red-800' : ' font-bold'; mark += ' ← あなたの回答'; }
+        line.className = cls || 'text-sm px-2 py-1';
+        line.textContent = (ci + 1) + '. ' + choice + mark;
+        block.appendChild(line);
+    });
+    if (myAnswer == null) {
+        const none = document.createElement('p');
+        none.className = 'text-xs text-gray-400 mt-1';
+        none.textContent = '（未回答）';
+        block.appendChild(none);
+    }
+    return block;
+}
+
+async function qzGrade() {
+    if (!qzDetail) return;
+    const { quiz, keyAnswers } = qzDetail;
+    if (!keyAnswers) { await showDialog('正解データが無いため採点できません'); return; }
+    if (!await showConfirm('全員の回答を採点しますか？（採点済みの回答も再計算します）')) return;
+    try {
+        const snap = await db.collection('quizAnswers').where('quizId', '==', quiz.id).get();
+        const updates = [];
+        snap.forEach(d => {
+            const a = d.data();
+            let score = 0;
+            (quiz.questions || []).forEach((q, qi) => {
+                if (a.answers && a.answers[qi] != null && a.answers[qi] === keyAnswers[qi]) score++;
+            });
+            updates.push({ studentId: a.studentId, score: score });
+        });
+        if (!updates.length) { await showDialog('回答がありません'); return; }
+        // 点数は回答文書ではなく quizzes/{quizId}/scores/{studentUid} に書く
+        // (生徒は結果公開まで自分の scores 文書を読めない)
+        const scoresRef = db.collection('quizzes').doc(quiz.id).collection('scores');
+        for (let i = 0; i < updates.length; i += 400) {
+            const batch = db.batch();
+            updates.slice(i, i + 400).forEach(u => {
+                batch.set(scoresRef.doc(u.studentId), {
+                    score: u.score,
+                    gradedAt: firebase.firestore.FieldValue.serverTimestamp(),
+                    studentId: u.studentId
+                });
+            });
+            await batch.commit();
+        }
+        await qzOpenDetail(quiz.id);
+        await showDialog('採点しました（' + updates.length + ' 件）');
+    } catch (e) {
+        console.error(e);
+        await showDialog('採点に失敗しました: ' + (e && e.message ? e.message : e));
+    }
+}
+
+async function qzPublish() {
+    if (!qzDetail) return;
+    const { quiz, keyAnswers } = qzDetail;
+    if (!keyAnswers) { await showDialog('正解データが無いため公開できません'); return; }
+    if (!await showConfirm('結果を公開しますか？生徒が自分の点数と正解を見られるようになります。')) return;
+    try {
+        await db.collection('quizzes').doc(quiz.id).update({
+            resultsPublished: true,
+            publishedAnswers: keyAnswers
+        });
+        quiz.resultsPublished = true;
+        quiz.publishedAnswers = keyAnswers;
+        qzRenderList();
+        qzRenderDetail();
+        await showDialog('結果を公開しました');
+    } catch (e) {
+        console.error(e);
+        await showDialog('公開に失敗しました: ' + (e && e.message ? e.message : e));
+    }
+}
+
+// ============================================================
+// 生徒
+// ============================================================
+
+async function qzLoadStudentData() {
+    qzQuizzes = [];
+    qzMyAnswers = {};
+    qzMyScores = {};
+    try {
+        for (const cls of qzClasses) {
+            const snap = await db.collection('quizzes').where('classId', '==', cls.id).get();
+            snap.forEach(d => qzQuizzes.push({ id: d.id, ...d.data() }));
+        }
+        qzQuizzes.sort((a, b) => qzTsMs(b) - qzTsMs(a));
+        const ansSnap = await db.collection('quizAnswers').where('studentId', '==', qzUser.uid).get();
+        ansSnap.forEach(d => { qzMyAnswers[d.data().quizId] = { id: d.id, ...d.data() }; });
+        // 自分の点数は scores から読む。結果公開済みのテストだけが読み取り可
+        // (公開前はルールで拒否されるため、読みに行かない)
+        const published = qzQuizzes.filter(q => q.resultsPublished && qzMyAnswers[q.id]);
+        await Promise.all(published.map(async q => {
+            try {
+                const s = await db.collection('quizzes').doc(q.id).collection('scores').doc(qzUser.uid).get();
+                if (s.exists) qzMyScores[q.id] = s.data();
+            } catch (err) {
+                console.error(err);
+            }
+        }));
+    } catch (e) {
+        console.error(e);
+        await showDialog('テスト一覧の読み込みに失敗しました: ' + (e && e.message ? e.message : e));
+    }
+    qzRenderStudentList();
+}
+
+function qzRenderStudentList() {
+    const wrap = document.getElementById('qz-student-list');
+    wrap.innerHTML = '';
+    if (!qzQuizzes.length) {
+        const none = document.createElement('p');
+        none.className = 'text-gray-400 text-sm';
+        none.textContent = 'テストはまだありません。';
+        wrap.appendChild(none);
+        return;
+    }
+    qzQuizzes.forEach(quiz => {
+        const my = qzMyAnswers[quiz.id];
+        const total = Array.isArray(quiz.questions) ? quiz.questions.length : 0;
+        const card = document.createElement('div');
+        card.className = 'border border-gray-200 rounded-lg p-3 flex flex-wrap items-center gap-2';
+        const title = document.createElement('span');
+        title.className = 'font-bold text-gray-800';
+        title.textContent = quiz.title || '(タイトルなし)';
+        card.appendChild(title);
+        if (qzClasses.length > 1) {
+            const cls = document.createElement('span');
+            cls.className = 'text-xs text-gray-400';
+            cls.textContent = qzClassName(quiz.classId);
+            card.appendChild(cls);
+        }
+        card.appendChild(qzStatusBadge(quiz));
+        const spacer = document.createElement('span');
+        spacer.className = 'flex-grow';
+        card.appendChild(spacer);
+
+        if (my) {
+            const state = document.createElement('span');
+            state.className = 'text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full';
+            state.textContent = '回答済み';
+            card.appendChild(state);
+            const myScore = qzMyScores[quiz.id];
+            if (quiz.resultsPublished && myScore && myScore.score != null) {
+                const score = document.createElement('span');
+                score.className = 'text-sm font-bold text-indigo-700';
+                score.textContent = myScore.score + ' / ' + total + ' 点';
+                card.appendChild(score);
+                const reviewBtn = document.createElement('button');
+                reviewBtn.type = 'button';
+                reviewBtn.className = 'gb-btn gb-btn-sm';
+                reviewBtn.textContent = '見直し';
+                reviewBtn.addEventListener('click', () => qzOpenReview(quiz.id));
+                card.appendChild(reviewBtn);
+            } else if (quiz.resultsPublished) {
+                const wait = document.createElement('span');
+                wait.className = 'text-xs text-gray-400';
+                wait.textContent = 'まだ公開されていません';
+                card.appendChild(wait);
+            } else {
+                const wait = document.createElement('span');
+                wait.className = 'text-xs text-gray-400';
+                wait.textContent = '結果は公開後に見られます';
+                card.appendChild(wait);
+            }
+        } else if (quiz.status === 'open') {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700';
+            btn.textContent = '回答する';
+            btn.addEventListener('click', () => qzOpenTake(quiz.id));
+            card.appendChild(btn);
+        } else {
+            const closed = document.createElement('span');
+            closed.className = 'text-xs text-gray-400';
+            closed.textContent = '締め切りました（未回答）';
+            card.appendChild(closed);
+        }
+        wrap.appendChild(card);
+    });
+}
+
+function qzOpenTake(quizId) {
+    const quiz = qzQuizzes.find(q => q.id === quizId);
+    if (!quiz || quiz.status !== 'open' || qzMyAnswers[quizId]) return;
+    qzTaking = quiz;
+    document.getElementById('qz-take-title').textContent = quiz.title || '(タイトルなし)';
+    const body = document.getElementById('qz-take-body');
+    body.innerHTML = '';
+    (quiz.questions || []).forEach((q, qi) => {
+        const block = document.createElement('div');
+        block.className = 'border border-gray-100 rounded-lg p-3 bg-gray-50';
+        const title = document.createElement('p');
+        title.className = 'font-bold text-sm text-gray-800 mb-2';
+        title.textContent = '問題 ' + (qi + 1) + ': ' + (q.text || '');
+        block.appendChild(title);
+        (q.choices || []).forEach((choice, ci) => {
+            const label = document.createElement('label');
+            label.className = 'flex items-center gap-2 text-sm px-2 py-1 rounded hover:bg-white cursor-pointer';
+            const radio = document.createElement('input');
+            radio.type = 'radio';
+            radio.name = 'qz-take-' + qi;
+            radio.value = String(ci);
+            const span = document.createElement('span');
+            span.textContent = (ci + 1) + '. ' + choice;
+            label.appendChild(radio);
+            label.appendChild(span);
+            block.appendChild(label);
+        });
+        body.appendChild(block);
+    });
+    document.getElementById('qz-student-list-section').classList.add('hidden');
+    document.getElementById('qz-review').classList.add('hidden');
+    document.getElementById('qz-take').classList.remove('hidden');
+    document.getElementById('qz-take').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function qzCloseTake() {
+    qzTaking = null;
+    document.getElementById('qz-take').classList.add('hidden');
+    document.getElementById('qz-student-list-section').classList.remove('hidden');
+}
+
+async function qzSubmitAnswers() {
+    const quiz = qzTaking;
+    if (!quiz) return;
+    const answers = [];
+    for (let qi = 0; qi < (quiz.questions || []).length; qi++) {
+        const checked = document.querySelector('input[name="qz-take-' + qi + '"]:checked');
+        if (!checked) { await showDialog('問題 ' + (qi + 1) + ' が未回答です。すべて回答してください。'); return; }
+        answers.push(parseInt(checked.value, 10));
+    }
+    if (!await showConfirm('回答を送信しますか？送信は1回だけで、あとから変更できません。')) return;
+    try {
+        // 二重送信の最終確認 (受付状態も合わせて再確認する)
+        const quizDoc = await db.collection('quizzes').doc(quiz.id).get();
+        if (!quizDoc.exists || quizDoc.data().status !== 'open') {
+            await showDialog('このテストは受付が終了しています。');
+            qzCloseTake();
+            await qzLoadStudentData();
+            return;
+        }
+        const dup = await db.collection('quizAnswers')
+            .where('quizId', '==', quiz.id)
+            .where('studentId', '==', qzUser.uid)
+            .limit(1).get();
+        if (!dup.empty) {
+            await showDialog('すでに回答済みです。');
+            qzCloseTake();
+            await qzLoadStudentData();
+            return;
+        }
+        const cls = qzClasses.find(c => c.id === quiz.classId);
+        const ref = await db.collection('quizAnswers').add({
+            quizId: quiz.id,
+            classId: quiz.classId,
+            schoolId: quiz.schoolId || (cls && cls.schoolId) || qzProfile.schoolId || null,
+            tenantId: quiz.tenantId || (cls && cls.tenantId) || qzProfile.tenantId || null,
+            studentId: qzUser.uid,
+            studentName: qzProfile.name || '',
+            answers: answers,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        qzMyAnswers[quiz.id] = { id: ref.id, quizId: quiz.id, answers: answers };
+        qzCloseTake();
+        qzRenderStudentList();
+        await showDialog('回答を送信しました');
+    } catch (e) {
+        console.error(e);
+        await showDialog('送信に失敗しました: ' + (e && e.message ? e.message : e));
+    }
+}
+
+function qzOpenReview(quizId) {
+    const quiz = qzQuizzes.find(q => q.id === quizId);
+    const my = qzMyAnswers[quizId];
+    if (!quiz || !my || !quiz.resultsPublished) return;
+    document.getElementById('qz-review-title').textContent = quiz.title || '(タイトルなし)';
+    const body = document.getElementById('qz-review-body');
+    body.innerHTML = '';
+    const total = Array.isArray(quiz.questions) ? quiz.questions.length : 0;
+    const myScore = qzMyScores[quizId];
+    if (myScore && myScore.score != null) {
+        const score = document.createElement('p');
+        score.className = 'text-lg font-bold text-indigo-700';
+        score.textContent = 'あなたの点数: ' + myScore.score + ' / ' + total + ' 点';
+        body.appendChild(score);
+    } else {
+        const note = document.createElement('p');
+        note.className = 'text-sm text-gray-400';
+        note.textContent = '点数はまだ公開されていません。';
+        body.appendChild(note);
+    }
+    const correct = Array.isArray(quiz.publishedAnswers) ? quiz.publishedAnswers : null;
+    if (!correct) {
+        const note = document.createElement('p');
+        note.className = 'text-sm text-gray-400';
+        note.textContent = '正解データが公開されていないため、自分の回答だけを表示します。';
+        body.appendChild(note);
+    }
+    (quiz.questions || []).forEach((q, qi) => {
+        body.appendChild(qzReviewQuestion(q, qi, my.answers ? my.answers[qi] : null, correct ? correct[qi] : null, !!correct));
+    });
+    document.getElementById('qz-student-list-section').classList.add('hidden');
+    document.getElementById('qz-take').classList.add('hidden');
+    document.getElementById('qz-review').classList.remove('hidden');
+    document.getElementById('qz-review').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function qzCloseReview() {
+    document.getElementById('qz-review').classList.add('hidden');
+    document.getElementById('qz-student-list-section').classList.remove('hidden');
+}

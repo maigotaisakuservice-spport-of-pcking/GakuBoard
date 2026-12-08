@@ -36,15 +36,20 @@
             <div class="pt-4 pb-2 text-xs font-bold text-indigo-400 uppercase tracking-widest">教材・学習</div>
             <button onclick="showSection('materials')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-book"></i></span> 教材・アプリ</button>
             <button onclick="showSection('assignments')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-pen-to-square"></i></span> 課題・提出物</button>
+            <a href="quiz.html" target="_blank" class="w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-list-check"></i></span> 小テスト</a>
 
             <div class="pt-4 pb-2 text-xs font-bold text-indigo-400 uppercase tracking-widest">コミュニケーション</div>
             <button onclick="showSection('announce')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-bullhorn"></i></span> お知らせ</button>
             <button onclick="showSection('surveys')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-chart-column"></i></span> アンケート</button>
             <a href="gakutalk.html" target="_blank" class="w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-comments"></i></span> GAKU-Talk</a>
+            <a href="parent-contact.html" target="_blank" class="w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-envelope"></i></span> 保護者連絡</a>
+            <a href="timetable.html" target="_blank" class="w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-calendar-days"></i></span> 時間割</a>
+            <a href="events.html" target="_blank" class="w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-calendar-check"></i></span> 学校行事</a>
 
             <div class="pt-4 pb-2 text-xs font-bold text-indigo-400 uppercase tracking-widest">記録・管理</div>
             <button onclick="showSection('daily')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-temperature-half"></i></span> 毎日の記録</button>
             <button onclick="showSection('students')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-users"></i></span> 生徒一覧</button>
+            <a href="stats.html" target="_blank" class="w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-chart-column"></i></span> 出欠・健康の集計</a>
             <button onclick="openDisplaySettings()" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-text-height"></i></span> 表示設定</button>
             <a href="qa.html" target="_blank" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-circle-question"></i></span> Q&A・ヘルプ</a>
         </nav>
@@ -69,6 +74,9 @@
             <!-- HOME Section -->
             <section id="section-home" class="hidden space-y-6">
                 <h2 class="text-2xl font-bold text-gray-800 flex items-center gap-2">ホーム <span id="home-class-name" class="text-gray-400 text-lg font-normal"></span></h2>
+
+                <!-- 緊急連絡バナー: 未確認の緊急お知らせがある時だけ表示 (js/teacher-dashboard.js の renderUrgentBanner が描画) -->
+                <div id="urgent-banner" class="hidden"></div>
 
                 <!-- 今日やること: 要点だけを1枚に集約 (js/teacher-dashboard.js の renderTodayCard が描画。表示する行が無い時はカードごと隠れる) -->
                 <div id="today-card" class="hidden bg-white p-6 rounded-xl shadow-sm border-l-8 border-indigo-400">
@@ -159,7 +167,10 @@
             <section id="section-assignments" class="hidden space-y-6">
                 <div class="flex justify-between items-center">
                     <h2 class="text-2xl font-bold text-gray-800">課題・提出物管理<a href="qa.html?q=%E8%AA%B2%E9%A1%8C" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
-                    <button onclick="showAssignmentCreateModal()" class="bg-indigo-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-indigo-700">新規課題の作成</button>
+                    <div class="flex items-center gap-3">
+                        <a href="submissions.html" target="_blank" class="text-sm text-indigo-600 hover:text-indigo-800 font-bold"><i class="fa-solid fa-list-check"></i> 提出状況一覧</a>
+                        <button onclick="showAssignmentCreateModal()" class="bg-indigo-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-indigo-700">新規課題の作成</button>
+                    </div>
                 </div>
 
                 <div id="assignment-list" class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -255,6 +266,10 @@
                         <button onclick="draftAnnouncementWithAI()" id="btn-ai-draft" class="absolute bottom-4 right-2 bg-indigo-500 text-white text-xs px-2 py-1 rounded hover:bg-indigo-600 opacity-90 shadow disabled:opacity-50"><i class="fa-solid fa-robot"></i> AI下書き</button>
                     </div>
                     <p id="ai-draft-note" class="text-xs text-gray-500 mt-1 hidden"></p>
+                    <label class="flex items-center gap-2 mb-3 text-sm font-bold text-red-700 cursor-pointer">
+                        <input type="checkbox" id="announce-urgent" class="w-4 h-4">
+                        緊急連絡にする（相手のダッシュボードに大きく表示され、確認するまで消えません）
+                    </label>
                     <button onclick="postAnnouncement()" id="btn-post-announce" class="bg-blue-600 text-white px-6 py-2 rounded font-bold hover:bg-blue-700 transition">送信する</button>
                 </div>
                 <div class="space-y-4" id="announce-history"></div>

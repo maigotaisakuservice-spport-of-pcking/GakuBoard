@@ -48,11 +48,14 @@
             <div class="pt-4 pb-1 text-xs font-bold text-gray-400 uppercase tracking-widest px-3">教材・学習</div>
             <button onclick="showStudentSection('apps')" id="nav-apps" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-book"></i></span> 教材・アプリ</button>
             <button onclick="showStudentSection('assignments')" id="nav-assignments" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-pen-to-square"></i></span> 課題・提出物</button>
+            <a href="quiz.html" target="_blank" class="w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-list-check"></i></span> 小テスト</a>
 
             <div class="pt-4 pb-1 text-xs font-bold text-gray-400 uppercase tracking-widest px-3">コミュニケーション</div>
             <button onclick="showStudentSection('announce')" id="nav-announce" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-bullhorn"></i></span> お知らせ</button>
             <button onclick="showStudentSection('surveys')" id="nav-surveys" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-chart-column"></i></span> アンケート</button>
             <a href="gakutalk.html" target="_blank" id="nav-gakutalk" class="w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-comments"></i></span> GAKU-Talk</a>
+            <a href="timetable.html" target="_blank" class="w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-calendar-days"></i></span> 時間割</a>
+            <a href="events.html" target="_blank" class="w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-calendar-check"></i></span> 学校行事</a>
 
             <div class="pt-4 pb-1 text-xs font-bold text-gray-400 uppercase tracking-widest px-3">記録・設定</div>
             <button onclick="showStudentSection('attendance')" id="nav-attendance" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-temperature-half"></i></span> 出欠・健康観察</button>
@@ -78,6 +81,9 @@
 
             <!-- HOME Section -->
             <section id="sec-home" class="space-y-6 max-w-5xl mx-auto w-full">
+                <!-- 緊急連絡バナー: 未確認の緊急お知らせがある時だけ表示 (js/student-dashboard.js の renderUrgentBanner が描画) -->
+                <div id="urgent-banner" class="hidden"></div>
+
                 <!-- 今日やること: 要点だけを1枚に集約 (js/student-dashboard.js の renderTodayCard が描画。表示する行が無い時はカードごと隠れる) -->
                 <div id="today-card" class="hidden bg-white p-6 rounded-2xl shadow-sm border-l-8 border-indigo-400">
                     <h3 class="font-bold text-gray-700 mb-2 flex items-center gap-2"><span class="text-2xl"><i class="fa-solid fa-list-check"></i></span> 今日やること <span id="today-date" class="text-sm text-gray-400 font-normal"></span></h3>

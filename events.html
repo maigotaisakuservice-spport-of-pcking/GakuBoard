@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>学校行事 | GakuBoard</title>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="css/common.css">
+    <script src="js/display-settings.js"></script>
+    <script src="js/dialog.js"></script>
+    <script src="js/escape.js"></script>
+    <script src="js/firebase-ready.js"></script>
+    <script src="js/firebase-config.js"></script>
+    <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/auth.js"></script>
+</head>
+<body class="bg-gray-50 min-h-screen text-gray-800">
+
+    <header class="gb-header">
+        <span class="gb-logo">GakuBoard</span>
+        <nav>
+            <a id="ev-back-link" href="teacher-dashboard.html" class="text-sm">ダッシュボードに戻る</a>
+            <button onclick="handleLogout()" class="gb-btn gb-btn-ghost text-sm">ログアウト</button>
+        </nav>
+    </header>
+
+    <main class="max-w-6xl mx-auto p-4 md:p-8 w-full">
+        <div id="loading" class="text-center text-gray-500 py-10">読み込み中...</div>
+
+        <div id="main" class="hidden space-y-6">
+            <div class="flex flex-wrap items-center gap-3">
+                <h2 class="text-2xl font-bold text-gray-800 flex items-center gap-2"><span class="text-indigo-400"><i class="fa-solid fa-calendar-check"></i></span> 学校行事</h2>
+                <span id="ev-school-name" class="text-gray-400"></span>
+            </div>
+
+            <!-- 月表示カレンダー -->
+            <section class="bg-white p-4 md:p-6 rounded-xl shadow-sm">
+                <div class="flex flex-wrap items-center gap-2 mb-4">
+                    <h3 id="ev-month-label" class="font-bold text-lg text-gray-700"></h3>
+                    <span class="flex-grow"></span>
+                    <button type="button" onclick="evMoveMonth(-1)" class="gb-btn gb-btn-sm">前の月</button>
+                    <button type="button" onclick="evMoveMonth(0)" class="gb-btn gb-btn-sm">今月</button>
+                    <button type="button" onclick="evMoveMonth(1)" class="gb-btn gb-btn-sm">次の月</button>
+                </div>
+                <div class="grid grid-cols-7 gap-1 text-center text-xs font-bold text-gray-400 mb-1">
+                    <div class="text-red-400">日</div><div>月</div><div>火</div><div>水</div><div>木</div><div>金</div><div class="text-blue-400">土</div>
+                </div>
+                <div id="ev-grid" class="grid grid-cols-7 gap-1"></div>
+                <p class="text-xs text-gray-400 mt-3">日付を選ぶと、その日の行事が下に表示されます。学校全体の行事と、自分のクラスの行事が表示されます。</p>
+            </section>
+
+            <!-- 選択した日の行事 -->
+            <section class="bg-white p-4 md:p-6 rounded-xl shadow-sm">
+                <div class="flex flex-wrap items-center gap-2 mb-4">
+                    <h3 id="ev-day-title" class="font-bold text-lg text-gray-700"></h3>
+                    <span class="flex-grow"></span>
+                    <button type="button" id="ev-add-btn" onclick="evOpenModal(null)" class="gb-btn gb-btn-sm hidden">＋ 行事を追加</button>
+                </div>
+                <div id="ev-day-list" class="space-y-3"></div>
+            </section>
+        </div>
+
+        <div id="empty" class="hidden text-center text-gray-500 py-10">表示できる学校行事がありません。</div>
+    </main>
+
+    <!-- 行事の追加・編集モーダル -->
+    <div id="ev-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+        <div class="bg-white rounded-xl shadow-xl w-full max-w-md p-6">
+            <h3 id="ev-modal-title" class="font-bold text-lg mb-4">行事を追加</h3>
+            <label class="block text-sm font-bold text-gray-700 mb-1">タイトル</label>
+            <input type="text" id="ev-f-title" class="w-full border p-2 rounded mb-3" placeholder="例: 運動会">
+            <label class="block text-sm font-bold text-gray-700 mb-1">日付</label>
+            <input type="date" id="ev-f-date" class="w-full border p-2 rounded mb-3">
+            <label class="block text-sm font-bold text-gray-700 mb-1">対象</label>
+            <select id="ev-f-class" class="w-full border p-2 rounded mb-3 bg-white"></select>
+            <label class="block text-sm font-bold text-gray-700 mb-1">メモ</label>
+            <textarea id="ev-f-note" class="w-full border p-2 rounded mb-4 h-20" placeholder="持ち物・集合時間など"></textarea>
+            <div class="flex gap-2">
+                <button type="button" id="ev-f-save" onclick="evSaveEvent()" class="bg-blue-600 text-white px-4 py-2 rounded text-sm font-bold hover:bg-blue-700">保存</button>
+                <button type="button" id="ev-f-delete" onclick="evDeleteEvent()" class="bg-red-600 text-white px-4 py-2 rounded text-sm font-bold hover:bg-red-700 hidden">削除</button>
+                <button type="button" onclick="evCloseModal()" class="bg-gray-300 px-4 py-2 rounded text-sm">キャンセル</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="js/events.js"></script>
+</body>
+</html>

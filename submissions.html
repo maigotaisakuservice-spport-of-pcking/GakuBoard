@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>提出状況一覧 | GakuBoard</title>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="css/common.css">
+    <script src="js/display-settings.js"></script>
+    <script src="js/dialog.js"></script>
+    <script src="js/escape.js"></script>
+    <script src="js/firebase-ready.js"></script>
+    <script src="js/firebase-config.js"></script>
+    <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/auth.js"></script>
+</head>
+<body class="bg-gray-50 min-h-screen text-gray-800">
+
+    <header class="gb-header">
+        <span class="gb-logo">GakuBoard</span>
+        <nav>
+            <a href="teacher-dashboard.html" class="text-sm">ダッシュボードに戻る</a>
+            <button onclick="handleLogout()" class="gb-btn gb-btn-ghost text-sm">ログアウト</button>
+        </nav>
+    </header>
+
+    <main class="max-w-6xl mx-auto p-4 md:p-8 w-full">
+        <div id="loading" class="text-center text-gray-500 py-10">読み込み中...</div>
+
+        <div id="main" class="hidden space-y-6">
+            <div class="flex flex-wrap items-center gap-3">
+                <h2 class="text-2xl font-bold text-gray-800 flex items-center gap-2"><span class="text-indigo-400"><i class="fa-solid fa-list-check"></i></span> 提出状況一覧</h2>
+                <select id="sub-class-select" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none"></select>
+            </div>
+
+            <section class="bg-white p-4 md:p-6 rounded-xl shadow-sm space-y-4">
+                <div class="flex flex-wrap items-center gap-3">
+                    <label class="text-sm font-bold text-gray-700" for="sub-assignment-select">課題</label>
+                    <select id="sub-assignment-select" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none flex-grow max-w-xl">
+                        <option value="">課題を選んでください</option>
+                    </select>
+                </div>
+                <p class="text-xs text-gray-400">課題を選ぶと、その課題の提出分とクラス名簿だけを読み込んで表示します。</p>
+
+                <div id="sub-result" class="hidden">
+                    <div class="flex flex-wrap items-center gap-3 mb-3">
+                        <p id="sub-summary" class="font-bold text-gray-700"></p>
+                        <span class="flex-grow"></span>
+                        <label class="text-sm text-gray-600 flex items-center gap-1 cursor-pointer">
+                            <input type="checkbox" id="sub-filter-unsubmitted" class="accent-indigo-600"> 未提出のみ表示
+                        </label>
+                        <button type="button" id="sub-csv-btn" onclick="subDownloadCsv()" class="gb-btn gb-btn-sm" disabled><i class="fa-solid fa-download"></i> CSV出力</button>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-sm">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th class="p-2 text-left w-16">番号</th>
+                                    <th class="p-2 text-left">氏名</th>
+                                    <th class="p-2 text-left w-28">状態</th>
+                                    <th class="p-2 text-left w-48">提出日時</th>
+                                    <th class="p-2 text-left w-24">遅れ</th>
+                                </tr>
+                            </thead>
+                            <tbody id="sub-list-body" class="divide-y"></tbody>
+                        </table>
+                    </div>
+                    <p class="text-xs text-gray-400 mt-3">「遅れ」は、提出日時が課題の期限を過ぎていた場合に表示します（期限が設定されていない課題では表示しません）。</p>
+                </div>
+                <div id="sub-placeholder" class="text-center text-gray-400 py-8">課題を選ぶと、提出状況が表示されます。</div>
+            </section>
+        </div>
+
+        <div id="empty" class="hidden text-center text-gray-500 py-10">表示できるクラスがありません。</div>
+    </main>
+
+    <script src="js/submissions.js"></script>
+</body>
+</html>

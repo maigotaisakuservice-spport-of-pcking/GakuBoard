@@ -63,7 +63,7 @@ function showListError(list, msg, retryFn) {
 // (null=未取得 / {skip:true}=表示なし / {error:true}=失敗 / それ以外=表示データ)、
 // 取得が終わるたびに renderTodayCard() で描き直す (段階的表示)。
 // 失敗した項目だけ「読み込めませんでした」+再試行を出し、カード全体は落とさない。
-const todayState = { schedule: null, assign: null, talk: null, announce: null };
+const todayState = { schedule: null, assign: null, talk: null, announce: null, events: null, sos: null };
 let todayAssignClassId = null;    // 課題サマリを取得済みのクラス (二重取得防止)
 let todayAnnounceClassId = null;  // お知らせサマリを取得済みのクラス (二重取得防止)
 
@@ -86,6 +86,13 @@ function gbTodayScheduleEntries(classData) {
             ['日', '月', '火', '水', '木', '金', '土'][day]];
         for (const k of keys) { if (Array.isArray(s[k])) { entries = s[k]; break; } }
     }
+    if (!Array.isArray(entries)) return null;
+    return gbNormalizeDayEntries(entries);
+}
+
+// 1日分の時間割エントリを { period, subject } に正規化する (標準・その日だけ変更で共用)。
+// 文字列だけの配列や { subject|name|title } 形式も許容する。空なら null。
+function gbNormalizeDayEntries(entries) {
     if (!Array.isArray(entries)) return null;
     const norm = [];
     entries.forEach((e, i) => {
@@ -148,10 +155,14 @@ function renderTodayCard() {
     let shown = 0;
     const st = todayState;
 
-    // 時間割 (データがある時だけ)
+    // 時間割 (データがある時だけ。その日だけ変更があればそちらを優先表示)
     if (st.schedule && !st.schedule.skip) {
         const text = st.schedule.entries.map(e => e.period + '限 ' + e.subject).join(' ・ ');
-        rowsEl.appendChild(buildTodayRow('fa-clock', { text: '今日の時間割: ' + text }));
+        rowsEl.appendChild(buildTodayRow('fa-clock', {
+            text: (st.schedule.overridden ? '今日の時間割 (変更あり): ' : '今日の時間割: ') + text,
+            subText: st.schedule.overridden && st.schedule.note ? 'メモ: ' + st.schedule.note : '',
+            onClick: () => window.open('timetable.html', '_blank')
+        }));
         shown++;
     }
     // 課題の提出状況 (最新の課題の提出件数)
@@ -187,6 +198,25 @@ function renderTodayCard() {
         }
         shown++;
     }
+    // 学校行事 (今日〜1週間以内に自分のクラス・学校全体の行事がある時だけ)
+    if (st.events && !st.events.skip) {
+        if (st.events.items.length) {
+            const text = st.events.items.map(it => (it.date === localDateStr() ? '今日' : it.date.slice(5).replace('-', '/')) + ' ' + it.title).join(' ・ ');
+            rowsEl.appendChild(buildTodayRow('fa-calendar-check', {
+                text: '学校行事: ' + text,
+                onClick: () => window.open('events.html', '_blank')
+            }));
+            shown++;
+        }
+    }
+    // SOS 未対応 (要対応の健康記録が未対応のまま残っている時だけ)
+    if (st.sos && !st.sos.skip && st.sos.count > 0) {
+        rowsEl.appendChild(buildTodayRow('fa-triangle-exclamation', {
+            text: '未対応の健康記録 (要対応) が ' + st.sos.count + ' 件あります',
+            onClick: () => showSection('daily')
+        }));
+        shown++;
+    }
 
     card.classList.toggle('hidden', shown === 0);
 }
@@ -216,6 +246,35 @@ function refreshTodaySchedule() {
     const entries = gbTodayScheduleEntries(cls);
     todayState.schedule = entries ? { entries: entries } : { skip: true };
     renderTodayCard();
+    // その日だけの変更 (scheduleOverrides/今日) があれば優先する。
+    // 表示時の取得のみ (1回だけ・購読なし)。失敗しても標準の表示のままにする。
+    if (currentClassId) loadTodayScheduleOverride(currentClassId);
+}
+
+// クラス×日付ごとの取得結果キャッシュ (再描画のたびに読み直さない)
+const todayOverrideCache = {};
+async function loadTodayScheduleOverride(classId) {
+    const key = classId + '|' + localDateStr();
+    if (key in todayOverrideCache) { applyTodayScheduleOverride(classId); return; }
+    try {
+        const doc = await db.collection('classes').doc(classId).collection('scheduleOverrides').doc(localDateStr()).get();
+        todayOverrideCache[key] = (doc.exists && Array.isArray(doc.data().periods))
+            ? { entries: gbNormalizeDayEntries(doc.data().periods), note: doc.data().note || '' }
+            : null;
+    } catch (e) {
+        // ルール未公開・通信失敗など。標準の時間割表示のままにする
+        todayOverrideCache[key] = null;
+    }
+    applyTodayScheduleOverride(classId);
+}
+
+function applyTodayScheduleOverride(classId) {
+    if (classId !== currentClassId) return; // 取得中にクラスが切り替わっていたら破棄する
+    const ov = todayOverrideCache[classId + '|' + localDateStr()];
+    if (ov && ov.entries) {
+        todayState.schedule = { entries: ov.entries, overridden: true, note: ov.note };
+        renderTodayCard();
+    }
 }
 
 // 課題サマリ: 課題画面と同じクエリ + 最新の課題の提出件数だけ数える。
@@ -255,10 +314,154 @@ async function loadTodayAnnouncements(force) {
         docs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
         if (classId !== currentClassId) return; // 取得中にクラスが切り替わっていたら破棄する
         todayState.announce = { count: docs.length, latestTitle: docs.length ? (docs[0].data().title || '') : '' };
+        // 緊急連絡バナー: 同じ取得結果に相乗りし、未確認の緊急お知らせだけを拾う
+        checkUrgentConfirmations(docs.filter(doc => doc.data().urgent === true));
     } catch (e) {
         console.error(e);
         if (classId !== currentClassId) return;
         todayState.announce = { error: true };
+    }
+    renderTodayCard();
+}
+
+// --- 緊急連絡バナー (第3波-a) ---
+// 緊急のお知らせ (urgent: true) のうち、自分がまだ確認していないものを
+// ホーム上部に1件ずつ大きく表示する。「確認しました」を押すと
+// announcements/{id}/confirmations/{自分のuid} に記録され、次の未確認が出る。
+// 確認状態の取得は緊急お知らせの件数分だけ (通常は 0〜数件)。購読はしない。
+let urgentQueue = [];
+
+async function checkUrgentConfirmations(urgentDocs) {
+    if (!currentUser) { urgentQueue = []; renderUrgentBanner(); return; }
+    const results = await Promise.all(urgentDocs.map(async doc => {
+        try {
+            const conf = await db.collection('announcements').doc(doc.id).collection('confirmations').doc(currentUser.uid).get();
+            return conf.exists ? null : { id: doc.id, title: doc.data().title || '', body: doc.data().body || '', createdAt: doc.data().createdAt || null };
+        } catch (e) {
+            // ルール未公開・通信失敗時はバナーを出さない (通常のお知らせ表示は別途ある)
+            console.warn('Urgent confirmation check failed:', e);
+            return null;
+        }
+    }));
+    urgentQueue = results.filter(Boolean);
+    renderUrgentBanner();
+}
+
+function renderUrgentBanner() {
+    const banner = document.getElementById('urgent-banner');
+    if (!banner) return;
+    banner.innerHTML = '';
+    if (!urgentQueue.length) { banner.classList.add('hidden'); return; }
+    banner.classList.remove('hidden');
+    const item = urgentQueue[0];
+    const box = document.createElement('div');
+    box.className = 'bg-red-50 border-l-8 border-red-500 rounded-xl p-5 shadow-sm';
+    const head = document.createElement('div');
+    head.className = 'flex flex-wrap items-center gap-2 mb-2';
+    const badge = document.createElement('span');
+    badge.className = 'bg-red-600 text-white text-xs px-2 py-1 rounded-full font-bold';
+    badge.textContent = '緊急連絡';
+    head.appendChild(badge);
+    if (urgentQueue.length > 1) {
+        const count = document.createElement('span');
+        count.className = 'text-xs font-bold text-red-700';
+        count.textContent = `未確認 ${urgentQueue.length} 件`;
+        head.appendChild(count);
+    }
+    const date = document.createElement('span');
+    date.className = 'text-xs text-gray-500 ml-auto';
+    date.textContent = item.createdAt ? item.createdAt.toDate().toLocaleString('ja-JP') : '';
+    head.appendChild(date);
+    box.appendChild(head);
+    const title = document.createElement('div');
+    title.className = 'font-bold text-lg text-red-800 mb-1';
+    title.textContent = item.title;
+    box.appendChild(title);
+    const body = document.createElement('p');
+    body.className = 'text-sm text-gray-700 whitespace-pre-wrap mb-3';
+    body.textContent = item.body;
+    box.appendChild(body);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'bg-red-600 text-white px-5 py-2 rounded-lg font-bold hover:bg-red-700 transition';
+    btn.textContent = '確認しました';
+    btn.addEventListener('click', () => confirmUrgent(item.id));
+    box.appendChild(btn);
+    banner.appendChild(box);
+}
+
+async function confirmUrgent(announceId) {
+    try {
+        await db.collection('announcements').doc(announceId).collection('confirmations').doc(currentUser.uid)
+            .set({ confirmedAt: firebase.firestore.FieldValue.serverTimestamp() });
+        urgentQueue = urgentQueue.filter(a => a.id !== announceId);
+        renderUrgentBanner();
+    } catch (e) {
+        console.error(e);
+        await showDialog('確認の記録に失敗しました。通信環境を確認して、もう一度お試しください。');
+    }
+}
+
+// 緊急連絡の確認状況 (先生用): 対象 = 現在のクラスの生徒+先生。
+// 名簿の読み取りはボタンを押した時だけ行う。
+async function showAnnouncementConfirmations(announceId) {
+    try {
+        const schoolId = currentProfile.schoolId;
+        const tenantId = currentProfile.tenantId;
+        const [confSnap, usersSnap] = await Promise.all([
+            db.collection('announcements').doc(announceId).collection('confirmations').get(),
+            db.collection('users').where('schoolId', '==', schoolId).where('tenantId', '==', tenantId).get()
+        ]);
+        const confirmed = new Set();
+        confSnap.forEach(d => confirmed.add(d.id));
+        const targets = [];
+        usersSnap.forEach(doc => {
+            const d = doc.data();
+            if (d.role !== 'student' && d.role !== 'teacher') return;
+            if (d.classId === currentClassId || (d.affiliations && d.affiliations.some(a => a.classId === currentClassId))) {
+                targets.push({ id: doc.id, name: d.name || d.displayName || '(名前なし)' });
+            }
+        });
+        targets.sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+        const pending = targets.filter(t => !confirmed.has(t.id));
+        let msg = `確認済み: ${targets.length - pending.length} / ${targets.length} 人`;
+        if (pending.length) msg += '\n\n未確認:\n' + pending.map(t => '・' + t.name).join('\n');
+        else if (targets.length) msg += '\n\n全員が確認済みです。';
+        await showDialog(msg, { title: '緊急連絡の確認状況' });
+    } catch (e) {
+        console.error(e);
+        await showDialog('確認状況の読み込みに失敗しました。');
+    }
+}
+
+// --- 学校行事サマリ (第3波-a): 今日〜1週間以内の行事を最大2件 ---
+let todayEventsClassId = null;
+async function loadTodayEvents(force) {
+    if (!currentUser || !currentClassId || !currentProfile) { todayState.events = { skip: true }; renderTodayCard(); return; }
+    if (!force && todayEventsClassId === currentClassId && todayState.events && !todayState.events.skip) return;
+    const classId = currentClassId;
+    todayEventsClassId = classId;
+    try {
+        const start = localDateStr();
+        const endDate = new Date();
+        endDate.setDate(endDate.getDate() + 7);
+        const snap = await db.collection('schoolEvents')
+            .where('schoolId', '==', currentProfile.schoolId)
+            .where('date', '>=', start).where('date', '<=', localDateStr(endDate))
+            .get();
+        if (classId !== currentClassId) return;
+        const items = [];
+        snap.forEach(d => {
+            const data = d.data();
+            if (!data.classId || data.classId === classId) items.push({ date: data.date || '', title: data.title || '' });
+        });
+        items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+        todayState.events = { items: items.slice(0, 2) };
+    } catch (e) {
+        // ルール未公開の間は行ごと出さない (エラー行でカードを騒がせない)
+        console.warn('Today events load failed:', e);
+        if (classId !== currentClassId) return;
+        todayState.events = { skip: true };
     }
     renderTodayCard();
 }
@@ -520,7 +723,7 @@ function loadSectionData(id) {
     if (id === 'students') loadStudentList();
     if (id === 'assignments') loadAssignments();
     if (id === 'surveys') loadSurveys();
-    if (id === 'home') { loadHomeStats(); loadWhiteboards(); loadAbsenteesWidget(); computeTodayTalk(); loadTodayAssignments(); loadTodayAnnouncements(); refreshTodaySchedule(); }
+    if (id === 'home') { loadHomeStats(); loadWhiteboards(); loadAbsenteesWidget(); computeTodayTalk(); loadTodayAssignments(); loadTodayAnnouncements(); refreshTodaySchedule(); loadTodayEvents(); }
 }
 
 // --- HOME ---
@@ -534,6 +737,15 @@ async function loadHomeStats() {
         .where('classId', '==', currentClassId)
         .where('schoolId', '==', userDoc.data().schoolId)
         .where('createdAt', '>=', today).get();
+    // SOS 未対応件数も同じ取得結果から数える (「今日やること」用。追加クエリなし)
+    let sosCount = 0;
+    recordsSnap.forEach(doc => {
+        const d = doc.data();
+        const isAbnormal = (d.temperature > 37.5) || (d.mood === 'bad');
+        if (isAbnormal && (d.status || 'unhandled') === 'unhandled') sosCount++;
+    });
+    todayState.sos = sosCount > 0 ? { count: sosCount } : { skip: true };
+    renderTodayCard();
     const html = `<div class="text-4xl font-bold text-center text-indigo-600">${recordsSnap.size} <span class="text-lg text-gray-400 font-normal">人</span></div><p class="text-center text-sm text-gray-500 mt-2">本日の健康観察提出済み</p>`;
     if (statsEl) statsEl.innerHTML = html;
     } catch (e) { console.error(e); if (statsEl) showListError(statsEl, undefined, loadHomeStats); }
@@ -801,25 +1013,86 @@ async function loadDailyRecords() {
         .where('createdAt', '>=', date).where('createdAt', '<', nextDate).orderBy('createdAt', 'desc').get();
     list.innerHTML = '';
     if (snap.empty) { list.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-gray-400">データなし</td></tr>'; return; }
+    let todayUnhandled = 0;
     snap.forEach(doc => {
         const d = doc.data(); const time = d.createdAt ? d.createdAt.toDate().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : '--:--';
         const isAbnormal = (d.temperature > 37.5) || (d.mood === 'bad');
+        dailyRecordMap[doc.id] = d;
+        const st = recordStatusInfo(d);
+        if (isAbnormal && st.key === 'unhandled') todayUnhandled++;
         const tr = document.createElement('tr'); tr.className = `relative group ${isAbnormal ? "bg-red-50 border-l-4 border-red-500" : ""}`;
         let tooltip = '';
+        let statusBadge = '';
         if (isAbnormal) {
             const notifiedText = d.adminNotified ? '<span class="text-green-600 font-bold text-xs ml-2">通知済み</span>' : '';
-            const notifyBtn = !d.adminNotified ? `<button onclick="notifyAdmin('${doc.id}')" class="bg-red-600 text-white text-xs px-2 py-1 rounded hover:bg-red-700 ml-2">管理者に通知</button>` : '';
-            tooltip = `<div class="hidden group-hover:block absolute top-0 left-0 w-full h-full bg-white bg-opacity-95 flex items-center justify-center space-x-4 z-10 p-2 shadow-inner"><span class="font-bold text-red-600">⚠️ 要対応: 保健室へ誘導してください</span>${notifyBtn}${notifiedText}</div>`;
+            const notifyBtn = !d.adminNotified ? `<button onclick="notifyAdmin('${doc.id}')" class="bg-red-600 text-white text-xs px-2 py-1 rounded hover:bg-red-700">管理者に通知</button>` : '';
+            statusBadge = `<span class="text-xs px-2 py-0.5 rounded-full font-bold ml-2 ${st.cls}">${st.label}</span>`;
+            const handlerText = d.handledByName ? `<span class="text-xs text-gray-600">担当: ${escapeHtml(d.handledByName)}</span>` : '';
+            const noteText = d.handlingNote ? `<span class="text-xs text-gray-600">メモ: ${escapeHtml(d.handlingNote)}</span>` : '';
+            const btnCls = 'bg-white border border-gray-300 text-gray-700 text-xs px-2 py-1 rounded hover:bg-gray-100';
+            let handlingBtns = '';
+            if (st.key === 'unhandled') handlingBtns += `<button onclick="setRecordHandling('${doc.id}','in_progress')" class="${btnCls}">対応中にする</button>`;
+            if (st.key !== 'resolved') handlingBtns += `<button onclick="setRecordHandling('${doc.id}','resolved')" class="bg-green-600 text-white text-xs px-2 py-1 rounded hover:bg-green-700">対応済みにする</button>`;
+            if (st.key === 'resolved') handlingBtns += `<button onclick="setRecordHandling('${doc.id}','unhandled')" class="${btnCls}">未対応に戻す</button>`;
+            if (d.handledBy !== currentUser.uid) handlingBtns += `<button onclick="assignRecordHandler('${doc.id}')" class="${btnCls}">担当者になる</button>`;
+            handlingBtns += `<button onclick="editRecordNote('${doc.id}')" class="${btnCls}">メモ</button>`;
+            tooltip = `<div class="hidden group-hover:flex absolute top-0 left-0 w-full h-full bg-white bg-opacity-95 flex-wrap items-center justify-center gap-2 z-10 p-2 shadow-inner"><span class="font-bold text-red-600">⚠️ 要対応: 保健室へ誘導してください</span>${notifyBtn}${notifiedText}${handlerText}${noteText}${handlingBtns}</div>`;
         }
-        tr.innerHTML = `${tooltip}<td class="p-3 font-bold">${escapeHtml(d.studentName || '不明')}</td><td class="p-3 text-2xl">${d.mood === 'good' ? '😊' : d.mood === 'bad' ? '😫' : '😐'}</td><td class="p-3 ${d.temperature > 37.5 ? 'text-red-600 font-bold' : ''}">${escapeHtml(d.temperature)}℃</td><td class="p-3 text-gray-600 truncate max-w-xs">${escapeHtml(d.comment || '')}</td><td class="p-3 text-xs text-gray-400">${escapeHtml(time)}</td>`;
+        tr.innerHTML = `${tooltip}<td class="p-3 font-bold">${escapeHtml(d.studentName || '不明')}${statusBadge}</td><td class="p-3 text-2xl">${d.mood === 'good' ? '😊' : d.mood === 'bad' ? '😫' : '😐'}</td><td class="p-3 ${d.temperature > 37.5 ? 'text-red-600 font-bold' : ''}">${escapeHtml(d.temperature)}℃</td><td class="p-3 text-gray-600 truncate max-w-xs">${escapeHtml(d.comment || '')}</td><td class="p-3 text-xs text-gray-400">${escapeHtml(time)}</td>`;
         list.appendChild(tr);
     });
+    // 今日分を見ている時は「今日やること」の未対応件数も合わせて更新する (追加クエリなし)
+    if ((dateVal || localDateStr()) === localDateStr()) {
+        todayState.sos = todayUnhandled > 0 ? { count: todayUnhandled } : { skip: true };
+        renderTodayCard();
+    }
     } catch (e) { console.error(e); list.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-red-500">読み込みに失敗しました <button onclick="loadDailyRecords()" class="gb-btn gb-btn-sm" style="margin-left:0.5rem">再試行</button></td></tr>'; }
 }
 async function notifyAdmin(recordId) {
     if(!(await showConfirm("管理者にこの生徒の体調不良を通知しますか？"))) return;
     try { await db.collection('daily_records').doc(recordId).update({ adminNotified: true, notifiedAt: firebase.firestore.FieldValue.serverTimestamp() }); loadDailyRecords(); await showDialog("管理者に通知しました"); }
     catch(e) { await showDialog("通知に失敗しました"); }
+}
+
+// --- SOS 対応フロー (第3波-a) ---
+// 対応状況は daily_records 文書自身に持つ: status ('unhandled'|'in_progress'|'resolved'。
+// 未設定 = 'unhandled') / handledBy / handledByName / handlingNote / handledAt。
+// 既存の通知フロー (adminNotified) とは独立に更新し、通知済みでも対応状況は追える。
+const dailyRecordMap = {};
+
+function recordStatusInfo(d) {
+    const st = (d && d.status) || 'unhandled';
+    if (st === 'resolved') return { key: 'resolved', label: '対応済み', cls: 'bg-green-100 text-green-700' };
+    if (st === 'in_progress') return { key: 'in_progress', label: '対応中', cls: 'bg-yellow-100 text-yellow-800' };
+    return { key: 'unhandled', label: '未対応', cls: 'bg-red-100 text-red-700' };
+}
+
+function myDisplayName() {
+    return (currentProfile && (currentProfile.name || currentProfile.displayName)) || '';
+}
+
+async function setRecordHandling(recordId, status) {
+    const data = { status, handledAt: firebase.firestore.FieldValue.serverTimestamp() };
+    if (status === 'unhandled') { data.handledBy = null; data.handledByName = null; }
+    else { data.handledBy = currentUser.uid; data.handledByName = myDisplayName(); }
+    try { await db.collection('daily_records').doc(recordId).update(data); loadDailyRecords(); }
+    catch (e) { console.error(e); await showDialog('対応状況の更新に失敗しました'); }
+}
+
+async function assignRecordHandler(recordId) {
+    const d = dailyRecordMap[recordId] || {};
+    const data = { handledBy: currentUser.uid, handledByName: myDisplayName(), handledAt: firebase.firestore.FieldValue.serverTimestamp() };
+    if (!d.status || d.status === 'unhandled') data.status = 'in_progress';
+    try { await db.collection('daily_records').doc(recordId).update(data); loadDailyRecords(); }
+    catch (e) { console.error(e); await showDialog('担当者の設定に失敗しました'); }
+}
+
+async function editRecordNote(recordId) {
+    const d = dailyRecordMap[recordId] || {};
+    const note = await showInputDialog('対応メモを入力してください（空にするとメモを消します）', { title: '対応メモ', defaultValue: d.handlingNote || '', okText: '保存' });
+    if (note === null) return;
+    try { await db.collection('daily_records').doc(recordId).update({ handlingNote: note }); loadDailyRecords(); }
+    catch (e) { console.error(e); await showDialog('メモの保存に失敗しました'); }
 }
 
 // --- ANNOUNCEMENTS ---
@@ -832,8 +1105,10 @@ async function loadAnnouncements() {
     if (announceDocs.length === 0) { div.innerHTML = '<p class="gb-empty">お知らせはありません</p>'; return; }
     announceDocs.slice(0, 10).forEach(doc => {
         const d = doc.data(); const date = d.createdAt ? d.createdAt.toDate().toLocaleDateString() : '';
+        const urgentBadge = d.urgent ? '<span class="bg-red-600 text-white text-xs px-2 py-0.5 rounded-full font-bold ml-2 align-middle">緊急</span>' : '';
+        const confBtn = d.urgent ? `<button onclick="showAnnouncementConfirmations('${doc.id}')" class="text-xs bg-red-50 text-red-700 border border-red-200 px-2 py-1 rounded hover:bg-red-100 mr-2">確認状況</button>` : '';
         const card = document.createElement('div'); card.className = "border p-4 rounded-xl bg-white shadow-sm";
-        card.innerHTML = `<div class="flex justify-between mb-2"><span class="font-bold text-lg">${escapeHtml(d.title)}</span><span class="text-xs text-gray-500">${escapeHtml(date)}</span></div><p class="text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(d.body)}</p>`;
+        card.innerHTML = `<div class="flex justify-between items-start mb-2"><span class="font-bold text-lg">${escapeHtml(d.title)}${urgentBadge}</span><span class="flex-none">${confBtn}<span class="text-xs text-gray-500">${escapeHtml(date)}</span></span></div><p class="text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(d.body)}</p>`;
         div.appendChild(card);
     });
     } catch (e) { console.error(e); showListError(div, undefined, loadAnnouncements); }
@@ -849,11 +1124,18 @@ async function draftAnnouncementWithAI() {
 async function postAnnouncement() {
     const title = document.getElementById('announce-title').value; const body = document.getElementById('announce-body').value;
     if(!title || !body) return showDialog("入力してください");
+    const urgentEl = document.getElementById('announce-urgent');
+    const urgent = !!(urgentEl && urgentEl.checked);
     const ok = await withBusy(document.getElementById('btn-post-announce'), '送信中...', async () => {
-        await db.collection('announcements').add({ classId: currentClassId, ...affiliationFields(), title, body, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        const payload = { classId: currentClassId, ...affiliationFields(), title, body, createdAt: firebase.firestore.FieldValue.serverTimestamp() };
+        if (urgent) payload.urgent = true; // 緊急連絡: 相手のダッシュボードに確認するまで大きく表示される
+        await db.collection('announcements').add(payload);
     });
     if (!ok) return;
-    document.getElementById('announce-title').value = ''; document.getElementById('announce-body').value = ''; await showDialog("送信しました"); loadAnnouncements();
+    document.getElementById('announce-title').value = ''; document.getElementById('announce-body').value = '';
+    if (urgentEl) urgentEl.checked = false;
+    await showDialog("送信しました"); loadAnnouncements();
+    loadTodayAnnouncements(true); // 「今日やること」と緊急バナーの状態も更新する
 }
 
 // --- STUDENT LIST (UX Restore) ---

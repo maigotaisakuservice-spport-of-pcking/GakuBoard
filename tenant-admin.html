@@ -40,6 +40,7 @@
         <span class="font-bold text-lg">GakuBoard</span>
         <h1 class="text-xl font-bold">テナント管理 (学校管理)</h1>
         <div class="flex items-center gap-3">
+            <a href="audit-log.html" target="_blank" class="text-sm underline hover:text-gray-200">監査ログ</a>
             <a href="qa.html?q=%E3%83%86%E3%83%8A%E3%83%B3%E3%83%88%E7%AE%A1%E7%90%86" target="_blank" class="text-sm underline hover:text-gray-200">Q&A・ヘルプ</a>
             <button onclick="openDisplaySettings()" class="text-sm underline hover:text-gray-200">表示設定</button>
             <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
@@ -194,6 +195,43 @@
                         <tbody id="tenant-users-list"></tbody>
                     </table>
                 </div>
+            </div>
+
+            <!-- Data Export (第3波-b) -->
+            <div class="bg-white p-6 rounded shadow mb-8">
+                <h3 class="text-lg font-bold mb-4">データエクスポート (CSV)</h3>
+                <p class="text-sm text-gray-500 mb-4">対象を選んで「CSVをダウンロード」を押したときだけ、その範囲のデータを読み込んで CSV を作ります (UTF-8 BOM付き、Excel で文字化けしません)。</p>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-gray-700 text-sm font-bold mb-2">対象</label>
+                        <select id="export-type" class="w-full border p-2 rounded" onchange="exportTypeChanged()">
+                            <option value="users">ユーザー一覧</option>
+                            <option value="classes">クラス一覧</option>
+                            <option value="stats">出欠・健康の集計</option>
+                        </select>
+                    </div>
+                    <div id="export-school-wrap" class="hidden">
+                        <label class="block text-gray-700 text-sm font-bold mb-2">学校 (集計用)</label>
+                        <select id="export-school" class="w-full border p-2 rounded" onchange="exportSchoolChanged()"></select>
+                    </div>
+                    <div id="export-class-wrap" class="hidden">
+                        <label class="block text-gray-700 text-sm font-bold mb-2">クラス (集計用)</label>
+                        <select id="export-class" class="w-full border p-2 rounded"></select>
+                    </div>
+                    <div id="export-period-wrap" class="hidden md:col-span-2">
+                        <label class="block text-gray-700 text-sm font-bold mb-2">期間 (集計用、最大3か月)</label>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <input type="date" id="export-start" class="border p-2 rounded">
+                            <span class="text-gray-400">〜</span>
+                            <input type="date" id="export-end" class="border p-2 rounded">
+                        </div>
+                    </div>
+                </div>
+                <div class="flex items-center gap-3 mt-4">
+                    <button id="export-run-btn" onclick="runDataExport()" class="bg-indigo-600 text-white px-6 py-2 rounded hover:bg-indigo-700">CSVをダウンロード</button>
+                    <span id="export-status" class="text-sm text-gray-400"></span>
+                </div>
+                <p class="text-xs text-gray-400 mt-3">「出欠・健康の集計」の定義は集計ページと同じです: 授業日数 = 期間内の平日 (月〜金)、出席 = 授業日数 − 欠席 − 出席停止 (遅刻は出席に含む)、注意フラグ = 体温 37.5℃ 超または気分が「悪い」の記録の回数。</p>
             </div>
         </div>
 
@@ -436,6 +474,7 @@
                 await db.collection('tenants').doc(currentTenantId).update({
                     'aiSettings.usageEnabled': newState
                 });
+                await gbAudit('ai_settings_change', 'tenant', currentTenantId, '', `AI利用を${newState ? '有効' : '無効'}に変更`);
                 updateAIToggleUI(newState);
             } catch(e) {
                 await showDialog("更新失敗: " + e.message);
@@ -601,6 +640,7 @@
             if (!await showConfirm(`${label} 宛にパスワード再設定メールを送信しますか？`)) return;
             try {
                 await auth.sendPasswordResetEmail(target.email);
+                await gbAudit('password_reset', 'user', uid, target.name || '', target.email || '');
                 await showDialog(`再設定メールを送信しました: ${target.email}`);
             } catch (e) {
                 console.error(e);
@@ -663,6 +703,8 @@
 
                 // プロフィール文書本体
                 await db.collection('users').doc(uid).delete();
+                const auditTarget = tenantUsersCache[uid] || target;
+                await gbAudit('user_delete', 'user', uid, auditTarget.name || '', auditTarget.email || '');
                 delete tenantUsersCache[uid];
 
                 let msg = `ユーザーを削除しました: ${label}\n- プロフィール文書 (users/${uid}) を削除`;
@@ -749,6 +791,8 @@
                     tenantId: currentTenantId, schoolId: schoolRef.id
                 });
 
+                await gbAudit('school_create', 'school', schoolRef.id, schoolName, `管理者: ${adminEmail}`, { schoolId: schoolRef.id });
+
                 await showDialog(`作成完了: ${adminEmail}`);
                 document.getElementById('new-school-name').value = '';
                 document.getElementById('admin-name').value = '';
@@ -774,6 +818,7 @@
             if (trimmed === currentName) return;
             try {
                 await db.collection('schools').doc(id).update({ name: trimmed });
+                await gbAudit('school_rename', 'school', id, trimmed, `変更前: ${currentName}`, { schoolId: id });
                 await showDialog('学校名を変更しました');
                 loadSchools();
             } catch (e) {
@@ -784,8 +829,11 @@
 
         async function deleteSchoolFull(id) {
             if(!await showConfirm("削除しますか？")) return;
+            const cached = (typeof schoolListCache !== 'undefined' ? schoolListCache : []).find(s => s.id === id);
+            const schoolName = (cached && cached.name) || '';
             try {
                 await deleteSchoolAndData(db, id);
+                await gbAudit('school_delete', 'school', id, schoolName, '', { schoolId: id });
             } catch (e) {
                 console.error(e);
                 await showDialog('削除に失敗しました: ' + (e && e.message ? e.message : e));
@@ -803,6 +851,236 @@
                 console.error(e);
                 await showDialog('更新失敗');
             }
+        }
+
+        // --- データエクスポート (第3波-b) ---
+        // 「CSVをダウンロード」を押したときだけ、選んだ対象・範囲を読む。購読・定期取得はしない。
+        // 集計の定義は集計ページ (stats.js) と同じ。
+        const EXPORT_STATS_MAX_DAYS = 92; // 3か月の上限 (stats と同じ)
+
+        function exportLocalDateStr(d) {
+            const x = d || new Date();
+            const m = String(x.getMonth() + 1).padStart(2, '0');
+            const day = String(x.getDate()).padStart(2, '0');
+            return `${x.getFullYear()}-${m}-${day}`;
+        }
+
+        function exportParseDateStr(str) {
+            const p = (str || '').split('-').map(Number);
+            if (p.length !== 3 || p.some(isNaN)) return null;
+            return new Date(p[0], p[1] - 1, p[2]);
+        }
+
+        function exportTypeChanged() {
+            const isStats = document.getElementById('export-type').value === 'stats';
+            document.getElementById('export-school-wrap').classList.toggle('hidden', !isStats);
+            document.getElementById('export-class-wrap').classList.toggle('hidden', !isStats);
+            document.getElementById('export-period-wrap').classList.toggle('hidden', !isStats);
+            if (isStats) {
+                const sel = document.getElementById('export-school');
+                sel.innerHTML = '';
+                (schoolListCache || []).forEach(s => {
+                    const opt = document.createElement('option');
+                    opt.value = s.id;
+                    opt.textContent = s.name || s.id;
+                    sel.appendChild(opt);
+                });
+                const today = new Date();
+                document.getElementById('export-start').value = exportLocalDateStr(new Date(today.getFullYear(), today.getMonth(), 1));
+                document.getElementById('export-end').value = exportLocalDateStr(today);
+                exportSchoolChanged();
+            }
+        }
+
+        async function exportSchoolChanged() {
+            const schoolId = document.getElementById('export-school').value;
+            const sel = document.getElementById('export-class');
+            sel.innerHTML = '';
+            if (!schoolId) return;
+            try {
+                const snap = await db.collection('classes').where('schoolId', '==', schoolId).get();
+                const classes = [];
+                snap.forEach(d => {
+                    const data = d.data();
+                    if (data.type === 'club') return;
+                    classes.push({ id: d.id, name: data.name || '(名称未設定)' });
+                });
+                classes.sort((a, b) => String(a.name).localeCompare(String(b.name), 'ja'));
+                classes.forEach(c => {
+                    const opt = document.createElement('option');
+                    opt.value = c.id;
+                    opt.textContent = c.name;
+                    sel.appendChild(opt);
+                });
+            } catch (e) {
+                console.error('Export class list load error:', e);
+            }
+        }
+
+        async function runDataExport() {
+            const type = document.getElementById('export-type').value;
+            const btn = document.getElementById('export-run-btn');
+            const status = document.getElementById('export-status');
+            btn.disabled = true;
+            status.textContent = '読み込み中...';
+            try {
+                let note = '';
+                if (type === 'users') note = await exportUsersCsv();
+                else if (type === 'classes') note = await exportClassesCsv();
+                else note = await exportStatsCsv();
+                status.textContent = 'ダウンロードしました' + (note ? ` (${note})` : '');
+            } catch (e) {
+                console.error('Export error:', e);
+                status.textContent = 'エクスポートに失敗しました。通信環境を確認してください。';
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function exportUsersCsv() {
+            const LIMIT = 1000;
+            const [userSnap, classSnap] = await Promise.all([
+                db.collection('users').where('tenantId', '==', currentTenantId).limit(LIMIT).get(),
+                db.collection('classes').where('tenantId', '==', currentTenantId).get()
+            ]);
+            const schoolNameMap = {};
+            (schoolListCache || []).forEach(s => { schoolNameMap[s.id] = s.name || s.id; });
+            const classNameMap = {};
+            classSnap.forEach(d => { classNameMap[d.id] = d.data().name || d.id; });
+            const rows = [['名前', 'メールアドレス', '役割', '学校', 'クラス', '作成日時']];
+            const users = [];
+            userSnap.forEach(d => users.push({ id: d.id, data: d.data() }));
+            users.sort((a, b) => {
+                const ra = a.data.role || '', rb = b.data.role || '';
+                if (ra !== rb) return ra < rb ? -1 : 1;
+                const na = a.data.name || a.data.displayName || '', nb = b.data.name || b.data.displayName || '';
+                return na < nb ? -1 : na > nb ? 1 : 0;
+            });
+            users.forEach(({ data }) => {
+                rows.push([
+                    data.name || data.displayName || '',
+                    data.email || '',
+                    roleLabelJa(data.role),
+                    data.schoolId ? (schoolNameMap[data.schoolId] || data.schoolId) : '',
+                    data.classId ? (classNameMap[data.classId] || data.classId) : '',
+                    data.createdAt ? data.createdAt.toDate().toLocaleString('ja-JP') : ''
+                ]);
+            });
+            gbDownloadCsv(`ユーザー一覧_${exportLocalDateStr()}.csv`, rows);
+            return userSnap.size >= LIMIT ? `上限 ${LIMIT} 件まで` : '';
+        }
+
+        async function exportClassesCsv() {
+            const snap = await db.collection('classes').where('tenantId', '==', currentTenantId).get();
+            const schoolNameMap = {};
+            (schoolListCache || []).forEach(s => { schoolNameMap[s.id] = s.name || s.id; });
+            const rows = [['学校', 'クラス名', '種別', '期間', '作成日時']];
+            const classes = [];
+            snap.forEach(d => classes.push({ id: d.id, data: d.data() }));
+            classes.sort((a, b) => {
+                const sa = schoolNameMap[a.data.schoolId] || '', sb = schoolNameMap[b.data.schoolId] || '';
+                if (sa !== sb) return sa < sb ? -1 : 1;
+                const na = a.data.name || '', nb = b.data.name || '';
+                return na < nb ? -1 : na > nb ? 1 : 0;
+            });
+            classes.forEach(({ data }) => {
+                rows.push([
+                    data.schoolId ? (schoolNameMap[data.schoolId] || data.schoolId) : '',
+                    data.name || '',
+                    data.type === 'club' ? '部活動' : 'クラス',
+                    data.termType === 'indefinite' ? '無期限' : '年度制',
+                    data.createdAt ? data.createdAt.toDate().toLocaleString('ja-JP') : ''
+                ]);
+            });
+            gbDownloadCsv(`クラス一覧_${exportLocalDateStr()}.csv`, rows);
+            return '';
+        }
+
+        async function exportStatsCsv() {
+            const schoolId = document.getElementById('export-school').value;
+            const classSel = document.getElementById('export-class');
+            const classId = classSel.value;
+            const className = classSel.selectedOptions && classSel.selectedOptions[0] ? classSel.selectedOptions[0].textContent : '';
+            if (!schoolId || !classId) { await showDialog('学校とクラスを選んでください'); return ''; }
+            const startStr = document.getElementById('export-start').value;
+            const endStr = document.getElementById('export-end').value;
+            const start = exportParseDateStr(startStr);
+            const end = exportParseDateStr(endStr);
+            if (!start || !end) { await showDialog('期間の開始日と終了日を選んでください'); return ''; }
+            if (start.getTime() > end.getTime()) { await showDialog('開始日が終了日より後になっています'); return ''; }
+            const spanDays = Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
+            if (spanDays > EXPORT_STATS_MAX_DAYS) { await showDialog('期間は3か月（92日）までにしてください'); return ''; }
+            const todayStr = exportLocalDateStr();
+            const effEndStr = endStr > todayStr ? todayStr : endStr;
+            const effEnd = exportParseDateStr(effEndStr);
+            if (effEnd.getTime() < start.getTime()) { await showDialog('期間が未来だけになっています'); return ''; }
+
+            let schoolDays = 0;
+            for (let d = new Date(start); d.getTime() <= effEnd.getTime(); d.setDate(d.getDate() + 1)) {
+                const dow = d.getDay();
+                if (dow >= 1 && dow <= 5) schoolDays++;
+            }
+
+            const rangeStart = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+            const rangeEndExcl = new Date(effEnd.getFullYear(), effEnd.getMonth(), effEnd.getDate() + 1);
+            const [rosterSnap, attendSnap, recordsSnap] = await Promise.all([
+                db.collection('users')
+                    .where('schoolId', '==', schoolId)
+                    .where('tenantId', '==', currentTenantId)
+                    .where('role', '==', 'student').get(),
+                db.collection('attendance').where('classId', '==', classId).where('schoolId', '==', schoolId)
+                    .where('date', '>=', startStr).where('date', '<=', effEndStr).get(),
+                db.collection('daily_records').where('classId', '==', classId).where('schoolId', '==', schoolId)
+                    .where('createdAt', '>=', rangeStart).where('createdAt', '<', rangeEndExcl).get()
+            ]);
+
+            const roster = [];
+            rosterSnap.forEach(doc => {
+                const d = doc.data();
+                if (d.classId === classId || (d.affiliations && d.affiliations.some(a => a.classId === classId))) {
+                    roster.push({ id: doc.id, ...d });
+                }
+            });
+            roster.sort((a, b) => (a.attendanceNumber || 999) - (b.attendanceNumber || 999));
+
+            const byStudent = new Map();
+            roster.forEach(s => byStudent.set(s.id, {
+                number: s.attendanceNumber, name: s.name || s.displayName || '',
+                absent: 0, late: 0, suspend: 0, healthDates: new Set(), flags: 0
+            }));
+            attendSnap.forEach(doc => {
+                const d = doc.data();
+                const row = byStudent.get(d.studentId);
+                if (!row) return;
+                if (d.type === 'absent') row.absent++;
+                else if (d.type === 'late') row.late++;
+                else if (d.type === 'suspend') row.suspend++;
+            });
+            recordsSnap.forEach(doc => {
+                const d = doc.data();
+                const row = byStudent.get(d.studentId);
+                if (!row) return;
+                if (d.createdAt) row.healthDates.add(exportLocalDateStr(d.createdAt.toDate()));
+                if ((typeof d.temperature === 'number' && d.temperature > 37.5) || d.mood === 'bad') row.flags++;
+            });
+
+            const rows = [['クラス', '番号', '氏名', '出席', '欠席', '遅刻', '出席停止', '健康提出日数', '健康未提出日数', '注意フラグ']];
+            roster.forEach(s => {
+                const r = byStudent.get(s.id);
+                const healthDays = r.healthDates.size;
+                rows.push([
+                    className,
+                    (r.number != null && r.number !== '') ? r.number : '',
+                    r.name,
+                    Math.max(0, schoolDays - r.absent - r.suspend),
+                    r.absent, r.late, r.suspend,
+                    healthDays,
+                    Math.max(0, schoolDays - healthDays),
+                    r.flags
+                ]);
+            });
+            gbDownloadCsv(`出欠健康集計_${className}_${startStr}_${effEndStr}.csv`, rows);
+            return `${startStr} 〜 ${effEndStr} (授業日数 ${schoolDays} 日)`;
         }
 
         // --- Tenant Portal ---
