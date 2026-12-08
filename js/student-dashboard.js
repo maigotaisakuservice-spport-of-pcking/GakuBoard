@@ -31,9 +31,216 @@ async function withBusy(btn, busyText, fn) {
     try { return await run(); } finally { btn.disabled = false; btn.innerHTML = orig; }
 }
 
-// 一覧ローダの失敗時に「読み込み中...」を残さずエラー表示にする
-function showListError(list, msg) {
-    if (list) list.innerHTML = '<p class="text-red-500 text-sm">' + escapeHtml(msg || '読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。') + '</p>';
+// 一覧ローダの失敗時に「読み込み中...」を残さず、エラーメッセージと
+// 「再試行」ボタンを出す (共通の形)。retryFn を渡すとボタンが付き、
+// 押すとまず「読み込み中...」に戻してから retryFn を呼ぶ。
+function showListError(list, msg, retryFn) {
+    if (!list) return;
+    list.innerHTML = '';
+    const p = document.createElement('p');
+    p.className = 'text-red-500 text-sm';
+    p.textContent = msg || (typeof retryFn === 'function'
+        ? '読み込みに失敗しました。通信環境を確認してください。'
+        : '読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。');
+    list.appendChild(p);
+    if (typeof retryFn === 'function') {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'gb-btn gb-btn-sm';
+        btn.style.marginTop = '0.5rem';
+        btn.textContent = '再試行';
+        btn.addEventListener('click', () => {
+            list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
+            retryFn();
+        });
+        list.appendChild(btn);
+    }
+}
+
+// --- 「今日やること」集約カード (ホーム上部) ---
+// 既に読み込んでいるデータ + 最小限のクエリだけで集約する。
+// 追加の購読・定期取得はしない。各項目は取得元ごとに状態を持ち
+// (null=未取得 / {skip:true}=表示なし / {error:true}=失敗 / それ以外=表示データ)、
+// 取得が終わるたびに renderTodayCard() で描き直す (段階的表示)。
+// 失敗した項目だけ「読み込めませんでした」+再試行を出し、カード全体は落とさない。
+const todayState = { schedule: null, assign: null, talk: null, announce: null };
+let todayAssignClassId = null;   // 課題サマリを取得済みのクラス (二重取得防止)
+let classDataById = {};          // resolveAffiliations が既に読んだクラス文書 (追加読み取りなし)
+let gakuTalkEnabled = null;      // checkGakuTalkSettings の結果 (null=未確定)
+
+// classes 文書の schedule フィールドから「今日の時間割」を取り出す。
+// 形式は第2波で正式に決めるため、ここでは寛容に解釈する:
+//   - 配列 (添字 = 曜日番号 0=日..6=土)
+//   - オブジェクト (キー: '0'..'6' / 'sun'..'sat' / '日'..'土')
+//   - 各要素は文字列、または { period|nth, subject|name|title }
+// データが無い・今日の分が無い場合は null を返し、枠ごと出さない。
+function gbTodayScheduleEntries(classData) {
+    const s = classData && classData.schedule;
+    if (!s) return null;
+    const day = new Date().getDay();
+    let entries = null;
+    if (Array.isArray(s)) {
+        entries = s[day];
+    } else if (typeof s === 'object') {
+        const keys = [String(day),
+            ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][day],
+            ['日', '月', '火', '水', '木', '金', '土'][day]];
+        for (const k of keys) { if (Array.isArray(s[k])) { entries = s[k]; break; } }
+    }
+    if (!Array.isArray(entries)) return null;
+    const norm = [];
+    entries.forEach((e, i) => {
+        if (typeof e === 'string') { if (e) norm.push({ period: i + 1, subject: e }); return; }
+        if (e && typeof e === 'object') {
+            const subject = e.subject || e.name || e.title || '';
+            if (subject) norm.push({ period: (e.period != null ? e.period : (e.nth != null ? e.nth : i + 1)), subject: subject });
+        }
+    });
+    norm.sort((a, b) => a.period - b.period);
+    return norm.length ? norm : null;
+}
+
+// カードの1行を DOM で組み立てる (タイトル等の利用者データは textContent で入れる)
+function buildTodayRow(iconClass, opts) {
+    const row = document.createElement('div');
+    row.className = 'flex items-start gap-3 py-1.5 px-2 -mx-2 rounded-lg' + (opts.onClick ? ' cursor-pointer hover:bg-indigo-50' : '');
+    const icon = document.createElement('span');
+    icon.className = 'text-indigo-400 mt-0.5 w-5 text-center flex-none';
+    icon.innerHTML = '<i class="fa-solid ' + iconClass + '"></i>';
+    row.appendChild(icon);
+    const body = document.createElement('div');
+    body.className = 'flex-grow min-w-0';
+    const main = document.createElement('div');
+    main.className = opts.error ? 'text-gray-500' : 'text-gray-700';
+    main.textContent = opts.text;
+    body.appendChild(main);
+    if (opts.subText) {
+        const sub = document.createElement('div');
+        sub.className = 'text-xs text-gray-400 truncate';
+        sub.textContent = opts.subText;
+        body.appendChild(sub);
+    }
+    row.appendChild(body);
+    if (opts.error && opts.onRetry) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'gb-btn gb-btn-sm flex-none';
+        btn.textContent = '再試行';
+        btn.addEventListener('click', (ev) => { ev.stopPropagation(); opts.onRetry(); });
+        row.appendChild(btn);
+    }
+    if (opts.onClick) {
+        row.addEventListener('click', opts.onClick);
+        const chev = document.createElement('span');
+        chev.className = 'text-gray-300 mt-0.5 flex-none';
+        chev.innerHTML = '<i class="fa-solid fa-chevron-right"></i>';
+        row.appendChild(chev);
+    }
+    return row;
+}
+
+function renderTodayCard() {
+    const card = document.getElementById('today-card');
+    const rowsEl = document.getElementById('today-rows');
+    if (!card || !rowsEl) return;
+    const dateEl = document.getElementById('today-date');
+    if (dateEl) dateEl.textContent = new Date().toLocaleDateString('ja-JP', { month: 'long', day: 'numeric', weekday: 'short' });
+    rowsEl.innerHTML = '';
+    let shown = 0;
+    const st = todayState;
+
+    // 時間割 (データがある時だけ)
+    if (st.schedule && !st.schedule.skip) {
+        const text = st.schedule.entries.map(e => e.period + '限 ' + e.subject).join(' ・ ');
+        rowsEl.appendChild(buildTodayRow('fa-clock', { text: '今日の時間割: ' + text }));
+        shown++;
+    }
+    // 未提出の課題
+    if (st.assign && !st.assign.skip) {
+        if (st.assign.error) {
+            rowsEl.appendChild(buildTodayRow('fa-file-lines', { text: '課題の読み込みができませんでした', error: true, onRetry: () => loadTodayAssignments(true) }));
+        } else if (st.assign.total > 0) {
+            const sub = st.assign.items.map(i => i.title + (i.dueDate ? ' (期限: ' + i.dueDate + ')' : '')).join('、') + (st.assign.more ? ' ほか' : '');
+            rowsEl.appendChild(buildTodayRow('fa-file-lines', { text: '未提出の課題が ' + st.assign.total + ' 件あります', subText: sub, onClick: () => showStudentSection('assignments') }));
+        } else {
+            rowsEl.appendChild(buildTodayRow('fa-file-lines', { text: '未提出の課題はありません' }));
+        }
+        shown++;
+    }
+    // GAKU-Talk 未読 (キャッシュで分かる範囲のみ)
+    if (st.talk && !st.talk.skip) {
+        if (st.talk.count > 0) {
+            rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk に未読が ' + st.talk.count + ' 件あります', onClick: () => window.open('gakutalk.html', '_blank') }));
+        } else {
+            rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk の未読はありません' }));
+        }
+        shown++;
+    }
+    // お知らせ
+    if (st.announce && !st.announce.skip) {
+        if (st.announce.error) {
+            rowsEl.appendChild(buildTodayRow('fa-bullhorn', { text: 'お知らせの読み込みができませんでした', error: true, onRetry: () => loadHomeAnnouncements() }));
+        } else if (st.announce.count > 0) {
+            rowsEl.appendChild(buildTodayRow('fa-bullhorn', { text: '新しいお知らせが ' + st.announce.count + ' 件あります', subText: st.announce.latestTitle || '', onClick: () => showStudentSection('announce') }));
+        } else {
+            rowsEl.appendChild(buildTodayRow('fa-bullhorn', { text: '新しいお知らせはありません' }));
+        }
+        shown++;
+    }
+
+    card.classList.toggle('hidden', shown === 0);
+}
+
+// GAKU-Talk の未読は、gakutalk.js / 先読みが温めた sessionStorage キャッシュ
+// ('gakutalk:unread:<uid>', { savedAt, value }, TTL 1時間) を読むだけにする。
+// キャッシュが無い場合は行ごと出さない (重い全件計算はしない)。
+// ミュート中のチャンネル (プロフィールの gakutalkMuted) は数えない。
+function computeTodayTalk() {
+    if (!currentUser || gakuTalkEnabled === false) { todayState.talk = { skip: true }; renderTodayCard(); return; }
+    try {
+        const raw = sessionStorage.getItem('gakutalk:unread:' + currentUser.uid);
+        if (!raw) { todayState.talk = { skip: true }; renderTodayCard(); return; }
+        const parsed = JSON.parse(raw);
+        if (!parsed || (Date.now() - (parsed.savedAt || 0) > GT_PREFETCH_TTL_MS)) { todayState.talk = { skip: true }; renderTodayCard(); return; }
+        const counts = parsed.value || {};
+        const muted = (userData && userData.gakutalkMuted) || {};
+        let total = 0;
+        Object.keys(counts).forEach(id => { if (!muted[id]) total += counts[id] || 0; });
+        todayState.talk = { count: total };
+    } catch (e) { todayState.talk = { skip: true }; }
+    renderTodayCard();
+}
+
+function refreshTodaySchedule() {
+    const entries = gbTodayScheduleEntries(classDataById[primaryClassId]);
+    todayState.schedule = entries ? { entries: entries } : { skip: true };
+    renderTodayCard();
+}
+
+// 未提出の課題サマリ: 課題画面と同じクエリ + 自分の提出有無を新しい順に最大10件まで確認する
+// (課題画面を開いた時の読み取りと同程度に抑える)。
+async function loadTodayAssignments(force) {
+    if (isPreview || !currentUser || !primaryClassId || !userData) { todayState.assign = { skip: true }; renderTodayCard(); return; }
+    if (!force && todayAssignClassId === primaryClassId && todayState.assign && !todayState.assign.error) return;
+    const classId = primaryClassId;
+    todayAssignClassId = classId;
+    try {
+        const snap = await db.collection('assignments').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get();
+        const docs = []; snap.forEach(d => docs.push(d));
+        docs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
+        const unsubmitted = [];
+        for (const doc of docs.slice(0, 10)) {
+            const sub = await db.collection('assignments').doc(doc.id).collection('submissions').where('studentId', '==', currentUser.uid).limit(1).get();
+            if (sub.empty) unsubmitted.push({ title: doc.data().title || '', dueDate: doc.data().dueDate || '' });
+        }
+        if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
+        todayState.assign = { total: unsubmitted.length, items: unsubmitted.slice(0, 2), more: unsubmitted.length > 2 };
+    } catch (e) {
+        console.error(e);
+        if (classId !== primaryClassId) return;
+        todayState.assign = { error: true };
+    }
+    renderTodayCard();
 }
 
 // --- GAKU-Talk 先読み (プリフェッチ) ---
@@ -220,8 +427,12 @@ async function checkGakuTalkSettings() {
         const tenantDoc = await db.collection('tenants').doc(userData.tenantId).get();
         if(!tenantDoc.exists || tenantDoc.data().gakutalkEnabled !== true) {
             nav.style.display = 'none';
+            gakuTalkEnabled = false;
+        } else {
+            gakuTalkEnabled = true;
         }
-    } catch(e) { nav.style.display = 'none'; }
+    } catch(e) { nav.style.display = 'none'; gakuTalkEnabled = false; }
+    computeTodayTalk();
 }
 
 async function resolveAffiliations(userData) {
@@ -231,6 +442,7 @@ async function resolveAffiliations(userData) {
     }
     const primary = currentAffiliations.find(a => a.yearType === 'current');
     primaryClassId = primary ? primary.classId : (currentAffiliations[0]?.classId || null);
+    classDataById = {};
 
     const contextSelect = document.getElementById('student-context-select');
     if(contextSelect) {
@@ -241,6 +453,7 @@ async function resolveAffiliations(userData) {
             const clsDoc = await db.collection('classes').doc(aff.classId).get();
             if (clsDoc.exists) {
                 const d = clsDoc.data();
+                classDataById[aff.classId] = d; // 「今日やること」の時間割表示に再利用する (追加読み取りなし)
                 const opt = document.createElement('option');
                 opt.value = aff.classId;
                 opt.textContent = d.name;
@@ -286,13 +499,14 @@ function loadStudentSectionData(id) {
     if (id === 'assignments') loadAssignments();
     if (id === 'surveys') loadSurveys();
     if (id === 'announce') loadAnnouncementsList();
-    if (id === 'home') loadHomeAnnouncements();
+    if (id === 'home') { loadHomeAnnouncements(); computeTodayTalk(); loadTodayAssignments(); refreshTodaySchedule(); }
 }
 
 window.switchStudentContext = function(classId) {
     primaryClassId = classId;
     loadHomeAnnouncements();
     loadUnifiedActivities();
+    refreshTodaySchedule();
     // Refresh current view if applicable
     const activeSec = document.querySelector('section:not(.hidden)');
     if(activeSec) loadStudentSectionData(activeSec.id.replace('sec-', ''));
@@ -324,7 +538,7 @@ async function loadMaterials() {
         `;
         list.appendChild(div);
     });
-    } catch (e) { console.error(e); showListError(list); }
+    } catch (e) { console.error(e); showListError(list, undefined, loadMaterials); }
 }
 
 async function loadAssignments() {
@@ -366,7 +580,7 @@ async function loadAssignments() {
         `;
         list.appendChild(div);
     }
-    } catch (e) { console.error(e); showListError(list); }
+    } catch (e) { console.error(e); showListError(list, undefined, loadAssignments); }
 }
 
 let activeAssignId = null;
@@ -427,7 +641,7 @@ async function loadSurveys() {
         `;
         list.appendChild(div);
     }
-    } catch (e) { console.error(e); showListError(list); }
+    } catch (e) { console.error(e); showListError(list, undefined, loadSurveys); }
 }
 
 let activeSurveyId = null;
@@ -472,6 +686,9 @@ async function loadHomeAnnouncements() {
     const snap = await db.collection('announcements').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
     const homeAnnounceDocs = []; snap.forEach(d => homeAnnounceDocs.push(d));
     homeAnnounceDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
+    // 「今日やること」カードにも同じ取得結果を渡す (追加クエリなし)
+    todayState.announce = { count: homeAnnounceDocs.length, latestTitle: homeAnnounceDocs.length ? (homeAnnounceDocs[0].data().title || '') : '' };
+    renderTodayCard();
     list.innerHTML = '';
     if(homeAnnounceDocs.length === 0) { list.innerHTML = '<p class="text-gray-400 text-sm">お知らせはありません</p>'; return; }
     homeAnnounceDocs.slice(0, 3).forEach(doc => {
@@ -482,7 +699,7 @@ async function loadHomeAnnouncements() {
         div.innerHTML = `<div class="flex justify-between mb-1"><span class="font-bold text-gray-800 text-sm">${escapeHtml(d.title)}</span><span class="text-xs text-gray-400">${escapeHtml(date)}</span></div><p class="text-xs text-gray-600 truncate">${escapeHtml(d.body)}</p>`;
         list.appendChild(div);
     });
-    } catch (e) { console.error(e); showListError(list); }
+    } catch (e) { console.error(e); todayState.announce = { error: true }; renderTodayCard(); showListError(list, undefined, loadHomeAnnouncements); }
 }
 
 async function loadAnnouncementsList() {
@@ -502,7 +719,7 @@ async function loadAnnouncementsList() {
         div.innerHTML = `<div class="flex justify-between mb-2"><span class="font-bold text-lg">${escapeHtml(d.title)}</span><span class="text-xs text-gray-400">${escapeHtml(date)}</span></div><p class="text-sm text-gray-700 whitespace-pre-wrap leading-relaxed">${escapeHtml(d.body)}</p>`;
         list.appendChild(div);
     });
-    } catch (e) { console.error(e); showListError(list); }
+    } catch (e) { console.error(e); showListError(list, undefined, loadAnnouncementsList); }
 }
 
 // Reuse logic from original
@@ -589,7 +806,22 @@ function loadUnifiedActivities() {
     }, err => {
         console.error(err);
         const list = document.getElementById('wb-list');
-        if (list) list.innerHTML = '<p class="text-red-500 text-sm text-center py-4">ボード一覧の読み込みに失敗しました</p>';
+        if (list) {
+            list.innerHTML = '';
+            const p = document.createElement('p');
+            p.className = 'text-red-500 text-sm text-center py-4';
+            p.textContent = 'ボード一覧の読み込みに失敗しました';
+            list.appendChild(p);
+            const wrap = document.createElement('div');
+            wrap.className = 'text-center pb-2';
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'gb-btn gb-btn-sm';
+            btn.textContent = '再試行';
+            btn.addEventListener('click', () => loadUnifiedActivities());
+            wrap.appendChild(btn);
+            list.appendChild(wrap);
+        }
     });
 }
 

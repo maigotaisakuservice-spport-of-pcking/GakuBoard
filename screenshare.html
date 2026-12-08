@@ -7,6 +7,7 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="css/common.css">
+    <script src="js/display-settings.js"></script>
     <script src="js/dialog.js"></script>
     <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
     <script src="js/firebase-ready.js"></script>
@@ -29,8 +30,11 @@
             <h1 class="text-xl font-bold">GakuBoard 画面共有</h1>
             <p id="status" class="text-sm text-gray-200">接続待機中...</p>
         </div>
-        <div id="controls" class="flex gap-2">
-            <!-- Buttons injected by JS -->
+        <div class="flex items-center gap-2">
+            <a href="qa.html?q=%E7%94%BB%E9%9D%A2%E5%85%B1%E6%9C%89" target="_blank" rel="noopener" class="text-sm underline hover:text-gray-200" title="ヘルプ (Q&A)">ヘルプ</a>
+            <div id="controls" class="flex gap-2">
+                <!-- Buttons injected by JS -->
+            </div>
         </div>
     </header>
 

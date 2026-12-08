@@ -1,6 +1,55 @@
 // Ensure firebase is loaded before this script
 
 /**
+ * 一覧ローダの失敗表示 (管理画面共通の形):
+ * コンテナの中身を「エラーメッセージ + 再試行ボタン」に差し替える。
+ * コンテナが TBODY の場合は行 (tr/td) として描画するので colSpan を渡すこと。
+ * UL/OL の場合は li として描画する。それ以外は p として描画する。
+ * メッセージは textContent で入れるため、呼び出し側でエスケープ不要。
+ *
+ * @param {HTMLElement} container
+ * @param {string} [msg]
+ * @param {Function} [retryFn] - 「再試行」ボタンを押したときに呼ぶ関数
+ * @param {number} [colSpan] - TBODY 用の列数
+ */
+function showLoadError(container, msg, retryFn, colSpan) {
+    if (!container) return;
+    const text = msg || '読み込みに失敗しました。通信環境を確認してください。';
+    container.innerHTML = '';
+    let host;
+    if (container.tagName === 'TBODY') {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = colSpan || 1;
+        td.className = 'p-4 text-center text-red-500';
+        tr.appendChild(td);
+        container.appendChild(tr);
+        host = td;
+    } else if (container.tagName === 'UL' || container.tagName === 'OL') {
+        const li = document.createElement('li');
+        li.className = 'py-4 text-red-500';
+        container.appendChild(li);
+        host = li;
+    } else {
+        const p = document.createElement('p');
+        p.className = 'text-red-500 text-sm';
+        container.appendChild(p);
+        host = p;
+    }
+    host.appendChild(document.createTextNode(text));
+    if (typeof retryFn === 'function') {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'gb-btn gb-btn-sm';
+        btn.style.marginLeft = '0.5rem';
+        btn.textContent = '再試行';
+        btn.addEventListener('click', () => retryFn());
+        host.appendChild(btn);
+    }
+}
+window.showLoadError = showLoadError;
+
+/**
  * Generate a random password
  */
 function generatePassword(length = 12) {

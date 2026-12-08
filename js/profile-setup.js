@@ -74,6 +74,17 @@ function showProfileModal(userDocRef, userData, db) {
                     </p>
                 </div>
 
+                <!-- Display Settings: 端末側 (localStorage) の設定。プロフィールの保存とは独立 -->
+                <div>
+                    <label class="block text-gray-700 text-sm font-bold mb-1">表示設定（この端末のみ）</label>
+                    <p class="text-xs text-gray-500 mb-2">文字の大きさを選ぶと、すぐに切り替わります。「保存する」を押さなくても、この端末に保存されます。</p>
+                    <div class="flex gap-2">
+                        <button type="button" data-fontsize="standard" class="fontsize-btn border px-4 py-2 rounded bg-white">標準</button>
+                        <button type="button" data-fontsize="large" class="fontsize-btn border px-4 py-2 rounded bg-white">大きめ</button>
+                        <button type="button" data-fontsize="xlarge" class="fontsize-btn border px-4 py-2 rounded bg-white">特大</button>
+                    </div>
+                </div>
+
                 <!-- Error Msg -->
                 <div id="setup-error" class="text-red-500 text-sm hidden"></div>
 
@@ -86,6 +97,23 @@ function showProfileModal(userDocRef, userData, db) {
     `;
 
     document.body.appendChild(modal);
+
+    // 表示設定 (文字の大きさ) のボタン配線: js/display-settings.js が無いページでは何もしない
+    if (typeof window.gbSetFontSize === 'function' && typeof window.gbGetFontSize === 'function') {
+        const fsBtns = modal.querySelectorAll('.fontsize-btn');
+        const renderFsBtns = () => {
+            const cur = window.gbGetFontSize();
+            fsBtns.forEach(b => {
+                const sel = b.getAttribute('data-fontsize') === cur;
+                b.classList.toggle('bg-blue-600', sel);
+                b.classList.toggle('text-white', sel);
+                b.classList.toggle('font-bold', sel);
+                b.classList.toggle('bg-white', !sel);
+            });
+        };
+        fsBtns.forEach(b => b.addEventListener('click', () => { window.gbSetFontSize(b.getAttribute('data-fontsize')); renderFsBtns(); }));
+        renderFsBtns();
+    }
 
     // 2. Load Class Options
     // We need to fetch all classes in the school to populate the dropdowns

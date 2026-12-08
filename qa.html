@@ -13,6 +13,7 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="css/common.css">
+    <script src="js/display-settings.js"></script>
     <style>
         html { scroll-behavior: smooth; }
         details.qa-item summary { cursor: pointer; list-style: none; }
@@ -651,7 +652,7 @@
             var items = Array.prototype.slice.call(document.querySelectorAll('details.qa-item'));
             var sections = Array.prototype.slice.call(document.querySelectorAll('section.qa-section'));
             if (!input) return;
-            input.addEventListener('input', function () {
+            function runSearch() {
                 var q = input.value.trim().toLowerCase();
                 var visibleTotal = 0;
                 items.forEach(function (item) {
@@ -671,7 +672,14 @@
                     sec.style.display = anyVisible ? '' : 'none';
                 });
                 noResults.classList.toggle('hidden', visibleTotal !== 0);
-            });
+            }
+            input.addEventListener('input', runSearch);
+            // 各画面のヘルプリンクから ?q=<検索語> で開かれた場合は、検索済みの状態で開く
+            var initialQ = new URLSearchParams(window.location.search).get('q');
+            if (initialQ) {
+                input.value = initialQ;
+                runSearch();
+            }
         })();
     </script>
 </body>

@@ -17,6 +17,7 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="css/common.css">
+    <script src="js/display-settings.js"></script>
     <script src="js/dialog.js"></script>
     <script src="js/escape.js"></script>
     <script src="js/firebase-ready.js"></script>
@@ -32,7 +33,8 @@
         <span class="font-bold text-lg">GakuBoard</span>
         <h1 class="text-xl font-bold">学校管理 (クラス・ユーザー)</h1>
         <div class="flex items-center gap-3">
-            <a href="qa.html" target="_blank" class="text-sm underline hover:text-gray-200">Q&A・ヘルプ</a>
+            <a href="qa.html?q=%E5%AD%A6%E6%A0%A1%E7%AE%A1%E7%90%86" target="_blank" class="text-sm underline hover:text-gray-200">Q&A・ヘルプ</a>
+            <button onclick="openDisplaySettings()" class="text-sm underline hover:text-gray-200">表示設定</button>
             <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
         </div>
     </nav>
@@ -470,7 +472,7 @@
             });
           } catch (e) {
             console.error('GAKU-Talk groups load error:', e);
-            list.innerHTML = '<p class="text-red-500 text-sm">グループ一覧の読み込みに失敗しました</p>';
+            showLoadError(list, 'グループ一覧の読み込みに失敗しました', loadGakuTalkGroups);
           }
         }
 
@@ -604,7 +606,7 @@
             window.classListCache = classes;
           } catch (e) {
             console.error('Class list load error:', e);
-            list.innerHTML = '<li class="py-2 text-red-500">クラス一覧の読み込みに失敗しました</li>';
+            showLoadError(list, 'クラス一覧の読み込みに失敗しました', loadClasses);
           }
         }
 
@@ -769,7 +771,7 @@
                 }
             } catch (e) {
                 console.error("User list load error:", e);
-                tbody.innerHTML = '<tr><td colspan="6" class="text-red-500 p-4">読み込みエラー (インデックス未作成の可能性があります)</td></tr>';
+                showLoadError(tbody, '読み込みエラー (インデックス未作成の可能性があります)', loadUsers, 6);
             }
         }
 
@@ -819,7 +821,7 @@
             });
           } catch (e) {
             console.error('School portal links load error:', e);
-            container.innerHTML = '<p class="text-red-500 text-sm">ポータルリンクの読み込みに失敗しました</p>';
+            showLoadError(container, 'ポータルリンクの読み込みに失敗しました', loadSchoolPortalLinks);
           }
         }
 
@@ -953,7 +955,7 @@
                 const idxMsg = (e && e.code === 'failed-precondition')
                     ? '読み込みに失敗しました。検索用の複合インデックスが未作成の可能性があります。Firebase Console の Firestore「インデックス」から作成してください。'
                     : '読み込みエラー';
-                list.innerHTML = '<tr><td colspan="7" class="p-4 text-center text-red-500">' + escapeHtml(idxMsg) + '</td></tr>';
+                showLoadError(list, idxMsg, loadAlerts, 7);
             }
         }
 
@@ -1064,7 +1066,7 @@
             });
           } catch (e) {
             console.error('Club list load error:', e);
-            list.innerHTML = '<li class="p-3 text-red-500">部活動一覧の読み込みに失敗しました</li>';
+            showLoadError(list, '部活動一覧の読み込みに失敗しました', loadClubs);
           }
         }
 
@@ -1140,7 +1142,7 @@
                 }
             } catch (e) {
                 console.error('Club candidate load error:', e);
-                container.innerHTML = '<p class="text-xs text-red-500">読み込みに失敗しました</p>';
+                showLoadError(container, '読み込みに失敗しました', loadStudentsForClubAdd);
             }
         }
 
@@ -1350,7 +1352,7 @@
                 });
             } catch (e) {
                 console.error('Invite list load error:', e);
-                tbody.innerHTML = '<tr><td colspan="5" class="text-red-500 p-4">招待一覧の読み込みに失敗しました</td></tr>';
+                showLoadError(tbody, '招待一覧の読み込みに失敗しました', loadInvites, 5);
             }
         }
 

@@ -7,6 +7,7 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="css/common.css">
+    <script src="js/display-settings.js"></script>
     <script src="js/firebase-ready.js"></script>
     <script src="js/firebase-config.js"></script>
     <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
@@ -56,6 +57,7 @@
             <div class="pt-4 pb-1 text-xs font-bold text-gray-400 uppercase tracking-widest px-3">記録・設定</div>
             <button onclick="showStudentSection('attendance')" id="nav-attendance" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-temperature-half"></i></span> 出欠・健康観察</button>
             <button onclick="editProfile()" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-gear"></i></span> 設定</button>
+            <button onclick="openDisplaySettings()" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-text-height"></i></span> 表示設定</button>
             <a href="qa.html" target="_blank" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-circle-question"></i></span> Q&A・ヘルプ</a>
         </nav>
     </aside>
@@ -76,6 +78,12 @@
 
             <!-- HOME Section -->
             <section id="sec-home" class="space-y-6 max-w-5xl mx-auto w-full">
+                <!-- 今日やること: 要点だけを1枚に集約 (js/student-dashboard.js の renderTodayCard が描画。表示する行が無い時はカードごと隠れる) -->
+                <div id="today-card" class="hidden bg-white p-6 rounded-2xl shadow-sm border-l-8 border-indigo-400">
+                    <h3 class="font-bold text-gray-700 mb-2 flex items-center gap-2"><span class="text-2xl"><i class="fa-solid fa-list-check"></i></span> 今日やること <span id="today-date" class="text-sm text-gray-400 font-normal"></span></h3>
+                    <div id="today-rows" class="text-sm"></div>
+                </div>
+
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <div id="ss-card" class="bg-white p-6 rounded-2xl shadow-sm border-l-8 border-gray-300 transition opacity-50">
                          <div class="flex justify-between items-center mb-4">
@@ -104,7 +112,7 @@
             <!-- APPS & MATERIALS Section -->
             <section id="sec-apps" class="hidden space-y-8 max-w-5xl mx-auto w-full">
                 <div>
-                    <h2 class="text-2xl font-bold text-gray-800 mb-6">教材・ライブラリ</h2>
+                    <h2 class="text-2xl font-bold text-gray-800 mb-6">教材・ライブラリ<a href="qa.html?q=%E6%95%99%E6%9D%90" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
                     <div id="material-list" class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <!-- Materials -->
                     </div>
@@ -129,7 +137,7 @@
 
             <!-- ASSIGNMENTS Section -->
             <section id="sec-assignments" class="hidden space-y-6 max-w-4xl mx-auto w-full">
-                <h2 class="text-2xl font-bold text-gray-800">課題・提出物</h2>
+                <h2 class="text-2xl font-bold text-gray-800">課題・提出物<a href="qa.html?q=%E8%AA%B2%E9%A1%8C" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
                 <div id="assignment-list" class="space-y-4">
                     <!-- Assignment Cards -->
                 </div>
@@ -137,19 +145,19 @@
 
             <!-- ANNOUNCEMENTS Section -->
             <section id="sec-announce" class="hidden space-y-6 max-w-4xl mx-auto w-full">
-                <h2 class="text-2xl font-bold text-gray-800">お知らせ一覧</h2>
+                <h2 class="text-2xl font-bold text-gray-800">お知らせ一覧<a href="qa.html?q=%E3%81%8A%E7%9F%A5%E3%82%89%E3%81%9B" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
                 <div id="announce-list-full" class="space-y-4"></div>
             </section>
 
             <!-- SURVEYS Section -->
             <section id="sec-surveys" class="hidden space-y-6 max-w-4xl mx-auto w-full">
-                <h2 class="text-2xl font-bold text-gray-800">アンケート</h2>
+                <h2 class="text-2xl font-bold text-gray-800">アンケート<a href="qa.html?q=%E3%82%A2%E3%83%B3%E3%82%B1%E3%83%BC%E3%83%88" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
                 <div id="survey-list" class="space-y-4"></div>
             </section>
 
             <!-- ATTENDANCE & DAILY Section -->
             <section id="sec-attendance" class="hidden space-y-6 max-w-2xl mx-auto w-full">
-                <h2 class="text-2xl font-bold text-gray-800">出欠・健康観察</h2>
+                <h2 class="text-2xl font-bold text-gray-800">出欠・健康観察<a href="qa.html?q=%E5%81%A5%E5%BA%B7%E8%A6%B3%E5%AF%9F" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
                 <div class="flex border-b mb-4 bg-white rounded-t-xl overflow-hidden shadow-sm">
                     <button onclick="switchAttendTab('daily')" id="tab-daily" class="flex-1 py-4 border-b-4 border-blue-500 text-blue-600 font-bold">毎日の記録</button>
                     <button onclick="switchAttendTab('absent')" id="tab-absent" class="flex-1 py-4 border-b-4 border-transparent text-gray-400 font-bold transition">欠席・遅刻連絡</button>

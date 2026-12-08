@@ -53,6 +53,12 @@ body {
 }
 .gb-btn:hover { background: var(--gb-bg); }
 .gb-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+/* 小さめのボタン (一覧内の「再試行」など、本文中の控えめな操作に使う) */
+.gb-btn-sm {
+    padding: 0.25rem 0.75rem;
+    font-size: 12px;
+    border-radius: 0.375rem;
+}
 .gb-btn-primary { background: var(--gb-primary); border-color: var(--gb-primary); color: #fff; }
 .gb-btn-primary:hover { background: var(--gb-primary-dark); }
 .gb-btn-danger { background: var(--gb-danger); border-color: var(--gb-danger); color: #fff; }
@@ -131,6 +137,45 @@ body {
     font-size: 14px;
     padding: 2rem 1rem;
 }
+
+/* 見出し脇のヘルプリンク (各画面から Q&A の該当トピックへ。目立たせない) */
+.gb-help-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-left: 0.75rem;
+    font-size: 12px;
+    font-weight: normal;
+    color: var(--gb-muted);
+    text-decoration: none;
+    vertical-align: middle;
+    white-space: nowrap;
+}
+.gb-help-link:hover {
+    color: var(--gb-primary);
+    text-decoration: underline;
+}
+
+/* ============================================================
+   表示設定: 文字の大きさ (js/display-settings.js が <html> に付け替える)
+   ------------------------------------------------------------
+   - 端末側 (localStorage) の設定。全主要ページに同じ倍率で効く。
+   - Tailwind のユーティリティは rem 基準なので、ルートの font-size を
+     上げると文字・余白・タップ領域がまとめて大きくなる。
+   - body / .gb-btn など px 固定のものは併せて引き上げる。
+   - 「大きめ」以上では .gb-btn の最小の高さも確保し、押しやすくする。
+   ============================================================ */
+html.gb-font-large { font-size: 18px; }
+html.gb-font-xlarge { font-size: 20px; }
+
+html.gb-font-large body { font-size: 16px; }
+html.gb-font-xlarge body { font-size: 18px; }
+
+html.gb-font-large .gb-btn { font-size: 16px; min-height: 2.75rem; }
+html.gb-font-xlarge .gb-btn { font-size: 18px; min-height: 2.75rem; }
+
+html.gb-font-large .gb-dialog-message { font-size: 16px; }
+html.gb-font-xlarge .gb-dialog-message { font-size: 18px; }
 
 /* モバイル用サイドバー (先生・生徒ダッシュボード共通)
    サイドバーは Tailwind の hidden md:flex でモバイル時に隠れるため、

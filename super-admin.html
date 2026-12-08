@@ -7,6 +7,7 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="css/common.css">
+    <script src="js/display-settings.js"></script>
     <script src="js/dialog.js"></script>
     <script src="js/escape.js"></script>
     <script src="js/firebase-ready.js"></script>
@@ -21,7 +22,8 @@
         <span class="font-bold text-lg">GakuBoard</span>
         <h1 class="text-xl font-bold">GakuBoard スーパー管理</h1>
         <div class="flex items-center gap-3">
-            <a href="qa.html" target="_blank" class="text-sm underline hover:text-gray-200">Q&A・ヘルプ</a>
+            <a href="qa.html?q=%E3%83%86%E3%83%8A%E3%83%B3%E3%83%88" target="_blank" class="text-sm underline hover:text-gray-200">Q&A・ヘルプ</a>
+            <button onclick="openDisplaySettings()" class="text-sm underline hover:text-gray-200">表示設定</button>
             <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
         </div>
     </nav>
@@ -228,7 +230,7 @@
             } catch (e) {
                 console.error(e);
                 if (gen !== tenantsLoadGen) return;
-                list.innerHTML = '<li class="py-4 text-red-500">テナント一覧の読み込みに失敗しました</li>';
+                showLoadError(list, 'テナント一覧の読み込みに失敗しました', loadTenants);
                 return;
             }
             // 古い読み込みの結果は描画しない (二重描画防止)
@@ -424,7 +426,7 @@
                 }
             } catch(e) {
                 console.error(e);
-                list.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-red-500">読み込みエラー (インデックス作成待ちの可能性あり)</td></tr>';
+                showLoadError(list, '読み込みエラー (インデックス作成待ちの可能性あり)', loadTenantAdmins, 5);
             }
         }
 
@@ -534,7 +536,7 @@
                 });
                 box.innerHTML = rows.length ? rows.join('') : '<p>対象ユーザーがいません。</p>';
             } catch (e) {
-                box.textContent = '一覧の読み込みに失敗しました。';
+                showLoadError(box, '一覧の読み込みに失敗しました。', loadGrantList);
             }
         }
 

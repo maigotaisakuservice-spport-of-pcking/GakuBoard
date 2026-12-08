@@ -6,6 +6,7 @@
     <title>ホワイトボード | GakuBoard</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="css/common.css">
+    <script src="js/display-settings.js"></script>
     <script src="js/dialog.js"></script>
 
     <!-- Firebase -->
@@ -52,6 +53,7 @@
         <div class="tool-group">
             <span style="font-weight:bold;">GakuBoard</span>
             <button onclick="exitBoard()" class="btn-tool"><i class="fas fa-arrow-left"></i> 退出</button>
+            <a href="qa.html?q=%E3%83%9B%E3%83%AF%E3%82%A4%E3%83%88%E3%83%9C%E3%83%BC%E3%83%89" target="_blank" rel="noopener" class="btn-tool" title="ヘルプ (Q&A)" style="text-decoration:none;"><i class="fas fa-circle-question"></i> ヘルプ</a>
             <span id="roleDisplay" style="font-weight:bold; margin-top:5px;">Loading...</span>
             <span id="boardNameDisplay" class="ml-2 text-sm text-gray-300"></span>
         </div>

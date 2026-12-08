@@ -7,6 +7,7 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="css/common.css">
+    <script src="js/display-settings.js"></script>
     <script src="js/firebase-ready.js"></script>
     <script src="js/firebase-config.js"></script>
     <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
@@ -44,6 +45,7 @@
             <div class="pt-4 pb-2 text-xs font-bold text-indigo-400 uppercase tracking-widest">記録・管理</div>
             <button onclick="showSection('daily')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-temperature-half"></i></span> 毎日の記録</button>
             <button onclick="showSection('students')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-users"></i></span> 生徒一覧</button>
+            <button onclick="openDisplaySettings()" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-text-height"></i></span> 表示設定</button>
             <a href="qa.html" target="_blank" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-circle-question"></i></span> Q&A・ヘルプ</a>
         </nav>
 
@@ -67,6 +69,12 @@
             <!-- HOME Section -->
             <section id="section-home" class="hidden space-y-6">
                 <h2 class="text-2xl font-bold text-gray-800 flex items-center gap-2">ホーム <span id="home-class-name" class="text-gray-400 text-lg font-normal"></span></h2>
+
+                <!-- 今日やること: 要点だけを1枚に集約 (js/teacher-dashboard.js の renderTodayCard が描画。表示する行が無い時はカードごと隠れる) -->
+                <div id="today-card" class="hidden bg-white p-6 rounded-xl shadow-sm border-l-8 border-indigo-400">
+                    <h3 class="font-bold text-lg mb-2 flex items-center gap-2 text-gray-700"><span><i class="fa-solid fa-list-check"></i></span> 今日やること <span id="today-date" class="text-sm text-gray-400 font-normal"></span></h3>
+                    <div id="today-rows" class="text-sm"></div>
+                </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
@@ -108,7 +116,7 @@
 
             <!-- MATERIALS Section -->
             <section id="section-materials" class="hidden space-y-6">
-                <h2 class="text-2xl font-bold text-gray-800">教材・アプリ</h2>
+                <h2 class="text-2xl font-bold text-gray-800">教材・アプリ<a href="qa.html?q=%E6%95%99%E6%9D%90" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
 
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <!-- Library -->
@@ -150,7 +158,7 @@
             <!-- ASSIGNMENTS Section -->
             <section id="section-assignments" class="hidden space-y-6">
                 <div class="flex justify-between items-center">
-                    <h2 class="text-2xl font-bold text-gray-800">課題・提出物管理</h2>
+                    <h2 class="text-2xl font-bold text-gray-800">課題・提出物管理<a href="qa.html?q=%E8%AA%B2%E9%A1%8C" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
                     <button onclick="showAssignmentCreateModal()" class="bg-indigo-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-indigo-700">新規課題の作成</button>
                 </div>
 
@@ -183,7 +191,7 @@
             <!-- SURVEYS Section -->
             <section id="section-surveys" class="hidden space-y-6">
                 <div class="flex justify-between items-center">
-                    <h2 class="text-2xl font-bold text-gray-800">アンケート</h2>
+                    <h2 class="text-2xl font-bold text-gray-800">アンケート<a href="qa.html?q=%E3%82%A2%E3%83%B3%E3%82%B1%E3%83%BC%E3%83%88" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
                     <button onclick="showSurveyCreateModal()" class="bg-indigo-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-indigo-700">新規作成</button>
                 </div>
                 <div id="survey-list" class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -193,7 +201,7 @@
 
             <!-- DAILY RECORDS Section -->
             <section id="section-daily" class="hidden space-y-6">
-                <h2 class="text-2xl font-bold text-gray-800">毎日の記録 (健康観察)</h2>
+                <h2 class="text-2xl font-bold text-gray-800">毎日の記録 (健康観察)<a href="qa.html?q=%E5%81%A5%E5%BA%B7%E8%A6%B3%E5%AF%9F" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
                 <div class="bg-white rounded-xl shadow border overflow-hidden">
                     <div class="p-4 border-b flex justify-between items-center bg-gray-50">
                         <span class="font-bold text-gray-600">本日の提出状況</span>
@@ -218,7 +226,7 @@
 
             <!-- STUDENT LIST Section -->
             <section id="section-students" class="hidden space-y-6">
-                <h2 class="text-2xl font-bold text-gray-800">生徒一覧</h2>
+                <h2 class="text-2xl font-bold text-gray-800">生徒一覧<a href="qa.html?q=%E7%94%9F%E5%BE%92" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
                 <div class="bg-white rounded-xl shadow border overflow-hidden">
                     <div class="overflow-x-auto">
                     <table class="w-full min-w-[560px] text-sm">
@@ -239,7 +247,7 @@
 
             <!-- ANNOUNCEMENTS Section -->
             <section id="section-announce" class="hidden space-y-6">
-                <h2 class="text-2xl font-bold text-gray-800">お知らせ配信</h2>
+                <h2 class="text-2xl font-bold text-gray-800">お知らせ配信<a href="qa.html?q=%E3%81%8A%E7%9F%A5%E3%82%89%E3%81%9B" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
                 <div class="bg-white p-6 rounded-xl shadow border">
                     <input type="text" id="announce-title" placeholder="件名" class="w-full border p-2 rounded mb-2 font-bold">
                     <div class="relative">
