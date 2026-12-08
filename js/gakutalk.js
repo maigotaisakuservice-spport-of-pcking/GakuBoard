@@ -536,37 +536,91 @@ function gtUpdateTitleBadge() {
 }
 
 // ============================================================
-// ダイレクトメッセージ (強化18): type == 'dm' + memberUids の 1 対 1 チャンネル。
+// ダイレクトメッセージ: type == 'dm' + memberUids の 1 対 1 チャンネル。
 // DM 文書には schoolId / classId / tenantId を入れない (学校単位の既存分岐で
 // 第三者に開かないようにするため。読み書きはルールの DM 分岐のみで許可される)。
+//
+// 【再設計】channels への一覧クエリ (memberUids の array-contains) が、本番
+// ルールで証明不能のまま 403 になり続けたため、一覧と既存検索をクエリに
+// 頼らない経路へ置き換えた:
+//   - チャンネル ID は決定的: dm_<小さい方の uid>_<大きい方の uid>。
+//     相手との DM はこの ID の単独 get だけで開け、重複スレッドは生まれない。
+//   - 一覧は本人の索引 users/{uid}/dmIndex/{channelId} だけを読む。
+//     索引が無い相手との DM を開いたときに、その場で自分の索引へ補完する。
+//   - 旧来のランダム ID の DM 文書は移行しない (ディープリンクでは従来どおり
+//     開けるが、一覧には出ない)。
 // ============================================================
+function gtDmChannelId(uidA, uidB) {
+    return 'dm_' + [uidA, uidB].sort().join('_');
+}
+
+function gtDmIndexCol(ownerUid) {
+    return db.collection('users').doc(ownerUid).collection('dmIndex');
+}
+
+async function gtSetDmIndex(ownerUid, channelId, partnerUid, partnerName) {
+    await gtDmIndexCol(ownerUid).doc(channelId).set({
+        channelId: channelId,
+        partnerUid: partnerUid,
+        partnerName: partnerName || 'メンバー',
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }, { merge: true });
+}
+
+// 自分の索引が無い DM を開いたときの自己修復 (既存分があれば何もしない)
+async function gtEnsureMyDmIndex(channelId) {
+    const data = gtDmChannels[channelId];
+    if (!data || !currentUser) return;
+    const partnerUid = (data.memberUids || []).find(u => u !== currentUser.uid);
+    if (!partnerUid) return;
+    const partnerName = (data.memberNames && data.memberNames[partnerUid]) || 'メンバー';
+    try {
+        const ref = gtDmIndexCol(currentUser.uid).doc(channelId);
+        const snap = await ref.get();
+        if (!snap.exists) await gtSetDmIndex(currentUser.uid, channelId, partnerUid, partnerName);
+    } catch (e) { console.warn('DM索引の補完に失敗しました:', e); }
+}
+
+// メッセージ送信時: 自分の索引の updatedAt を最新化する (相手分は更新しない)
+function gtTouchMyDmIndex(channelId) {
+    const data = gtDmChannels[channelId];
+    if (!data || !currentUser) return;
+    const partnerUid = (data.memberUids || []).find(u => u !== currentUser.uid);
+    if (!partnerUid) return;
+    const partnerName = (data.memberNames && data.memberNames[partnerUid]) || 'メンバー';
+    gtSetDmIndex(currentUser.uid, channelId, partnerUid, partnerName)
+        .catch(e => console.warn('DM索引の更新に失敗しました:', e));
+}
+
 async function loadDmList() {
     const list = document.getElementById('dm-list');
     try {
-        // 複合インデックス回避: type == 'dm' と memberUids の array-contains を
-        // 別フィールドで組み合わせると複合インデックスが必須になり、このプロジェクト
-        // では未作成のためクエリ自体が FAILED_PRECONDITION で失敗していた。
-        // array-contains 単独（自動インデックスで処理可）にし、type は手元で絞る。
-        // ルール側もこのクエリで証明可能な形（memberUids メンバー判定のみ）に揃えてある。
-        const snap = await db.collection('channels')
-            .where('memberUids', 'array-contains', currentUser.uid)
-            .get();
+        // 一覧は本人の索引だけを読む (channels への一覧クエリは使わない)。
+        const snap = await gtDmIndexCol(currentUser.uid).get();
         gtDmChannels = {};
         const items = [];
         snap.forEach(d => {
-            const data = d.data();
-            if (data.type !== 'dm') return;
-            gtDmChannels[d.id] = data;
-            items.push({ id: d.id, data: data });
+            const idx = d.data();
+            const channelId = idx.channelId || d.id;
+            const partnerUid = idx.partnerUid;
+            if (!partnerUid) return;
+            const memberNames = {};
+            memberNames[currentUser.uid] = userData.name;
+            memberNames[partnerUid] = idx.partnerName || 'メンバー';
+            gtDmChannels[channelId] = { type: 'dm', memberUids: [currentUser.uid, partnerUid], memberNames: memberNames };
+            items.push({
+                id: channelId,
+                partnerName: idx.partnerName || 'メンバー',
+                updatedAtMs: (idx.updatedAt && idx.updatedAt.toMillis) ? idx.updatedAt.toMillis() : 0
+            });
         });
+        items.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
         list.innerHTML = '';
         if (items.length === 0) {
             list.innerHTML = '<p class="text-gray-400 text-sm">DMはまだありません</p>';
             return;
         }
-        items.forEach(({ id, data }) => {
-            const partnerUid = (data.memberUids || []).find(u => u !== currentUser.uid);
-            const partnerName = (data.memberNames && partnerUid) ? (data.memberNames[partnerUid] || 'メンバー') : 'メンバー';
+        items.forEach(({ id, partnerName }) => {
             const card = document.createElement('div');
             card.className = "bg-white p-4 rounded-2xl shadow-sm border border-gray-100 cursor-pointer transition hover:shadow-md hover:border-indigo-300 flex items-center justify-between gap-2";
             card.onclick = () => enterDm(id);
@@ -649,40 +703,37 @@ async function gtOpenDmPicker() {
 }
 
 async function gtCreateOrOpenDm(partnerUid, partnerName) {
-    // 既存の DM があればそれを開く
-    const existingId = Object.keys(gtDmChannels).find(id => {
-        const m = gtDmChannels[id].memberUids || [];
-        return m.includes(partnerUid) && m.includes(currentUser.uid);
-    });
-    if (existingId) { enterDm(existingId); return; }
-    // 一覧が未取得・取得失敗のままだと既存 DM を見落として重複作成してしまうため、
-    // 作成前にサーバ側でも既存 DM を探す（一覧と同じ array-contains 単独クエリ）。
+    // チャンネル ID が決定的なため、既存検索はクエリではなく単独 get で足りる。
+    const channelId = gtDmChannelId(currentUser.uid, partnerUid);
     try {
-        const snap = await db.collection('channels')
-            .where('memberUids', 'array-contains', currentUser.uid)
-            .get();
-        let foundId = null;
-        snap.forEach(d => {
-            const data = d.data();
-            if (data.type !== 'dm') return;
-            gtDmChannels[d.id] = data;
-            const m = data.memberUids || [];
-            if (m.includes(partnerUid) && m.includes(currentUser.uid)) foundId = d.id;
-        });
-        if (foundId) { enterDm(foundId); return; }
-    } catch (e) { console.warn('既存DMの検索に失敗しました:', e); }
-    try {
+        const ref = db.collection('channels').doc(channelId);
+        const snap = await ref.get();
+        if (snap.exists) {
+            gtDmChannels[channelId] = snap.data();
+            enterDm(channelId);
+            gtEnsureMyDmIndex(channelId);
+            return;
+        }
+        const memberUids = [currentUser.uid, partnerUid].sort();
         const memberNames = {};
         memberNames[currentUser.uid] = userData.name;
         memberNames[partnerUid] = partnerName;
-        const ref = await db.collection('channels').add({
+        await ref.set({
             type: 'dm',
-            memberUids: [currentUser.uid, partnerUid],
+            memberUids: memberUids,
             memberNames: memberNames,
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
-        gtDmChannels[ref.id] = { type: 'dm', memberUids: [currentUser.uid, partnerUid], memberNames: memberNames };
-        enterDm(ref.id);
+        gtDmChannels[channelId] = { type: 'dm', memberUids: memberUids, memberNames: memberNames };
+        // 索引は両者分を書く。自分の分は一覧表示に必須。相手分は失敗しても
+        // 致命的ではない (相手がこの DM を開いた時点で自己修復される)。
+        try {
+            await gtSetDmIndex(currentUser.uid, channelId, partnerUid, partnerName);
+        } catch (e) { console.warn('自分のDM索引の作成に失敗しました:', e); }
+        try {
+            await gtSetDmIndex(partnerUid, channelId, currentUser.uid, userData.name);
+        } catch (e) { console.warn('相手側DM索引の作成に失敗しました:', e); }
+        enterDm(channelId);
     } catch (e) {
         console.error(e);
         await showDialog('DMの作成に失敗しました: ' + e.message);
@@ -714,6 +765,8 @@ function enterDm(chanId) {
     list.appendChild(div);
 
     selectChannel(chanId, partnerName);
+    // 索引に無い DM (相手が作った分・旧ディープリンク等) は開いた場で補完する
+    gtEnsureMyDmIndex(chanId);
 }
 
 // ディープリンクの処理 (グループ一覧と DM 一覧の読み込み完了後に一度だけ)
@@ -772,6 +825,7 @@ function enterGroup(groupId, groupName) {
 
 function exitGroup() {
     gtClearTyping();
+    gtCloseSidePanel();
     currentGroupId = null;
     currentChannelId = null;
     isDmMode = false;
@@ -1673,6 +1727,7 @@ async function sendMessage() {
             announceToggle.checked = false;
         }
         await db.collection('channels').doc(chanId).collection('messages').add(payload);
+        gtTouchMyDmIndex(chanId);
         replyTarget = null;
         gtUpdateReplyBanner();
         pendingMentions = {};
@@ -1703,6 +1758,7 @@ async function gtSendPoll() {
             pollVotes: {},
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
+        gtTouchMyDmIndex(currentChannelId);
         document.getElementById('poll-panel').classList.add('hidden');
         document.getElementById('poll-question').value = '';
         document.getElementById('poll-options').innerHTML = '';
@@ -1813,6 +1869,7 @@ async function gtOnRecordingStop() {
             audioDuration: Math.round(durationSec),
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
+        gtTouchMyDmIndex(currentChannelId);
     } catch (e) {
         await showDialog('音声メッセージの送信に失敗しました: ' + e.message);
     }
@@ -1891,9 +1948,12 @@ function gtOpenSidePanel(title, mode) {
     document.getElementById('side-panel-title').textContent = title;
     panel.dataset.mode = mode;
     panel.classList.remove('hidden');
+    // 固定パネルが右端のボタン等を覆わないよう、本体側をパネル幅ぶんずらす
+    document.body.classList.add('gt-panel-open');
 }
 function gtCloseSidePanel() {
     document.getElementById('side-panel').classList.add('hidden');
+    document.body.classList.remove('gt-panel-open');
 }
 
 function renderBookmarksPanel() {

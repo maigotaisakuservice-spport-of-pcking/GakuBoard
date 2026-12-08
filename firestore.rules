@@ -102,6 +102,16 @@ match /databases/{database}/documents {
 //     インデックス必須で未作成のため常に失敗していた。アプリ側を array-contains 単独
 //     ＋手元で type 絞り込みに変更し、channels の read の DM 分岐もそのクエリで証明
 //     可能なメンバー判定のみに緩めた（type 判定は dmChannelIsMember 側に残置）。
+//     【v3.6 追補2: DM 再設計】それでも一覧クエリが本番で証明不能 (403) になり続けた
+//     ため、一覧と既存検索をクエリに頼らない設計へ置き換えた。チャンネル ID は
+//     決定的 (dm_<uidA>_<uidB>、uid をソートして連結) で単独 get だけで開け、一覧は
+//     本人の索引 users/{uid}/dmIndex/{channelId} だけを読む。dmIndex の read/delete
+//     は本人のみ。create/update は本人、または DM の相手 (チャンネル文書で両者が
+//     メンバーであることを get() で確認できる場合) のみで、フィールドは
+//     channelId (= 文書 ID) / partnerUid / partnerName / updatedAt に限定する。
+//     channels / messages の DM 分岐 (dmCreateIsValid / dmChannelIsMember) は不変で、
+//     決定的 ID でも検証は従来どおり効く。旧来のランダム ID の DM 文書は移行しない
+//     (ディープリンクでは開けるが一覧には出ない)。
 //   ・messages の create に小さなガードを追加: announce / pinned を true で作れるのは
 //     teacher / school_admin / super_admin のみ。audioData（音声メッセージ）は文字列かつ
 //     800,000 文字未満（Firestore 文書上限に収めるためのアプリ側ガードの裏付け）。
@@ -784,6 +794,37 @@ allow update: if isAuthenticated() && hasUserDoc() && (
 allow delete: if isSuperAdmin()
 || (hasRole('tenant_admin') && resource.data.tenantId == userData().tenantId
 && resource.data.role!= 'super_admin');
+}
+
+// --- DM 索引 (v3.6 追補2) ---
+// users/{userId}/dmIndex/{channelId}: 本人の DM 一覧の索引 {channelId, partnerUid,
+// partnerName, updatedAt}。DM 一覧・既存検索は channels へのクエリを使わず、
+// この索引と決定的 ID (dm_<uidA>_<uidB>) の単独 get だけで成立させる。
+match /users/{userId}/dmIndex/{dmId} {
+// read / delete: 本人のみ
+allow read, delete: if isAuthenticated() && request.auth.uid == userId;
+// create / update: 本人、または DM の相手のみ。相手の場合は、対象チャンネル文書が
+// 実在し type == 'dm' で、本⼈ (userId) と書き手の両方が memberUids に含まれる
+// ことをチャンネル文書の get() で確認する。フィールドは channelId (文書 ID と
+// 一致する文字列) / partnerUid (文字列。自分の索引では相手、相手の索引では自分)
+// / partnerName (文字列) / updatedAt のみに限定する。
+allow create, update: if isAuthenticated() && hasUserDoc()
+&& ('channelId' in request.resource.data) && (request.resource.data.channelId is string)
+&& request.resource.data.channelId == dmId
+&& ('partnerUid' in request.resource.data) && (request.resource.data.partnerUid is string)
+&& ('partnerName' in request.resource.data) && (request.resource.data.partnerName is string)
+&& request.resource.data.keys().hasOnly(['channelId', 'partnerUid', 'partnerName', 'updatedAt'])
+&& (
+(request.auth.uid == userId && request.resource.data.partnerUid != userId)
+|| (request.auth.uid == request.resource.data.partnerUid
+&& exists(/databases/$(database)/documents/channels/$(dmId))
+&& ('type' in get(/databases/$(database)/documents/channels/$(dmId)).data)
+&& get(/databases/$(database)/documents/channels/$(dmId)).data.type == 'dm'
+&& ('memberUids' in get(/databases/$(database)/documents/channels/$(dmId)).data)
+&& (get(/databases/$(database)/documents/channels/$(dmId)).data.memberUids is list)
+&& (userId in get(/databases/$(database)/documents/channels/$(dmId)).data.memberUids)
+&& (request.auth.uid in get(/databases/$(database)/documents/channels/$(dmId)).data.memberUids))
+);
 }
 
 // --- Whitelist（招待）---

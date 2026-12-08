@@ -28,6 +28,12 @@
         .gt-reaction-chip.mine { background:#eef2ff; border-color:#a5b4fc; font-weight:700; }
         .gt-poll-bar { height:100%; background:#818cf8; border-radius:9999px; }
         .gt-side-panel { position:fixed; top:0; right:0; height:100%; width:22rem; max-width:90vw; background:#fff; box-shadow:-8px 0 24px rgba(0,0,0,.15); z-index:40; display:flex; flex-direction:column; }
+        /* サイドパネル表示中は本体をパネル幅ぶん左へずらし、右端のボタン
+           (「DMを始める」等) がパネルに覆われて押せなくなるのを防ぐ。
+           狭い画面ではパネルがほぼ全幅になるためずらさない (×で閉じる)。 */
+        main { transition: margin-right .2s ease; }
+        body.gt-panel-open main { margin-right:22rem; }
+        @media (max-width: 640px) { body.gt-panel-open main { margin-right:0; } }
         mark { background:#fde68a; border-radius:0.15rem; padding:0 0.1rem; }
     </style>
 </head>
