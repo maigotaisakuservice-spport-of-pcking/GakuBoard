@@ -159,7 +159,19 @@ const AICrypto = (function () {
             throw makeError('unsupported', 'このブラウザーはAI用の暗号化に対応していません。');
         }
         const existing = await getPrivateKey(uid);
-        if (existing) return { privateKey: existing, isNew: false };
+        if (existing) {
+            // 秘密鍵があっても、公開鍵が users/{uid} に未登録だと付与対象にならない。
+            // 初回生成時に公開鍵の書き込みだけ失敗した (または後から消えた) 端末を
+            // 回復できるよう登録状況を確認し、未登録なら下の新規生成に進んで
+            // 登録し直す (秘密鍵から公開鍵は復元できないため作り直すしかない)。
+            // 確認自体が失敗した場合は、鍵を壊さないよう現状維持で返す。
+            let remotePublicKey;
+            try {
+                const userDoc = await db.collection('users').doc(uid).get();
+                remotePublicKey = (userDoc.exists && userDoc.data()) ? (userDoc.data().publicKey || null) : null;
+            } catch (e) { remotePublicKey = undefined; }
+            if (remotePublicKey !== null) return { privateKey: existing, isNew: false };
+        }
 
         // 旧形式の鍵がこのユーザーのものなら引き継ぐ（再付与を不要にする）。
         const migrated = await migrateLegacyKey(uid);

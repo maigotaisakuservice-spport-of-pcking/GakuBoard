@@ -73,14 +73,28 @@ function prefetchGakuTalkGroups(profile) {
                 if (!tenantDoc.exists || tenantDoc.data().gakutalkEnabled !== true) return;
             }
             if (!auth.currentUser || auth.currentUser.uid !== uid) return; // ログアウト済みなら書かない
-            gtPrefetchWrite(uid, 'profile', profile);
+            // プロフィールキャッシュは gakutalk.js 側の正規化に合わせる。
+            // 管理者作成アカウントは displayName のみで name が無い場合があり、
+            // そのまま書くと GAKU-Talk の初回表示で名前が undefined になる。
+            const normalizedProfile = { ...profile };
+            if (!normalizedProfile.name && normalizedProfile.displayName) normalizedProfile.name = normalizedProfile.displayName;
+            gtPrefetchWrite(uid, 'profile', normalizedProfile);
             if (gtPrefetchIsFresh(uid, 'groups')) return;
 
-            // 以下は gakutalk.js の fetchGroups() と同一ロジック
+            // 以下は gakutalk.js の fetchGroups() と同一ロジック (ロール別取得)
             const groups = [];
-            if (profile.role === 'school_admin' || profile.role === 'tenant_admin' || profile.role === 'super_admin') {
-                if (!profile.schoolId) return;
-                const snap = await db.collection('classes').where('schoolId', '==', profile.schoolId).get();
+            if (profile.role === 'tenant_admin') {
+                if (profile.tenantId != null) {
+                    const snap = await db.collection('classes').where('tenantId', '==', profile.tenantId).get();
+                    snap.forEach(d => groups.push({ id: d.id, ...d.data() }));
+                }
+            } else if (profile.role === 'school_admin') {
+                if (profile.schoolId != null) {
+                    const snap = await db.collection('classes').where('schoolId', '==', profile.schoolId).get();
+                    snap.forEach(d => groups.push({ id: d.id, ...d.data() }));
+                }
+            } else if (profile.role === 'super_admin') {
+                const snap = await db.collection('classes').get();
                 snap.forEach(d => groups.push({ id: d.id, ...d.data() }));
             } else {
                 const ids = [];
@@ -665,9 +679,13 @@ async function editStudent(uid, name, currentNum) {
 }
 
 async function cleanOldLogs(db) {
+    // 自分の学校分だけに絞る (admin-utils.js 版と同じ。学校で絞らないと
+    // ルール前提が変わった場合に他校の旧記録まで削除対象になり得る)
+    const schoolId = currentProfile && currentProfile.schoolId;
+    if (!schoolId) return;
     const cutoff = new Date(); cutoff.setFullYear(cutoff.getFullYear() - 1);
     const deleteOld = async (collection) => {
-        const snap = await db.collection(collection).where('createdAt', '<', cutoff).limit(500).get(); if(snap.empty) return;
+        const snap = await db.collection(collection).where('schoolId', '==', schoolId).where('createdAt', '<', cutoff).limit(500).get(); if(snap.empty) return;
         const batch = db.batch(); snap.forEach(doc => batch.delete(doc.ref)); await batch.commit();
     };
     await deleteOld('daily_records'); await deleteOld('attendance');

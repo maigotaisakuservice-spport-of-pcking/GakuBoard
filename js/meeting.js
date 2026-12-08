@@ -338,13 +338,23 @@ async function toggleCam() {
         try {
             const videoStream = await navigator.mediaDevices.getUserMedia({ video: { width: 426, height: 240, frameRate: 15 } });
             const videoTrack = videoStream.getVideoTracks()[0];
-            myStream.addTrack(videoTrack);
+            if (myStream) myStream.addTrack(videoTrack);
+            else myStream = videoStream; // メディア取得に失敗した環境 (myStream === null) では新しいストリーム自体を採用する
         } catch(e) { isCamOn = false; return showDialog("カメラを起動できません"); }
     } else {
-        myStream.getVideoTracks().forEach(t => { t.stop(); myStream.removeTrack(t); });
+        if (myStream) myStream.getVideoTracks().forEach(t => { t.stop(); myStream.removeTrack(t); });
     }
-    replaceStream(myStream);
-    document.getElementById('local-video').srcObject = myStream;
+    if (myStream) {
+        replaceStream(myStream);
+        const videoEl = document.getElementById('local-video');
+        videoEl.srcObject = myStream;
+        if (isCamOn) {
+            // カメラ・マイクなしで参加していた場合は、案内を消して映像を出す
+            videoEl.style.display = '';
+            const note = document.getElementById('local-no-media');
+            if (note) note.remove();
+        }
+    }
     document.getElementById('btn-cam').classList.toggle('bg-red-600', !isCamOn);
     document.getElementById('icon-cam').innerHTML = isCamOn ? '<i class="fa-solid fa-video"></i>' : '<i class="fa-solid fa-video-slash"></i>';
     updatePresence({ isCameraOn: isCamOn });
@@ -353,22 +363,27 @@ async function toggleCam() {
 async function toggleShare() {
     if (isSharing) {
         // Stop sharing
-        myStream.getVideoTracks().forEach(t => { t.stop(); myStream.removeTrack(t); });
+        if (myStream) myStream.getVideoTracks().forEach(t => { t.stop(); myStream.removeTrack(t); });
         isSharing = false;
         document.getElementById('btn-share').classList.remove('bg-indigo-600');
         // If camera was on, restart it, else just go audio-only
         if (isCamOn) {
             isCamOn = false; toggleCam(); // Re-toggle will do it
-        } else {
+        } else if (myStream) {
             replaceStream(myStream);
         }
     } else {
         try {
             const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
             const screenTrack = screenStream.getVideoTracks()[0];
-            // Remove existing video tracks if any
-            myStream.getVideoTracks().forEach(t => { t.stop(); myStream.removeTrack(t); });
-            myStream.addTrack(screenTrack);
+            if (myStream) {
+                // Remove existing video tracks if any
+                myStream.getVideoTracks().forEach(t => { t.stop(); myStream.removeTrack(t); });
+                myStream.addTrack(screenTrack);
+            } else {
+                // メディア取得に失敗した環境 (myStream === null) では画面共有ストリーム自体を採用する
+                myStream = screenStream;
+            }
             replaceStream(myStream);
             isSharing = true;
             document.getElementById('btn-share').classList.add('bg-indigo-600');
@@ -376,6 +391,13 @@ async function toggleShare() {
         } catch (e) { console.error(e); }
     }
     document.getElementById('local-video').srcObject = myStream;
+    if (isSharing) {
+        // カメラ・マイクなしで参加していた場合は、案内を消して共有画面を出す
+        const videoEl = document.getElementById('local-video');
+        if (videoEl) videoEl.style.display = '';
+        const note = document.getElementById('local-no-media');
+        if (note) note.remove();
+    }
 }
 
 function replaceStream(newStream) {
@@ -408,4 +430,10 @@ function hangup() {
     }
     if(myStream) myStream.getTracks().forEach(t => t.stop());
     window.close();
+    // スクリプトで開いていないタブ (同一タブ遷移で入室した場合) は close() が効かないため、ダッシュボードへ戻る
+    setTimeout(() => {
+        if (!window.closed) {
+            window.location.href = isTeacher ? 'teacher-dashboard.html' : 'student-dashboard.html';
+        }
+    }, 300);
 }

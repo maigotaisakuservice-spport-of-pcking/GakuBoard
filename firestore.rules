@@ -3,7 +3,7 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3.4（本番用ドラフト）
+// GakuBoard 修正版 Firestore ルール v3.5（本番用ドラフト）
 // v3 変更点（2026-12-03）: 先生・生徒の受け入れを「whitelist 招待」方式に再設計（ユーザー決定）。
 // 招待文書の ID は招待先メールアドレスそのものにする（ルールはクエリできないため、
 // get() で招待を照合できる形にする）。users の create に「招待と完全一致する場合のみ
@@ -52,6 +52,42 @@ match /databases/{database}/documents {
 // 一致 / tenant_admin の tenantId 一致」のいずれかを許可する形に変更した。フィールド欠落時は
 // 'in' ガードで不一致に倒す（評価エラーで正規の読み取りまで落とさない）。create の senderId
 // 本人限定・createdAt == request.time は維持。messages の update / delete は変更なし。
+// v3.5 (2026-12-08, ペネトレーションテスト第2回のルール監査指摘 A-1〜A-9 + GAKU-Talk 追加対応):
+// REST プローブ 84 件は全件拒否だったが、認証済み内部ロール前提の update 系フィールド検証漏れを、
+// 正規のアプリ操作を壊さない範囲で塞ぐ。変更は「update 系への不変条件の追加」と「OR への分岐追加」が
+// 中心で、既存の許可分岐は削除していない。各修正の前にアプリ側の正規書き込みパターンを確認済み。
+// A-1: daily_records の本人 update に変更可能フィールドの制限（mood / temperature / comment /
+//   studentName のみ）とコメント 2000 文字制限を追加。adminNotified / notifiedAt / 所属は本人が
+//   触れない（先生の「管理者に通知」update は従来どおり先生分岐で許可される）。
+// A-2: attendance（トップレベルと classes 配下の両方）の本人 update は reason のみ変更可に制限。
+//   アプリに生徒の attendance / daily_records の update フローは無い（作成のみ）ため影響なし。
+// A-3: whitelist の update に書き込み側検証を追加（email == 文書ID、role は student / teacher、
+//   変更後の所属も自分の範囲内であること）。招待の再送（.set() の上書き）は従来どおり可能で、
+//   他テナント・他校への所属書き換えだけを塞ぐ。
+// A-4: classes の tenant_admin update に teacher 分岐と同じ固定（schoolId / tenantId /
+//   webhookUrl）を追加。アプリに tenant_admin のクラス更新フローは無いため影響なし。
+// A-5: schools の tenant_admin update で tenantId の不変を必須にした（学校文書の他テナント
+//   「移籍」を防止）。学校名変更・機能トグル（features.dailyRecord）の正規 update は影響なし。
+// A-6: meetings/{id}/participants の create に親会議の所属照合（meetingParentIsMine）を追加
+//   （親文書が無い場合は正規フローを壊さないため従来どおり通す割り切り。ヘルパーのコメント参照）。
+//   surveys/{id}/responses の create に親アンケートの所属照合（surveyIsMine）を追加。
+// A-7: submissions の生徒 update にも、作成時と同じ url の https 検証を再適用した。
+// A-8: 対応見送り。users の teacher / school_admin update で classId を固定すると、生徒の
+//   クラス付け替え・部活所属の付け替えという正規の管理操作まで止まるため（監査側でも
+//   「正規操作とも解釈できる」とされた Info 指摘）。本人 update では classId は従来どおり固定。
+// A-9: messages の update / delete の先生・学校管理者分岐を、未ガード参照から 'in' ガード付き
+//   ＋クラス経由の schoolId 照合に置き換えた（channelIsMine と同じ方針）。権限の範囲は広げて
+//   いない（fail-closed のまま、正規のモデレーションが文書欠落で評価エラーになる癖を解消）。
+// GAKU-Talk 追加 (i): channels の read と channelIsMine() に「親クラス文書経由の tenant_admin」
+//   分岐を追加。チャンネル文書に tenantId が無い旧文書でも、所属クラスの tenantId が自分の
+//   tenantId と一致すれば tenant_admin が読める（2026-12-08 実機確認: グループ一覧は出るのに
+//   チャンネルが読めなかった症状への対応）。判定はガード付きヘルパー classTenantIsMine() を
+//   使い、クラス文書が無い・tenantId を欠く場合は不一致に倒す（fail-closed）。
+// GAKU-Talk 追加 (ii)（バグハント N9 のルール側）: channels の read に「親クラス経由の
+//   schoolId 一致」と「affiliations 先頭 classId 一致」の分岐を追加。schoolId を持たない
+//   旧チャンネルでも、所属校の先生・生徒がルール上たどれるようにする（messages 側は v3.4 の
+//   channelIsMine() に同等の分岐が既にある）。※ 一覧に出るかはアプリ側クエリ
+//   （gakutalk.js の schoolId 絞り込み）にも依存するため、アプリ側の追随が別途必要。
 // 5. meetings / activities の全面書き込みを廃止。meetings/{id}/participants 等、
 // ルールが無かった保存先にも明示ルールを追加（無ければ全拒否のまま）。
 // 6. 全コレクションに所属（tenantId / schoolId / classId）照合を追加。ロール名だけの判定をやめた。
@@ -153,6 +189,93 @@ return get(/databases/$(database)/documents/classes/$(classId)).data.schoolId;
 function classTenantId(classId) {
 return get(/databases/$(database)/documents/classes/$(classId)).data.tenantId;
 }
+// v3.5: 親クラス文書経由の所属判定（ガード付き）。既存の classSchoolId() / classTenantId() は
+// クラス文書やフィールドが無いと評価エラーになるため、v3.5 で追加する分岐では必ずこちらを使う。
+// クラス文書が無い・フィールドを欠く場合は不一致に倒す（fail-closed）。
+function classDocExists(classId) {
+return exists(/databases/$(database)/documents/classes/$(classId));
+}
+
+function classTenantIsMine(classId) {
+return hasUserDoc() && classDocExists(classId)
+&& ('tenantId' in get(/databases/$(database)/documents/classes/$(classId)).data)
+&& ('tenantId' in userData())
+&& get(/databases/$(database)/documents/classes/$(classId)).data.tenantId == userData().tenantId;
+}
+
+function classSchoolIsMine(classId) {
+return hasUserDoc() && classDocExists(classId)
+&& ('schoolId' in get(/databases/$(database)/documents/classes/$(classId)).data)
+&& ('schoolId' in userData())
+&& get(/databases/$(database)/documents/classes/$(classId)).data.schoolId == userData().schoolId;
+}
+
+// v3.5: channels read 用。resource（チャンネル文書）の classId から親クラス経由で判定する。
+function channelClassTenantIsMine() {
+return ('classId' in resource.data) && classTenantIsMine(resource.data.classId);
+}
+
+function channelClassSchoolIsMine() {
+return ('classId' in resource.data) && classSchoolIsMine(resource.data.classId);
+}
+
+// v3.5: channels read 用。affiliations 先頭要素の classId がチャンネル文書の classId と
+// 一致するか（channelIsMine の messages 用分岐と揃える。全参照に 'in' ガード付き）。
+function channelAffiliationClassIsMine() {
+return hasUserDoc() && ('classId' in resource.data)
+&& ('affiliations' in userData()) && (userData().affiliations is list) && userData().affiliations.size() > 0
+&& (userData().affiliations[0] is map) && ('classId' in userData().affiliations[0])
+&& resource.data.classId == userData().affiliations[0].classId;
+}
+
+function channelDocExists(channelId) {
+return exists(/databases/$(database)/documents/channels/$(channelId));
+}
+
+// v3.5 (A-6): 会議の親文書（meetings/{meetingId}。meetingId は GAKU-Talk のチャンネル ID）
+function meetingData(meetingId) {
+return get(/databases/$(database)/documents/meetings/$(meetingId)).data;
+}
+
+// v3.5 (A-6): 参加登録の所属照合。親会議の schoolId / classId と、自分のトップレベル所属・
+// affiliations 先頭のいずれかが一致すればよい。割り切り（正規フローを壊さないため）:
+// ・親文書が存在しない場合は通す。親文書を作れるのは先生・管理者だけで、生徒が先生より先に
+//   会議ページを開いた場合は親がまだ無い。その状態の参加登録まで拒否すると、ハートビート
+//   （participants への set）も含めて生徒の presence が一切登録できなくなる。親の無い会議 ID
+//   配下の文書は read 側の所属照合でも読めないため、残るリスクは到達不能なスパム文書の
+//   蓄積のみ（Low/Info 相当として許容）。
+// ・親文書はあるが schoolId / classId の両方を欠く場合も、比較材料が無いため通す。
+function meetingParentIsMine(meetingId) {
+return !exists(/databases/$(database)/documents/meetings/$(meetingId))
+|| (!('schoolId' in meetingData(meetingId)) && !('classId' in meetingData(meetingId)))
+|| (('schoolId' in meetingData(meetingId)) && ('schoolId' in userData()) && meetingData(meetingId).schoolId == userData().schoolId)
+|| (('classId' in meetingData(meetingId)) && ('classId' in userData()) && meetingData(meetingId).classId == userData().classId)
+|| (('classId' in meetingData(meetingId)) && ('affiliations' in userData()) && (userData().affiliations is list) && userData().affiliations.size() > 0
+&& (userData().affiliations[0] is map) && ('classId' in userData().affiliations[0]) && meetingData(meetingId).classId == userData().affiliations[0].classId)
+|| (('schoolId' in meetingData(meetingId)) && ('affiliations' in userData()) && (userData().affiliations is list) && userData().affiliations.size() > 0
+&& (userData().affiliations[0] is map) && ('schoolId' in userData().affiliations[0]) && meetingData(meetingId).schoolId == userData().affiliations[0].schoolId);
+}
+
+// v3.5 (A-6): アンケートの親文書（surveys/{surveyId}）
+function surveyData(surveyId) {
+return get(/databases/$(database)/documents/surveys/$(surveyId)).data;
+}
+
+// v3.5 (A-6): 回答作成の所属照合。親アンケートが存在し、所属（トップレベル schoolId /
+// classId、または affiliations 先頭）のいずれかが一致する場合のみ許可する。
+// アプリの正規フロー（自校・自クラスのアンケートへの回答）とは両立する: 生徒のアンケート
+// 一覧は schoolId + classId で引かれており、回答できるのはその範囲だけのため。
+function surveyIsMine(surveyId) {
+return exists(/databases/$(database)/documents/surveys/$(surveyId)) && (
+(('schoolId' in surveyData(surveyId)) && ('schoolId' in userData()) && surveyData(surveyId).schoolId == userData().schoolId)
+|| (('classId' in surveyData(surveyId)) && ('classId' in userData()) && surveyData(surveyId).classId == userData().classId)
+|| (('classId' in surveyData(surveyId)) && ('affiliations' in userData()) && (userData().affiliations is list) && userData().affiliations.size() > 0
+&& (userData().affiliations[0] is map) && ('classId' in userData().affiliations[0]) && surveyData(surveyId).classId == userData().affiliations[0].classId)
+|| (('schoolId' in surveyData(surveyId)) && ('affiliations' in userData()) && (userData().affiliations is list) && userData().affiliations.size() > 0
+&& (userData().affiliations[0] is map) && ('schoolId' in userData().affiliations[0]) && surveyData(surveyId).schoolId == userData().affiliations[0].schoolId)
+);
+}
+
 
 // GAKU-Talk: 親チャンネル文書（メッセージの所属判定用。サブコレクション内では resource が
 // メッセージ文書を指すため、docSchoolIsMine 等の resource 参照ヘルパーは使えない）
@@ -174,6 +297,8 @@ return hasUserDoc() && (
 || (('classId' in channelData(channelId)) && ('affiliations' in userData()) && (userData().affiliations is list) && userData().affiliations.size() > 0
 && (userData().affiliations[0] is map) && ('schoolId' in userData().affiliations[0]) && userData().affiliations[0].schoolId == classSchoolId(channelData(channelId).classId))
 || (hasRole('tenant_admin') && ('tenantId' in channelData(channelId)) && ('tenantId' in userData()) && channelData(channelId).tenantId == userData().tenantId)
+// v3.5 (i): チャンネル文書に tenantId が無い旧文書向けに、所属クラス経由でも判定する
+|| (hasRole('tenant_admin') && ('classId' in channelData(channelId)) && classTenantIsMine(channelData(channelId).classId))
 );
 }
 
@@ -248,7 +373,10 @@ allow write: if isSuperAdmin() && !('apiKey' in request.resource.data);
 match /schools/{schoolId} {
 allow read: if isSuperAdmin() || (hasUserDoc() && userData().tenantId == resource.data.tenantId);
 allow create: if isSuperAdmin() || (hasRole('tenant_admin') && newDocTenantIsMine());
-allow update: if isSuperAdmin() || isTenantAdminOf(resource.data.tenantId);
+// v3.5 (A-5): tenant_admin の update では tenantId の不変を必須にする（他テナントへの移籍防止）
+allow update: if isSuperAdmin()
+|| (isTenantAdminOf(resource.data.tenantId)
+&& request.resource.data.tenantId == resource.data.tenantId);
 allow delete: if isSuperAdmin();
 }
 
@@ -259,7 +387,11 @@ allow read: if isSuperAdmin() || docSchoolIsMine() || (hasRole('tenant_admin') &
 // 先生は schoolId / tenantId / webhookUrl を変えられない（webhookUrl の外部送信先すり替えを防ぐ）
 allow update: if isSuperAdmin()
 || isSchoolAdminOf(resource.data.schoolId)
-|| (hasRole('tenant_admin') && docTenantIsMine())
+// v3.5 (A-4): tenant_admin 分岐にも teacher 分岐と同じ固定を追加（webhookUrl すり替え・所属書き換え防止）
+|| (hasRole('tenant_admin') && docTenantIsMine()
+&& request.resource.data.schoolId == resource.data.schoolId
+&& request.resource.data.tenantId == resource.data.tenantId
+&& (!('webhookUrl' in resource.data) ||!('webhookUrl' in request.resource.data) || request.resource.data.webhookUrl == resource.data.webhookUrl))
 || (hasRole('teacher') && ((('classId' in userData()) && userData().classId == classId) || (('schoolId' in userData()) && userData().schoolId == resource.data.schoolId))
 && request.resource.data.schoolId == resource.data.schoolId
 && request.resource.data.tenantId == resource.data.tenantId
@@ -311,7 +443,11 @@ allow create, update, delete: if isSuperAdmin() || isSchoolAdminOf(classSchoolId
 match /attendance/{attendId} {
 allow read: if isSuperAdmin() || resource.data.studentId == request.auth.uid || amSchoolStaff(resource.data.schoolId);
 allow create: if hasUserDoc() && request.resource.data.studentId == request.auth.uid && request.resource.data.schoolId == userData().schoolId;
-allow update: if isSuperAdmin() || resource.data.studentId == request.auth.uid || amSchoolStaff(resource.data.schoolId);
+// v3.5 (A-2): 本人 update は reason のみ変更可（出欠・所属の書き換え防止）
+allow update: if isSuperAdmin()
+|| (resource.data.studentId == request.auth.uid
+&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reason']))
+|| amSchoolStaff(resource.data.schoolId);
 allow delete: if isSuperAdmin() || isSchoolAdminOf(resource.data.schoolId);
 }
 }
@@ -410,10 +546,15 @@ isSuperAdmin()
 || (hasRole('tenant_admin') && newDocTenantIsMine())
 || (hasRole('school_admin') && newDocSchoolIsMine())
 );
-allow update: if hasUserDoc() && (
+// v3.5 (A-3): update にも作成時と同じ書き込み側検証を課す（email == 文書ID、role 制限、
+// 変更後の所属も自分の範囲内）。招待の再送（.set() 上書き）はこの範囲で従来どおり可能。
+allow update: if hasUserDoc()
+&& request.resource.data.email == inviteId
+&& request.resource.data.role in ['student', 'teacher']
+&& (
 isSuperAdmin()
-|| (hasRole('tenant_admin') && docTenantIsMine())
-|| (hasRole('school_admin') && docSchoolIsMine())
+|| (hasRole('tenant_admin') && docTenantIsMine() && newDocTenantIsMine())
+|| (hasRole('school_admin') && docSchoolIsMine() && newDocSchoolIsMine())
 );
 // delete: 管理者、または招待された本人（使用後の消費）。
 allow delete: if isSuperAdmin()
@@ -440,7 +581,11 @@ allow create: if hasUserDoc()
 && (!('adminNotified' in request.resource.data) || request.resource.data.adminNotified == false)
 && (!('comment' in request.resource.data) || (request.resource.data.comment is string && request.resource.data.comment.size() <= 2000));
 allow update: if isAuthenticated() && hasUserDoc() && (
-resource.data.studentId == request.auth.uid
+// v3.5 (A-1): 本人 update は健康入力フィールドのみ変更可。adminNotified / notifiedAt /
+// 所属（studentId / schoolId / classId / tenantId）は本人が触れない。コメントは作成時と同じ 2000 文字まで。
+(resource.data.studentId == request.auth.uid
+&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mood', 'temperature', 'comment', 'studentName'])
+&& (!('comment' in request.resource.data) || (request.resource.data.comment is string && request.resource.data.comment.size() <= 2000)))
 || isSuperAdmin()
 || ((hasRole('teacher') || hasRole('school_admin')) && resource.data.schoolId == userData().schoolId)
 );
@@ -493,7 +638,9 @@ allow create: if hasUserDoc()
 &&!('feedback' in request.resource.data)
 && (!('url' in request.resource.data) || (request.resource.data.url is string && request.resource.data.url.matches('^https://.*')));
 allow update: if isAuthenticated() && hasUserDoc() && (
-(resource.data.studentId == request.auth.uid &&!('feedback' in request.resource.data))
+// v3.5 (A-7): 生徒 update にも作成時と同じ url の https 検証を再適用する
+(resource.data.studentId == request.auth.uid &&!('feedback' in request.resource.data)
+&& (!('url' in request.resource.data) || (request.resource.data.url is string && request.resource.data.url.matches('^https://.*'))))
 || isSuperAdmin()
 || ((hasRole('teacher') || hasRole('school_admin')) && userData().schoolId == get(/databases/$(database)/documents/assignments/$(assignmentId)).data.schoolId)
 );
@@ -519,7 +666,8 @@ resource.data.studentId == request.auth.uid
 || ((hasRole('teacher') || hasRole('school_admin')) && userData().schoolId == get(/databases/$(database)/documents/surveys/$(surveyId)).data.schoolId)
 );
 // 複数回回答の防止はルールだけではできない。文書IDを uid にする運用（responseId == uid）と対で使うこと。
-allow create: if hasUserDoc() && request.resource.data.studentId == request.auth.uid;
+// v3.5 (A-6): 親アンケートの所属照合を追加（他校アンケートへの回答作成を防止）
+allow create: if hasUserDoc() && request.resource.data.studentId == request.auth.uid && surveyIsMine(surveyId);
 allow update, delete: if isSuperAdmin();
 }
 }
@@ -527,7 +675,12 @@ allow update, delete: if isSuperAdmin();
 // --- GAKU-Talk: Channels & Messages ---
 
 match /channels/{channelId} {
-allow read: if isSuperAdmin() || docSchoolIsMine() || docClassIsMine() || (hasRole('tenant_admin') && docTenantIsMine());
+// v3.5: schoolId / tenantId を欠く旧チャンネル向けに、親クラス経由（school / tenant）と
+// affiliations 先頭 classId の分岐を追加（(i) tenant_admin の読み取り、(ii) バグハント N9）
+allow read: if isSuperAdmin() || docSchoolIsMine() || docClassIsMine() || (hasRole('tenant_admin') && docTenantIsMine())
+|| channelClassSchoolIsMine()
+|| channelAffiliationClassIsMine()
+|| (hasRole('tenant_admin') && channelClassTenantIsMine());
 allow create: if isSuperAdmin()
 || (hasRole('tenant_admin') && newDocTenantIsMine())
 || ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine());
@@ -550,7 +703,11 @@ allow create: if hasUserDoc()
 allow update, delete: if isAuthenticated() && hasUserDoc() && (
 request.auth.uid == resource.data.senderId
 || isSuperAdmin()
-|| ((hasRole('teacher') || hasRole('school_admin')) && userData().schoolId == get(/databases/$(database)/documents/channels/$(channelId)).data.schoolId)
+// v3.5 (A-9): 未ガード参照を 'in' ガード付き＋クラス経由の照合に置き換え（範囲は広げていない）
+|| ((hasRole('teacher') || hasRole('school_admin')) && channelDocExists(channelId) && (
+(('schoolId' in userData()) && ('schoolId' in channelData(channelId)) && userData().schoolId == channelData(channelId).schoolId)
+|| (('classId' in channelData(channelId)) && classSchoolIsMine(channelData(channelId).classId))
+))
 );
 }
 }
@@ -569,7 +726,8 @@ allow update, delete: if isSuperAdmin()
 // 参加者リスト（リポジトリ版にルールが無かった保存先。所属判定は親ミーティング文書で行う）
 match /participants/{participantId} {
 allow read: if isSuperAdmin() || (hasUserDoc() && userData().schoolId == get(/databases/$(database)/documents/meetings/$(meetingId)).data.schoolId);
-allow create: if hasUserDoc() && request.resource.data.userId == request.auth.uid;
+// v3.5 (A-6): 親会議の所属照合を追加（他校の会議への参加レコード作成を防止。割り切りは meetingParentIsMine のコメント参照）
+allow create: if hasUserDoc() && request.resource.data.userId == request.auth.uid && meetingParentIsMine(meetingId);
 allow update, delete: if isAuthenticated() && hasUserDoc() && (
 request.auth.uid == resource.data.userId
 || isSuperAdmin()
@@ -614,7 +772,9 @@ allow create: if hasUserDoc()
 && request.resource.data.studentId == request.auth.uid
 && request.resource.data.schoolId == userData().schoolId;
 allow update: if isAuthenticated() && hasUserDoc() && (
-resource.data.studentId == request.auth.uid
+// v3.5 (A-2): 本人 update は reason のみ変更可（出欠・所属の書き換え防止）
+(resource.data.studentId == request.auth.uid
+&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reason']))
 || isSuperAdmin()
 || ((hasRole('teacher') || hasRole('school_admin')) && resource.data.schoolId == userData().schoolId)
 );

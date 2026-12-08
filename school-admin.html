@@ -452,6 +452,7 @@
         async function loadGakuTalkGroups() {
             const list = document.getElementById('gakutalk-group-list');
             list.innerHTML = '読み込み中...';
+          try {
             const snap = await db.collection('classes').where('schoolId', '==', currentSchoolId).get();
             list.innerHTML = '';
             snap.forEach(doc => {
@@ -467,13 +468,25 @@
                 `;
                 list.appendChild(div);
             });
+          } catch (e) {
+            console.error('GAKU-Talk groups load error:', e);
+            list.innerHTML = '<p class="text-red-500 text-sm">グループ一覧の読み込みに失敗しました</p>';
+          }
         }
 
         // Phase C: Firebase 初期化 (モジュール) の完了後に登録する
         window.__firebaseReady.then(() => {
         auth.onAuthStateChanged(async user => {
             if (user) {
-                const userDoc = await db.collection('users').doc(user.uid).get();
+                let userDoc;
+                try {
+                    userDoc = await db.collection('users').doc(user.uid).get();
+                } catch (e) {
+                    console.error(e);
+                    await showDialog('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
+                    window.location.href = 'login.html';
+                    return;
+                }
                 if (userDoc.exists) {
                     const data = userDoc.data();
                     if (data.role !== 'school_admin' && data.role !== 'tenant_admin' && data.role !== 'super_admin') {
@@ -523,9 +536,14 @@
         }
 
         async function loadSchoolInfo() {
-            const doc = await db.collection('schools').doc(currentSchoolId).get();
-            if (doc.exists) {
-                document.querySelector('#school-info h2').textContent = `学校: ${doc.data().name}`;
+            try {
+                const doc = await db.collection('schools').doc(currentSchoolId).get();
+                if (doc.exists) {
+                    document.querySelector('#school-info h2').textContent = `学校: ${doc.data().name}`;
+                }
+            } catch (e) {
+                console.error('School info load error:', e);
+                document.querySelector('#school-info h2').textContent = '学校情報の読み込みに失敗しました';
             }
         }
 
@@ -538,6 +556,7 @@
             select.innerHTML = '<option value="">所属なし</option>';
             filterSelect.innerHTML = '<option value="">全クラス</option>';
 
+          try {
             // Load regular classes only
             const snap = await db.collection('classes')
                 .where('schoolId', '==', currentSchoolId)
@@ -583,6 +602,10 @@
                 list.innerHTML = '<li class="gb-empty py-2 text-gray-500">クラスがありません</li>';
             }
             window.classListCache = classes;
+          } catch (e) {
+            console.error('Class list load error:', e);
+            list.innerHTML = '<li class="py-2 text-red-500">クラス一覧の読み込みに失敗しました</li>';
+          }
         }
 
         async function createClass() {
@@ -741,7 +764,7 @@
                 if (snap.size >= USER_LIST_LIMIT) {
                     // 上限に達した場合は無言で打ち切らず、その旨を表示する
                     const noteTr = document.createElement('tr');
-                    noteTr.innerHTML = `<td colspan="6" class="text-center py-3 text-xs text-gray-500">表示上限 (${USER_LIST_LIMIT}件) に達しています。これより古いユーザーは表示されていません。クラスで絞り込んでください。</td>`;
+                    noteTr.innerHTML = `<td colspan="6" class="text-center py-3 text-xs text-gray-500">表示上限 (${USER_LIST_LIMIT}件) に達しています。表示されていないユーザーがいます。クラスで絞り込んでください。</td>`;
                     tbody.appendChild(noteTr);
                 }
             } catch (e) {
@@ -772,6 +795,7 @@
             const container = document.getElementById('portal-list');
             container.innerHTML = '読み込み中...';
 
+          try {
             // Query where schoolId == current, classId is null (or undefined)
             // Ideally we store explicit null or flag 'isSchoolWide: true'
             // Let's rely on schoolId being set and classId being null/missing.
@@ -793,6 +817,10 @@
                 `;
                 container.appendChild(div);
             });
+          } catch (e) {
+            console.error('School portal links load error:', e);
+            container.innerHTML = '<p class="text-red-500 text-sm">ポータルリンクの読み込みに失敗しました</p>';
+          }
         }
 
         async function addSchoolPortalLink() {
@@ -822,7 +850,12 @@
 
         async function deletePortalLink(id) {
             if(!await showConfirm('削除しますか？')) return;
-            await db.collection('portal_links').doc(id).delete();
+            try {
+                await db.collection('portal_links').doc(id).delete();
+            } catch (e) {
+                console.error(e);
+                await showDialog('削除に失敗しました: ' + (e && e.message ? e.message : e));
+            }
             loadSchoolPortalLinks();
         }
 
@@ -1006,6 +1039,7 @@
             list.innerHTML = '';
             targetSelect.innerHTML = '<option value="">選択してください</option>';
 
+          try {
             const snap = await db.collection('classes')
                 .where('schoolId', '==', currentSchoolId)
                 .where('type', '==', 'club')
@@ -1028,6 +1062,10 @@
                 opt.textContent = data.name;
                 targetSelect.appendChild(opt);
             });
+          } catch (e) {
+            console.error('Club list load error:', e);
+            list.innerHTML = '<li class="p-3 text-red-500">部活動一覧の読み込みに失敗しました</li>';
+          }
         }
 
         async function createClub() {
@@ -1385,6 +1423,8 @@
 
         async function handleCsvInviteFile(event) {
             const file = event.target.files && event.target.files[0];
+            // 同じファイルを選び直しても onchange が発火するよう、値をリセットしておく
+            event.target.value = '';
             document.getElementById('csv-invite-preview-wrap').classList.add('hidden');
             document.getElementById('csv-invite-message').classList.add('hidden');
             csvInviteRows = [];
@@ -1413,10 +1453,12 @@
                 showCsvInviteMessage('ファイルにデータがありません', false);
                 return;
             }
-            // 1行目が見出しなら読み飛ばす
+            // 1行目が見出しなら読み飛ばす。ただしメールアドレスは必ず '@' を含むため、
+            // '@' がある行は見出しではなくデータとして扱う (例: hanako.mail@example.com が
+            // 'mail' を含むために1行目の招待が無言で落ちるのを防ぐ)。
             let dataRows = rawRows;
             const firstCell = (rawRows[0][0] || '').trim().toLowerCase();
-            if (firstCell.includes('メール') || firstCell.includes('email') || firstCell.includes('mail')) {
+            if (!firstCell.includes('@') && (firstCell.includes('メール') || firstCell.includes('email') || firstCell.includes('mail'))) {
                 dataRows = rawRows.slice(1);
             }
             if (dataRows.length === 0) {

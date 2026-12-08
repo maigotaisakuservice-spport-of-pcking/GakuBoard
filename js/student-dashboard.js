@@ -73,14 +73,28 @@ function prefetchGakuTalkGroups(profile) {
                 if (!tenantDoc.exists || tenantDoc.data().gakutalkEnabled !== true) return;
             }
             if (!auth.currentUser || auth.currentUser.uid !== uid) return; // ログアウト済みなら書かない
-            gtPrefetchWrite(uid, 'profile', profile);
+            // プロフィールキャッシュは gakutalk.js 側の正規化に合わせる。
+            // 管理者作成アカウントは displayName のみで name が無い場合があり、
+            // そのまま書くと GAKU-Talk の初回表示で名前が undefined になる。
+            const normalizedProfile = { ...profile };
+            if (!normalizedProfile.name && normalizedProfile.displayName) normalizedProfile.name = normalizedProfile.displayName;
+            gtPrefetchWrite(uid, 'profile', normalizedProfile);
             if (gtPrefetchIsFresh(uid, 'groups')) return;
 
-            // 以下は gakutalk.js の fetchGroups() と同一ロジック
+            // 以下は gakutalk.js の fetchGroups() と同一ロジック (ロール別取得)
             const groups = [];
-            if (profile.role === 'school_admin' || profile.role === 'tenant_admin' || profile.role === 'super_admin') {
-                if (!profile.schoolId) return;
-                const snap = await db.collection('classes').where('schoolId', '==', profile.schoolId).get();
+            if (profile.role === 'tenant_admin') {
+                if (profile.tenantId != null) {
+                    const snap = await db.collection('classes').where('tenantId', '==', profile.tenantId).get();
+                    snap.forEach(d => groups.push({ id: d.id, ...d.data() }));
+                }
+            } else if (profile.role === 'school_admin') {
+                if (profile.schoolId != null) {
+                    const snap = await db.collection('classes').where('schoolId', '==', profile.schoolId).get();
+                    snap.forEach(d => groups.push({ id: d.id, ...d.data() }));
+                }
+            } else if (profile.role === 'super_admin') {
+                const snap = await db.collection('classes').get();
                 snap.forEach(d => groups.push({ id: d.id, ...d.data() }));
             } else {
                 const ids = [];
@@ -143,7 +157,7 @@ if (isPreview) {
                     return;
                 }
                 if (typeof checkAndShowProfileSetup === 'function') await checkAndShowProfileSetup(user, db);
-                initDashboard(userData);
+                initDashboard(userData).catch(e => console.error('Dashboard init failed:', e));
             } else {
                 await showDialog('プロフィールが見つかりませんでした。ログイン画面に戻ります。');
                 window.location.href = 'login.html';
@@ -170,7 +184,13 @@ async function initDashboard(data) {
         currentAffiliations = [{ classId: previewClassId, yearType: 'current' }];
         primaryClassId = previewClassId;
     } else {
-        await resolveAffiliations(userData);
+        try {
+            await resolveAffiliations(userData);
+        } catch (e) {
+            // 所属クラスの取得に失敗しても初期化全体は止めない
+            // (失敗した所属は選択肢に出ないが、以降の表示・機能は継続する)
+            console.error('Affiliation resolution failed:', e);
+        }
     }
 
     // Check GAKU-Talk visibility

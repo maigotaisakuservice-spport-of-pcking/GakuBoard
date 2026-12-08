@@ -226,8 +226,14 @@ function showProfileModal(userDocRef, userData, db) {
             const attNum = (attNumParsed === null || isNaN(attNumParsed)) ? null : attNumParsed;
 
             if (classId && classId !== 'none') {
+                // schoolId と role も含める (auth.js の buildProfileData と同じ形)。
+                // schoolId が無いと、トップレベル schoolId が null のユーザーで
+                // gakutalk.js の affiliations フォールバックが効かなくなる。
+                const cls = schoolClasses.find(c => c.id === classId);
                 affiliations.push({
+                    schoolId: (cls && cls.schoolId) || userData.schoolId || null,
                     classId: classId,
+                    role: userData.role || null,
                     yearType: yearType,
                     attendanceNumber: attNum
                 });

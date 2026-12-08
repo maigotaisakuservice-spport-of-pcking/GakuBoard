@@ -155,20 +155,31 @@ const AIService = {
         // キーは URL クエリには載せない。x-goog-api-key ヘッダで送る。
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`;
 
-        const response = await fetch(url, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-goog-api-key': config.apiKey
-            },
-            body: JSON.stringify({
-                contents: [{ parts: [{ text: prompt }] }]
-            })
-        });
+        let response;
+        try {
+            response = await fetch(url, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-goog-api-key': config.apiKey
+                },
+                body: JSON.stringify({
+                    contents: [{ parts: [{ text: prompt }] }]
+                })
+            });
+        } catch (e) {
+            // 通信断の TypeError をそのまま出さず、日本語の案内にする
+            throw new Error('AIサーバーへの接続に失敗しました。通信環境を確認してください。');
+        }
 
         if (!response.ok) {
-            const err = await response.json();
-            throw new Error(err.error?.message || "Gemini API Error");
+            // エラーボディが JSON でない場合 (プロキシの HTML 等) は汎用文言にする
+            let message = 'AIサーバーでエラーが発生しました';
+            try {
+                const err = await response.json();
+                if (err.error && err.error.message) message = err.error.message;
+            } catch (e) { /* 汎用文言のまま */ }
+            throw new Error(message);
         }
 
         const data = await response.json();
@@ -194,18 +205,29 @@ const AIService = {
             }]
         };
 
-        const response = await fetch(url, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-goog-api-key': config.apiKey
-            },
-            body: JSON.stringify(body)
-        });
+        let response;
+        try {
+            response = await fetch(url, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-goog-api-key': config.apiKey
+                },
+                body: JSON.stringify(body)
+            });
+        } catch (e) {
+            // 通信断の TypeError をそのまま出さず、日本語の案内にする
+            throw new Error('AIサーバーへの接続に失敗しました。通信環境を確認してください。');
+        }
 
         if (!response.ok) {
-            const err = await response.json();
-            throw new Error(err.error?.message || "Gemini Vision API Error");
+            // エラーボディが JSON でない場合 (プロキシの HTML 等) は汎用文言にする
+            let message = 'AIサーバーでエラーが発生しました';
+            try {
+                const err = await response.json();
+                if (err.error && err.error.message) message = err.error.message;
+            } catch (e) { /* 汎用文言のまま */ }
+            throw new Error(message);
         }
 
         const data = await response.json();

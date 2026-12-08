@@ -266,7 +266,15 @@
         window.__firebaseReady.then(() => {
         auth.onAuthStateChanged(async user => {
             if (user) {
-                const userDoc = await db.collection('users').doc(user.uid).get();
+                let userDoc;
+                try {
+                    userDoc = await db.collection('users').doc(user.uid).get();
+                } catch (e) {
+                    console.error(e);
+                    await showDialog('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
+                    window.location.href = 'login.html';
+                    return;
+                }
                 if (userDoc.exists) {
                     if (userDoc.data().role !== 'tenant_admin' && userDoc.data().role !== 'super_admin') {
                          await showDialog('権限がありません');
@@ -351,6 +359,7 @@
         }
 
         async function loadTenantInfo() {
+          try {
             const doc = await db.collection('tenants').doc(currentTenantId).get();
             if (doc.exists) {
                 const data = doc.data();
@@ -371,6 +380,10 @@
                 const isGakuTalkOn = data.gakutalkEnabled === true;
                 updateGakuTalkToggleUI(isGakuTalkOn);
             }
+          } catch (e) {
+            console.error('Tenant info load error:', e);
+            await showDialog('テナント情報の読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。');
+          }
         }
 
         function updateGakuTalkToggleUI(isOn) {
@@ -416,11 +429,11 @@
             const newState = !currentState;
 
             try {
-                await db.collection('tenants').doc(currentTenantId).set({
-                    aiSettings: {
-                        usageEnabled: newState
-                    }
-                }, { merge: true });
+                // ドットパスの部分更新にする。set + merge でネストしたマップを
+                // 渡すと aiSettings が丸ごと置換され、contractEnabled が消えてしまう。
+                await db.collection('tenants').doc(currentTenantId).update({
+                    'aiSettings.usageEnabled': newState
+                });
                 updateAIToggleUI(newState);
             } catch(e) {
                 await showDialog("更新失敗: " + e.message);
@@ -431,6 +444,7 @@
             const list = document.getElementById('school-list');
             list.innerHTML = '<tr><td colspan="5" class="gb-loading px-5 py-5 text-center text-gray-500">読み込み中...</td></tr>';
 
+          try {
             const snap = await db.collection('schools').where('tenantId', '==', currentTenantId).get();
             schoolListCache = [];
             snap.forEach(doc => { schoolListCache.push({ id: doc.id, name: doc.data().name }); });
@@ -468,6 +482,10 @@
             if (snap.empty) {
                 list.innerHTML = '<tr><td colspan="5" class="gb-empty px-5 py-5 text-center text-gray-500">学校がありません</td></tr>';
             }
+          } catch (e) {
+            console.error('School list load error:', e);
+            list.innerHTML = '<tr><td colspan="5" class="px-5 py-5 text-center text-red-500">学校一覧の読み込みに失敗しました</td></tr>';
+          }
         }
 
         // --- NEW: Tenant Users List & Password Reset (Batch A3) ---
@@ -764,7 +782,12 @@
 
         async function deleteSchoolFull(id) {
             if(!await showConfirm("削除しますか？")) return;
-            await deleteSchoolAndData(db, id);
+            try {
+                await deleteSchoolAndData(db, id);
+            } catch (e) {
+                console.error(e);
+                await showDialog('削除に失敗しました: ' + (e && e.message ? e.message : e));
+            }
             loadSchools();
         }
 
@@ -789,6 +812,7 @@
             // Note: We don't have 'scope' field yet in old data, but we can assume tenantId match and isTenantWide=true
             // Wait, previous design used 'isSchoolWide'. Let's use 'isTenantWide'.
 
+          try {
             const snap = await db.collection('portal_links')
                 .where('tenantId', '==', currentTenantId)
                 .where('isTenantWide', '==', true)
@@ -807,6 +831,10 @@
                 `;
                 container.appendChild(div);
             });
+          } catch (e) {
+            console.error('Tenant portal links load error:', e);
+            container.innerHTML = '<p class="text-red-500 text-sm">ポータルリンクの読み込みに失敗しました</p>';
+          }
         }
 
         async function addTenantPortalLink() {
@@ -835,7 +863,12 @@
 
         async function deletePortalLink(id) {
             if(!await showConfirm('削除しますか？')) return;
-            await db.collection('portal_links').doc(id).delete();
+            try {
+                await db.collection('portal_links').doc(id).delete();
+            } catch (e) {
+                console.error(e);
+                await showDialog('削除に失敗しました: ' + (e && e.message ? e.message : e));
+            }
             loadTenantPortalLinks();
         }
 

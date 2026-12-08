@@ -560,14 +560,19 @@
             const boardRef = db.collection('classes').doc(classId).collection('active_boards').doc(boardId);
             boardRef.update({
                 studentCount: firebase.firestore.FieldValue.increment(1)
-            });
+            }).catch(e => console.error('Student count increment failed:', e));
 
-            // Decrement on exit
-            window.addEventListener('beforeunload', () => {
-                 boardRef.update({
+            // Decrement on exit (pagehide はモバイルでも発火しやすい。二重減算を防ぐため一度だけ)
+            let studentCountDecremented = false;
+            const decrementStudentCount = () => {
+                if (studentCountDecremented) return;
+                studentCountDecremented = true;
+                boardRef.update({
                     studentCount: firebase.firestore.FieldValue.increment(-1)
-                });
-            });
+                }).catch(() => {});
+            };
+            window.addEventListener('pagehide', decrementStudentCount);
+            window.addEventListener('beforeunload', decrementStudentCount);
 
             peer = new Peer({
                 host: '0.peerjs.com',
@@ -781,7 +786,9 @@
 
                 const result = await AIService.recognizeShape(tenantId, base64);
 
-                if (result.shape && result.shape !== 'unknown') {
+                // テキスト結果は shape フィールドを持たないため、type でも判定する
+                // (shape だけで絞ると文字認識の結果が常に弾かれ、下の text 分岐に届かない)
+                if ((result.shape && result.shape !== 'unknown') || result.type === 'text') {
                     // 4. Erase Rough Stroke (Broadcast Erase Area)
                     // We simply clear the area (simple approach) or draw white box?
                     // ClearRect is dangerous if overlapping other things.
@@ -832,6 +839,7 @@
                 }
             } catch(e) {
                 console.error(e);
+                await showDialog('AI認識に失敗しました。通信環境を確認して、もう一度お試しください。');
             } finally {
                 aiProcessing = false;
                 document.getElementById('statusDisplay').textContent = "Online";

@@ -189,6 +189,10 @@
                         loadTenants();
                         loadTenantAdmins();
                     }
+                }).catch(async e => {
+                    console.error(e);
+                    await showDialog('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
+                    window.location.href = 'login.html';
                 });
             }
         });
@@ -648,11 +652,12 @@
                 // 両方が ON の場合のみ AI を有効とするため、契約だけ ON にしても
                 // AI は使えない（テナント管理画面で OFF と表示される原因だった）。
                 // 利用スイッチ自体はテナント管理者が後から OFF にできる。
-                const aiSettingsUpdate = { contractEnabled: enabled };
-                if (enabled) aiSettingsUpdate.usageEnabled = true;
-                await db.collection('tenants').doc(currentEditingTenantId).set({
-                    aiSettings: aiSettingsUpdate
-                }, { merge: true });
+                // ドットパスの部分更新にする。set + merge でネストしたマップを
+                // 渡すと aiSettings が丸ごと置換され、兄弟キーが消えてしまう
+                // (契約 OFF 保存で usageEnabled が消える等)。
+                const aiSettingsUpdate = { 'aiSettings.contractEnabled': enabled };
+                if (enabled) aiSettingsUpdate['aiSettings.usageEnabled'] = true;
+                await db.collection('tenants').doc(currentEditingTenantId).update(aiSettingsUpdate);
 
                 // 2. Update Private Doc (Envelope & Models) — 平文キーは書かない
                 if (apiKey) {

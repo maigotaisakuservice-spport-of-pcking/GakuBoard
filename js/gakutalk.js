@@ -92,6 +92,17 @@ let chanUnsubscribe = null;
 
 // Phase C: Firebase 初期化 (モジュール) の完了後に登録する
 window.__firebaseReady.then(() => {
+// メッセージ入力欄の Enter 送信。日本語IMEの変換確定 Enter (isComposing 中)
+// では送信しない。Shift+Enter は送信しない (将来の複数行化でも改行として残す)。
+const msgInput = document.getElementById('msg-input');
+if (msgInput) {
+    msgInput.addEventListener('keydown', e => {
+        if (e.key !== 'Enter' || e.shiftKey) return;
+        if (e.isComposing || e.keyCode === 229) return;
+        e.preventDefault();
+        sendMessage();
+    });
+}
 auth.onAuthStateChanged(async user => {
     if (!user) {
         window.location.href = 'login.html';
@@ -324,6 +335,11 @@ function loadChannels(groupId) {
     // ルール v3: チャネル文書に schoolId が無いと、配下メッセージの所属判定 (親チャネルの schoolId 照合) が通らない
     let chanQuery = db.collection('channels').where('classId', '==', groupId);
     if (userData.schoolId) chanQuery = chanQuery.where('schoolId', '==', userData.schoolId);
+    // 学校を持たない tenant_admin は schoolId 絞り込みが付かず classId のみになる。
+    // その場合ルールは「自テナントのチャネルである」ことをクエリ条件から証明
+    // できないため一覧全体が拒否される。schoolId と同じ並びで tenantId 絞り
+    // 込みを加え、ルールの tenant 分岐を証明できる形にする。
+    if (userData.role === 'tenant_admin' && userData.tenantId) chanQuery = chanQuery.where('tenantId', '==', userData.tenantId);
     chanUnsubscribe = chanQuery
         .onSnapshot(async snap => {
             list.innerHTML = '';
@@ -443,8 +459,25 @@ async function editChannel(id, oldName) {
 
 async function deleteChannel(id) {
     if (!(await showConfirm("チャネルを削除しますか？メッセージも全て削除されます。"))) return;
-    await db.collection('channels').doc(id).delete();
-    // Note: In real app, should use functions to delete sub-collections
+    try {
+        // 確認文のとおり、配下の messages サブコレクションを全て削除してから
+        // チャネル文書を削除する。件数が多い場合に備え、バッチ上限 (500件)
+        // 未満の 400 件ずつに分割して確実に消す。
+        const msgsRef = db.collection('channels').doc(id).collection('messages');
+        while (true) {
+            const snap = await msgsRef.limit(400).get();
+            if (snap.empty) break;
+            const batch = db.batch();
+            snap.forEach(d => batch.delete(d.ref));
+            await batch.commit();
+            if (snap.size < 400) break;
+        }
+        await db.collection('channels').doc(id).delete();
+        if (currentChannelId === id) currentChannelId = null;
+    } catch (e) {
+        console.error(e);
+        await showDialog("削除に失敗しました: " + e.message);
+    }
 }
 
 function selectChannel(chanId, chanName) {
