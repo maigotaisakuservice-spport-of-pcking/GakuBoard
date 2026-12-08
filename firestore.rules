@@ -98,6 +98,10 @@ match /databases/{database}/documents {
 //     memberUids に自分が含まれる場合のみ。作成時は相手が同校であることを相手の users
 //     文書で照合する。DM 文書には schoolId / classId / tenantId を入れないため、学校・
 //     クラス単位の既存分岐（channelIsMine 含む）では DM が他者に開かない。
+//     【v3.6 追補】DM 一覧クエリ（type == 'dm' + memberUids array-contains）は複合
+//     インデックス必須で未作成のため常に失敗していた。アプリ側を array-contains 単独
+//     ＋手元で type 絞り込みに変更し、channels の read の DM 分岐もそのクエリで証明
+//     可能なメンバー判定のみに緩めた（type 判定は dmChannelIsMember 側に残置）。
 //   ・messages の create に小さなガードを追加: announce / pinned を true で作れるのは
 //     teacher / school_admin / super_admin のみ。audioData（音声メッセージ）は文字列かつ
 //     800,000 文字未満（Firestore 文書上限に収めるためのアプリ側ガードの裏付け）。
@@ -1046,8 +1050,14 @@ allow read: if isSuperAdmin() || docSchoolIsMine() || docClassIsMine() || (hasRo
 || channelClassSchoolIsMine()
 || channelAffiliationClassIsMine()
 || (hasRole('tenant_admin') && channelClassTenantIsMine())
-// GAKU-Talk 強化 (iii): DM は memberUids に自分が含まれる場合のみ
-|| (isAuthenticated() && ('type' in resource.data) && resource.data.type == 'dm'
+// GAKU-Talk 強化 (iii): DM は memberUids に自分が含まれる場合のみ。
+// v3.6 追補 (DM 一覧クエリ不具合の修正): 一覧クエリは複合インデックス回避のため
+// memberUids の array-contains 単独にした。そのクエリで証明可能なのはメンバー
+// 判定だけなので、この分岐では type == 'dm' を要求しない（要求すると一覧クエリ
+// 全体が証明不能で拒否される）。type の絞り込みはアプリ側で行う。メッセージ本体の
+// 読み書きは dmChannelIsMember()（type == 'dm' を含む厳密判定、親文書の get() で
+// 評価されるため証明可能性の問題はない）で従来どおり保護される。
+|| (isAuthenticated()
 && ('memberUids' in resource.data) && (resource.data.memberUids is list)
 && (request.auth.uid in resource.data.memberUids));
 allow create: if isSuperAdmin()

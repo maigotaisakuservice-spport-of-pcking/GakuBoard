@@ -817,7 +817,7 @@ async function loadMaterials() {
     snap.forEach(doc => {
         const d = doc.data();
         const div = document.createElement('div'); div.className = "flex justify-between items-center bg-gray-50 p-3 rounded-lg border border-gray-100 group";
-        div.innerHTML = `<div class="flex items-center gap-3"><span class="text-xl"><i class="fa-solid fa-file"></i></span><a href="${sanitizeUrl(d.url)}" target="_blank" rel="noopener" class="text-sm font-bold text-indigo-600 hover:underline truncate max-w-xs">${escapeHtml(d.title)}</a></div><button onclick="deleteMaterial('${doc.id}')" class="text-red-400 hover:text-red-600 opacity-0 group-hover:opacity-100 transition">&times;</button>`;
+        div.innerHTML = `<div class="flex items-center gap-3"><span class="text-xl"><i class="fa-solid fa-file"></i></span><a href="${sanitizeUrl(d.url)}" target="_blank" rel="noopener" class="text-sm font-bold text-indigo-600 hover:underline truncate max-w-xs">${escapeHtml(d.title)}</a></div><button onclick="deleteMaterial('${doc.id}')" class="text-red-400 hover:text-red-600 transition">&times;</button>`;
         list.appendChild(div);
     });
     } catch (e) { console.error(e); showListError(list, undefined, loadMaterials); }
@@ -843,7 +843,7 @@ async function loadPortalLinks() {
     snap.forEach(doc => {
         const d = doc.data();
         const div = document.createElement('div'); div.className = "bg-gray-50 p-3 rounded-lg flex flex-col items-center relative group border";
-        div.innerHTML = `<img src="${sanitizeUrl(d.iconUrl || 'https://via.placeholder.com/64')}" class="w-12 h-12 rounded mb-2 object-cover"><span class="font-bold text-xs text-center truncate w-full">${escapeHtml(d.title)}</span><button onclick="deletePortalLink('${doc.id}')" class="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition shadow">×</button>`;
+        div.innerHTML = `<img src="${sanitizeUrl(d.iconUrl || 'https://via.placeholder.com/64')}" class="w-12 h-12 rounded mb-2 object-cover"><span class="font-bold text-xs text-center truncate w-full">${escapeHtml(d.title)}</span><button onclick="deletePortalLink('${doc.id}')" class="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs transition shadow">×</button>`;
         container.appendChild(div);
     });
     } catch (e) { console.error(e); showListError(container, undefined, loadPortalLinks); }
@@ -1020,8 +1020,8 @@ async function loadDailyRecords() {
         dailyRecordMap[doc.id] = d;
         const st = recordStatusInfo(d);
         if (isAbnormal && st.key === 'unhandled') todayUnhandled++;
-        const tr = document.createElement('tr'); tr.className = `relative group ${isAbnormal ? "bg-red-50 border-l-4 border-red-500" : ""}`;
-        let tooltip = '';
+        const tr = document.createElement('tr'); tr.className = isAbnormal ? "bg-red-50 border-l-4 border-red-500" : "";
+        let actionRowHtml = '';
         let statusBadge = '';
         if (isAbnormal) {
             const notifiedText = d.adminNotified ? '<span class="text-green-600 font-bold text-xs ml-2">通知済み</span>' : '';
@@ -1036,10 +1036,17 @@ async function loadDailyRecords() {
             if (st.key === 'resolved') handlingBtns += `<button onclick="setRecordHandling('${doc.id}','unhandled')" class="${btnCls}">未対応に戻す</button>`;
             if (d.handledBy !== currentUser.uid) handlingBtns += `<button onclick="assignRecordHandler('${doc.id}')" class="${btnCls}">担当者になる</button>`;
             handlingBtns += `<button onclick="editRecordNote('${doc.id}')" class="${btnCls}">メモ</button>`;
-            tooltip = `<div class="hidden group-hover:flex absolute top-0 left-0 w-full h-full bg-white bg-opacity-95 flex-wrap items-center justify-center gap-2 z-10 p-2 shadow-inner"><span class="font-bold text-red-600">⚠️ 要対応: 保健室へ誘導してください</span>${notifyBtn}${notifiedText}${handlerText}${noteText}${handlingBtns}</div>`;
+            // 操作要素は tr 直下に div では置けない (ブラウザが表の外へ移動させてしまい表示されない) ため、
+            // colspan の td を持つ専用の行として、ホバーに依存せず常時表示する。
+            actionRowHtml = `<td colspan="5" class="px-3 pb-3 pt-0"><div class="flex flex-wrap items-center gap-2"><span class="font-bold text-red-600">⚠️ 要対応: 保健室へ誘導してください</span>${notifyBtn}${notifiedText}${handlerText}${noteText}${handlingBtns}</div></td>`;
         }
-        tr.innerHTML = `${tooltip}<td class="p-3 font-bold">${escapeHtml(d.studentName || '不明')}${statusBadge}</td><td class="p-3 text-2xl">${d.mood === 'good' ? '😊' : d.mood === 'bad' ? '😫' : '😐'}</td><td class="p-3 ${d.temperature > 37.5 ? 'text-red-600 font-bold' : ''}">${escapeHtml(d.temperature)}℃</td><td class="p-3 text-gray-600 truncate max-w-xs">${escapeHtml(d.comment || '')}</td><td class="p-3 text-xs text-gray-400">${escapeHtml(time)}</td>`;
+        tr.innerHTML = `<td class="p-3 font-bold">${escapeHtml(d.studentName || '不明')}${statusBadge}</td><td class="p-3 text-2xl">${d.mood === 'good' ? '😊' : d.mood === 'bad' ? '😫' : '😐'}</td><td class="p-3 ${d.temperature > 37.5 ? 'text-red-600 font-bold' : ''}">${escapeHtml(d.temperature)}℃</td><td class="p-3 text-gray-600 truncate max-w-xs">${escapeHtml(d.comment || '')}</td><td class="p-3 text-xs text-gray-400">${escapeHtml(time)}</td>`;
         list.appendChild(tr);
+        if (actionRowHtml) {
+            const actionTr = document.createElement('tr'); actionTr.className = "bg-red-50 border-l-4 border-red-500";
+            actionTr.innerHTML = actionRowHtml;
+            list.appendChild(actionTr);
+        }
     });
     // 今日分を見ている時は「今日やること」の未対応件数も合わせて更新する (追加クエリなし)
     if ((dateVal || localDateStr()) === localDateStr()) {

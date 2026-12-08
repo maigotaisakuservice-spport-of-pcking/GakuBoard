@@ -543,15 +543,21 @@ function gtUpdateTitleBadge() {
 async function loadDmList() {
     const list = document.getElementById('dm-list');
     try {
+        // 複合インデックス回避: type == 'dm' と memberUids の array-contains を
+        // 別フィールドで組み合わせると複合インデックスが必須になり、このプロジェクト
+        // では未作成のためクエリ自体が FAILED_PRECONDITION で失敗していた。
+        // array-contains 単独（自動インデックスで処理可）にし、type は手元で絞る。
+        // ルール側もこのクエリで証明可能な形（memberUids メンバー判定のみ）に揃えてある。
         const snap = await db.collection('channels')
-            .where('type', '==', 'dm')
             .where('memberUids', 'array-contains', currentUser.uid)
             .get();
         gtDmChannels = {};
         const items = [];
         snap.forEach(d => {
-            gtDmChannels[d.id] = d.data();
-            items.push({ id: d.id, data: d.data() });
+            const data = d.data();
+            if (data.type !== 'dm') return;
+            gtDmChannels[d.id] = data;
+            items.push({ id: d.id, data: data });
         });
         list.innerHTML = '';
         if (items.length === 0) {
@@ -649,6 +655,22 @@ async function gtCreateOrOpenDm(partnerUid, partnerName) {
         return m.includes(partnerUid) && m.includes(currentUser.uid);
     });
     if (existingId) { enterDm(existingId); return; }
+    // 一覧が未取得・取得失敗のままだと既存 DM を見落として重複作成してしまうため、
+    // 作成前にサーバ側でも既存 DM を探す（一覧と同じ array-contains 単独クエリ）。
+    try {
+        const snap = await db.collection('channels')
+            .where('memberUids', 'array-contains', currentUser.uid)
+            .get();
+        let foundId = null;
+        snap.forEach(d => {
+            const data = d.data();
+            if (data.type !== 'dm') return;
+            gtDmChannels[d.id] = data;
+            const m = data.memberUids || [];
+            if (m.includes(partnerUid) && m.includes(currentUser.uid)) foundId = d.id;
+        });
+        if (foundId) { enterDm(foundId); return; }
+    } catch (e) { console.warn('既存DMの検索に失敗しました:', e); }
     try {
         const memberNames = {};
         memberNames[currentUser.uid] = userData.name;
