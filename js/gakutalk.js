@@ -103,6 +103,7 @@ const GT_EMOJI_LIST = ['😀','😄','😆','😊','😍','🤔','😮','😢','
 let gtGroupsLoaded = false;
 let gtLastGroups = [];
 let gtUnread = {};              // channelId -> 未読件数 (メモリ＋sessionStorage キャッシュ)
+let gtUnreadCheckedAt = {};     // channelId -> 未読を実計算した時刻 (ms)。短時間の再計算を省略するため
 let gtMuted = {};               // channelId -> true (users 文書の gakutalkMuted)
 let gtBookmarks = {};           // key -> bookmark (users 文書の gakutalkBookmarks)
 let gtDmChannels = {};          // channelId -> DM チャンネル文書データ
@@ -136,7 +137,10 @@ function gtCanModerate() {
     return userData && (gtIsStaffRole(userData.role) || userData.role === 'super_admin');
 }
 function gtMsgTimeMs(data) {
-    return (data && data.createdAt && typeof data.createdAt.toMillis === 'function') ? data.createdAt.toMillis() : 0;
+    if (!data) return 0;
+    // メッセージは createdAt、既読 (reads) 文書は lastReadAt に時刻を持つ
+    const ts = data.createdAt || data.lastReadAt;
+    return (ts && typeof ts.toMillis === 'function') ? ts.toMillis() : 0;
 }
 function gtExcerpt(text, len) {
     const t = String(text || '').replace(/\s+/g, ' ').trim();
@@ -395,23 +399,43 @@ function renderGroups(groups) {
 
 // ============================================================
 // 未読バッジ (強化1): reads/{uid}.lastReadAt より新しい他人のメッセージ数を数える。
-// 対象チャンネルの最新 100 件範囲で数える (全件走査はしない)。開いている
+// 負荷削減: 以前はチャンネルごとに最新 100 件を毎回読んでいたが、
+// 「最終既読より後」だけをクエリで読む方式に変えた。全て既読なら結果は
+// 空で、読み取りは reads 文書 1件＋クエリ最小 1件分で済む。未読がある
+// 場合も読むのは未読分 (上限 100 件) だけになる。初回 (既読記録なし) は
+// 従来どおり最新 100 件範囲で数える (全件走査はしない)。開いている
 // チャンネルは購読側で自動既読になるため、バッジ計算は一覧表示のタイミングで行う。
+// あわせて、実計算は 30 秒に 1 回までとし、一覧⇔グループの行き来で
+// 全チャンネル分の再計算が繰り返されるのを防ぐ (既読化した場合は
+// gtMarkRead 側で計算時刻も更新するので、開いたチャンネルの 0 は保たれる)。
 // ============================================================
 function gtReadsRef(chanId) {
     return db.collection('channels').doc(chanId).collection('reads').doc(currentUser.uid);
 }
 
 async function gtComputeUnread(chanId) {
+    if (gtUnread[chanId] !== undefined && Date.now() - (gtUnreadCheckedAt[chanId] || 0) < 30 * 1000) {
+        return gtUnread[chanId];
+    }
     try {
         let lastReadMs = 0;
+        let lastReadTs = null;
         const readDoc = await gtReadsRef(chanId).get();
         if (readDoc.exists) {
             const d = readDoc.data();
-            if (d.lastReadAt) lastReadMs = gtMsgTimeMs(d);
+            if (d.lastReadAt) {
+                lastReadTs = d.lastReadAt;
+                lastReadMs = gtMsgTimeMs(d);
+            }
         }
-        const snap = await db.collection('channels').doc(chanId).collection('messages')
-            .orderBy('createdAt', 'desc').limit(100).get();
+        let snap;
+        if (lastReadTs && lastReadMs > 0) {
+            snap = await db.collection('channels').doc(chanId).collection('messages')
+                .where('createdAt', '>', lastReadTs).orderBy('createdAt', 'desc').limit(100).get();
+        } else {
+            snap = await db.collection('channels').doc(chanId).collection('messages')
+                .orderBy('createdAt', 'desc').limit(100).get();
+        }
         let count = 0;
         snap.forEach(doc => {
             const data = doc.data();
@@ -419,6 +443,7 @@ async function gtComputeUnread(chanId) {
             if (gtMsgTimeMs(data) > lastReadMs) count++;
         });
         gtUnread[chanId] = count;
+        gtUnreadCheckedAt[chanId] = Date.now();
         return count;
     } catch (e) {
         console.warn('未読件数の取得に失敗しました:', chanId, e);
@@ -1027,7 +1052,9 @@ function selectChannel(chanId, chanName) {
 function gtMarkRead(force) {
     if (!currentChannelId || !currentUser) return;
     const now = Date.now();
-    if (!force && now - lastMarkReadAt < 4000) return;
+    // 負荷削減: 自動既読の書き込み間隔は 4秒→10秒に広げた (受信が続く間も
+    // 書き込みは最大 1回/10秒)。チャンネルを開いた直後の強制既読 (force) は従来どおり即時。
+    if (!force && now - lastMarkReadAt < 10000) return;
     lastMarkReadAt = now;
     const chanId = currentChannelId;
     gtReadsRef(chanId).set({
@@ -1036,6 +1063,7 @@ function gtMarkRead(force) {
         role: userData.role
     }, { merge: true }).then(() => {
         gtUnread[chanId] = 0;
+        gtUnreadCheckedAt[chanId] = Date.now();
         const badgeEl = document.getElementById('chan-badge-' + chanId);
         if (badgeEl) badgeEl.innerHTML = '';
         const dmBadgeEl = document.getElementById('dm-badge-' + chanId);
@@ -1066,7 +1094,11 @@ function subscribeReads(chanId) {
 function gtPingTyping() {
     if (!currentChannelId || !currentUser) return;
     const now = Date.now();
-    if (now - lastTypingSentAt > 4000) {
+    // 負荷削減: 入力中の維持書き込みは 4秒→8秒間隔に広げた。停止時は
+    // アイドルタイマー (3秒) で明示的に消すため、表示の消え方は変わらない。
+    // renderTyping 側の残存上限 (TTL) は間隔の約 2.5 回分の 20 秒に合わせた
+    // (異常終了した場合に「入力中」が残る上限が 8秒→20秒になる)。
+    if (now - lastTypingSentAt > 8000) {
         lastTypingSentAt = now;
         gtReadsRef(currentChannelId).set({
             typingAt: firebase.firestore.FieldValue.serverTimestamp(),
@@ -1094,7 +1126,7 @@ function renderTyping() {
     Object.keys(gtChannelReads).forEach(uid => {
         if (uid === currentUser.uid) return;
         const r = gtChannelReads[uid];
-        if (r.typingAt && typeof r.typingAt.toMillis === 'function' && now - r.typingAt.toMillis() < 8000) {
+        if (r.typingAt && typeof r.typingAt.toMillis === 'function' && now - r.typingAt.toMillis() < 20000) {
             names.push(r.userName || 'メンバー');
         }
     });

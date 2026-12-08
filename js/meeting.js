@@ -12,7 +12,6 @@ let currentUser = null;
 let isTeacher = false; // プロフィール読込後に確定する。読めなければ生徒扱い (最小権限)
 
 const peers = {}; // pid -> call
-const participantDocUnsubs = {}; // pid -> unsubscribe (参加者文書の購読解除用)
 let isMicOn = true;
 let isCamOn = isTeacher;
 let isSharing = false;
@@ -29,6 +28,7 @@ let pinnedOriginalIndex = -1; // ピンしたタイルのグリッド内元の�
 let meetingStartTime = null; // 自分が参加した時刻 (経過時間表示用)
 let elapsedTimer = null;
 let meetingDocUnsub = null; // 会議文書 (終了フラグ) の購読解除用
+let participantsUnsub = null; // 参加者コレクションの購読解除用
 let meetingEnded = false; // 終了フラグを検知済みか
 
 // --- 会議強化 第2弾の状態 ---
@@ -221,15 +221,25 @@ async function init() {
 
 // 参加者の鮮度判定: 最終活動からこの秒数以内なら「現在参加中」とみなす。
 // beforeunload が発火せずに残った過去セッションの presence を数えないため。
-// バックグラウンドタブではタイマーが絞られハートビート (20秒間隔) が遅延するため、
+// バックグラウンドタブではタイマーが絞られハートビートが遅延するため、
 // 旧値 120秒では参加中なのに鮮度切れになることがあった。180秒に広げて耐性を上げる。
+// 負荷削減 (Spark の書き込み上限対策): ハートビート間隔は 20秒→60秒に広げた
+// (自分の presence 書き込みは 1/3)。鮮度窓 180秒 = ハートビート 3回分を確保し、
+// バックグラウンドタブのタイマー絞り (Chrome では約1分間隔) でも鮮度切れしない。
+// 可視に戻ったタイミングでは即時ハートビートを打つ (visibilitychange)。
 const PRESENCE_FRESH_MS = 180 * 1000;
-const PRESENCE_HEARTBEAT_MS = 20 * 1000;
+const PRESENCE_HEARTBEAT_MS = 60 * 1000;
 let presenceHeartbeat = null;
+let lastHeartbeatSentAt = 0;
 
 // ハートビート本体 (定期実行と visibilitychange からの即時実行で共用)
+// 直近 (間隔の半分未満) に送ったばかりなら二重書き込みを避けて省略する
+// (定期タイマーと visibilitychange / 再接続時の即時実行が重なった場合)。
 function sendPresenceHeartbeat() {
     if (!myId || !channelId) return;
+    const now = Date.now();
+    if (now - lastHeartbeatSentAt < PRESENCE_HEARTBEAT_MS / 2) return;
+    lastHeartbeatSentAt = now;
     db.collection('meetings').doc(channelId).collection('participants').doc(myId).set(
         { lastActive: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true }
     ).catch(e => console.warn('Presence heartbeat failed:', e));
@@ -369,17 +379,22 @@ async function joinMeetingRoom() {
     });
 
     // 古い presence (過去セッションの残存) をベストエフォートで掃除する。
-    // 他人の文書を消せるのは先生・管理者のみ (ルール)。生徒は自分の分だけ。
-    // 失敗しても数え方は鮮度フィルタで正しくなるため無視する。
-    meetingRef.collection('participants').get().then(snap => {
-        snap.forEach(doc => {
-            if (!isPresenceFresh(doc.data())) {
-                doc.ref.delete().catch(() => {});
-            }
-        });
-    }).catch(() => {});
+    // 他人の文書を消せるのは先生・管理者のみ (ルール)。生徒は消せないため、
+    // 負荷削減として掃除の読み取り自体を先生・管理者の入室時に限る (生徒の
+    // 入室では参加者全件の読み取りを行わない)。掃除されなくても数え方は
+    // 鮮度フィルタで正しくなる。
+    if (isTeacher) {
+        meetingRef.collection('participants').get().then(snap => {
+            snap.forEach(doc => {
+                if (!isPresenceFresh(doc.data())) {
+                    doc.ref.delete().catch(() => {});
+                }
+            });
+        }).catch(() => {});
+    }
 
-    meetingRef.collection('participants').onSnapshot(snap => {
+    if (participantsUnsub) participantsUnsub();
+    participantsUnsub = meetingRef.collection('participants').onSnapshot(snap => {
         processParticipantsSnapshot(snap);
     }, err => {
         console.error(err);
@@ -479,24 +494,33 @@ function addVideoStream(pid, stream) {
     const nameTag = document.createElement('div');
     nameTag.className = "name-tag"; nameTag.textContent = "...";
 
-    if (participantDocUnsubs[pid]) participantDocUnsubs[pid]();
-    participantDocUnsubs[pid] = db.collection('meetings').doc(channelId).collection('participants').doc(pid).onSnapshot(doc => {
-        if (doc.exists) {
-            const data = doc.data();
-            nameTag.textContent = data.isTeacher ? `[先生] ${data.name}` : data.name;
-            if(data.isTeacher) wrapper.classList.add('border-2', 'border-yellow-400');
-            video.style.display = data.isCameraOn ? 'block' : 'none';
-        }
-    }, err => { console.error(err); });
+    // 負荷削減: 参加者文書の個別購読はしない。名前・カメラ表示は参加者
+    // コレクションの購読 (processParticipantsSnapshot) から updateTileStreamState
+    // で更新する (個別購読があると各参加者の書き込みが二重に配信され、
+    // 読み取りが約2倍になっていた)。
     wrapper.appendChild(video); wrapper.appendChild(nameTag);
     if (!existing) grid.appendChild(wrapper);
     attachAudioMonitor(pid, stream);
     // プレースホルダから差し替えた直後はバッジが消えているため、保持中の状態で付け直す
     if (participantsState.has(pid)) {
+        updateTileStreamState(pid, participantsState.get(pid));
         updateTileBadges(pid, participantsState.get(pid));
         updateTileCaption(pid, participantsState.get(pid));
         if (qualityState.has(pid)) updateQualityBadge(pid, qualityState.get(pid));
     }
+}
+
+// 映像タイルの名前タグとカメラ表示を参加者データに合わせる
+// (参加者コレクションの購読から呼ばれる。プレースホルダには触らない)
+function updateTileStreamState(pid, data) {
+    if (!data) return;
+    const wrapper = document.getElementById(`video-wrapper-${pid}`);
+    if (!wrapper || wrapper.dataset.placeholder === '1') return;
+    const nameTag = wrapper.querySelector('.name-tag');
+    if (nameTag) nameTag.textContent = data.isTeacher ? `[先生] ${data.name}` : data.name;
+    if (data.isTeacher) wrapper.classList.add('border-2', 'border-yellow-400');
+    const video = wrapper.querySelector('video');
+    if (video) video.style.display = data.isCameraOn ? 'block' : 'none';
 }
 
 function removeVideoStream(pid) {
@@ -511,7 +535,6 @@ function removeVideoStream(pid) {
         const grid = document.getElementById('video-grid');
         if (grid) grid.classList.remove('strip-mode');
     }
-    if (participantDocUnsubs[pid]) { participantDocUnsubs[pid](); delete participantDocUnsubs[pid]; }
     if (peers[pid]) { peers[pid].close(); delete peers[pid]; }
 }
 
@@ -639,6 +662,7 @@ function hangup() {
     if (presenceHeartbeat) { clearInterval(presenceHeartbeat); presenceHeartbeat = null; }
     if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null; }
     if (meetingDocUnsub) { meetingDocUnsub(); meetingDocUnsub = null; }
+    if (participantsUnsub) { participantsUnsub(); participantsUnsub = null; }
     // 退出時に自分の presence を明示的に除去する (beforeunload だけでは残る場合があるため)
     if (myId && channelId) {
         db.collection('meetings').doc(channelId).collection('participants').doc(myId).delete().catch(() => {});
@@ -1011,6 +1035,7 @@ function processParticipantsSnapshot(snap) {
     // 各タイルの状態バッジ・字幕・リアクションと、画面共有の自動ピン
     participantsState.forEach((data, pid) => {
         if (pid === myId) { updateLocalBadges(); renderLocalCaption(); checkReaction('local', data); return; }
+        updateTileStreamState(pid, data);
         updateTileBadges(pid, data);
         updateTileCaption(pid, data);
         checkReaction(pid, data);
@@ -1354,8 +1379,11 @@ function initChat() {
             }
         });
     }
+    // 負荷削減: 初期読み込みは直近 50 件に絞る (全履歴は GAKU-Talk 本体で
+    // 見られる。会議チャットは直近のやり取りが主用途)。未読バッジの判定は
+    // 購読開始後の新規分だけが対象なので、この絞り込みで壊れない。
     chatUnsub = db.collection('channels').doc(channelId).collection('messages')
-        .orderBy('createdAt', 'asc').limitToLast(100)
+        .orderBy('createdAt', 'asc').limitToLast(50)
         .onSnapshot(snap => { renderChatMessages(snap); }, err => { console.warn('Chat watch failed:', err); });
 }
 
@@ -1758,12 +1786,16 @@ function startCaptions() {
         return;
     }
     if (captionFlushTimer) clearInterval(captionFlushTimer);
-    captionFlushTimer = setInterval(flushCaption, 900);
+    captionFlushTimer = setInterval(flushCaption, 2500);
     updateCaptionButton();
     showToast('ライブ字幕を開始しました（実験的）');
 }
 
-// 自分の字幕テキストを参加者文書へ送る (送りすぎないよう間引く)
+// 自分の字幕テキストを参加者文書へ送る (送りすぎないよう間引く)。
+// 負荷削減: 送信間隔は 900ms→2.5秒に広げた。テキストが変わった場合のみ
+// 書き込む既存の判定と合わせ、連続発話中でも書き込みは最大 1回/2.5秒。
+// 字幕の鮮度窓 (CAPTION_FRESH_MS = 9秒) は間隔の約3.6回分あり、表示が
+// 途切れることはない。
 function flushCaption() {
     if (!captionOn) return;
     if (ownCaptionText && ownCaptionText !== captionSentText) {
