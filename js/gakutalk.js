@@ -545,6 +545,9 @@ function gtUpdateTitleBadge() {
 // 頼らない経路へ置き換えた:
 //   - チャンネル ID は決定的: dm_<小さい方の uid>_<大きい方の uid>。
 //     相手との DM はこの ID の単独 get だけで開け、重複スレッドは生まれない。
+//     ただし存在しない文書への get は、read ルールが resource.data 依存の
+//     ため permission-denied になる (Firestore の仕様)。作成経路ではそれを
+//     「文書なし」とみなして set に進む (gtCreateOrOpenDm を参照)。
 //   - 一覧は本人の索引 users/{uid}/dmIndex/{channelId} だけを読む。
 //     索引が無い相手との DM を開いたときに、その場で自分の索引へ補完する。
 //   - 旧来のランダム ID の DM 文書は移行しない (ディープリンクでは従来どおり
@@ -707,8 +710,23 @@ async function gtCreateOrOpenDm(partnerUid, partnerName) {
     const channelId = gtDmChannelId(currentUser.uid, partnerUid);
     try {
         const ref = db.collection('channels').doc(channelId);
-        const snap = await ref.get();
-        if (snap.exists) {
+        // 存在確認の get: 文書が存在しない場合、channels の read ルールが
+        // resource.data (memberUids 等) に依存しているため、Firestore は
+        // not found ではなく permission-denied を返す (既知の仕様で、本番で
+        // 「DMの作成に失敗しました」の原因になった)。その場合は「文書は
+        // 無い (または自分には見えない)」とみなして作成に進む。作成の
+        // set 自体がルール (dmCreateIsValid) で検証されるため安全側は保たれる。
+        let snap = null;
+        try {
+            snap = await ref.get();
+        } catch (e) {
+            if (e && e.code === 'permission-denied') {
+                snap = null;
+            } else {
+                throw e;
+            }
+        }
+        if (snap && snap.exists) {
             gtDmChannels[channelId] = snap.data();
             enterDm(channelId);
             gtEnsureMyDmIndex(channelId);
@@ -718,12 +736,26 @@ async function gtCreateOrOpenDm(partnerUid, partnerName) {
         const memberNames = {};
         memberNames[currentUser.uid] = userData.name;
         memberNames[partnerUid] = partnerName;
-        await ref.set({
-            type: 'dm',
-            memberUids: memberUids,
-            memberNames: memberNames,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp()
-        });
+        try {
+            await ref.set({
+                type: 'dm',
+                memberUids: memberUids,
+                memberNames: memberNames,
+                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+        } catch (e) {
+            // 実は既存文書だった場合 (相手が同時に作った等) の競合への備え:
+            // 再度 get して開けるならそちらを使う。それも無理なら元のエラーを出す。
+            let retry = null;
+            try { retry = await ref.get(); } catch (e2) { /* 再取得も失敗: 元のエラーを優先 */ }
+            if (retry && retry.exists) {
+                gtDmChannels[channelId] = retry.data();
+                enterDm(channelId);
+                gtEnsureMyDmIndex(channelId);
+                return;
+            }
+            throw e;
+        }
         gtDmChannels[channelId] = { type: 'dm', memberUids: memberUids, memberNames: memberNames };
         // 索引は両者分を書く。自分の分は一覧表示に必須。相手分は失敗しても
         // 致命的ではない (相手がこの DM を開いた時点で自己修復される)。
@@ -1952,7 +1984,9 @@ function gtOpenSidePanel(title, mode) {
     document.body.classList.add('gt-panel-open');
 }
 function gtCloseSidePanel() {
-    document.getElementById('side-panel').classList.add('hidden');
+    // 表示状態 (hidden) と body.gt-panel-open は必ずセットで付け外しする
+    const panel = document.getElementById('side-panel');
+    if (panel) panel.classList.add('hidden');
     document.body.classList.remove('gt-panel-open');
 }
 
@@ -2296,6 +2330,12 @@ function initComposer() {
         renderReceipts();
     });
     document.getElementById('btn-close-side-panel').addEventListener('click', gtCloseSidePanel);
+    // Escape キーでもサイドパネルを閉じられるようにする (× が押せない状況への備え)
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        const panel = document.getElementById('side-panel');
+        if (panel && !panel.classList.contains('hidden')) gtCloseSidePanel();
+    });
 
     // DM
     document.getElementById('btn-new-dm').addEventListener('click', gtOpenDmPicker);
