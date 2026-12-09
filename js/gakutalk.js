@@ -74,6 +74,59 @@ function gtNormalizeSchoolId(p) {
     }
     return p;
 }
+// 学校の「生徒同士の DM」設定は、GAKU-Talk 表示時に1回だけ読む。購読や
+// 定期読み取りはしない。未設定・文書なし・読み取り失敗は全て禁止として扱う。
+function gtLoadStudentDmSetting() {
+    if (gtStudentDmSettingPromise) return gtStudentDmSettingPromise;
+    gtStudentDmSettingPromise = (async () => {
+        const schoolId = gtEffectiveSchoolId(userData);
+        if (!schoolId) {
+            gtAllowStudentDm = false;
+            return false;
+        }
+        try {
+            const doc = await db.collection('schools').doc(schoolId).get();
+            gtAllowStudentDm = !!(doc.exists && doc.data().allowStudentDm === true);
+        } catch (e) {
+            console.warn('生徒同士DM設定の読み取りに失敗しました（禁止として扱います）:', e);
+            gtAllowStudentDm = false;
+        }
+        gtUpdateDmComposerState();
+        return gtAllowStudentDm;
+    })();
+    return gtStudentDmSettingPromise;
+}
+function gtCurrentDmPartnerRole() {
+    if (!gtDmPartnerUid) return '';
+    return gtDmPartnerRoles[gtDmPartnerUid]
+        || (gtChannelReads[gtDmPartnerUid] && gtChannelReads[gtDmPartnerUid].role)
+        || (gtMembers[gtDmPartnerUid] && gtMembers[gtDmPartnerUid].role)
+        || '';
+}
+function gtStudentDmSendBlocked() {
+    return !!(isDmMode && userData && userData.role === 'student' && !gtAllowStudentDm
+        && gtCurrentDmPartnerRole() === 'student');
+}
+// 生徒同士 DM が学校設定で停止中のときだけ、送信系コントロールをまとめて無効化する。
+// 先生・管理者側と通常チャンネルでは従来どおり使える。
+function gtUpdateDmComposerState() {
+    const blocked = gtStudentDmSendBlocked();
+    const notice = document.getElementById('dm-send-blocked-notice');
+    if (notice) notice.classList.toggle('hidden', !blocked);
+    const input = document.getElementById('msg-input');
+    if (input) input.disabled = blocked;
+    ['btn-send-message', 'btn-emoji', 'btn-record', 'btn-poll', 'btn-send-poll', 'btn-add-poll-option', 'btn-recording-send'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = blocked;
+    });
+    if (blocked) {
+        const pollPanel = document.getElementById('poll-panel');
+        if (pollPanel) pollPanel.classList.add('hidden');
+        const emojiPanel = document.getElementById('emoji-panel');
+        if (emojiPanel) emojiPanel.classList.add('hidden');
+    }
+    return blocked;
+}
 // 空一覧の表示。所属が無い一般ユーザーには従来の専用メッセージを出す。
 function renderGroupsOrEmpty(groups) {
     if (groups.length === 0 && !gtIsAdminRole(userData.role) && !gtHasAffiliation(userData)) {
@@ -125,6 +178,9 @@ let pendingChannelSelect = null; // {chanId, msgId} (ブックマーク/ディ�
 let pendingJumpId = null;
 let isDmMode = false;
 let gtDmPartnerUid = null;
+let gtAllowStudentDm = false;          // 学校設定 allowStudentDm。未読込・失敗時は安全側の禁止
+let gtStudentDmSettingPromise = null;  // 学校設定は表示時に1回だけ読む
+const gtDmPartnerRoles = {};           // uid -> role (DM 候補・作成経路で分かった相手の役割)
 let msgFirstSnapshot = true;
 let gtDeepLink = null;
 let gtComposerInited = false;
@@ -180,6 +236,7 @@ auth.onAuthStateChanged(async user => {
         document.getElementById('user-info').textContent = `${userData.name} さん`;
         // テナントチェックとグループ一覧を並行開始 (一覧はチェック完了を待たない)
         checkTenantGakutalk(userData.tenantId);
+        gtLoadStudentDmSetting();
         loadGroups(); // キャッシュがあれば即描画、裏で最新化
         loadDmList();
         gtInitDeepLink();
@@ -208,6 +265,7 @@ auth.onAuthStateChanged(async user => {
         document.getElementById('user-info').textContent = `${userData.name} さん`;
         // テナントチェックとグループ一覧を並行開始 (一覧はチェック完了を待たない)
         checkTenantGakutalk(userData.tenantId);
+        gtLoadStudentDmSetting();
         loadGroups();
         loadDmList();
         gtInitDeepLink();
@@ -271,7 +329,13 @@ async function refreshProfile(uid) {
         gtWriteCache('profile', uid, fresh);
         const el = document.getElementById('user-info');
         if (el) el.textContent = `${userData.name} さん`;
-        if (groupsChanged) loadGroups();
+        if (groupsChanged) {
+            // 所属校が変わった場合だけ、学校設定も読み直す (通常表示では1回だけ)
+            gtStudentDmSettingPromise = null;
+            gtAllowStudentDm = false;
+            gtLoadStudentDmSetting();
+            loadGroups();
+        }
         if (tenantChanged) checkTenantGakutalk(fresh.tenantId); // 所属テナントが変わっていたら有効チェックもやり直す
     } catch (e) {
         console.error(e); // 裏での最新化の失敗は画面を止めない
@@ -658,6 +722,8 @@ async function gtCollectDmCandidates() {
     const add = (uid, name, role) => {
         if (!uid || uid === currentUser.uid || !name) return;
         if (!map[uid]) map[uid] = { uid: uid, name: name, role: role || '' };
+        else if (!map[uid].role && role) map[uid].role = role;
+        if (role) gtDmPartnerRoles[uid] = role;
     };
     if (userData.schoolId && gtIsStaffRole(userData.role)) {
         try {
@@ -690,7 +756,13 @@ async function gtOpenDmPicker() {
     const box = document.getElementById('dm-candidates');
     picker.classList.remove('hidden');
     box.innerHTML = '<p class="text-gray-400 text-sm py-2">読み込み中...</p>';
-    const candidates = await gtCollectDmCandidates();
+    await gtLoadStudentDmSetting();
+    let candidates = await gtCollectDmCandidates();
+    // 自分が student で学校設定が禁止のときは、生徒を候補から外す
+    // (先生・学校管理者は従来どおり表示する)。
+    if (userData.role === 'student' && !gtAllowStudentDm) {
+        candidates = candidates.filter(c => c.role !== 'student');
+    }
     box.innerHTML = '';
     if (candidates.length === 0) {
         box.innerHTML = '<p class="text-gray-400 text-sm py-2">候補が見つかりませんでした（同じ学校で GAKU-Talk を使っているメンバーが対象です）</p>';
@@ -700,12 +772,13 @@ async function gtOpenDmPicker() {
         const row = document.createElement('button');
         row.className = "w-full text-left py-2 px-2 hover:bg-indigo-50 rounded flex items-center justify-between gap-2";
         row.innerHTML = `<span class="font-medium text-gray-800">${escapeHtml(c.name)}</span><span class="text-xs text-gray-400">${escapeHtml(c.role === 'teacher' ? '先生' : (c.role === 'school_admin' ? '学校管理者' : (c.role === 'student' ? '生徒' : '')))}</span>`;
-        row.onclick = () => { picker.classList.add('hidden'); gtCreateOrOpenDm(c.uid, c.name); };
+        row.onclick = () => { picker.classList.add('hidden'); gtCreateOrOpenDm(c.uid, c.name, c.role); };
         box.appendChild(row);
     });
 }
 
-async function gtCreateOrOpenDm(partnerUid, partnerName) {
+async function gtCreateOrOpenDm(partnerUid, partnerName, partnerRole) {
+    if (partnerRole) gtDmPartnerRoles[partnerUid] = partnerRole;
     // チャンネル ID が決定的なため、既存検索はクエリではなく単独 get で足りる。
     const channelId = gtDmChannelId(currentUser.uid, partnerUid);
     try {
@@ -862,6 +935,7 @@ function exitGroup() {
     currentChannelId = null;
     isDmMode = false;
     gtDmPartnerUid = null;
+    gtUpdateDmComposerState();
     if (msgUnsubscribe) msgUnsubscribe();
     if (chanUnsubscribe) chanUnsubscribe();
     if (readsUnsubscribe) readsUnsubscribe();
@@ -1147,6 +1221,7 @@ function selectChannel(chanId, chanName) {
     // 下書きの復元 (強化9)
     const input = document.getElementById('msg-input');
     input.value = gtLoadDraft(chanId);
+    gtUpdateDmComposerState();
 
     loadMessages(chanId);
     subscribeReads(chanId);
@@ -1190,7 +1265,9 @@ function subscribeReads(chanId) {
                 gtChannelReads[d.id] = d.data();
                 const r = d.data();
                 if (r.userName) gtMembers[d.id] = { name: r.userName, role: r.role || '' };
+                if (r.role) gtDmPartnerRoles[d.id] = r.role;
             });
+            gtUpdateDmComposerState();
             renderTyping();
             const panel = document.getElementById('side-panel');
             if (panel && !panel.classList.contains('hidden') && panel.dataset.mode === 'receipts') renderReceipts();
@@ -1735,6 +1812,7 @@ async function sendMessage() {
     const input = document.getElementById('msg-input');
     const text = input.value.trim();
     if (!text || !currentChannelId) return;
+    if (gtUpdateDmComposerState()) return;
 
     const chanId = currentChannelId;
     input.value = '';
@@ -1768,13 +1846,15 @@ async function sendMessage() {
         console.error(e);
         await showDialog("送信に失敗しました: " + e.message);
     } finally {
-        if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = '送信'; }
+        if (sendBtn) { sendBtn.textContent = '送信'; }
+        gtUpdateDmComposerState();
     }
 }
 
 // 投票の送信 (強化10)
 async function gtSendPoll() {
     if (!currentChannelId) return;
+    if (gtUpdateDmComposerState()) return;
     const question = document.getElementById('poll-question').value.trim();
     const options = Array.from(document.querySelectorAll('.poll-opt-input'))
         .map(i => i.value.trim()).filter(t => t.length > 0);
@@ -1829,6 +1909,7 @@ let gtRecSend = false;
 
 async function gtStartRecording() {
     if (gtRecorder) return;
+    if (gtUpdateDmComposerState()) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
         await showDialog('このブラウザでは音声の録音ができません');
         return;
@@ -1872,6 +1953,7 @@ async function gtOnRecordingStop() {
     const shouldSend = gtRecSend;
     gtRecSend = false;
     if (!shouldSend || !currentChannelId) return;
+    if (gtStudentDmSendBlocked()) { gtUpdateDmComposerState(); return; }
     const blob = new Blob(gtRecChunks, { type: gtRecMime || 'audio/webm' });
     gtRecChunks = [];
     if (blob.size === 0) { await showDialog('録音データが空でした'); return; }

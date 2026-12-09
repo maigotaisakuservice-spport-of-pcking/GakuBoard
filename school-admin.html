@@ -63,6 +63,13 @@
 
         <div id="school-info" class="mb-8 p-4 bg-white rounded shadow">
             <h2 class="text-xl font-bold text-gray-800">読み込み中...</h2>
+            <div class="mt-4 pt-4 border-t flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                    <p class="font-bold text-gray-800">生徒同士のDM</p>
+                    <p id="student-dm-setting-status" class="text-sm text-gray-500">現在の設定: 読み込み中（未設定の場合は禁止です）</p>
+                </div>
+                <button id="btn-student-dm-toggle" onclick="toggleStudentDm()" class="bg-gray-400 text-white px-4 py-2 rounded font-bold hover:opacity-80" disabled>読み込み中</button>
+            </div>
         </div>
 
         <!-- TAB: MANAGE (Existing) -->
@@ -455,6 +462,8 @@
     <script>
         let currentSchoolId = null;
         let currentTenantId = null;
+        let currentAllowStudentDm = false; // schools.allowStudentDm。未設定・読込失敗時は禁止
+        let studentDmSettingLoaded = false;
         let currentAdminProfile = null; // 自分のプロフィール (SOS対応フローの担当者名に使う)
         const schoolUsersCache = {}; // uid → {name, email} (所属ユーザー一覧の削除確認の表示用)
 
@@ -574,10 +583,54 @@
                 const doc = await db.collection('schools').doc(currentSchoolId).get();
                 if (doc.exists) {
                     document.querySelector('#school-info h2').textContent = `学校: ${doc.data().name}`;
+                    currentAllowStudentDm = doc.data().allowStudentDm === true;
+                    studentDmSettingLoaded = true;
+                } else {
+                    currentAllowStudentDm = false;
+                    studentDmSettingLoaded = false;
                 }
             } catch (e) {
                 console.error('School info load error:', e);
                 document.querySelector('#school-info h2').textContent = '学校情報の読み込みに失敗しました';
+                currentAllowStudentDm = false;
+                studentDmSettingLoaded = false;
+            }
+            updateStudentDmToggleUI();
+        }
+
+        function updateStudentDmToggleUI() {
+            const status = document.getElementById('student-dm-setting-status');
+            const btn = document.getElementById('btn-student-dm-toggle');
+            if (!status || !btn) return;
+            if (!studentDmSettingLoaded) {
+                status.textContent = '現在の設定: 読み込めませんでした（安全のため禁止として扱います）';
+                btn.textContent = '読み込み失敗';
+                btn.disabled = true;
+                btn.className = 'bg-gray-400 text-white px-4 py-2 rounded font-bold';
+                return;
+            }
+            status.textContent = `現在の設定: ${currentAllowStudentDm ? '許可' : '禁止（未設定の場合も禁止です）'}`;
+            btn.textContent = currentAllowStudentDm ? '許可中（クリックで禁止）' : '禁止中（クリックで許可）';
+            btn.disabled = false;
+            btn.className = `${currentAllowStudentDm ? 'bg-green-600 hover:bg-green-700' : 'bg-gray-500 hover:bg-gray-600'} text-white px-4 py-2 rounded font-bold`;
+        }
+
+        async function toggleStudentDm() {
+            if (!currentSchoolId) return await showDialog('学校情報の読み込みが終わっていません。少し待ってから再度お試しください');
+            if (!studentDmSettingLoaded) return await showDialog('学校設定を読み込めなかったため、変更できませんでした');
+            const btn = document.getElementById('btn-student-dm-toggle');
+            const newState = !currentAllowStudentDm;
+            if (btn) { btn.disabled = true; btn.textContent = '保存中...'; }
+            try {
+                await db.collection('schools').doc(currentSchoolId).update({ allowStudentDm: newState });
+                currentAllowStudentDm = newState;
+                const schoolName = (document.querySelector('#school-info h2').textContent || '').replace(/^学校:\s*/, '');
+                await gbAudit('student_dm_setting_change', 'school', currentSchoolId, schoolName, `生徒同士のDMを${newState ? '許可' : '禁止'}に変更`, { schoolId: currentSchoolId, tenantId: currentTenantId });
+            } catch (e) {
+                console.error(e);
+                await showDialog('生徒同士のDM設定の保存に失敗しました: ' + (e && e.message ? e.message : e));
+            } finally {
+                updateStudentDmToggleUI();
             }
         }
 

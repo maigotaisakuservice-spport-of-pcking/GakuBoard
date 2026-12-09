@@ -163,6 +163,7 @@
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">学校名</th>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">ID</th>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">毎日の記録機能</th>
+                                <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">生徒同士のDM</th>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">管理者確認</th>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">操作</th>
                             </tr>
@@ -483,12 +484,12 @@
 
         async function loadSchools() {
             const list = document.getElementById('school-list');
-            list.innerHTML = '<tr><td colspan="5" class="gb-loading px-5 py-5 text-center text-gray-500">読み込み中...</td></tr>';
+            list.innerHTML = '<tr><td colspan="6" class="gb-loading px-5 py-5 text-center text-gray-500">読み込み中...</td></tr>';
 
           try {
             const snap = await db.collection('schools').where('tenantId', '==', currentTenantId).get();
             schoolListCache = [];
-            snap.forEach(doc => { schoolListCache.push({ id: doc.id, name: doc.data().name }); });
+            snap.forEach(doc => { schoolListCache.push({ id: doc.id, name: doc.data().name, allowStudentDm: doc.data().allowStudentDm === true }); });
             renderExistingSchoolSelect();
             snap.forEach(doc => {
                 const data = doc.data();
@@ -498,6 +499,10 @@
                 const statusText = isDailyRecordEnabled ? '<span class="text-green-600 font-bold">有効</span>' : '<span class="text-gray-400">無効</span>';
                 const toggleBtnText = isDailyRecordEnabled ? '無効にする' : '有効にする';
                 const toggleBtnColor = isDailyRecordEnabled ? 'bg-gray-500' : 'bg-green-500';
+                const isStudentDmAllowed = data.allowStudentDm === true;
+                const studentDmStatusText = isStudentDmAllowed ? '<span class="text-green-600 font-bold">許可</span>' : '<span class="text-gray-400">禁止</span>';
+                const studentDmToggleText = isStudentDmAllowed ? '禁止にする' : '許可する';
+                const studentDmToggleColor = isStudentDmAllowed ? 'bg-gray-500' : 'bg-green-500';
 
                 tr.innerHTML = `
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
@@ -508,6 +513,10 @@
                     </td>
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                         ${statusText}
+                    </td>
+                    <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
+                        <p>${studentDmStatusText}</p>
+                        <button onclick="toggleStudentDmSetting('${doc.id}', ${!isStudentDmAllowed})" class="${studentDmToggleColor} text-white px-3 py-1 rounded text-xs hover:opacity-80 mt-2">${studentDmToggleText}</button>
                     </td>
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                         <button onclick="viewSchoolAdmins('${doc.id}')" class="bg-blue-500 text-white px-3 py-1 rounded text-xs hover:bg-blue-600">確認</button>
@@ -521,11 +530,11 @@
                 list.appendChild(tr);
             });
             if (snap.empty) {
-                list.innerHTML = '<tr><td colspan="5" class="gb-empty px-5 py-5 text-center text-gray-500">学校がありません</td></tr>';
+                list.innerHTML = '<tr><td colspan="6" class="gb-empty px-5 py-5 text-center text-gray-500">学校がありません</td></tr>';
             }
           } catch (e) {
             console.error('School list load error:', e);
-            showLoadError(list, '学校一覧の読み込みに失敗しました', loadSchools, 5);
+            showLoadError(list, '学校一覧の読み込みに失敗しました', loadSchools, 6);
           }
         }
 
@@ -850,6 +859,19 @@
             } catch (e) {
                 console.error(e);
                 await showDialog('更新失敗');
+            }
+        }
+
+        async function toggleStudentDmSetting(schoolId, newState) {
+            const cached = (typeof schoolListCache !== 'undefined' ? schoolListCache : []).find(s => s.id === schoolId);
+            const schoolName = (cached && cached.name) || '';
+            try {
+                await db.collection('schools').doc(schoolId).update({ allowStudentDm: newState });
+                await gbAudit('student_dm_setting_change', 'school', schoolId, schoolName, `生徒同士のDMを${newState ? '許可' : '禁止'}に変更`, { schoolId: schoolId });
+                loadSchools();
+            } catch (e) {
+                console.error(e);
+                await showDialog('生徒同士のDM設定の保存に失敗しました: ' + (e && e.message ? e.message : e));
             }
         }
 

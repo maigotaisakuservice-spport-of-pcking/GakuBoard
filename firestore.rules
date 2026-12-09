@@ -112,6 +112,12 @@ match /databases/{database}/documents {
 //     channels / messages の DM 分岐 (dmCreateIsValid / dmChannelIsMember) は不変で、
 //     決定的 ID でも検証は従来どおり効く。旧来のランダム ID の DM 文書は移行しない
 //     (ディープリンクでは開けるが一覧には出ない)。
+//     【v3.6 追補3: 生徒同士 DM の学校別設定】schools/{schoolId}.allowStudentDm で、
+//     学校管理者 (自校の当該フィールドのみ) とテナント管理者 (自テナント) が
+//     生徒同士 DM の可否を学校単位で切り替えられるようにした。未設定は禁止
+//     (安全側デフォルト)。両メンバーが student の DM は、新規作成と既存
+//     スレッドへのメッセージ作成の双方で、送信者の学校の allowStudentDm == true
+//     を要求する。読み取りは従来どおり可能で、先生・管理者が相手の DM は不変。
 //   ・messages の create に小さなガードを追加: announce / pinned を true で作れるのは
 //     teacher / school_admin / super_admin のみ。audioData（音声メッセージ）は文字列かつ
 //     800,000 文字未満（Firestore 文書上限に収めるためのアプリ側ガードの裏付け）。
@@ -521,8 +527,61 @@ return hasUserDoc()
 && get(/databases/$(database)/documents/users/$(partnerUid)).data.schoolId == userData().affiliations[0].schoolId));
 }
 
+// v3.6 追補3: users 文書の role を uid で照合する (全参照に存在・フィールドのガード付き)。
+function dmUserRoleIs(uid, role) {
+return exists(/databases/$(database)/documents/users/$(uid))
+&& ('role' in get(/databases/$(database)/documents/users/$(uid)).data)
+&& get(/databases/$(database)/documents/users/$(uid)).data.role == role;
+}
+
+// v3.6 追補3: 学校の生徒同士 DM 設定。未設定・文書なし・true 以外は全て禁止に倒す。
+function dmSchoolAllowsStudentDm(schoolId) {
+return schoolId is string && schoolId != ''
+&& exists(/databases/$(database)/documents/schools/$(schoolId))
+&& ('allowStudentDm' in get(/databases/$(database)/documents/schools/$(schoolId)).data)
+&& get(/databases/$(database)/documents/schools/$(schoolId)).data.allowStudentDm == true;
+}
+
+// v3.6 追補3: 送信者 (DM 作成者) の実効校は、トップレベル schoolId が有効な文字列の
+// 場合はそれを優先し、無い場合のみ affiliations 先頭の schoolId を使う。
+function dmActorHasTopLevelSchoolId() {
+return hasUserDoc() && ('schoolId' in userData())
+&& userData().schoolId is string && userData().schoolId != '';
+}
+
+function dmActorSchoolAllowsStudentDm() {
+return (dmActorHasTopLevelSchoolId() && dmSchoolAllowsStudentDm(userData().schoolId))
+|| (!dmActorHasTopLevelSchoolId() && hasUserDoc()
+&& ('affiliations' in userData()) && (userData().affiliations is list) && userData().affiliations.size() > 0
+&& (userData().affiliations[0] is map) && ('schoolId' in userData().affiliations[0])
+&& dmSchoolAllowsStudentDm(userData().affiliations[0].schoolId));
+}
+
+// v3.6 追補3: DM 作成リクエストの両メンバーが student か (自分は role、相手は users 文書で判定)。
+function dmCreateIsStudentPair() {
+return hasRole('student')
+&& ('memberUids' in request.resource.data) && (request.resource.data.memberUids is list) && request.resource.data.memberUids.size() == 2
+&& ((request.resource.data.memberUids[0] == request.auth.uid && dmUserRoleIs(request.resource.data.memberUids[1], 'student'))
+|| (request.resource.data.memberUids[1] == request.auth.uid && dmUserRoleIs(request.resource.data.memberUids[0], 'student')));
+}
+
+// v3.6 追補3: 既存 DM の両メンバーが student か (自分は role、相手は users 文書で判定)。
+function dmChannelIsStudentPair(channelId) {
+return dmChannelIsMember(channelId) && hasRole('student')
+&& (channelData(channelId).memberUids is list) && channelData(channelId).memberUids.size() == 2
+&& ((channelData(channelId).memberUids[0] == request.auth.uid && dmUserRoleIs(channelData(channelId).memberUids[1], 'student'))
+|| (channelData(channelId).memberUids[1] == request.auth.uid && dmUserRoleIs(channelData(channelId).memberUids[0], 'student')));
+}
+
+// v3.6 追補3: DM 以外のチャンネルと、先生・管理者が相手の DM は常に従来どおり送信可。
+// 生徒同士 DM だけ、送信者の学校設定が許可の場合に限る。読み取りには影響しない。
+function dmMessageCreateIsAllowed(channelId) {
+return !dmChannelIsMember(channelId) || !dmChannelIsStudentPair(channelId) || dmActorSchoolAllowsStudentDm();
+}
+
 // GAKU-Talk 強化 (iii): DM 作成の検証。memberUids は [自分, 相手] か [相手, 自分] の
 // 2 名ちょうどで、自分を含み、相手が同校であること。
+// v3.6 追補3: 両メンバーが student の場合は、作成者の学校の allowStudentDm == true も必須。
 function dmCreateIsValid() {
 return hasUserDoc()
 && ('type' in request.resource.data) && request.resource.data.type == 'dm'
@@ -530,7 +589,8 @@ return hasUserDoc()
 && request.resource.data.memberUids.size() == 2
 && (request.auth.uid in request.resource.data.memberUids)
 && ((request.resource.data.memberUids[0] == request.auth.uid && dmPartnerSameSchool(request.resource.data.memberUids[1]))
-|| (request.resource.data.memberUids[1] == request.auth.uid && dmPartnerSameSchool(request.resource.data.memberUids[0])));
+|| (request.resource.data.memberUids[1] == request.auth.uid && dmPartnerSameSchool(request.resource.data.memberUids[0])))
+&& (!dmCreateIsStudentPair() || dmActorSchoolAllowsStudentDm());
 }
 
 // v3: 招待文書（whitelist の文書ID = 招待先メールアドレス）
@@ -614,9 +674,15 @@ match /schools/{schoolId} {
 allow read: if isSuperAdmin() || (hasUserDoc() && userData().tenantId == resource.data.tenantId);
 allow create: if isSuperAdmin() || (hasRole('tenant_admin') && newDocTenantIsMine());
 // v3.5 (A-5): tenant_admin の update では tenantId の不変を必須にする（他テナントへの移籍防止）
+// v3.6 追補3: school_admin は自校について allowStudentDm だけを変更できる
+// (diff の affectedKeys で当該フィールド以外への波及を防ぐ)。
 allow update: if isSuperAdmin()
 || (isTenantAdminOf(resource.data.tenantId)
-&& request.resource.data.tenantId == resource.data.tenantId);
+&& request.resource.data.tenantId == resource.data.tenantId)
+|| (isSchoolAdminOf(schoolId)
+&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['allowStudentDm'])
+&& ('allowStudentDm' in request.resource.data)
+&& request.resource.data.allowStudentDm is bool);
 allow delete: if isSuperAdmin();
 }
 
@@ -1139,7 +1205,9 @@ allow create: if hasUserDoc()
 || hasRole('teacher') || hasRole('school_admin') || isSuperAdmin())
 && (!('audioData' in request.resource.data)
 || (request.resource.data.audioData is string && request.resource.data.audioData.size() < 800000))
-&& (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId));
+&& (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId))
+// v3.6 追補3: 既存の生徒同士 DM では、学校設定が禁止の間は新規メッセージを作れない
+&& dmMessageCreateIsAllowed(channelId);
 allow update, delete: if isAuthenticated() && hasUserDoc() && (
 request.auth.uid == resource.data.senderId
 || isSuperAdmin()
