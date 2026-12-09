@@ -139,7 +139,8 @@ async function evLoadMonth() {
         evEvents.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
     } catch (e) {
         console.error(e);
-        await showDialog('行事の読み込みに失敗しました。通信環境を確認してください。');
+        const code = (e && e.code) ? e.code : String((e && e.message) || e || '').slice(0, 40);
+        await showDialog('行事の読み込みに失敗しました。通信環境を確認してください。(code: ' + code + ')');
     }
     evRenderGrid();
     evRenderDay();

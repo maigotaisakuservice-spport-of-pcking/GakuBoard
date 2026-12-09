@@ -233,7 +233,8 @@ async function statsRun() {
         status.textContent = '';
     } catch (e) {
         console.error(e);
-        status.textContent = '集計に失敗しました。通信環境を確認して、もう一度お試しください。';
+        const code = (e && e.code) ? e.code : String((e && e.message) || e || '').slice(0, 40);
+        status.textContent = '集計に失敗しました。通信環境を確認して、もう一度お試しください。(code: ' + code + ')';
     } finally {
         btn.disabled = false;
     }

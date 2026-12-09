@@ -280,8 +280,11 @@ function subCsvCell(v) {
 
 function subDownloadCsv() {
     if (!subCurrentAssignment) return;
+    // 画面の「未提出のみ表示」フィルターと出力範囲を一致させる
+    const onlyUnsubmitted = document.getElementById('sub-filter-unsubmitted').checked;
+    const exportRows = onlyUnsubmitted ? subRows.filter(r => !r.submitted) : subRows;
     const rows = [['番号', '氏名', '状態', '提出日時', '遅れ']];
-    subRows.forEach(r => {
+    exportRows.forEach(r => {
         rows.push([
             (r.number != null && r.number !== '') ? r.number : '',
             r.name + (r.extra ? '（名簿外）' : ''),

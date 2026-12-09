@@ -119,6 +119,24 @@ function gtLoadStudentDmSetting() {
     })();
     return gtStudentDmSettingPromise;
 }
+// 管理者が設定を変更した後に開いたままの画面でも最新の設定を反映するため、
+// メモ化を破棄して読み直す。読み込み完了時に gtUpdateDmComposerState() が
+// 呼ばれる既存の仕組みで、入力欄の有効・無効も追随する。
+function gtRefreshStudentDmSetting() {
+    gtStudentDmSettingPromise = null;
+    return gtLoadStudentDmSetting();
+}
+// DM 送信がルールで拒否された場合に、学校設定を読み直して「設定で停止中」に
+// なっていないか判定する。停止中であれば true（呼び出し側は専用文言を出す）。
+// それ以外の拒否・失敗は false のままにし、従来のエラー表示に任せる。
+async function gtDmSendDeniedBySetting(e) {
+    if (!isDmMode || !e) return false;
+    const denied = e.code === 'permission-denied'
+        || (typeof e.message === 'string' && e.message.includes('insufficient permissions'));
+    if (!denied) return false;
+    await gtRefreshStudentDmSetting();
+    return gtStudentDmSendBlocked();
+}
 function gtCurrentDmPartnerRole() {
     if (!gtDmPartnerUid) return '';
     return gtDmPartnerRoles[gtDmPartnerUid]
@@ -825,6 +843,17 @@ async function gtCreateOrOpenDm(partnerUid, partnerName, partnerRole) {
         }
         if (snap && snap.exists) {
             gtDmChannels[channelId] = snap.data();
+            // 旧形式の DM (memberRoles 無し) を、相手の役割が分かる経路で開いた
+            // ときに補完する。ルール上も DM メンバー本人は type / memberUids を
+            // 変えない update が許可されている。失敗しても表示は続行する。
+            if (!gtDmChannels[channelId].memberRoles && partnerRole) {
+                const memberRoles = {};
+                memberRoles[currentUser.uid] = (userData && userData.role) || '';
+                memberRoles[partnerUid] = partnerRole;
+                gtDmChannels[channelId].memberRoles = memberRoles;
+                ref.update({ memberRoles: memberRoles })
+                    .catch(e => console.warn('DMの役割情報の補完に失敗しました:', e));
+            }
             enterDm(channelId);
             gtEnsureMyDmIndex(channelId);
             return;
@@ -833,11 +862,15 @@ async function gtCreateOrOpenDm(partnerUid, partnerName, partnerRole) {
         const memberNames = {};
         memberNames[currentUser.uid] = userData.name;
         memberNames[partnerUid] = partnerName;
+        const memberRoles = {};
+        memberRoles[currentUser.uid] = (userData && userData.role) || '';
+        memberRoles[partnerUid] = partnerRole || '';
         try {
             await ref.set({
                 type: 'dm',
                 memberUids: memberUids,
                 memberNames: memberNames,
+                memberRoles: memberRoles,
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
             });
         } catch (e) {
@@ -853,7 +886,7 @@ async function gtCreateOrOpenDm(partnerUid, partnerName, partnerRole) {
             }
             throw e;
         }
-        gtDmChannels[channelId] = { type: 'dm', memberUids: memberUids, memberNames: memberNames };
+        gtDmChannels[channelId] = { type: 'dm', memberUids: memberUids, memberNames: memberNames, memberRoles: memberRoles };
         // 索引は両者分を書く。自分の分は一覧表示に必須。相手分は失敗しても
         // 致命的ではない (相手がこの DM を開いた時点で自己修復される)。
         try {
@@ -875,6 +908,16 @@ function enterDm(chanId) {
     isDmMode = true;
     currentGroupId = null;
     gtDmPartnerUid = (data.memberUids || []).find(u => u !== currentUser.uid) || null;
+    // チャンネル文書に役割情報 (memberRoles) があれば取り込む。相手が一度も
+    // スレッドを開いていない DM でも相手の役割がここで分かるようになる
+    // (生徒同士 DM の送信ブロック判定に必要)。既に分かっている値は上書きしない。
+    if (data.memberRoles) {
+        Object.keys(data.memberRoles).forEach(uid => {
+            if (!gtDmPartnerRoles[uid] && data.memberRoles[uid]) {
+                gtDmPartnerRoles[uid] = data.memberRoles[uid];
+            }
+        });
+    }
     const partnerName = (data.memberNames && gtDmPartnerUid) ? (data.memberNames[gtDmPartnerUid] || 'メンバー') : 'メンバー';
 
     document.getElementById('group-list-screen').classList.add('hidden');
@@ -894,6 +937,9 @@ function enterDm(chanId) {
     list.appendChild(div);
 
     selectChannel(chanId, partnerName);
+    // 生徒は DM を開くたびに学校設定を読み直し、管理者の設定変更（許可→禁止等）を
+    // 開いたままの画面にも反映する（学校ドキュメント1件の読み取りのみ）。
+    if (userData && userData.role === 'student') gtRefreshStudentDmSetting();
     // 索引に無い DM (相手が作った分・旧ディープリンク等) は開いた場で補完する
     gtEnsureMyDmIndex(chanId);
 }
@@ -1868,7 +1914,11 @@ async function sendMessage() {
         gtClearTyping();
     } catch (e) {
         console.error(e);
-        await showDialog("送信に失敗しました: " + e.message);
+        if (await gtDmSendDeniedBySetting(e)) {
+            await showDialog('学校の設定で、この会話への送信は停止中です');
+        } else {
+            await showDialog("送信に失敗しました: " + e.message);
+        }
     } finally {
         if (sendBtn) { sendBtn.textContent = '送信'; }
         gtUpdateDmComposerState();
@@ -1900,7 +1950,11 @@ async function gtSendPoll() {
         document.getElementById('poll-options').innerHTML = '';
         gtInitPollOptions();
     } catch (e) {
-        await showDialog('投票の送信に失敗しました: ' + e.message);
+        if (await gtDmSendDeniedBySetting(e)) {
+            await showDialog('学校の設定で、この会話への送信は停止中です');
+        } else {
+            await showDialog('投票の送信に失敗しました: ' + e.message);
+        }
     }
 }
 
@@ -2009,7 +2063,11 @@ async function gtOnRecordingStop() {
         });
         gtTouchMyDmIndex(currentChannelId);
     } catch (e) {
-        await showDialog('音声メッセージの送信に失敗しました: ' + e.message);
+        if (await gtDmSendDeniedBySetting(e)) {
+            await showDialog('学校の設定で、この会話への送信は停止中です');
+        } else {
+            await showDialog('音声メッセージの送信に失敗しました: ' + e.message);
+        }
     }
 }
 

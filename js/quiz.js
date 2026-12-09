@@ -165,7 +165,14 @@ async function qzLoadQuizzes() {
     qzQuizzes = [];
     if (!qzClassId) { qzRenderList(); return; }
     try {
-        const snap = await db.collection('quizzes').where('classId', '==', qzClassId).get();
+        // ルールの先生・学校管理者の読み取り条件は schoolId 一致のため、
+        // classId だけのクエリでは証明できず一覧全体が permission-denied になる。
+        // 選択中クラスの schoolId を併せて絞り込む（取れない場合のみ従来形）。
+        const cls = qzClasses.find(c => c.id === qzClassId);
+        const schoolId = (cls && cls.schoolId) || (qzProfile && qzProfile.schoolId) || null;
+        let query = db.collection('quizzes').where('classId', '==', qzClassId);
+        if (schoolId) query = query.where('schoolId', '==', schoolId);
+        const snap = await query.get();
         snap.forEach(d => qzQuizzes.push({ id: d.id, ...d.data() }));
         qzQuizzes.sort((a, b) => qzTsMs(b) - qzTsMs(a));
     } catch (e) {

@@ -252,6 +252,28 @@ match /databases/{database}/documents {
 //   利用停止 (users.suspended) の書き込みは既存の users update 分岐で
 //   従来どおり可能 (school_admin は自校の student / teacher、tenant_admin は
 //   自テナントの super_admin 以外) なため、ルール変更は不要。
+// v3.8 (2026-12-09, CSV 一括削除の部分失敗修正。本番未反映・要デプロイ):
+//   v3.7 公開後の実機確認で、CSV 状態 0 (全データ削除) の後片付けが複数の
+//   保存先で失敗扱いになることが判明した。主因はアプリ側にある: 削除クエリが
+//   uid だけで絞られていたため、ルールの所属分岐 (resource.data.schoolId /
+//   tenantId 一致) をクエリから証明できず、読み取り段階で permission-denied に
+//   なっていた (チャンネル探索の classId クエリも get() 依存分岐で証明不能)。
+//   アプリ側 (js/admin-utils.js) で全クエリに学校スコープを付け、チャンネル
+//   探索を schoolId / tenantId の単一クエリに置き換えた。ルール側は不足して
+//   いた分岐だけを追加する:
+//   (1) users/{uid}/dmIndex の read に、v3.7 の delete と同じ「対象ユーザーの
+//       所属で判定する管理者」分岐を追加。削除対象の列挙 (list) が本人以外
+//       できず、後片付けが列挙の段階で止まっていた。
+//   (2) mexcbt_results の read に tenant_admin (docTenantIsMine) を追加。
+//       従来は tenant_admin の read 分岐自体が無かった。
+//   (3) channels/{id}/reads の delete に、対象ユーザー (readerUid) の所属で
+//       判定する school_admin / tenant_admin 分岐を追加。DM チャンネルの
+//       既読は channelIsMine (schoolId / classId / tenantId 前提) では
+//       判定できないため。
+//   なお parentMessages の tenant_admin read 分岐は、文書に tenantId が
+//   含まれているか確証が無いため今回は見送った。テナント管理者の CSV 削除
+//   では保護者連絡の列挙が失敗扱いになり得る (school_admin は schoolId
+//   分岐 + アプリ側の学校スコープで列挙できる)。
 // ============================================================
 
 // --- Helper Functions ---
@@ -902,7 +924,10 @@ match /users/{userId}/dmIndex/{dmId} {
 allow read, delete: if isAuthenticated() && request.auth.uid == userId;
 // v3.7 (CSV 一括削除の後片付け): 所属範囲内の管理者も削除できる。
 // 対象ユーザーの所属は親文書 users/{userId} の get() で判定する。
-allow delete: if isAuthenticated() && hasUserDoc() && (
+// v3.8: 同じ条件分岐を read にも効かせる。CSV 一括削除では削除対象の索引を
+// 先に list で列挙する必要があり、read が本人のみだと列挙の段階で
+// permission-denied になり、後片付け全体が失敗扱いになっていた。
+allow read, delete: if isAuthenticated() && hasUserDoc() && (
 (hasRole('tenant_admin') && exists(/databases/$(database)/documents/users/$(userId))
 && ('tenantId' in get(/databases/$(database)/documents/users/$(userId)).data)
 && ('tenantId' in userData())
@@ -1304,6 +1329,19 @@ allow delete: if isSuperAdmin() || request.auth.uid == readerUid;
 // v3.7 (CSV 一括削除の後片付け): 所属チャンネルの管理者も既読を削除できる
 allow delete: if isAuthenticated() && hasUserDoc()
 && (hasRole('school_admin') || hasRole('tenant_admin')) && channelIsMine(channelId);
+// v3.8 (CSV 一括削除の後片付け): DM チャンネルの既読は channelIsMine で判定できない
+// (DM 文書には schoolId / classId / tenantId が無い) ため、対象ユーザー
+// (readerUid) の所属で判定する管理者分岐を追加する。dmIndex の v3.7 分岐と同じ書き方。
+allow delete: if isAuthenticated() && hasUserDoc() && (
+(hasRole('tenant_admin') && exists(/databases/$(database)/documents/users/$(readerUid))
+&& ('tenantId' in get(/databases/$(database)/documents/users/$(readerUid)).data)
+&& ('tenantId' in userData())
+&& get(/databases/$(database)/documents/users/$(readerUid)).data.tenantId == userData().tenantId)
+|| (hasRole('school_admin') && exists(/databases/$(database)/documents/users/$(readerUid))
+&& ('schoolId' in get(/databases/$(database)/documents/users/$(readerUid)).data)
+&& ('schoolId' in userData())
+&& get(/databases/$(database)/documents/users/$(readerUid)).data.schoolId == userData().schoolId)
+);
 }
 }
 
@@ -1443,6 +1481,9 @@ allow read: if isAuthenticated() && hasUserDoc() && (
 resource.data.studentId == request.auth.uid
 || isSuperAdmin()
 || ((hasRole('teacher') || hasRole('school_admin')) && resource.data.schoolId == userData().schoolId)
+// v3.8: tenant_admin の read 分岐を追加 (従来は分岐自体が無く、CSV 一括削除の
+// 列挙が tenant_admin では常に permission-denied になっていた)。
+|| (hasRole('tenant_admin') && docTenantIsMine())
 );
 allow create, update, delete: if isSuperAdmin() || (hasRole('tenant_admin') && docTenantIsMine()) || (hasRole('school_admin') && docSchoolIsMine());
 }

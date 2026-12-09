@@ -1787,7 +1787,7 @@
         let csvInviteRows = [];
         // row: {email, role, roleLabel, className, classId, state, stateLabel,
         //       action: 'invite'|'activate'|'suspend'|'delete'|'invite_delete'|null,
-        //       targetUid, targetName, targetRole,
+        //       targetUid, targetName, targetRole, targetSchoolId,
         //       status: 'ok'|'skip'|'error'|'done', message}
         let csvExecuting = false;
 
@@ -1961,7 +1961,7 @@
                     email, role, className, classId: '', state,
                     stateLabel: state === '0' ? '削除' : state === '2' ? '利用停止' : '追加・有効',
                     roleLabel: role === 'teacher' ? '先生' : role === 'student' ? '生徒' : (cols[colMap.role] || '').trim(),
-                    action: null, targetUid: '', targetName: '', targetRole: '',
+                    action: null, targetUid: '', targetName: '', targetRole: '', targetSchoolId: '',
                     status: 'ok', message: ''
                 };
                 if (!email) { row.status = 'error'; row.message = 'メールアドレスがありません'; return row; }
@@ -1977,6 +1977,7 @@
                     row.targetUid = target.uid;
                     row.targetName = target.data.name || target.data.displayName || '';
                     row.targetRole = target.data.role || '';
+                    row.targetSchoolId = target.data.schoolId || '';
                     row.roleLabel = csvRoleLabel(target.data.role);
                 }
 
@@ -2091,7 +2092,7 @@
             const report = await gbCsvDeleteAllUserData(db, row.targetUid, {
                 schoolId: currentSchoolId,
                 tenantId: currentTenantId,
-                classIds: (window.classListCache || []).map(c => c.id)
+                targetSchoolId: row.targetSchoolId || null
             });
             // 招待が残っていれば取り消す (招待が無い場合も delete はそのまま成功する)
             try { await db.collection('whitelist').doc(row.email).delete(); } catch (e) { console.warn('招待の取り消しに失敗しました:', e); }

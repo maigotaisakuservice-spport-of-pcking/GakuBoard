@@ -401,11 +401,20 @@ window.gbCsvDeleteQuery = gbCsvDeleteQuery;
 
 // 1 ユーザー分のデータを uid をキーにたどって削除する (CSV 状態 0 の本体)。
 // users/{uid} 本体と whitelist は呼び出し側で削除する (結果表示を分けるため)。
-// scope: { schoolId, tenantId, classIds } — 親コレクションをたどる範囲 (対象ユーザーの所属)。
+// scope: { schoolId, tenantId, targetSchoolId } — 削除クエリの所属スコープ。
+// targetSchoolId は対象ユーザー本人の schoolId。テナント管理者は自校を持たないため、
+// 対象側の所属でクエリを絞らないとルールの所属分岐を証明できず削除が失敗する。
 // 戻り値: { deleted: [{label, count}], failed: [{label, error}] }
 // コレクションごとに失敗しても続行する (権限が無い保存先は failed に記録される)。
 async function gbCsvDeleteAllUserData(db, uid, scope) {
     scope = scope || {};
+    // 削除クエリには必ず所属スコープを付ける。ルールの管理者読み取り分岐は
+    // resource.data.schoolId / tenantId の一致で判定されるため、uid だけで絞ると
+    // クエリから所属一致を証明できず、読み取り段階で permission-denied になり、
+    // 対象データの有無にかかわらず手順が失敗扱いになってしまう。
+    // 学校スコープは対象ユーザーの学校 (targetSchoolId) を優先する。
+    const schoolScope = scope.targetSchoolId || scope.schoolId || null;
+    const tenantScope = scope.tenantId || null;
     const deleted = [];
     const failed = [];
     const step = async (label, fn) => {
@@ -421,20 +430,30 @@ async function gbCsvDeleteAllUserData(db, uid, scope) {
     };
     const scopedQuery = (collectionName) => {
         let q = db.collection(collectionName);
-        if (scope.schoolId) q = q.where('schoolId', '==', scope.schoolId);
-        else if (scope.tenantId) q = q.where('tenantId', '==', scope.tenantId);
+        if (schoolScope) q = q.where('schoolId', '==', schoolScope);
+        else if (tenantScope) q = q.where('tenantId', '==', tenantScope);
+        return q;
+    };
+    // uid (または対象者を指すフィールド) で引くクエリに学校スコープを併用する。
+    const scopedUserQuery = (collectionName, field) => {
+        let q = db.collection(collectionName).where(field, '==', uid);
+        if (schoolScope) q = q.where('schoolId', '==', schoolScope);
         return q;
     };
 
-    await step('毎日の記録', () => gbCsvDeleteQuery(db, db.collection('daily_records').where('studentId', '==', uid)));
-    await step('出欠記録', () => gbCsvDeleteQuery(db, db.collection('attendance').where('studentId', '==', uid)));
-    await step('旧テスト結果', () => gbCsvDeleteQuery(db, db.collection('mexcbt_results').where('studentId', '==', uid)));
-    await step('旧テスト割当', () => gbCsvDeleteQuery(db, db.collection('mexcbt_assignments').where('targetId', '==', uid).where('targetType', '==', 'student')));
+    await step('毎日の記録', () => {
+        let q = scopedUserQuery('daily_records', 'studentId');
+        if (tenantScope) q = q.where('tenantId', '==', tenantScope);
+        return gbCsvDeleteQuery(db, q);
+    });
+    await step('出欠記録', () => gbCsvDeleteQuery(db, scopedUserQuery('attendance', 'studentId')));
+    await step('旧テスト結果', () => gbCsvDeleteQuery(db, scopedUserQuery('mexcbt_results', 'studentId')));
+    await step('旧テスト割当', () => gbCsvDeleteQuery(db, scopedUserQuery('mexcbt_assignments', 'targetId').where('targetType', '==', 'student')));
 
     // 小テスト: 回答 (quizAnswers.studentId) から対象テストを特定し、点数 (scores/{uid}) も消す。
     let quizIds = [];
     await step('小テストの回答', async () => {
-        const snap = await db.collection('quizAnswers').where('studentId', '==', uid).get();
+        const snap = await scopedUserQuery('quizAnswers', 'studentId').get();
         quizIds = [...new Set(snap.docs.map(d => d.data().quizId).filter(Boolean))];
         if (snap.empty) return 0;
         return gbCsvDeleteRefs(db, snap.docs.map(d => d.ref));
@@ -463,7 +482,9 @@ async function gbCsvDeleteAllUserData(db, uid, scope) {
     await step('保護者連絡', async () => {
         const refs = new Map();
         for (const f of ['fromUid', 'toUid', 'studentId']) {
-            const snap = await db.collection('parentMessages').where(f, '==', uid).get();
+            let q = db.collection('parentMessages').where(f, '==', uid);
+            if (schoolScope) q = q.where('schoolId', '==', schoolScope);
+            const snap = await q.get();
             snap.forEach(d => refs.set(d.ref.path, d.ref));
         }
         if (refs.size === 0) return 0;
@@ -482,14 +503,19 @@ async function gbCsvDeleteAllUserData(db, uid, scope) {
         return n;
     });
 
-    // GAKU-Talk: 所属クラスのチャンネル + 自分がメンバーの DM チャンネルをたどる。
+    // GAKU-Talk: 所属学校 (またはテナント) のチャンネル + 自分がメンバーの DM チャンネルをたどる。
+    // チャンネル探索は schoolId / tenantId の単一クエリにする。クラス単位の classId
+    // クエリは、ルール側の分岐が親クラス文書の get() に依存していてクエリから
+    // 証明できず、permission-denied になるため使わない。
     let channelRefs = null;
     let channelError = null;
     try {
         const byPath = new Map();
-        const classIds = Array.isArray(scope.classIds) ? scope.classIds : [];
-        for (const cid of classIds) {
-            const snap = await db.collection('channels').where('classId', '==', cid).get();
+        if (schoolScope) {
+            const snap = await db.collection('channels').where('schoolId', '==', schoolScope).get();
+            snap.forEach(d => byPath.set(d.ref.path, d.ref));
+        } else if (tenantScope) {
+            const snap = await db.collection('channels').where('tenantId', '==', tenantScope).get();
             snap.forEach(d => byPath.set(d.ref.path, d.ref));
         }
         const dmSnap = await db.collection('channels').where('memberUids', 'array-contains', uid).get();
