@@ -8,11 +8,16 @@ if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
 // --- GAKU-Talk 初回表示の高速化 (A-1) ---
 // - 所属クラスの取得は Promise.all で並列化 (逐次 await の for ループを廃止)
 // - テナントの GAKU-Talk 有効チェックはグループ一覧の描画をブロックしない
-// - プロフィール＋グループ一覧を sessionStorage にキャッシュし、再訪時は即描画→裏で最新化
+// - プロフィール＋グループ一覧をキャッシュし、再訪時は即描画→裏で最新化
+// - キャッシュは localStorage＋sessionStorage の二重書き。GAKU-Talk は別タブで
+//   開かれるため sessionStorage は引き継がれず、ダッシュボード (別タブ) の先読みは
+//   localStorage 経由で受け取る。localStorage のエントリは保存から5分以内だけ
+//   初期表示に採用し、それより古ければ sessionStorage (同一タブ再訪用) を見る。
 // - キャッシュキーは uid 付き (他ユーザーのデータを誤表示しない)。ログアウト時は
-//   js/auth.js の handleLogout() が消去する。
+//   js/auth.js の handleLogout() が両ストレージ分を消去する。
 const GT_DEBUG = false; // true にすると初期化の各段の所要時間 (ms) を console.info に出す
-const GT_CACHE_TTL_MS = 60 * 60 * 1000; // キャッシュの有効期間 (1時間)。sessionStorage はタブを閉じると消える。
+const GT_CACHE_TTL_MS = 60 * 60 * 1000; // sessionStorage キャッシュの有効期間 (1時間)。sessionStorage はタブを閉じると消える。
+const GT_LOCAL_TTL_MS = 5 * 60 * 1000; // localStorage (別タブ先読み) キャッシュを初期表示に採用する期間 (5分)。
 
 let gtInitStart = 0;
 let gtStages = [];
@@ -28,18 +33,36 @@ function gtLogSummary() {
     console.info('[gakutalk] init ' + total + 'ms: ' + gtStages.map(s => s.label + '=' + s.ms + 'ms').join(', '));
 }
 function gtCacheKey(kind, uid) { return 'gakutalk:' + kind + ':' + uid; }
-function gtReadCache(kind, uid) {
+// 保存済みエントリ (JSON { savedAt, value }) を TTL 付きで解釈する。形式が壊れて
+// いる・期限切れの場合は null。値そのものが null の場合も null として扱う
+// (キャッシュ対象はプロフィール/グループ一覧/未読マップで null にはならない)。
+function gtParseCacheEntry(raw, ttlMs) {
+    if (!raw) return null;
     try {
-        const raw = sessionStorage.getItem(gtCacheKey(kind, uid));
-        if (!raw) return null;
         const parsed = JSON.parse(raw);
         if (!parsed || typeof parsed !== 'object') return null;
-        if (Date.now() - (parsed.savedAt || 0) > GT_CACHE_TTL_MS) return null;
+        if (Date.now() - (parsed.savedAt || 0) > ttlMs) return null;
         return parsed.value;
     } catch (e) { return null; }
 }
+function gtReadCache(kind, uid) {
+    const key = gtCacheKey(kind, uid);
+    // 1) localStorage: ダッシュボード (別タブ) の先読み。新鮮 (5分以内) なものだけ採用する。
+    try {
+        const fromLocal = gtParseCacheEntry(localStorage.getItem(key), GT_LOCAL_TTL_MS);
+        if (fromLocal !== null && fromLocal !== undefined) return fromLocal;
+    } catch (e) { /* localStorage が使えない環境では sessionStorage のみで続行 */ }
+    // 2) sessionStorage: 同一タブでの再訪用 (従来形式のまま。古いエントリが残って
+    //    いても TTL 判定で安全に読み飛ばす)。
+    try {
+        return gtParseCacheEntry(sessionStorage.getItem(key), GT_CACHE_TTL_MS);
+    } catch (e) { return null; }
+}
 function gtWriteCache(kind, uid, value) {
-    try { sessionStorage.setItem(gtCacheKey(kind, uid), JSON.stringify({ savedAt: Date.now(), value: value })); } catch (e) { /* 容量不足等は無視 */ }
+    const payload = JSON.stringify({ savedAt: Date.now(), value: value });
+    // 別タブから開かれた場合に効くよう localStorage にも書く (採用期間は読み側で5分)。
+    try { localStorage.setItem(gtCacheKey(kind, uid), payload); } catch (e) { /* 容量不足等は無視 */ }
+    try { sessionStorage.setItem(gtCacheKey(kind, uid), payload); } catch (e) { /* 容量不足等は無視 */ }
 }
 // グループ一覧の同一性判定 (id/name/type のみで比較)
 function gtGroupsKey(gs) {
@@ -155,7 +178,7 @@ const GT_REACTION_EMOJIS = ['👍', '❤️', '🎉', '😄', '😮', '👏'];
 const GT_EMOJI_LIST = ['😀','😄','😆','😊','😍','🤔','😮','😢','😴','👍','👎','👏','🙏','💪','🎉','🎂','❤️','💯','🔥','⭐','🌸','🍀','☀️','🌙','⚽','🏀','🎵','🎨','📚','✏️','💡','✅','❌','⭕','🔺','❓','❗','️','🆗','🆒','🆕','🍙','🍜','🍦','🐶','🐱','🐰','🦊','🐼','🚀','🏫','📅','⏰','📌','📎','✂️','🔑'];
 let gtGroupsLoaded = false;
 let gtLastGroups = [];
-let gtUnread = {};              // channelId -> 未読件数 (メモリ＋sessionStorage キャッシュ)
+let gtUnread = {};              // channelId -> 未読件数 (メモリ＋localStorage/sessionStorage キャッシュ)
 let gtUnreadCheckedAt = {};     // channelId -> 未読を実計算した時刻 (ms)。短時間の再計算を省略するため
 let gtMuted = {};               // channelId -> true (users 文書の gakutalkMuted)
 let gtBookmarks = {};           // key -> bookmark (users 文書の gakutalkBookmarks)

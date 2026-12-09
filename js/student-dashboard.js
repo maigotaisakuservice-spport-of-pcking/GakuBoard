@@ -302,11 +302,15 @@ async function loadTodayAssignments(force) {
 
 // --- GAKU-Talk 先読み (プリフェッチ) ---
 // ダッシュボード表示中に裏でプロフィールとグループ一覧を取得し、
-// js/gakutalk.js と同じキャッシュ形式で sessionStorage に温めておくことで、
-// GAKU-Talk を開いた直後の初回表示を速くする。
+// js/gakutalk.js と同じキャッシュ形式で localStorage に温めておくことで、
+// GAKU-Talk を開いた直後の初回表示を速くする。GAKU-Talk は別タブで開くため
+// sessionStorage は引き継がれないので、先読みの保存先は localStorage を主とし、
+// 同一タブ遷移でも効くよう sessionStorage にも併記する。
 // キャッシュ形式 (gakutalk.js と一致させること):
 //   キー: 'gakutalk:profile:<uid>' / 'gakutalk:groups:<uid>'
-//   値:   JSON { savedAt: <ms>, value: <データ> }、TTL 1時間 (読み側で判定)
+//   値:   JSON { savedAt: <ms>, value: <データ> }
+//   gakutalk.js 側は localStorage の保存から5分以内なら初期表示に採用し、
+//   裏で最新を取り直す (sessionStorage 側は TTL 1時間で読み側が判定)。
 // gakutalk.js 自体はダッシュボードでは読み込まれない (認証リスナーと
 // 全域変数 currentUser 等が衝突する) ため、取得ロジックは gakutalk.js の
 // fetchGroups() と同一に保つ。本体表示はブロックせず、失敗は静かに無視する
@@ -315,15 +319,23 @@ async function loadTodayAssignments(force) {
 // 本人であることを確認し、ログアウト後の書き戻しで消去と競合しないようにする。
 const GT_PREFETCH_TTL_MS = 60 * 60 * 1000;
 function gtPrefetchIsFresh(uid, kind) {
-    try {
-        const raw = sessionStorage.getItem('gakutalk:' + kind + ':' + uid);
-        if (!raw) return false;
-        const parsed = JSON.parse(raw);
-        return !!parsed && (Date.now() - (parsed.savedAt || 0) <= GT_PREFETCH_TTL_MS);
-    } catch (e) { return false; }
+    const key = 'gakutalk:' + kind + ':' + uid;
+    const raws = [];
+    try { raws.push(localStorage.getItem(key)); } catch (e) { /* 使えない環境は無視 */ }
+    try { raws.push(sessionStorage.getItem(key)); } catch (e) { /* 使えない環境は無視 */ }
+    for (const raw of raws) {
+        if (!raw) continue;
+        try {
+            const parsed = JSON.parse(raw);
+            if (!!parsed && (Date.now() - (parsed.savedAt || 0) <= GT_PREFETCH_TTL_MS)) return true;
+        } catch (e) { /* 壊れたエントリは鮮度なしとして扱う */ }
+    }
+    return false;
 }
 function gtPrefetchWrite(uid, kind, value) {
-    try { sessionStorage.setItem('gakutalk:' + kind + ':' + uid, JSON.stringify({ savedAt: Date.now(), value: value })); } catch (e) { /* 容量不足等は無視 */ }
+    const payload = JSON.stringify({ savedAt: Date.now(), value: value });
+    try { localStorage.setItem('gakutalk:' + kind + ':' + uid, payload); } catch (e) { /* 容量不足等は無視 */ }
+    try { sessionStorage.setItem('gakutalk:' + kind + ':' + uid, payload); } catch (e) { /* 容量不足等は無視 */ }
 }
 function prefetchGakuTalkGroups(profile) {
     const uid = currentUser && currentUser.uid;

@@ -522,10 +522,17 @@ async function redirectBasedOnRole(deleteUninvited) {
 // 消去に失敗してもログアウト自体は止めない。
 // ------------------------------------------------------------
 async function handleLogout() {
-    // GAKU-Talk の sessionStorage キャッシュ (gakutalk:<種別>:<uid>) も消す。
+    // GAKU-Talk のキャッシュ (gakutalk:<種別>:<uid>) も消す。先読み・本体の
+    // キャッシュは localStorage にも保存されるため、両ストレージ分を消去する。
     // キーは uid 付きのため他ユーザーのデータは混ざらないが、共有端末対策として明示的に消去する。
+    // なお 'gakutalk:recentEmojis' (よく使う絵文字) はキャッシュではないため消さない。
+    const gtCacheKinds = ['profile', 'groups', 'unread'];
+    const isGtCacheKey = k => gtCacheKinds.some(kind => k.indexOf('gakutalk:' + kind + ':') === 0);
     try {
-        Object.keys(sessionStorage).forEach(k => { if (k.indexOf('gakutalk:') === 0) sessionStorage.removeItem(k); });
+        Object.keys(sessionStorage).forEach(k => { if (isGtCacheKey(k)) sessionStorage.removeItem(k); });
+    } catch (e) { /* 無視 */ }
+    try {
+        Object.keys(localStorage).forEach(k => { if (isGtCacheKey(k)) localStorage.removeItem(k); });
     } catch (e) { /* 無視 */ }
 
     try {
