@@ -318,3 +318,251 @@ function gbDownloadCsv(filename, rows) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 window.gbDownloadCsv = gbDownloadCsv;
+
+// --- CSV 一括ユーザー処理 (学校管理者・テナント管理者 共通) ---
+// 状態列: 1 = 追加・有効 / 2 = 利用停止 / 0 = 削除 (全データ)。
+// テンプレート内の説明行 (1列目が '#' または '説明' で始まる行) は読み飛ばす。
+
+// 説明行・空行かどうか。'#' 始まりは CSV として読んでも 1 列目に入るため確実に判定できる。
+function gbCsvIsNoteRow(cols) {
+    if (!cols || !cols.length) return true;
+    if (cols.every(c => (c || '').trim() === '')) return true;
+    const first = (cols[0] || '').trim();
+    return first.startsWith('#') || first.startsWith('説明');
+}
+window.gbCsvIsNoteRow = gbCsvIsNoteRow;
+
+// CSV テキストのパース (引用符・改行・BOM 対応)。説明行は除かずに返す (呼び出し側で gbCsvIsNoteRow で落とす)。
+function gbCsvParseText(text) {
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+    const rows = [];
+    let row = [];
+    let field = '';
+    let inQuotes = false;
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (inQuotes) {
+            if (ch === '"') {
+                if (text[i + 1] === '"') { field += '"'; i++; }
+                else inQuotes = false;
+            } else field += ch;
+        } else if (ch === '"') inQuotes = true;
+        else if (ch === ',') { row.push(field); field = ''; }
+        else if (ch === '\n') { row.push(field); rows.push(row); row = []; field = ''; }
+        else if (ch === '\r') { /* \n で処理する */ }
+        else field += ch;
+    }
+    if (field !== '' || row.length > 0) { row.push(field); rows.push(row); }
+    return rows.filter(r => r.some(c => c.trim() !== ''));
+}
+window.gbCsvParseText = gbCsvParseText;
+
+// UTF-8 で読めなければ Shift_JIS で読み直す (Excel 保存対策)。
+function gbCsvDecodeBuffer(buffer) {
+    try {
+        return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+    } catch (e) {
+        return new TextDecoder('shift-jis').decode(buffer);
+    }
+}
+window.gbCsvDecodeBuffer = gbCsvDecodeBuffer;
+
+// 状態セルの正規化: 空欄は '1' (追加・有効)。全角数字も受け付ける。それ以外は null (行エラー)。
+function gbCsvNormalizeState(value) {
+    let s = (value === null || value === undefined) ? '' : String(value).trim();
+    s = s.replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+    if (s === '') return '1';
+    if (s === '0' || s === '1' || s === '2') return s;
+    return null;
+}
+window.gbCsvNormalizeState = gbCsvNormalizeState;
+
+// 文書参照の配列を 500 件ずつバッチ削除する。削除できた件数を返す。
+async function gbCsvDeleteRefs(db, refs) {
+    let count = 0;
+    for (let i = 0; i < refs.length; i += 500) {
+        const chunk = refs.slice(i, i + 500);
+        const batch = db.batch();
+        chunk.forEach(r => batch.delete(r));
+        await batch.commit();
+        count += chunk.length;
+    }
+    return count;
+}
+window.gbCsvDeleteRefs = gbCsvDeleteRefs;
+
+// クエリに一致する文書をすべて削除し、件数を返す。
+async function gbCsvDeleteQuery(db, query) {
+    const snap = await query.get();
+    if (snap.empty) return 0;
+    return gbCsvDeleteRefs(db, snap.docs.map(d => d.ref));
+}
+window.gbCsvDeleteQuery = gbCsvDeleteQuery;
+
+// 1 ユーザー分のデータを uid をキーにたどって削除する (CSV 状態 0 の本体)。
+// users/{uid} 本体と whitelist は呼び出し側で削除する (結果表示を分けるため)。
+// scope: { schoolId, tenantId, classIds } — 親コレクションをたどる範囲 (対象ユーザーの所属)。
+// 戻り値: { deleted: [{label, count}], failed: [{label, error}] }
+// コレクションごとに失敗しても続行する (権限が無い保存先は failed に記録される)。
+async function gbCsvDeleteAllUserData(db, uid, scope) {
+    scope = scope || {};
+    const deleted = [];
+    const failed = [];
+    const step = async (label, fn) => {
+        try {
+            const n = await fn();
+            if (n > 0) deleted.push({ label, count: n });
+            return n;
+        } catch (e) {
+            console.warn(`CSV一括削除: ${label} の削除に失敗しました`, e);
+            failed.push({ label, error: e });
+            return 0;
+        }
+    };
+    const scopedQuery = (collectionName) => {
+        let q = db.collection(collectionName);
+        if (scope.schoolId) q = q.where('schoolId', '==', scope.schoolId);
+        else if (scope.tenantId) q = q.where('tenantId', '==', scope.tenantId);
+        return q;
+    };
+
+    await step('毎日の記録', () => gbCsvDeleteQuery(db, db.collection('daily_records').where('studentId', '==', uid)));
+    await step('出欠記録', () => gbCsvDeleteQuery(db, db.collection('attendance').where('studentId', '==', uid)));
+    await step('旧テスト結果', () => gbCsvDeleteQuery(db, db.collection('mexcbt_results').where('studentId', '==', uid)));
+    await step('旧テスト割当', () => gbCsvDeleteQuery(db, db.collection('mexcbt_assignments').where('targetId', '==', uid).where('targetType', '==', 'student')));
+
+    // 小テスト: 回答 (quizAnswers.studentId) から対象テストを特定し、点数 (scores/{uid}) も消す。
+    let quizIds = [];
+    await step('小テストの回答', async () => {
+        const snap = await db.collection('quizAnswers').where('studentId', '==', uid).get();
+        quizIds = [...new Set(snap.docs.map(d => d.data().quizId).filter(Boolean))];
+        if (snap.empty) return 0;
+        return gbCsvDeleteRefs(db, snap.docs.map(d => d.ref));
+    });
+    await step('小テストの点数', async () => {
+        let n = 0;
+        for (const qid of quizIds) {
+            const ref = db.collection('quizzes').doc(qid).collection('scores').doc(uid);
+            const doc = await ref.get();
+            if (doc.exists) { await ref.delete(); n++; }
+        }
+        return n;
+    });
+
+    // 提出物は assignments/{id}/submissions サブコレクション (studentId フィールド)。
+    await step('提出物', async () => {
+        const asnap = await scopedQuery('assignments').get();
+        let n = 0;
+        for (const a of asnap.docs) {
+            n += await gbCsvDeleteQuery(db, a.ref.collection('submissions').where('studentId', '==', uid));
+        }
+        return n;
+    });
+
+    // 保護者連絡: 送信者 (fromUid) / 受信者 (toUid) / 対象生徒 (studentId) のいずれかで関係するもの。
+    await step('保護者連絡', async () => {
+        const refs = new Map();
+        for (const f of ['fromUid', 'toUid', 'studentId']) {
+            const snap = await db.collection('parentMessages').where(f, '==', uid).get();
+            snap.forEach(d => refs.set(d.ref.path, d.ref));
+        }
+        if (refs.size === 0) return 0;
+        return gbCsvDeleteRefs(db, [...refs.values()]);
+    });
+
+    // 緊急連絡の確認記録: announcements/{id}/confirmations/{uid}。
+    await step('緊急連絡の確認記録', async () => {
+        const snap = await scopedQuery('announcements').get();
+        let n = 0;
+        for (const a of snap.docs) {
+            const ref = a.ref.collection('confirmations').doc(uid);
+            const doc = await ref.get();
+            if (doc.exists) { await ref.delete(); n++; }
+        }
+        return n;
+    });
+
+    // GAKU-Talk: 所属クラスのチャンネル + 自分がメンバーの DM チャンネルをたどる。
+    let channelRefs = null;
+    let channelError = null;
+    try {
+        const byPath = new Map();
+        const classIds = Array.isArray(scope.classIds) ? scope.classIds : [];
+        for (const cid of classIds) {
+            const snap = await db.collection('channels').where('classId', '==', cid).get();
+            snap.forEach(d => byPath.set(d.ref.path, d.ref));
+        }
+        const dmSnap = await db.collection('channels').where('memberUids', 'array-contains', uid).get();
+        dmSnap.forEach(d => byPath.set(d.ref.path, d.ref));
+        channelRefs = [...byPath.values()];
+    } catch (e) {
+        channelError = e;
+    }
+    await step('GAKU-Talkの発言', async () => {
+        if (channelError) throw channelError;
+        let n = 0;
+        for (const cref of channelRefs) {
+            n += await gbCsvDeleteQuery(db, cref.collection('messages').where('senderId', '==', uid));
+        }
+        return n;
+    });
+    await step('GAKU-Talkの既読', async () => {
+        if (channelError) throw channelError;
+        let n = 0;
+        for (const cref of channelRefs) {
+            const ref = cref.collection('reads').doc(uid);
+            const doc = await ref.get();
+            if (doc.exists) { await ref.delete(); n++; }
+        }
+        return n;
+    });
+
+    // アンケートの回答: surveys/{id}/responses (studentId フィールド)。
+    await step('アンケートの回答', async () => {
+        const snap = await scopedQuery('surveys').get();
+        let n = 0;
+        for (const s of snap.docs) {
+            n += await gbCsvDeleteQuery(db, s.ref.collection('responses').where('studentId', '==', uid));
+        }
+        return n;
+    });
+
+    // 会議の参加記録: meetings/{id}/participants (userId フィールド)。
+    await step('会議の参加記録', async () => {
+        const snap = await scopedQuery('meetings').get();
+        let n = 0;
+        for (const m of snap.docs) {
+            n += await gbCsvDeleteQuery(db, m.ref.collection('participants').where('userId', '==', uid));
+        }
+        return n;
+    });
+
+    // DM 索引: 本人分 (users/{uid}/dmIndex) と、相手側に残る自分宛ての索引。
+    await step('DM索引', async () => {
+        const snap = await db.collection('users').doc(uid).collection('dmIndex').get();
+        const entries = snap.docs.map(d => ({ ref: d.ref, channelId: d.id, partnerUid: (d.data() || {}).partnerUid || '' }));
+        let n = 0;
+        let ownFailed = false;
+        try {
+            n += await gbCsvDeleteRefs(db, entries.map(e => e.ref));
+        } catch (e) {
+            ownFailed = true;
+            console.warn('CSV一括削除: DM索引 (本人分) の削除に失敗しました', e);
+        }
+        for (const entry of entries) {
+            if (!entry.partnerUid) continue;
+            try {
+                const pref = db.collection('users').doc(entry.partnerUid).collection('dmIndex').doc(entry.channelId);
+                const pdoc = await pref.get();
+                if (pdoc.exists) { await pref.delete(); n++; }
+            } catch (e) {
+                console.warn('CSV一括削除: DM索引 (相手側) の削除に失敗しました', e);
+            }
+        }
+        if (ownFailed && n === 0 && entries.length > 0) throw new Error('DM索引を削除できませんでした');
+        return n;
+    });
+
+    return { deleted, failed };
+}
+window.gbCsvDeleteAllUserData = gbCsvDeleteAllUserData;

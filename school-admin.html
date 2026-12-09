@@ -8,11 +8,11 @@
     - 作成・削除の結果は画面内に日本語で表示する (showInviteMessage)。
   - switchTab の対象タブに 'invite' を追加し、タブ表示時に loadInviteClasses() / loadInvites() を呼ぶようにした。
   - 既存機能 (クラス管理・ユーザー作成・部活動・ポータル・要確認・GAKU-Talk) への変更はない。
-  第4波 (2026-12-08) の追加:
-  - 招待作成で役割に「保護者」を追加した。保護者を選ぶと自校の生徒の選択欄が出て、
-    選んだ生徒の uid とクラス ID を linkedStudentIds / linkedClassIds として招待に保存する
-    (登録時に users 文書の studentIds / classIds へ引き継がれる。ルール v3.6 前提)。
-  - CSV一括招待は保護者を対象外とし、その旨をCSV欄に明記した。
+  保護者アカウントの廃止 (2026-12-09、ユーザー決定):
+  - 第4波で追加した保護者 (role 'parent') の招待作成・紐づけ生徒の選択欄を撤去した。
+    保護者は生徒のアカウントから子どもの情報を見る運用に変更。
+  - 招待一覧では、廃止前に作られた保護者の招待が残っていれば「保護者」と表示する
+    (取り消しできるようにするための表示のみ。登録側では受け付けない)。
 -->
 <html lang="ja">
 <head>
@@ -39,7 +39,6 @@
         <h1 class="text-xl font-bold">学校管理 (クラス・ユーザー)</h1>
         <div class="flex items-center gap-3">
             <a href="stats.html" target="_blank" class="text-sm underline hover:text-gray-200">出欠・健康の集計</a>
-            <a href="parent-contact.html" target="_blank" class="text-sm underline hover:text-gray-200">保護者連絡</a>
             <a href="events.html" target="_blank" class="text-sm underline hover:text-gray-200">学校行事</a>
             <a href="rollover.html" target="_blank" class="text-sm underline hover:text-gray-200">年度更新</a>
             <a href="audit-log.html" target="_blank" class="text-sm underline hover:text-gray-200">監査ログ</a>
@@ -167,7 +166,7 @@
         <div id="content-invite" class="hidden">
             <!-- Create Invite Section -->
             <div class="bg-white p-6 rounded shadow mb-8">
-                <h3 class="text-lg font-bold mb-4">招待作成 (先生・生徒・保護者)</h3>
+                <h3 class="text-lg font-bold mb-4">招待作成 (先生・生徒)</h3>
                 <p class="text-sm text-gray-500 mb-4">招待したメールアドレスの本人だけが、初回ログイン時にその役割・所属でアカウントを有効化できます。招待には氏名などの個人情報は保存されません。</p>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
@@ -177,10 +176,9 @@
                     <div class="flex gap-4">
                         <div class="w-1/2">
                             <label class="block text-gray-700 text-sm font-bold mb-2">役割</label>
-                            <select id="invite-role" class="w-full border p-2 rounded" onchange="onInviteRoleChange()">
+                            <select id="invite-role" class="w-full border p-2 rounded">
                                 <option value="student">生徒</option>
                                 <option value="teacher">先生</option>
-                                <option value="parent">保護者</option>
                             </select>
                         </div>
                         <div class="w-1/2" id="invite-class-wrap">
@@ -188,14 +186,6 @@
                             <select id="invite-class" class="w-full border p-2 rounded">
                                 <option value="">所属なし</option>
                             </select>
-                        </div>
-                    </div>
-                    <!-- 保護者用: 紐づける生徒の選択 (役割で「保護者」を選んだ時だけ表示) -->
-                    <div class="col-span-1 md:col-span-2 hidden" id="invite-parent-wrap">
-                        <label class="block text-gray-700 text-sm font-bold mb-2">お子さん（生徒）を選択</label>
-                        <p class="text-sm text-gray-500 mb-2">保護者が連絡を取れるのは、ここで選んだ生徒の担任の先生だけです。お子さんが複数いる場合は全員にチェックを入れてください。クラスが設定されていない生徒は選べません（先にクラスへ所属させてください）。</p>
-                        <div id="invite-student-list" class="border rounded p-3 max-h-56 overflow-y-auto bg-gray-50">
-                            <p class="text-sm text-gray-400">読み込み中...</p>
                         </div>
                     </div>
                     <div class="col-span-1 md:col-span-2">
@@ -207,23 +197,25 @@
 
             <!-- CSV Bulk Invite -->
             <div class="bg-white p-6 rounded shadow mb-8">
-                <h3 class="text-lg font-bold mb-4">CSVでまとめて招待</h3>
-                <p class="text-sm text-gray-500 mb-2">たくさんの先生・生徒を一度に招待できます。手順は次のとおりです。</p>
+                <h3 class="text-lg font-bold mb-4">CSVでまとめて処理（招待・利用停止・削除）</h3>
+                <p class="text-sm text-gray-500 mb-2">たくさんの先生・生徒を一度に招待したり、利用停止にしたり、削除したりできます。手順は次のとおりです。</p>
                 <ol class="text-sm text-gray-600 list-decimal list-inside mb-4 space-y-1">
                     <li>下のボタンからテンプレート（CSVファイル）をダウンロードします。</li>
-                    <li>Excelなどで開き、例の行を消して、招待したい人の情報を入力します。1行が1人分です。</li>
-                    <li>ファイルを選ぶと、作れる招待と問題のある行が表示されます。</li>
-                    <li>問題がなければ「招待を作成」を押します。作成できた招待は「招待一覧 (未使用)」に並びます。</li>
+                    <li>Excelなどで開き、例の行を消して、処理したい人の情報を入力します。1行が1人分です。</li>
+                    <li>ファイルを選ぶと、できる処理と問題のある行が表示されます。</li>
+                    <li>内容を確認して「実行」を押します。処理できた人は「招待一覧 (未使用)」や「所属ユーザー一覧」に反映されます。</li>
                 </ol>
                 <div class="bg-gray-50 border rounded p-4 mb-4 text-sm text-gray-600">
                     <p class="font-bold text-gray-700 mb-1">CSVの書き方</p>
                     <ul class="list-disc list-inside space-y-1">
-                        <li>列の順番は「メールアドレス、役割、クラス名」です。列の順番や1行目の見出しは変えないでください。</li>
-                        <li>役割は「生徒」か「先生」と書きます。先生のクラス名は空欄のままでかまいません。</li>
+                        <li>列の順番は「メールアドレス、役割、クラス名、状態」です。列の順番や1行目の見出しは変えないでください。テンプレート内に説明が書いてあります（「#」で始まる説明行は読み飛ばされるので、残したままでかまいません）。</li>
+                        <li>4列目の「状態」で処理を選びます。1 = 追加・有効（招待の作成、利用停止の解除）、2 = 利用停止、0 = 削除。状態の列が無いファイルは、すべて「1」として扱います。</li>
+                        <li>役割は「生徒」か「先生」と書きます。先生のクラス名は空欄のままでかまいません。保護者はCSVでは扱いません。</li>
                         <li>クラス名は、この学校にあるクラス名とまったく同じ文字で書いてください（例：1年A組）。見つからないクラス名の行は作れません。</li>
                         <li>1つのファイルは200人分までです。200人を超える場合はファイルを分けてください。</li>
                         <li>すでに招待済みのメールアドレスは、自動でスキップされます（作り直しはされません）。</li>
-                        <li>保護者の招待はCSVではできません。上の「招待作成」から、役割で「保護者」を選んで1人ずつ作成してください（お子さんの選択が必要なためです）。</li>
+                        <li class="text-red-600 font-bold">削除（状態 0）は、その人のデータをすべて消します。元に戻せません。利用停止（状態 2）はデータを残したままログインだけを止め、「1」で元に戻せます。</li>
+                        <li>自分自身と、テナント管理者・スーパー管理者の行は処理できません。</li>
                         <li>Excelで保存するときは「CSV UTF-8（コンマ区切り）」を選ぶと文字化けしません。Shift_JISで保存されたファイルも読み込めます。</li>
                     </ul>
                 </div>
@@ -244,13 +236,14 @@
                                     <th class="p-2 text-left">メールアドレス</th>
                                     <th class="p-2 text-left">役割</th>
                                     <th class="p-2 text-left">クラス名</th>
+                                    <th class="p-2 text-left">状態</th>
                                     <th class="p-2 text-left">結果</th>
                                 </tr>
                             </thead>
                             <tbody id="csv-invite-preview"></tbody>
                         </table>
                     </div>
-                    <button id="csv-invite-create-btn" onclick="createInvitesFromCsv()" class="bg-green-600 text-white px-6 py-2 rounded hover:bg-green-700 w-full mt-4 font-bold">招待を作成</button>
+                    <button id="csv-invite-create-btn" onclick="executeCsvRows()" class="bg-green-600 text-white px-6 py-2 rounded hover:bg-green-700 w-full mt-4 font-bold">実行</button>
                 </div>
                 <p id="csv-invite-message" class="text-sm mt-4 hidden"></p>
             </div>
@@ -335,6 +328,7 @@
                     </button>
                 </div>
                 <p id="ai-analyze-note" class="text-xs text-gray-500 mb-4 hidden"></p>
+                <p class="mb-2 text-sm text-gray-600">このタブは、体調不良の報告や先生からの通知など、学校管理者が確認・対応すべき生徒を確認する場所です。対応が終わったら各行の「対応済みにする」を押してください。</p>
                 <p class="mb-4 text-sm text-gray-600">37.5℃以上、または気分が優れない生徒、および先生から通知された生徒が表示されます。(直近24時間)</p>
 
                 <div class="overflow-x-auto">
@@ -455,6 +449,27 @@
             <div class="flex justify-end gap-2">
                 <button onclick="document.getElementById('class-settings-modal').classList.add('hidden')" class="bg-gray-300 px-4 py-2 rounded text-sm">キャンセル</button>
                 <button onclick="saveClassSettings()" class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">保存</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- User Class Change Modal (項目7: 先生・生徒の所属クラス変更) -->
+    <div id="user-class-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden flex items-center justify-center z-50">
+        <div class="bg-white rounded p-6 w-full max-w-md mx-4 shadow-lg">
+            <h3 class="font-bold text-lg mb-4">所属クラスの変更</h3>
+            <p class="text-sm text-gray-600 mb-1">対象: <span id="user-class-target-name" class="font-bold text-gray-800"></span></p>
+            <p class="text-sm text-gray-600 mb-4">現在のクラス: <span id="user-class-current-name" class="font-bold text-gray-800"></span></p>
+            <input type="hidden" id="user-class-target-uid">
+            <div class="mb-4">
+                <label class="block text-sm font-bold text-gray-700 mb-1">変更後のクラス</label>
+                <select id="user-class-select" class="w-full border p-2 rounded text-sm">
+                    <option value="">所属なし</option>
+                </select>
+                <p class="text-xs text-gray-400 mt-1">部活動への所属は変わりません。出席番号は引き継がれます（新しいクラスでの番号は先生・管理者が必要に応じて直してください）。</p>
+            </div>
+            <div class="flex justify-end gap-2">
+                <button onclick="document.getElementById('user-class-modal').classList.add('hidden')" class="bg-gray-300 px-4 py-2 rounded text-sm">キャンセル</button>
+                <button onclick="saveUserClassChange()" id="btn-save-user-class" class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">変更する</button>
             </div>
         </div>
     </div>
@@ -968,16 +983,20 @@
                     // 同じ名前・同じメールアドレスのアカウントが複数ある場合 (作り直し等) に
                     // 行を見分けられるよう、ユーザーIDと作成日時も表示する。
                     const createdAtText = data.createdAt ? data.createdAt.toDate().toLocaleString('ja-JP') : '-';
+                    // クラス変更は生徒・先生のみ (ルール上も school_admin が更新できるのはこの2ロール)
+                    const classChangeBtn = (data.role === 'student' || data.role === 'teacher')
+                        ? `<button onclick="openUserClassChange('${doc.id}')" class="text-blue-600 text-xs border border-blue-500 px-2 py-1 rounded hover:bg-blue-50 mr-1">クラス変更</button>`
+                        : '';
                     const tr = document.createElement('tr');
                     tr.className = "border-b hover:bg-gray-50";
                     tr.innerHTML = `
-                        <td class="p-2">${escapeHtml(data.name || data.displayName || '-')}<br><span class="text-gray-400 font-mono" style="font-size:10px">${escapeHtml(doc.id)}</span></td>
+                        <td class="p-2"><div class="font-bold text-gray-800">${escapeHtml(data.name || data.displayName || '-')}</div><div class="text-gray-400 font-mono mt-0.5" style="font-size:10px">ID: ${escapeHtml(doc.id)}</div></td>
                         <td class="p-2 font-mono text-xs">${escapeHtml(data.email)}</td>
                         <td class="p-2 text-xs uppercase bg-gray-100 rounded inline-block mt-2 mx-1">${escapeHtml(data.role)}</td>
                         <td class="p-2 text-sm">${escapeHtml(className)}</td>
                         <td class="p-2 text-sm text-gray-500">${escapeHtml(createdAtText)}</td>
                         <td class="p-2">
-                            <button onclick="deleteUserFull('${doc.id}')" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded hover:bg-red-50">削除</button>
+                            ${classChangeBtn}<button onclick="deleteUserFull('${doc.id}')" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded hover:bg-red-50">削除</button>
                         </td>
                     `;
                     tbody.appendChild(tr);
@@ -1009,6 +1028,111 @@
             } catch(e) {
                 console.error(e);
                 await showDialog("削除失敗: " + e.message);
+            }
+        }
+
+        // --- 所属クラスの変更 (項目7) ---
+        // ルール確認: users の update で school_admin は自校の student / teacher について
+        // role・schoolId・tenantId を変えない範囲で更新でき、classId / affiliations は
+        // 固定されていないため、クラス変更は現行ルールの範囲内で実装できる。
+        // 変更内容: トップレベル classId と、affiliations のうち yearType === 'current'
+        // (ホームルーム) のエントリを差し替える。部活 (yearType === 'club') 等は保持する。
+        function primaryClassIdOfUser(data) {
+            if (data.classId) return data.classId;
+            if (Array.isArray(data.affiliations)) {
+                const cur = data.affiliations.find(a => a && a.classId && a.yearType === 'current');
+                if (cur) return cur.classId;
+                const any = data.affiliations.find(a => a && a.classId);
+                if (any) return any.classId;
+            }
+            return null;
+        }
+
+        async function openUserClassChange(uid) {
+            const modal = document.getElementById('user-class-modal');
+            const select = document.getElementById('user-class-select');
+            const nameEl = document.getElementById('user-class-target-name');
+            const currentEl = document.getElementById('user-class-current-name');
+            document.getElementById('user-class-target-uid').value = uid;
+            nameEl.textContent = '読み込み中...';
+            currentEl.textContent = '-';
+            select.innerHTML = '<option value="">所属なし</option>';
+            modal.classList.remove('hidden');
+            try {
+                const doc = await db.collection('users').doc(uid).get();
+                if (!doc.exists) { await showDialog('ユーザーが見つかりませんでした'); modal.classList.add('hidden'); return; }
+                const data = doc.data();
+                nameEl.textContent = data.name || data.displayName || data.email || uid;
+                // クラス候補は自校の通常クラス (キャッシュが無ければ取得する)
+                let classes = window.classListCache || [];
+                if (!classes.length) {
+                    const snap = await db.collection('classes').where('schoolId', '==', currentSchoolId).where('type', '==', 'class').get();
+                    snap.forEach(d => { if (d.data().type !== 'club') classes.push({ id: d.id, name: d.data().name }); });
+                }
+                classes.forEach(c => {
+                    const opt = document.createElement('option');
+                    opt.value = c.id;
+                    opt.textContent = c.name;
+                    select.appendChild(opt);
+                });
+                const currentId = primaryClassIdOfUser(data);
+                select.value = currentId || '';
+                const currentCls = classes.find(c => c.id === currentId);
+                currentEl.textContent = currentId ? (currentCls ? currentCls.name : '(クラス名不明)') : '所属なし';
+            } catch (e) {
+                console.error(e);
+                await showDialog('ユーザー情報の読み込みに失敗しました: ' + e.message);
+                modal.classList.add('hidden');
+            }
+        }
+
+        async function saveUserClassChange() {
+            const uid = document.getElementById('user-class-target-uid').value;
+            const select = document.getElementById('user-class-select');
+            const newClassId = select.value || null;
+            const newClassName = newClassId ? (select.options[select.selectedIndex].textContent || '') : '';
+            const btn = document.getElementById('btn-save-user-class');
+            try {
+                if (btn) btn.disabled = true;
+                // 保存直前に最新の所属を取り直す (開いてから他で変更されていた場合の上書き防止)
+                const doc = await db.collection('users').doc(uid).get();
+                if (!doc.exists) { await showDialog('ユーザーが見つかりませんでした'); return; }
+                const data = doc.data();
+                const oldClassId = primaryClassIdOfUser(data);
+                if (oldClassId === newClassId) {
+                    await showDialog('クラスは変更されていません');
+                    document.getElementById('user-class-modal').classList.add('hidden');
+                    return;
+                }
+                // affiliations が無いユーザーはトップレベル classId から現所属を復元してから差し替える
+                let affiliations = Array.isArray(data.affiliations) ? data.affiliations.slice() : [];
+                if (affiliations.length === 0 && data.classId) {
+                    affiliations = [{ schoolId: data.schoolId || currentSchoolId, classId: data.classId, role: data.role || null, yearType: 'current', attendanceNumber: (data.attendanceNumber != null ? data.attendanceNumber : null) }];
+                }
+                // 旧ホームルームの出席番号は引き継ぐ
+                const oldCurrent = affiliations.find(a => a && a.yearType === 'current');
+                const carriedNumber = oldCurrent && oldCurrent.attendanceNumber != null ? oldCurrent.attendanceNumber
+                    : (data.attendanceNumber != null ? data.attendanceNumber : null);
+                const kept = affiliations.filter(a => !(a && a.yearType === 'current'));
+                if (newClassId) {
+                    kept.push({ schoolId: currentSchoolId, classId: newClassId, role: data.role || null, yearType: 'current', attendanceNumber: carriedNumber });
+                }
+                await db.collection('users').doc(uid).update({
+                    classId: newClassId,
+                    affiliations: kept,
+                    attendanceNumber: newClassId ? carriedNumber : null
+                });
+                const oldCls = (window.classListCache || []).find(c => c.id === oldClassId);
+                const target = schoolUsersCache[uid] || {};
+                await gbAudit('user_class_change', 'user', uid, target.name || data.name || data.displayName || '', `クラス変更: ${oldClassId ? (oldCls ? oldCls.name : oldClassId) : '所属なし'} → ${newClassId ? newClassName : '所属なし'}`);
+                document.getElementById('user-class-modal').classList.add('hidden');
+                await showDialog('所属クラスを変更しました');
+                loadUsers();
+            } catch (e) {
+                console.error(e);
+                await showDialog('クラス変更に失敗しました: ' + e.message);
+            } finally {
+                if (btn) btn.disabled = false;
             }
         }
 
@@ -1526,94 +1650,6 @@
             });
         }
 
-        // --- 保護者招待 (第4波): 役割で「保護者」を選んだら生徒選択を表示する ---
-        let inviteStudentsCache = null; // [{ id, name, classId, className }]
-
-        function inviteStudentClassId(d) {
-            if (d.classId) return d.classId;
-            if (Array.isArray(d.affiliations)) {
-                const cur = d.affiliations.find(a => a && a.classId && a.yearType === 'current');
-                if (cur) return cur.classId;
-                const any = d.affiliations.find(a => a && a.classId);
-                if (any) return any.classId;
-            }
-            return null;
-        }
-
-        function onInviteRoleChange() {
-            const role = document.getElementById('invite-role').value;
-            const isParent = role === 'parent';
-            document.getElementById('invite-parent-wrap').classList.toggle('hidden', !isParent);
-            document.getElementById('invite-class-wrap').classList.toggle('hidden', isParent);
-            if (isParent) loadInviteStudents();
-        }
-
-        async function loadInviteStudents() {
-            const wrap = document.getElementById('invite-student-list');
-            if (inviteStudentsCache) { renderInviteStudents(); return; }
-            wrap.innerHTML = '<p class="text-sm text-gray-400">読み込み中...</p>';
-            try {
-                if (!window.classListCache) await loadInviteClasses();
-                const classNameById = {};
-                (window.classListCache || []).forEach(c => { classNameById[c.id] = c.name; });
-                const snap = await db.collection('users')
-                    .where('schoolId', '==', currentSchoolId)
-                    .where('role', '==', 'student')
-                    .get();
-                const students = [];
-                snap.forEach(doc => {
-                    const d = doc.data();
-                    const cid = inviteStudentClassId(d);
-                    students.push({
-                        id: doc.id,
-                        name: d.name || d.displayName || '(名前未設定)',
-                        classId: cid,
-                        className: cid ? (classNameById[cid] || '') : ''
-                    });
-                });
-                students.sort((a, b) => (a.className || '').localeCompare(b.className || '', 'ja') || (a.name || '').localeCompare(b.name || '', 'ja'));
-                inviteStudentsCache = students;
-                renderInviteStudents();
-            } catch (e) {
-                console.error(e);
-                wrap.innerHTML = '';
-                const p = document.createElement('p');
-                p.className = 'text-sm text-red-500';
-                p.textContent = '生徒一覧の読み込みに失敗しました。';
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.className = 'text-blue-500 underline text-sm ml-2';
-                btn.textContent = '再試行';
-                btn.addEventListener('click', () => { inviteStudentsCache = null; loadInviteStudents(); });
-                p.appendChild(btn);
-                wrap.appendChild(p);
-            }
-        }
-
-        function renderInviteStudents() {
-            const wrap = document.getElementById('invite-student-list');
-            wrap.innerHTML = '';
-            if (!inviteStudentsCache || inviteStudentsCache.length === 0) {
-                wrap.innerHTML = '<p class="text-sm text-gray-400">この学校には生徒が登録されていません</p>';
-                return;
-            }
-            inviteStudentsCache.forEach(s => {
-                const label = document.createElement('label');
-                label.className = 'flex items-center gap-2 py-1 ' + (s.classId ? 'cursor-pointer' : 'opacity-50');
-                const cb = document.createElement('input');
-                cb.type = 'checkbox';
-                cb.className = 'invite-student-check w-4 h-4';
-                cb.value = s.id;
-                if (!s.classId) cb.disabled = true;
-                const text = document.createElement('span');
-                text.className = 'text-sm';
-                text.textContent = s.name + (s.className ? `（${s.className}）` : '（クラス未設定のため選択できません）');
-                label.appendChild(cb);
-                label.appendChild(text);
-                wrap.appendChild(label);
-            });
-        }
-
         async function createInvite() {
             const emailInput = document.getElementById('invite-email');
             // メールアドレスは小文字に正規化する (Firebase Auth のメールアドレス照合に合わせる)
@@ -1623,7 +1659,7 @@
 
             if (!email) return showInviteMessage('メールアドレスを入力してください', false);
             if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return showInviteMessage('メールアドレスの形式が正しくありません', false);
-            if (role !== 'student' && role !== 'teacher' && role !== 'parent') return showInviteMessage('役割を選択してください', false);
+            if (role !== 'student' && role !== 'teacher') return showInviteMessage('役割を選択してください', false);
             if (!currentSchoolId || !currentTenantId || !auth.currentUser) return showInviteMessage('学校情報の読み込みが終わっていません。少し待ってから再度お試しください', false);
 
             const inviteData = {
@@ -1634,28 +1670,13 @@
                 createdBy: auth.currentUser.uid,
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
             };
-            if (role === 'parent') {
-                // 保護者: 紐づける生徒 (1人以上必須) と、その生徒のクラスを招待に持たせる。
-                // 登録時に users 文書の studentIds / classIds へそのまま引き継がれる (ルール v3.6)。
-                const checked = Array.from(document.querySelectorAll('.invite-student-check:checked')).map(cb => cb.value);
-                if (checked.length === 0) return showInviteMessage('お子さん（生徒）を1人以上選択してください', false);
-                const byId = {};
-                (inviteStudentsCache || []).forEach(s => { byId[s.id] = s; });
-                const linkedClassIds = [];
-                for (const sid of checked) {
-                    const st = byId[sid];
-                    if (!st || !st.classId) return showInviteMessage('選択した生徒のクラスが確認できませんでした。画面を再読み込みしてください', false);
-                    linkedClassIds.push(st.classId);
-                }
-                inviteData.linkedStudentIds = checked;
-                inviteData.linkedClassIds = linkedClassIds;
-            } else if (classId) {
+            if (classId) {
                 inviteData.classId = classId;
             }
 
             try {
                 await db.collection('whitelist').doc(email).set(inviteData);
-                await gbAudit('invite_create', 'invite', email, email, `役割: ${role === 'teacher' ? '先生' : role === 'parent' ? '保護者' : '生徒'}` + (role === 'parent' ? ` / 紐づけ生徒 ${inviteData.linkedStudentIds.length}人` : ''));
+                await gbAudit('invite_create', 'invite', email, email, `役割: ${role === 'teacher' ? '先生' : '生徒'}`);
                 showInviteMessage(`招待を作成しました: ${email}`, true);
                 emailInput.value = '';
                 loadInvites();
@@ -1755,13 +1776,20 @@
             }
         }
 
-        // --- CSV Bulk Invite ---
-        // CSV一括招待: ファイルを読み込み、内容を確認してから招待をまとめて作成する。
-        // 列の順番は「メールアドレス, 役割, クラス名」。1行目は見出しとして読み飛ばす。
+        // --- CSV Bulk Processing (招待・利用停止・削除) ---
+        // CSV一括処理: ファイルを読み込み、内容を確認してからまとめて実行する。
+        // 列の順番は「メールアドレス, 役割, クラス名, 状態」。状態は任意列で、
+        // 1 = 追加・有効 (招待作成 / 利用停止の解除)、2 = 利用停止、0 = 削除 (全データ)。
+        // 状態列が無い CSV は全行 1 として従来どおり動作する。
+        // テンプレート内の説明行 (1列目が '#' または '説明' で始まる行) は読み飛ばす。
         // ExcelのShift_JIS保存にも対応するため、UTF-8での読み込みに失敗したらShift_JISで読み直す。
         const CSV_INVITE_MAX_ROWS = 200;
-        let csvInviteRows = []; // {email, role, roleLabel, className, classId, status, message}
-        // status: 'ok' (作成できる) | 'skip' (招待済みのため作成しない) | 'error' (問題あり) | 'done' (作成済み)
+        let csvInviteRows = [];
+        // row: {email, role, roleLabel, className, classId, state, stateLabel,
+        //       action: 'invite'|'activate'|'suspend'|'delete'|'invite_delete'|null,
+        //       targetUid, targetName, targetRole,
+        //       status: 'ok'|'skip'|'error'|'done', message}
+        let csvExecuting = false;
 
         function showCsvInviteMessage(text, isSuccess) {
             const msg = document.getElementById('csv-invite-message');
@@ -1810,6 +1838,34 @@
             }
         }
 
+        function csvRoleLabel(role) {
+            return { student: '生徒', teacher: '先生', parent: '保護者', school_admin: '学校管理者', tenant_admin: 'テナント管理者', super_admin: 'スーパー管理者' }[role] || (role || '-');
+        }
+
+        // 学校管理者が CSV で触れるのは自校の生徒・先生だけ (ルールの users update / delete 条件と揃える)
+        function csvSchoolAdminCanTouch(role) {
+            return role === 'student' || role === 'teacher';
+        }
+
+        function csvRoleGuardMessage(role) {
+            if (role === 'super_admin' || role === 'tenant_admin') return '上位の管理者は処理できません';
+            if (role === 'school_admin') return '管理者アカウントはこの画面では処理できません';
+            if (role === 'parent') return '保護者はこの画面では処理できません';
+            return 'この役割のアカウントは処理できません';
+        }
+
+        // 見出し行から列の対応を決める。見出しでなければ null。
+        function csvDetectHeader(cols) {
+            const norm = cols.map(c => (c || '').trim().toLowerCase());
+            const email = norm.findIndex(c => c.includes('メール') || c.includes('email') || c.includes('mail'));
+            if (email < 0) return null;
+            if ((cols[email] || '').includes('@')) return null;
+            const role = norm.findIndex(c => c.includes('役割') || c.includes('role'));
+            const cls = norm.findIndex(c => c.includes('クラス') || c.includes('class'));
+            const state = norm.findIndex(c => c.includes('状態') || c.includes('state') || c.includes('status'));
+            return { email, role: role >= 0 ? role : 1, class: cls >= 0 ? cls : 2, state: state >= 0 ? state : -1 };
+        }
+
         async function handleCsvInviteFile(event) {
             const file = event.target.files && event.target.files[0];
             // 同じファイルを選び直しても onchange が発火するよう、値をリセットしておく
@@ -1837,21 +1893,19 @@
                 showCsvInviteMessage('ファイルの読み込みに失敗しました', false);
                 return;
             }
-            const rawRows = parseCsvText(text);
+            // 説明行 (テンプレート内の '#' / '説明' 始まりの行) は読み飛ばす
+            const rawRows = parseCsvText(text).filter(cols => !gbCsvIsNoteRow(cols));
             if (rawRows.length === 0) {
-                showCsvInviteMessage('ファイルにデータがありません', false);
+                showCsvInviteMessage('ファイルにデータがありません（説明行だけのファイルです）', false);
                 return;
             }
-            // 1行目が見出しなら読み飛ばす。ただしメールアドレスは必ず '@' を含むため、
-            // '@' がある行は見出しではなくデータとして扱う (例: hanako.mail@example.com が
-            // 'mail' を含むために1行目の招待が無言で落ちるのを防ぐ)。
+            // 1行目が見出しなら列の対応を取り、データから除く
+            let colMap = { email: 0, role: 1, class: 2, state: 3 };
             let dataRows = rawRows;
-            const firstCell = (rawRows[0][0] || '').trim().toLowerCase();
-            if (!firstCell.includes('@') && (firstCell.includes('メール') || firstCell.includes('email') || firstCell.includes('mail'))) {
-                dataRows = rawRows.slice(1);
-            }
+            const header = csvDetectHeader(rawRows[0]);
+            if (header) { colMap = header; dataRows = rawRows.slice(1); }
             if (dataRows.length === 0) {
-                showCsvInviteMessage('ファイルに見出ししかありません。招待する人の行を追加してください', false);
+                showCsvInviteMessage('ファイルに見出ししかありません。処理する人の行を追加してください', false);
                 return;
             }
             if (dataRows.length > CSV_INVITE_MAX_ROWS) {
@@ -1867,6 +1921,24 @@
                 else classNameToId.set(c.name, c.id);
             });
 
+            // 自校のユーザー一覧 (メールアドレス → アカウント)。
+            // 状態 0 / 2 の対象特定と、状態 1 の「登録済み・停止中」判定に使う。
+            const usersByEmail = new Map();
+            try {
+                const snap = await db.collection('users').where('schoolId', '==', currentSchoolId).get();
+                snap.forEach(doc => {
+                    const d = doc.data();
+                    const em = (d.email || '').toLowerCase();
+                    if (!em) return;
+                    if (!usersByEmail.has(em)) usersByEmail.set(em, []);
+                    usersByEmail.get(em).push({ uid: doc.id, data: d });
+                });
+            } catch (e) {
+                console.error(e);
+                showCsvInviteMessage('ユーザー一覧の確認に失敗しました', false);
+                return;
+            }
+
             // すでに招待済みのメールアドレス一覧
             const existingEmails = new Set();
             try {
@@ -1881,21 +1953,85 @@
             const seenEmails = new Set();
             const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
             csvInviteRows = dataRows.map(cols => {
-                const email = (cols[0] || '').trim().toLowerCase();
-                const role = normalizeCsvRole(cols[1]);
-                const className = (cols[2] || '').trim();
-                const row = { email, role, roleLabel: role === 'teacher' ? '先生' : role === 'student' ? '生徒' : (cols[1] || '').trim(), className, classId: '', status: 'ok', message: '作成できます' };
+                const email = (cols[colMap.email] || '').trim().toLowerCase();
+                const state = gbCsvNormalizeState(colMap.state >= 0 ? cols[colMap.state] : '');
+                const role = normalizeCsvRole(cols[colMap.role]);
+                const className = (cols[colMap.class] || '').trim();
+                const row = {
+                    email, role, className, classId: '', state,
+                    stateLabel: state === '0' ? '削除' : state === '2' ? '利用停止' : '追加・有効',
+                    roleLabel: role === 'teacher' ? '先生' : role === 'student' ? '生徒' : (cols[colMap.role] || '').trim(),
+                    action: null, targetUid: '', targetName: '', targetRole: '',
+                    status: 'ok', message: ''
+                };
                 if (!email) { row.status = 'error'; row.message = 'メールアドレスがありません'; return row; }
                 if (!emailRe.test(email)) { row.status = 'error'; row.message = 'メールアドレスの形式が正しくありません'; return row; }
                 if (seenEmails.has(email)) { row.status = 'error'; row.message = 'ファイル内で重複しています'; return row; }
                 seenEmails.add(email);
-                if (!role) { row.status = 'error'; row.message = '役割は「生徒」か「先生」で入力してください'; return row; }
-                if (className) {
-                    if (duplicatedNames.has(className)) { row.status = 'error'; row.message = `同名のクラス「${className}」が複数あります`; return row; }
-                    if (!classNameToId.has(className)) { row.status = 'error'; row.message = `クラス「${className}」が見つかりません`; return row; }
-                    row.classId = classNameToId.get(className);
+                if (state === null) { row.status = 'error'; row.message = '状態は 1（追加・有効）/ 2（利用停止）/ 0（削除）で入力してください'; return row; }
+
+                const targets = usersByEmail.get(email) || [];
+                if (targets.length > 1) { row.status = 'error'; row.message = '同じメールアドレスのアカウントが複数あります。ユーザー一覧から個別に確認してください'; return row; }
+                const target = targets[0] || null;
+                if (target) {
+                    row.targetUid = target.uid;
+                    row.targetName = target.data.name || target.data.displayName || '';
+                    row.targetRole = target.data.role || '';
+                    row.roleLabel = csvRoleLabel(target.data.role);
                 }
-                if (existingEmails.has(email)) { row.status = 'skip'; row.message = '招待済みのためスキップします'; return row; }
+
+                if (state === '1') {
+                    if (target) {
+                        if (target.data.suspended === true) {
+                            if (!csvSchoolAdminCanTouch(target.data.role)) { row.status = 'error'; row.message = csvRoleGuardMessage(target.data.role); return row; }
+                            row.action = 'activate';
+                            row.message = `利用停止を解除します${row.targetName ? `（${row.targetName}）` : ''}`;
+                        } else {
+                            row.status = 'skip'; row.message = '登録済みのため変更ありません';
+                        }
+                        return row;
+                    }
+                    if (existingEmails.has(email)) { row.status = 'skip'; row.message = '招待済みのためスキップします'; return row; }
+                    if (!role) { row.status = 'error'; row.message = '役割は「生徒」か「先生」で入力してください'; return row; }
+                    if (className) {
+                        if (duplicatedNames.has(className)) { row.status = 'error'; row.message = `同名のクラス「${className}」が複数あります`; return row; }
+                        if (!classNameToId.has(className)) { row.status = 'error'; row.message = `クラス「${className}」が見つかりません`; return row; }
+                        row.classId = classNameToId.get(className);
+                    }
+                    row.action = 'invite';
+                    row.message = '招待を作成します';
+                    return row;
+                }
+
+                if (state === '2') {
+                    if (!target) {
+                        row.status = 'error';
+                        row.message = existingEmails.has(email) ? 'まだ登録されていません（招待だけがあります）' : 'この学校に登録されていません';
+                        return row;
+                    }
+                    if (target.uid === auth.currentUser.uid) { row.status = 'error'; row.message = '自分自身は停止できません'; return row; }
+                    if (!csvSchoolAdminCanTouch(target.data.role)) { row.status = 'error'; row.message = csvRoleGuardMessage(target.data.role); return row; }
+                    if (target.data.suspended === true) { row.status = 'skip'; row.message = 'すでに利用停止中です'; return row; }
+                    row.action = 'suspend';
+                    row.message = `利用停止にします${row.targetName ? `（${row.targetName}）` : ''}`;
+                    return row;
+                }
+
+                // state === '0' (削除)
+                if (!target) {
+                    if (existingEmails.has(email)) {
+                        row.action = 'invite_delete';
+                        row.message = '招待を取り消します';
+                    } else {
+                        row.status = 'error';
+                        row.message = '対象が見つかりませんでした（登録も招待もありません）';
+                    }
+                    return row;
+                }
+                if (target.uid === auth.currentUser.uid) { row.status = 'error'; row.message = '自分自身は削除できません'; return row; }
+                if (!csvSchoolAdminCanTouch(target.data.role)) { row.status = 'error'; row.message = csvRoleGuardMessage(target.data.role); return row; }
+                row.action = 'delete';
+                row.message = `すべてのデータを削除します${row.targetName ? `（${row.targetName}）` : ''}`;
                 return row;
             });
 
@@ -1906,80 +2042,166 @@
             const wrap = document.getElementById('csv-invite-preview-wrap');
             const tbody = document.getElementById('csv-invite-preview');
             const summary = document.getElementById('csv-invite-summary');
-            const createBtn = document.getElementById('csv-invite-create-btn');
+            const execBtn = document.getElementById('csv-invite-create-btn');
             tbody.innerHTML = '';
-            const okCount = csvInviteRows.filter(r => r.status === 'ok').length;
+            const okRows = csvInviteRows.filter(r => r.status === 'ok');
+            const addCount = okRows.filter(r => r.action === 'invite' || r.action === 'activate').length;
+            const suspendCount = okRows.filter(r => r.action === 'suspend').length;
+            const deleteCount = okRows.filter(r => r.action === 'delete' || r.action === 'invite_delete').length;
             const skipCount = csvInviteRows.filter(r => r.status === 'skip').length;
             const errorCount = csvInviteRows.filter(r => r.status === 'error').length;
             const doneCount = csvInviteRows.filter(r => r.status === 'done').length;
-            summary.textContent = `${csvInviteRows.length}件中 ${okCount}件が作成できます` +
-                (doneCount ? `、${doneCount}件を作成しました` : '') +
-                (skipCount ? `、${skipCount}件は招待済みのためスキップします` : '') +
+            summary.textContent = `${csvInviteRows.length}件中 追加・有効 ${addCount}件 / 利用停止 ${suspendCount}件 / 削除 ${deleteCount}件 が実行できます` +
+                (doneCount ? `、${doneCount}件を実行しました` : '') +
+                (skipCount ? `、${skipCount}件は対象外のためスキップします` : '') +
                 (errorCount ? `、${errorCount}件に問題があります` : '');
             csvInviteRows.forEach(r => {
                 const tr = document.createElement('tr');
-                tr.className = 'border-b';
+                tr.className = 'border-b' + (r.action === 'delete' || r.action === 'invite_delete' ? ' bg-red-50' : r.action === 'suspend' ? ' bg-yellow-50' : '');
                 const tdEmail = document.createElement('td');
                 tdEmail.className = 'p-2 font-mono text-xs';
                 tdEmail.textContent = r.email || '(空欄)';
                 const tdRole = document.createElement('td');
                 tdRole.className = 'p-2 text-sm';
-                tdRole.textContent = r.roleLabel;
+                tdRole.textContent = r.roleLabel || '-';
                 const tdClass = document.createElement('td');
                 tdClass.className = 'p-2 text-sm';
                 tdClass.textContent = r.className || '-';
+                const tdState = document.createElement('td');
+                tdState.className = 'p-2 text-sm font-bold ' + (r.state === '0' ? 'text-red-600' : r.state === '2' ? 'text-yellow-700' : 'text-gray-700');
+                tdState.textContent = r.stateLabel;
                 const tdResult = document.createElement('td');
                 tdResult.className = 'p-2 text-sm ' + (r.status === 'ok' || r.status === 'done' ? 'text-green-600' : r.status === 'skip' ? 'text-gray-500' : 'text-red-500');
                 tdResult.textContent = r.message;
                 tr.appendChild(tdEmail);
                 tr.appendChild(tdRole);
                 tr.appendChild(tdClass);
+                tr.appendChild(tdState);
                 tr.appendChild(tdResult);
                 tbody.appendChild(tr);
             });
-            createBtn.textContent = okCount > 0 ? `${okCount}件の招待を作成` : '作成できる招待がありません';
-            createBtn.disabled = okCount === 0;
-            createBtn.classList.toggle('opacity-50', okCount === 0);
+            execBtn.textContent = okRows.length > 0 ? `${okRows.length}件を実行` : '実行できる行がありません';
+            execBtn.disabled = csvExecuting || okRows.length === 0;
+            execBtn.classList.toggle('opacity-50', execBtn.disabled);
             wrap.classList.remove('hidden');
         }
 
-        async function createInvitesFromCsv() {
+        // 状態 0 (アカウントあり) の削除本体: 関連データをすべて消し、結果文を返す。
+        async function executeCsvDeleteUser(row) {
+            const report = await gbCsvDeleteAllUserData(db, row.targetUid, {
+                schoolId: currentSchoolId,
+                tenantId: currentTenantId,
+                classIds: (window.classListCache || []).map(c => c.id)
+            });
+            // 招待が残っていれば取り消す (招待が無い場合も delete はそのまま成功する)
+            try { await db.collection('whitelist').doc(row.email).delete(); } catch (e) { console.warn('招待の取り消しに失敗しました:', e); }
+            let profileDeleted = true;
+            try {
+                await db.collection('users').doc(row.targetUid).delete();
+            } catch (e) {
+                console.error(e);
+                profileDeleted = false;
+            }
+            const deletedText = report.deleted.length ? report.deleted.map(d => `${d.label} ${d.count}件`).join('、') : '対象データなし';
+            const failedText = report.failed.length ? ` ※一部削除できませんでした: ${report.failed.map(f => f.label).join('、')}` : '';
+            const auditDetail = `メール: ${row.email} / 削除: ${deletedText}` +
+                (report.failed.length ? ` / 失敗: ${report.failed.map(f => f.label).join('、')}` : '') +
+                (profileDeleted ? '' : ' / プロフィール削除失敗');
+            await gbAudit('csv_user_delete', 'user', row.targetUid, row.targetName || row.email, auditDetail, { schoolId: currentSchoolId, tenantId: currentTenantId });
+            return {
+                profileDeleted,
+                message: `削除しました（${deletedText}）。ログイン用アカウントは翌日の自動巡回で削除されます` +
+                    (profileDeleted ? '' : ' ※プロフィール文書の削除に失敗しました') + failedText
+            };
+        }
+
+        async function executeCsvRows() {
             const targets = csvInviteRows.filter(r => r.status === 'ok');
             if (targets.length === 0) return;
-            if (!await showConfirm(`${targets.length}件の招待を作成しますか？`)) return;
-            const createBtn = document.getElementById('csv-invite-create-btn');
-            createBtn.disabled = true;
-            let created = 0;
-            let failed = 0;
-            for (const row of targets) {
-                const inviteData = {
-                    email: row.email,
-                    role: row.role,
-                    tenantId: currentTenantId,
-                    schoolId: currentSchoolId,
-                    createdBy: auth.currentUser.uid,
-                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
-                };
-                if (row.classId) inviteData.classId = row.classId;
-                try {
-                    await db.collection('whitelist').doc(row.email).set(inviteData);
-                    row.status = 'done';
-                    row.message = '作成しました';
-                    created++;
-                } catch (e) {
-                    console.error(e);
-                    row.status = 'error';
-                    row.message = '作成に失敗しました: ' + e.message;
-                    failed++;
+            const nInvite = targets.filter(r => r.action === 'invite').length;
+            const nActivate = targets.filter(r => r.action === 'activate').length;
+            const nSuspend = targets.filter(r => r.action === 'suspend').length;
+            const nDelete = targets.filter(r => r.action === 'delete' || r.action === 'invite_delete').length;
+            const parts = [];
+            if (nInvite) parts.push(`招待の作成 ${nInvite}件`);
+            if (nActivate) parts.push(`利用停止の解除 ${nActivate}件`);
+            if (nSuspend) parts.push(`利用停止 ${nSuspend}件`);
+            if (nDelete) parts.push(`削除 ${nDelete}件`);
+            let confirmText = `${parts.join('、')} を実行しますか？`;
+            if (nDelete) confirmText += '\n\n削除したデータは元に戻せません。';
+            if (!await showConfirm(confirmText)) return;
+
+            csvExecuting = true;
+            renderCsvInvitePreview();
+            let invited = 0, activated = 0, suspendedCount = 0, deletedCount = 0, failed = 0;
+            try {
+                for (const row of targets) {
+                    try {
+                        if (row.action === 'invite') {
+                            const inviteData = {
+                                email: row.email,
+                                role: row.role,
+                                tenantId: currentTenantId,
+                                schoolId: currentSchoolId,
+                                createdBy: auth.currentUser.uid,
+                                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                            };
+                            if (row.classId) inviteData.classId = row.classId;
+                            await db.collection('whitelist').doc(row.email).set(inviteData);
+                            row.message = '招待を作成しました';
+                            invited++;
+                        } else if (row.action === 'activate') {
+                            await db.collection('users').doc(row.targetUid).update({ suspended: false });
+                            await gbAudit('csv_user_activate', 'user', row.targetUid, row.targetName || row.email, `メール: ${row.email}`, { schoolId: currentSchoolId, tenantId: currentTenantId });
+                            row.message = '利用停止を解除しました';
+                            activated++;
+                        } else if (row.action === 'suspend') {
+                            await db.collection('users').doc(row.targetUid).update({ suspended: true });
+                            await gbAudit('csv_user_suspend', 'user', row.targetUid, row.targetName || row.email, `メール: ${row.email}`, { schoolId: currentSchoolId, tenantId: currentTenantId });
+                            row.message = '利用停止にしました';
+                            suspendedCount++;
+                        } else if (row.action === 'invite_delete') {
+                            await db.collection('whitelist').doc(row.email).delete();
+                            await gbAudit('csv_user_delete', 'invite', row.email, row.email, 'CSV一括処理で招待を取り消し', { schoolId: currentSchoolId, tenantId: currentTenantId });
+                            row.message = '招待を取り消しました';
+                            deletedCount++;
+                        } else if (row.action === 'delete') {
+                            const result = await executeCsvDeleteUser(row);
+                            row.message = result.message;
+                            if (!result.profileDeleted) {
+                                row._keepMessage = true;
+                                throw new Error('プロフィール文書の削除に失敗しました');
+                            }
+                            deletedCount++;
+                        }
+                        row.status = 'done';
+                    } catch (e) {
+                        console.error(e);
+                        row.status = 'error';
+                        if (!row._keepMessage) row.message = '処理に失敗しました: ' + e.message;
+                        failed++;
+                    }
+                    renderCsvInvitePreview();
                 }
-                renderCsvInvitePreview();
+            } finally {
+                csvExecuting = false;
             }
-            createBtn.disabled = true;
-            if (created > 0) {
-                await gbAudit('invite_create', 'invite', '', 'CSV一括招待', `${created}件作成` + (failed ? ` / ${failed}件失敗` : ''));
+            if (invited > 0) {
+                await gbAudit('invite_create', 'invite', '', 'CSV一括招待', `${invited}件作成`);
             }
-            showCsvInviteMessage(`${created}件の招待を作成しました` + (failed ? `。${failed}件は作成できませんでした` : ''), failed === 0);
+            const summaryParts = [];
+            if (invited) summaryParts.push(`招待 ${invited}件`);
+            if (activated) summaryParts.push(`有効化 ${activated}件`);
+            if (suspendedCount) summaryParts.push(`利用停止 ${suspendedCount}件`);
+            if (deletedCount) summaryParts.push(`削除 ${deletedCount}件`);
+            showCsvInviteMessage(
+                (summaryParts.length ? summaryParts.join('、') + ' を実行しました' : '実行できた処理はありませんでした') +
+                (failed ? `。${failed}件は失敗しました` : ''),
+                failed === 0 && summaryParts.length > 0
+            );
+            renderCsvInvitePreview();
             loadInvites();
+            if (typeof loadUsers === 'function') loadUsers();
         }
     </script>
 <footer class="text-center text-gray-500 text-sm py-6">© <span class="gb-year"></span> GakuBoard</footer>

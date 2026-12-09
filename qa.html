@@ -201,6 +201,11 @@
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">先生なのに「まだクラスが割り当てられていません」と出ます。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> まだ学校管理者からクラスが割り当てられていない状態です。割り当てが済むまで、ダッシュボードの一部が使えません。学校の管理者にクラスの割り当てを依頼してください。割り当て後は通常通り使えます。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">ホーム画面の「本日の状況」には何が出ますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
                 <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 選んだ日付（初期表示は今日）の、健康観察を提出済みの人数と、欠席・遅刻連絡の一覧です。日付欄を変更すると過去の日も確認できます。</div>
             </details>
@@ -435,6 +440,26 @@
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">たくさんの人を一度に招待できますか（CSV一括招待）。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
                 <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> はい。学校管理者の「招待管理」タブにある「CSVでまとめて招待」からできます。テンプレートをダウンロードして、メールアドレス・役割（生徒／先生）・クラス名を1行に1人分ずつ入力し、ファイルを選んで内容を確認してから「招待を作成」を押します。クラス名は学校にあるクラス名とまったく同じ文字で書いてください。すでに招待済みの人は自動でスキップされます。1つのファイルは200人分までです。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">CSV一括登録の「状態」列とは何ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> CSV の「状態」列で、その行の人をどう扱うかを指定できます（列自体は任意です）。「1」は追加・有効で、新規の人には招待が作られ、削除済みの人は再招待され、利用停止中の人は停止が解除されます。「0」は削除、「2」は利用停止です。「状態」列の無い CSV は、全員が「1（追加）」として扱われます。1・0・2 以外の値が書かれた行はエラーになり、その行は処理されません。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「利用停止」とは何ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> データを残したまま、その人がログインできなくする機能です。利用停止にされた人がログインしようとすると、「利用停止中です。学校の管理者に連絡してください。」と表示されます。解除するには、CSV の「状態」を「1」にして再登録するか、管理画面から停止を解除します。削除と違い、あとから取り消せるのが特徴です。休学や一時的な利用停止など、データを残したい場合に使ってください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">CSV で「状態」を 0 にして削除すると、その人のデータはどうなりますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> プロフィール、出欠・健康記録、提出物、小テストの回答とスコア、GAKU-Talk の発言など、その人のデータはすべて削除され、元に戻すことはできません。ログイン用のアカウント自体は、翌日の自動処理で消えます。卒業・退職など完全な削除が必要な場合に使ってください。迷った場合は、データが残り取り消しもできる「利用停止」を使ってください。</div>
+            </details>
+
+            <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">CSV で利用停止・削除ができない相手はいますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> はい。自分自身と、自分より上の管理者（学校管理者にとってのテナント管理者など）は、CSV からも利用停止・削除はできません。該当する行はエラーになり、処理されません。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">

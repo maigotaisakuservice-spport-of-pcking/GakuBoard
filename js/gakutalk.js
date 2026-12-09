@@ -408,7 +408,8 @@ async function fetchGroups() {
 
     const ids = [];
     if (userData.classId) ids.push(userData.classId);
-    if (userData.affiliations) userData.affiliations.forEach(a => ids.push(a.classId));
+    // classId: null の所属エントリ (クラスなし招待) を documentId クエリに入れない
+    if (userData.affiliations) userData.affiliations.forEach(a => { if (a && typeof a.classId === 'string' && a.classId) ids.push(a.classId); });
 
     if (ids.length === 0) return groups;
 

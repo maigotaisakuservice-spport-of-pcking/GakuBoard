@@ -7,6 +7,11 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="css/common.css">
+    <style>
+        /* .gb-btn の display:inline-flex が Tailwind の hidden を上書きしてしまうため、
+           「＋ 行事を追加」ボタンの非表示 (生徒など作成権限のないロール) を保証する */
+        #ev-add-btn.hidden { display: none; }
+    </style>
     <script src="js/display-settings.js"></script>
     <script src="js/dialog.js"></script>
     <script src="js/escape.js"></script>

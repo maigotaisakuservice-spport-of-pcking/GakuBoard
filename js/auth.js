@@ -24,10 +24,10 @@
 //    （共有端末対策: terminate() → clearPersistence() → signOut の順。
 //     消去に失敗してもログアウト自体は止めない）。
 // 5. 既存ユーザーの通常ログインとロール別リダイレクト先は従来通り。
-// 6. 第4波（2026-12-08）: 保護者 (role 'parent') 対応。招待の linkedStudentIds /
-//    linkedClassIds をプロフィールの studentIds / classIds へそのまま引き継ぎ
-//    （ルール v3.6 の本人作成分岐が完全一致を要求するため）、ログイン後は
-//    parent-home.html へ遷移する。
+// 6. 保護者アカウントの廃止（2026-12-09、ユーザー決定）: 第4波で追加した保護者
+//    (role 'parent') 対応を撤去した。保護者の招待が残っていてもプロフィールは
+//    作成せず、既存の保護者アカウントでログインした場合は終了の案内を表示して
+//    サインアウトする。保護者は生徒のアカウントから子どもの情報を見る運用に変更。
 // ============================================================
 
 // ------------------------------------------------------------
@@ -190,6 +190,13 @@ function isValidEmail(email) {
 // ------------------------------------------------------------
 var NOT_INVITED_MESSAGE = '招待されていません。管理者に招待を依頼してください。';
 
+// 利用停止 (users/{uid}.suspended === true) の共通メッセージ。
+// CSV 一括処理 (状態 2) などで管理者が付け外しする。
+var SUSPENDED_MESSAGE = 'このアカウントは利用停止中です。学校の管理者に連絡してください。';
+
+// 保護者アカウント廃止（2026-12-09）の案内文
+var PARENT_ACCOUNT_CLOSED_MESSAGE = '保護者アカウントは終了しました。お子さんのアカウントからご覧ください。';
+
 // 招待文書（whitelist/{email}）を取得する。無ければ null。
 async function fetchInvite(email) {
     if (!email) return null;
@@ -217,22 +224,8 @@ function buildProfileData(user, invite, name) {
     if (invite.classId !== undefined) {
         profile.classId = invite.classId;
     }
-    // 第4波 (保護者): 招待の linkedStudentIds / linkedClassIds をそのまま引き継ぐ。
-    // ルール v3.6 の本人作成分岐は「プロフィールの studentIds / classIds が招待と
-    // 完全一致すること」を要求するため、ここで改変・並べ替えをしないこと。
-    // 保護者はトップレベル classId を持たず、affiliations は紐づくクラスごとに1件ずつ持つ。
-    if (invite.role === 'parent') {
-        var studentIds = Array.isArray(invite.linkedStudentIds) ? invite.linkedStudentIds.slice() : [];
-        var classIds = Array.isArray(invite.linkedClassIds) ? invite.linkedClassIds.slice() : [];
-        profile.studentIds = studentIds;
-        profile.classIds = classIds;
-        delete profile.classId;
-        profile.affiliations = classIds.length > 0
-            ? classIds.map(function (cid) {
-                return { schoolId: profile.schoolId, classId: cid, role: 'parent' };
-            })
-            : [{ schoolId: profile.schoolId, classId: null, role: 'parent' }];
-    }
+    // 注: 保護者 (role 'parent') の招待は廃止済みのため、ここでは扱わない。
+    // 呼び出し側 (handleRegister / redirectBasedOnRole) で事前に弾いている。
     return profile;
 }
 
@@ -322,6 +315,12 @@ async function handleRegister() {
         var invite = await fetchInvite(email);
         if (!invite) {
             showAuthError(NOT_INVITED_MESSAGE);
+            resetCaptcha();
+            return;
+        }
+        // 保護者アカウントは廃止済み。保護者の招待が残っていても登録は受け付けない。
+        if (invite.role === 'parent') {
+            showAuthError(PARENT_ACCOUNT_CLOSED_MESSAGE);
             resetCaptcha();
             return;
         }
@@ -435,6 +434,22 @@ async function redirectBasedOnRole(deleteUninvited) {
             // 招待は文書ID = メールアドレスで get する（ルール v3 前提）
             const invite = await fetchInvite(user.email);
 
+            if (invite && invite.role === 'parent') {
+                // 保護者アカウントは廃止済み。招待が残っていてもプロフィールは作成しない。
+                if (deleteUninvited) {
+                    try {
+                        await user.delete();
+                    } catch (e) {
+                        console.warn('Failed to delete parent-invited account:', e);
+                        await auth.signOut();
+                    }
+                } else {
+                    await auth.signOut();
+                }
+                showAuthError(PARENT_ACCOUNT_CLOSED_MESSAGE);
+                return;
+            }
+
             if (invite) {
                 await createProfileFromInvite(user, invite, user.displayName);
 
@@ -458,6 +473,14 @@ async function redirectBasedOnRole(deleteUninvited) {
         }
 
         const userData = userDoc.data();
+
+        // 利用停止中のアカウントは、役割を問わずここで止める
+        if (userData.suspended === true) {
+            try { await auth.signOut(); } catch (e) { /* メッセージ表示は続ける */ }
+            showAuthError(SUSPENDED_MESSAGE);
+            return;
+        }
+
         const role = userData.role;
 
         switch (role) {
@@ -477,7 +500,10 @@ async function redirectBasedOnRole(deleteUninvited) {
                 window.location.href = 'student-dashboard.html';
                 break;
             case 'parent':
-                window.location.href = 'parent-home.html';
+                // 保護者アカウントは 2026-12-09 に廃止した。保護者ホームへは遷移せず、
+                // 終了の案内を表示してサインアウトする。
+                await auth.signOut();
+                showAuthError(PARENT_ACCOUNT_CLOSED_MESSAGE);
                 break;
             default:
                 console.error("Unknown role:", role);
@@ -526,3 +552,33 @@ async function handleLogout() {
     }
     window.location.href = 'login.html';
 }
+
+// ------------------------------------------------------------
+// 利用停止 (suspended) の共通ブロック（全画面）
+// auth.js を読み込む全画面で、サインイン中のプロフィールに
+// suspended === true が付いていたら、メッセージを表示してサインアウトし
+// ログイン画面へ戻す。判定はこの 1 か所に集約する（各ダッシュボード側の
+// 個別チェックは不要）。ログイン画面自体は redirectBasedOnRole 側で判定する
+// ため、ここでは対象外にする。
+// ------------------------------------------------------------
+(function () {
+    if (typeof window === 'undefined' || !window.__firebaseReady || typeof window.__firebaseReady.then !== 'function') return;
+    if (/login\.html$/.test(window.location.pathname)) return;
+    window.__firebaseReady.then(function () {
+        if (typeof auth === 'undefined' || typeof db === 'undefined') return;
+        auth.onAuthStateChanged(async function (user) {
+            if (!user) return;
+            try {
+                var doc = await db.collection('users').doc(user.uid).get();
+                if (doc.exists && doc.data().suspended === true) {
+                    alert(SUSPENDED_MESSAGE);
+                    try { await auth.signOut(); } catch (e) { /* 遷移は続ける */ }
+                    window.location.href = 'login.html';
+                }
+            } catch (e) {
+                // 判定に失敗しても画面は止めない（通信復旧後の再読み込みで再判定される）
+                console.warn('suspended check failed:', e);
+            }
+        });
+    }).catch(function () { /* 初期化失敗時の表示は firebase-ready 側に任せる */ });
+})();

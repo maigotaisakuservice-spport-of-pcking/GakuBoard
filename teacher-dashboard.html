@@ -7,6 +7,13 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
     <link rel="stylesheet" href="css/common.css">
+    <style>
+        /* 項目13: サイドバーの項目間隔を少し詰め、画面高さ 1000px 程度でも
+           下端 (Q&A・ヘルプ) までスクロールなしで届くようにする。文字サイズは変えない。 */
+        #dashboard-sidebar nav .nav-item,
+        #dashboard-sidebar nav a { padding-top: 0.55rem; padding-bottom: 0.55rem; }
+        #dashboard-sidebar nav > div { padding-top: 0.6rem; padding-bottom: 0.25rem; }
+    </style>
     <script src="js/display-settings.js"></script>
     <script src="js/firebase-ready.js"></script>
     <script src="js/firebase-config.js"></script>
@@ -42,14 +49,13 @@
             <button onclick="showSection('announce')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-bullhorn"></i></span> お知らせ</button>
             <button onclick="showSection('surveys')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-chart-column"></i></span> アンケート</button>
             <a href="gakutalk.html" target="_blank" class="w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-comments"></i></span> GAKU-Talk</a>
-            <a href="parent-contact.html" target="_blank" class="w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-envelope"></i></span> 保護者連絡</a>
             <a href="timetable.html" target="_blank" class="w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-calendar-days"></i></span> 時間割</a>
             <a href="events.html" target="_blank" class="w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-calendar-check"></i></span> 学校行事</a>
 
             <div class="pt-4 pb-2 text-xs font-bold text-indigo-400 uppercase tracking-widest">記録・管理</div>
-            <button onclick="showSection('daily')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-temperature-half"></i></span> 毎日の記録</button>
+            <button onclick="showSection('daily')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-temperature-half"></i></span> 毎日の記録（日別）</button>
             <button onclick="showSection('students')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-users"></i></span> 生徒一覧</button>
-            <a href="stats.html" target="_blank" class="w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-chart-column"></i></span> 出欠・健康の集計</a>
+            <a href="stats.html" target="_blank" class="w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-chart-column"></i></span> 出欠・健康の集計（期間集計）</a>
             <button onclick="openDisplaySettings()" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-text-height"></i></span> 表示設定</button>
             <a href="qa.html" target="_blank" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-circle-question"></i></span> Q&A・ヘルプ</a>
         </nav>
@@ -74,6 +80,12 @@
             <!-- HOME Section -->
             <section id="section-home" class="hidden space-y-6">
                 <h2 class="text-2xl font-bold text-gray-800 flex items-center gap-2">ホーム <span id="home-class-name" class="text-gray-400 text-lg font-normal"></span></h2>
+
+                <!-- クラス未割当の先生向け案内 (所属クラスが 0 件のときだけ js/teacher-dashboard.js が表示する) -->
+                <div id="no-class-notice" class="hidden bg-yellow-50 border-l-8 border-yellow-400 p-6 rounded-xl shadow-sm">
+                    <p class="font-bold text-yellow-800 mb-1">まだクラスが割り当てられていません</p>
+                    <p class="text-sm text-yellow-700">学校の管理者に連絡して、担当するクラスへの割り当てを依頼してください。割り当てが完了すると、次回ログイン時からクラスを選べるようになります。</p>
+                </div>
 
                 <!-- 緊急連絡バナー: 未確認の緊急お知らせがある時だけ表示 (js/teacher-dashboard.js の renderUrgentBanner が描画) -->
                 <div id="urgent-banner" class="hidden"></div>
@@ -288,6 +300,9 @@
                 <div>
                     <label class="block text-xs font-bold text-gray-400 mb-1">提出期限</label>
                     <input type="datetime-local" id="new-assign-due" class="w-full border p-2 rounded">
+                    <label class="block text-xs font-bold text-gray-400 mt-3 mb-1">提出期限（キーボードで入力する場合）</label>
+                    <input type="text" id="new-assign-due-text" placeholder="例: 2026/12/15 23:59" class="w-full border p-2 rounded">
+                    <p class="text-xs text-gray-400 mt-1">カレンダーで選ぶか、こちらに直接入力できます。日時まで書くとその時刻、日にちだけの場合は 23:59 が期限になります。両方入力した場合はこちらが優先されます。</p>
                 </div>
                 <div class="flex justify-end gap-2 pt-4">
                     <button onclick="closeModals()" class="text-gray-500 px-4 py-2">キャンセル</button>

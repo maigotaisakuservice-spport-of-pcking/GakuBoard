@@ -363,7 +363,8 @@ function prefetchGakuTalkGroups(profile) {
             } else {
                 const ids = [];
                 if (profile.classId) ids.push(profile.classId);
-                if (profile.affiliations) profile.affiliations.forEach(a => ids.push(a.classId));
+                // classId: null の所属エントリ (クラスなし招待) を documentId クエリに入れない
+                if (profile.affiliations) profile.affiliations.forEach(a => { if (a && typeof a.classId === 'string' && a.classId) ids.push(a.classId); });
                 if (ids.length > 0) {
                     const chunks = [];
                     for (let i = 0; i < ids.length; i += 10) chunks.push(ids.slice(i, i + 10));
@@ -494,7 +495,9 @@ async function checkGakuTalkSettings() {
 }
 
 async function resolveAffiliations(userData) {
-    currentAffiliations = userData.affiliations || [];
+    // classId を持たない所属エントリ (クラスなし招待では classId: null が入る) は除外する。
+    // doc(null) の取得や主クラス判定の誤動作で初期化全体が止まるのを防ぐ。
+    currentAffiliations = (userData.affiliations || []).filter(a => a && typeof a.classId === 'string' && a.classId);
     if (currentAffiliations.length === 0 && userData.classId) {
         currentAffiliations.push({ classId: userData.classId, yearType: 'current' });
     }
@@ -531,7 +534,7 @@ function toggleSidebar() {
     if (sb) sb.classList.toggle('gb-sidebar-open');
 }
 
-// サイドバーの「設定」: プロフィール設定モーダルを強制表示モードで開く
+// サイドバーの「アカウント設定」: プロフィール設定モーダルを強制表示モードで開く
 window.editProfile = function() {
     if (!currentUser || typeof checkAndShowProfileSetup !== 'function') return;
     const sb = document.getElementById('dashboard-sidebar');
@@ -669,7 +672,19 @@ async function performSubmitAssignment() {
     await showDialog("提出しました");
     document.getElementById('submit-modal').classList.add('hidden');
     loadAssignments();
+    // 「今日やること」の未提出集計は二重取得防止でキャッシュされるため、
+    // 提出直後だけは強制再計算する (これをしないとホームに戻っても「未提出」のまま残る)
+    loadTodayAssignments(true);
 }
+
+// 画面復帰時 (別タブから戻った等) は、キャッシュ済みの状態だけで
+// 「今日やること」を描き直す。Firestore への追加読み取りはしない。
+// 未提出集計の再取得は提出直後 (performSubmitAssignment) とエラー時の再試行に限る。
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !currentUser || isPreview) return;
+    computeTodayTalk();
+    renderTodayCard();
+});
 
 async function loadSurveys() {
     const list = document.getElementById('survey-list');
@@ -930,10 +945,35 @@ function renderPortalLink(d, container) {
 
 let activitiesUnsubscribe = null;
 let boardsUnsubscribe = null;
+let boardsLoadTimer = null;       // ボード一覧のタイムアウト監視
+let boardsServerConfirmed = false; // サーバー確認済みスナップショットを受け取ったか
+
+// ボード一覧の読み込み失敗表示 (購読エラー時とタイムアウト時で共用)
+function renderBoardsLoadError() {
+    const list = document.getElementById('wb-list');
+    if (!list) return;
+    list.innerHTML = '';
+    const p = document.createElement('p');
+    p.className = 'text-red-500 text-sm text-center py-4';
+    p.textContent = 'ボード一覧を読み込めませんでした';
+    list.appendChild(p);
+    const wrap = document.createElement('div');
+    wrap.className = 'text-center pb-2';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'gb-btn gb-btn-sm';
+    btn.textContent = '再読み込み';
+    btn.addEventListener('click', () => loadUnifiedActivities());
+    wrap.appendChild(btn);
+    list.appendChild(wrap);
+}
+
 function loadUnifiedActivities() {
     // 表示切替のたびに購読が積み上がらないよう、前回の購読を必ず解除する (旧クラスの状態で上書きされるのを防ぐ)
     if (activitiesUnsubscribe) { activitiesUnsubscribe(); activitiesUnsubscribe = null; }
     if (boardsUnsubscribe) { boardsUnsubscribe(); boardsUnsubscribe = null; }
+    if (boardsLoadTimer) { clearTimeout(boardsLoadTimer); boardsLoadTimer = null; }
+    boardsServerConfirmed = false;
     // クラス未確定の状態では購読しない (doc(null) で例外になるのを防ぐ)
     if (!primaryClassId) {
         const txt0 = document.getElementById('ss-status-text');
@@ -954,7 +994,19 @@ function loadUnifiedActivities() {
         const txt = document.getElementById('ss-status-text');
         if (txt) txt.textContent = '共有されていません';
     });
+    // サーバー確認済みの応答が一定時間来ない場合、「読み込み中...」のまま
+    // 残し続けず、失敗表示 + 再読み込み導線に切り替える (項目5)。
+    boardsLoadTimer = setTimeout(() => {
+        boardsLoadTimer = null;
+        if (!boardsServerConfirmed) renderBoardsLoadError();
+    }, 12000);
     boardsUnsubscribe = db.collection('classes').doc(primaryClassId).collection('active_boards').onSnapshot(snap => {
+        // 「読み込み中...」のまま止まるのは「空 + キャッシュ由来」の応答しか来ない場合だけ。
+        // ボードが1件でも表示できた、またはサーバー確認済みの応答が来たら確定とする。
+        if (!snap.empty || (snap.metadata && !snap.metadata.fromCache)) {
+            boardsServerConfirmed = true;
+            if (boardsLoadTimer) { clearTimeout(boardsLoadTimer); boardsLoadTimer = null; }
+        }
         const list = document.getElementById('wb-list');
         list.innerHTML = '';
         // 永続キャッシュからの初回スナップショットが空でも、サーバー未確認の
@@ -976,23 +1028,9 @@ function loadUnifiedActivities() {
         });
     }, err => {
         console.error(err);
-        const list = document.getElementById('wb-list');
-        if (list) {
-            list.innerHTML = '';
-            const p = document.createElement('p');
-            p.className = 'text-red-500 text-sm text-center py-4';
-            p.textContent = 'ボード一覧の読み込みに失敗しました';
-            list.appendChild(p);
-            const wrap = document.createElement('div');
-            wrap.className = 'text-center pb-2';
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'gb-btn gb-btn-sm';
-            btn.textContent = '再試行';
-            btn.addEventListener('click', () => loadUnifiedActivities());
-            wrap.appendChild(btn);
-            list.appendChild(wrap);
-        }
+        boardsServerConfirmed = true; // エラー確定時はタイムアウト表示と競合させない
+        if (boardsLoadTimer) { clearTimeout(boardsLoadTimer); boardsLoadTimer = null; }
+        renderBoardsLoadError();
     });
 }
 

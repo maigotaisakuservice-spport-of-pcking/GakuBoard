@@ -59,7 +59,7 @@
 
             <div class="pt-4 pb-1 text-xs font-bold text-gray-400 uppercase tracking-widest px-3">記録・設定</div>
             <button onclick="showStudentSection('attendance')" id="nav-attendance" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-temperature-half"></i></span> 出欠・健康観察</button>
-            <button onclick="editProfile()" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-gear"></i></span> 設定</button>
+            <button onclick="editProfile()" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-gear"></i></span> アカウント設定</button>
             <button onclick="openDisplaySettings()" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-text-height"></i></span> 表示設定</button>
             <a href="qa.html" target="_blank" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-circle-question"></i></span> Q&A・ヘルプ</a>
         </nav>
@@ -184,7 +184,7 @@
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
                                 <div>
                                     <label class="block font-bold text-gray-500 mb-2 text-xs uppercase">体温 (℃)</label>
-                                    <input type="number" id="temp" step="0.1" placeholder="36.5" class="w-full border-2 border-gray-100 p-4 rounded-xl text-3xl text-center font-mono focus:border-blue-400 outline-none transition">
+                                    <input type="number" id="temp" step="0.1" placeholder="例: 36.5" class="w-full border-2 border-gray-100 p-4 rounded-xl text-3xl text-center font-mono focus:border-blue-400 outline-none transition placeholder-gray-300">
                                 </div>
                                 <div>
                                     <label class="block font-bold text-gray-500 mb-2 text-xs uppercase">コメント</label>

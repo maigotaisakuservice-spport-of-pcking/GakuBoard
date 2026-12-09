@@ -402,12 +402,24 @@ async function confirmUrgent(announceId) {
     }
 }
 
-// 緊急連絡の確認状況 (先生用): 対象 = 現在のクラスの生徒+先生。
-// 名簿の読み取りはボタンを押した時だけ行う。
+// 緊急連絡の確認状況 (先生用): 対象は「表示中のクラス」ではなく、お知らせ自体の
+// 宛先で決める。クラス宛て (classId あり) ならそのクラスの生徒+先生、学校全体宛て
+// (classId なし) ならその学校の生徒+先生全員。
+// 名簿の読み取りはボタンを押した時だけ行う。お知らせ本文は一覧表示時に読み込んだ
+// データ (announceDataMap) を再利用し、追加の読み取りはしない。
 async function showAnnouncementConfirmations(announceId) {
     try {
         const schoolId = currentProfile.schoolId;
         const tenantId = currentProfile.tenantId;
+        let announce = announceDataMap[announceId] || null;
+        if (!announce) {
+            // 一覧に無いお知らせ (念のための経路) だけ単体で読み直す
+            const adoc = await db.collection('announcements').doc(announceId).get();
+            if (!adoc.exists) { await showDialog('お知らせが見つかりませんでした。'); return; }
+            announce = adoc.data();
+        }
+        const targetClassId = announce.classId || null; // null = 学校全体宛て
+        const targetSchoolId = announce.schoolId || schoolId;
         const [confSnap, usersSnap] = await Promise.all([
             db.collection('announcements').doc(announceId).collection('confirmations').get(),
             db.collection('users').where('schoolId', '==', schoolId).where('tenantId', '==', tenantId).get()
@@ -418,13 +430,23 @@ async function showAnnouncementConfirmations(announceId) {
         usersSnap.forEach(doc => {
             const d = doc.data();
             if (d.role !== 'student' && d.role !== 'teacher') return;
-            if (d.classId === currentClassId || (d.affiliations && d.affiliations.some(a => a.classId === currentClassId))) {
-                targets.push({ id: doc.id, name: d.name || d.displayName || '(名前なし)' });
+            if (targetClassId) {
+                // クラス宛て: そのクラスのメンバーだけを数える
+                if (d.classId === targetClassId || (d.affiliations && d.affiliations.some(a => a.classId === targetClassId))) {
+                    targets.push({ id: doc.id, name: d.name || d.displayName || '(名前なし)' });
+                }
+            } else {
+                // 学校全体宛て: その学校のメンバー全員 (名簿クエリは自校で絞り済み。
+                // 学校IDを持つ文書はお知らせの学校と一致するものだけに限定する)
+                if (!d.schoolId || d.schoolId === targetSchoolId) {
+                    targets.push({ id: doc.id, name: d.name || d.displayName || '(名前なし)' });
+                }
             }
         });
         targets.sort((a, b) => a.name.localeCompare(b.name, 'ja'));
         const pending = targets.filter(t => !confirmed.has(t.id));
         let msg = `確認済み: ${targets.length - pending.length} / ${targets.length} 人`;
+        if (!targetClassId) msg = '対象: 学校全体\n' + msg;
         if (pending.length) msg += '\n\n未確認:\n' + pending.map(t => '・' + t.name).join('\n');
         else if (targets.length) msg += '\n\n全員が確認済みです。';
         await showDialog(msg, { title: '緊急連絡の確認状況' });
@@ -529,7 +551,8 @@ function prefetchGakuTalkGroups(profile) {
             } else {
                 const ids = [];
                 if (profile.classId) ids.push(profile.classId);
-                if (profile.affiliations) profile.affiliations.forEach(a => ids.push(a.classId));
+                // classId: null の所属エントリ (クラスなし招待) を documentId クエリに入れない
+                if (profile.affiliations) profile.affiliations.forEach(a => { if (a && typeof a.classId === 'string' && a.classId) ids.push(a.classId); });
                 if (ids.length > 0) {
                     const chunks = [];
                     for (let i = 0; i < ids.length; i += 10) chunks.push(ids.slice(i, i + 10));
@@ -575,10 +598,14 @@ auth.onAuthStateChanged(async user => {
             try {
                 await loadAffiliatedClasses(data);
             } catch (e) {
+                // 所属クラスの読み込みに失敗してもログイン画面へは戻さない。
+                // クラス未割当 (所属 0 件) は異常ではなく管理者の割当待ちの状態であり、
+                // その場合はホームに案内を表示して画面自体は使えるようにする。
                 console.error(e);
-                await showDialog('所属クラスの読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
-                window.location.href = 'login.html';
-                return;
+            }
+            if (availableClasses.length === 0) {
+                const notice = document.getElementById('no-class-notice');
+                if (notice) notice.classList.remove('hidden');
             }
             document.getElementById('loading').classList.add('hidden');
 
@@ -642,7 +669,11 @@ async function loadAffiliatedClasses(userData) {
     select.innerHTML = '';
     const classIds = new Set();
     if (userData.classId) classIds.add(userData.classId);
-    if (userData.affiliations) userData.affiliations.forEach(a => classIds.add(a.classId));
+    // クラスなし招待で作られたプロフィールは affiliations に classId: null の
+    // エントリを持つ (js/auth.js の buildProfileData)。null / 空文字を documentId の
+    // 'in' クエリに入れると "Invalid query. When querying with documentId()..."
+    // で全体が落ちるため、有効な ID だけを集める。
+    if (userData.affiliations) userData.affiliations.forEach(a => { if (a && typeof a.classId === 'string' && a.classId) classIds.add(a.classId); });
     const idsArray = Array.from(classIds);
     if (idsArray.length > 0) {
         const chunks = [];
@@ -899,8 +930,50 @@ async function loadAssignments() {
     });
     } catch (e) { console.error(e); showListError(list, undefined, loadAssignments); }
 }
+// 提出期限のキーボード入力 (例: 2026/12/15 23:59 / 2026-12-15 23:59 / 2026/12/15) を
+// datetime-local と同じ形式 (YYYY-MM-DDTHH:mm) に変換する。不正な形式・日付は null。
+// 日にちだけの場合はその日の 23:59 を期限とする。
+function parseDueDateText(str) {
+    const m = /^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?$/.exec(String(str || '').trim());
+    if (!m) return null;
+    const year = Number(m[1]), month = Number(m[2]), day = Number(m[3]);
+    const hour = m[4] === undefined ? 23 : Number(m[4]);
+    const minute = m[5] === undefined ? 59 : Number(m[5]);
+    if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59) return null;
+    const d = new Date(year, month - 1, day, hour, minute);
+    // 2月30日など、存在しない日付は Date が翌月へ繰り上げるので一致確認で弾く
+    if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) return null;
+    const p2 = n => String(n).padStart(2, '0');
+    return `${year}-${p2(month)}-${p2(day)}T${p2(hour)}:${p2(minute)}`;
+}
+
+// カレンダー (datetime-local) とキーボード入力欄を相互に同期する。
+// どちらで入力してももう一方に同じ期限が入り、画面上の表示が食い違わないようにする。
+(function initAssignDueSync() {
+    const picker = document.getElementById('new-assign-due');
+    const text = document.getElementById('new-assign-due-text');
+    if (!picker || !text) return;
+    picker.addEventListener('change', () => {
+        if (!picker.value) { text.value = ''; return; }
+        text.value = picker.value.replace('T', ' ').replace(/-/g, '/');
+    });
+    text.addEventListener('change', () => {
+        const parsed = parseDueDateText(text.value);
+        if (parsed) picker.value = parsed; // 不正な入力は作成時の検証で日本語エラーにする
+    });
+})();
+
 async function createAssignment() {
-    const title = document.getElementById('new-assign-title').value; const description = document.getElementById('new-assign-desc').value; const dueDate = document.getElementById('new-assign-due').value;
+    const title = document.getElementById('new-assign-title').value; const description = document.getElementById('new-assign-desc').value;
+    let dueDate = document.getElementById('new-assign-due').value;
+    // キーボード入力欄に値がある場合はそちらを優先し、形式を検証する
+    const dueTextEl = document.getElementById('new-assign-due-text');
+    const dueText = dueTextEl ? dueTextEl.value.trim() : '';
+    if (dueText) {
+        const parsed = parseDueDateText(dueText);
+        if (!parsed) return showDialog('提出期限の形式が正しくありません。\n例: 2026/12/15 23:59 のように入力してください。');
+        dueDate = parsed;
+    }
     if(!title) return showDialog("タイトルは必須です");
     const ok = await withBusy(document.getElementById('btn-create-assignment'), '作成中...', async () => {
         await db.collection('assignments').add({ classId: currentClassId, ...affiliationFields(), title, description, dueDate, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
@@ -1103,11 +1176,14 @@ async function editRecordNote(recordId) {
 }
 
 // --- ANNOUNCEMENTS ---
+// 一覧で読み込んだお知らせ本文のキャッシュ (確認状況の対象判定に再利用し、追加クエリを避ける)
+let announceDataMap = {};
 async function loadAnnouncements() {
     const div = document.getElementById('announce-history'); div.innerHTML = '';
     try {
     const snap = await db.collection('announcements').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get();
     const announceDocs = []; snap.forEach(d => announceDocs.push(d));
+    announceDocs.forEach(d => { announceDataMap[d.id] = d.data(); });
     announceDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
     if (announceDocs.length === 0) { div.innerHTML = '<p class="gb-empty">お知らせはありません</p>'; return; }
     announceDocs.slice(0, 10).forEach(doc => {

@@ -12,6 +12,10 @@ const AUDIT_LIMIT = 500;      // 1回の表示件数の上限
 
 const AUDIT_ACTION_LABELS = {
     user_delete: 'ユーザー削除',
+    user_class_change: 'ユーザーのクラス変更',
+    csv_user_delete: 'CSV一括削除',
+    csv_user_suspend: 'CSV一括利用停止',
+    csv_user_activate: 'CSV一括有効化',
     invite_create: '招待の作成',
     invite_delete: '招待の削除（取り消し）',
     tenant_create: 'テナント作成',

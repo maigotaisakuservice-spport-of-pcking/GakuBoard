@@ -198,6 +198,58 @@
                 </div>
             </div>
 
+            <!-- CSV Bulk User Processing (招待・利用停止・削除) -->
+            <div class="bg-white p-6 rounded shadow mb-8">
+                <h3 class="text-lg font-bold mb-4">CSVでまとめて処理（招待・利用停止・削除）</h3>
+                <p class="text-sm text-gray-500 mb-2">テナント内の学校の先生・生徒を一度に招待したり、利用停止にしたり、削除したりできます。手順は次のとおりです。</p>
+                <ol class="text-sm text-gray-600 list-decimal list-inside mb-4 space-y-1">
+                    <li>下のボタンからテンプレート（CSVファイル）をダウンロードします。</li>
+                    <li>Excelなどで開き、例の行を消して、処理したい人の情報を入力します。1行が1人分です。</li>
+                    <li>ファイルを選ぶと、できる処理と問題のある行が表示されます。</li>
+                    <li>内容を確認して「実行」を押します。処理できた人は「テナント内ユーザー一覧」に反映されます。</li>
+                </ol>
+                <div class="bg-gray-50 border rounded p-4 mb-4 text-sm text-gray-600">
+                    <p class="font-bold text-gray-700 mb-1">CSVの書き方</p>
+                    <ul class="list-disc list-inside space-y-1">
+                        <li>列の順番は「メールアドレス、役割、学校名、クラス名、状態」です。列の順番や1行目の見出しは変えないでください。テンプレート内に説明が書いてあります（「#」で始まる説明行は読み飛ばされるので、残したままでかまいません）。</li>
+                        <li>5列目の「状態」で処理を選びます。1 = 追加・有効（招待の作成、利用停止の解除）、2 = 利用停止、0 = 削除。状態の列が無いファイルは、すべて「1」として扱います。</li>
+                        <li>役割は「生徒」か「先生」と書きます。学校名は、このテナントにある学校名とまったく同じ文字で書いてください。クラス名は、その学校にあるクラス名とまったく同じ文字で書いてください（先生のクラス名は空欄でもかまいません）。</li>
+                        <li>1つのファイルは200人分までです。200人を超える場合はファイルを分けてください。</li>
+                        <li class="text-red-600 font-bold">削除（状態 0）は、その人のデータをすべて消します。元に戻せません。利用停止（状態 2）はデータを残したままログインだけを止め、「1」で元に戻せます。</li>
+                        <li>自分自身と、スーパー管理者の行は処理できません。</li>
+                        <li>Excelで保存するときは「CSV UTF-8（コンマ区切り）」を選ぶと文字化けしません。Shift_JISで保存されたファイルも読み込めます。</li>
+                    </ul>
+                </div>
+                <div class="flex flex-wrap items-center gap-3 mb-4">
+                    <a href="tools/invite-template-tenant.csv" download class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 text-sm font-bold">テンプレートをダウンロード</a>
+                    <label for="tcsv-file" class="bg-gray-200 text-gray-700 px-4 py-2 rounded hover:bg-gray-300 text-sm font-bold cursor-pointer">
+                        ファイルを選択
+                    </label>
+                    <input type="file" id="tcsv-file" accept=".csv,text/csv" class="w-px h-px opacity-0 overflow-hidden" onchange="handleTenantCsvFile(event)">
+                    <span id="tcsv-filename" class="text-sm text-gray-500"></span>
+                </div>
+                <div id="tcsv-preview-wrap" class="hidden">
+                    <p id="tcsv-summary" class="text-sm mb-2"></p>
+                    <div class="overflow-x-auto max-h-64 overflow-y-auto border rounded">
+                        <table class="min-w-full text-sm">
+                            <thead class="bg-gray-100 sticky top-0">
+                                <tr>
+                                    <th class="p-2 text-left">メールアドレス</th>
+                                    <th class="p-2 text-left">役割</th>
+                                    <th class="p-2 text-left">学校名</th>
+                                    <th class="p-2 text-left">クラス名</th>
+                                    <th class="p-2 text-left">状態</th>
+                                    <th class="p-2 text-left">結果</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tcsv-preview"></tbody>
+                        </table>
+                    </div>
+                    <button id="tcsv-execute-btn" onclick="executeTenantCsvRows()" class="bg-indigo-600 text-white px-6 py-2 rounded hover:bg-indigo-700 w-full mt-4 font-bold">実行</button>
+                </div>
+                <p id="tcsv-message" class="text-sm mt-4 hidden"></p>
+            </div>
+
             <!-- Data Export (第3波-b) -->
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h3 class="text-lg font-bold mb-4">データエクスポート (CSV)</h3>
@@ -609,7 +661,7 @@
                     tr.innerHTML = `
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                             <p class="text-gray-900 whitespace-no-wrap">${escapeHtml(data.name || data.displayName || '-')}</p>
-                            <p class="text-gray-400 whitespace-no-wrap font-mono" style="font-size:10px">${escapeHtml(id)}</p>
+                            <p class="text-gray-400 whitespace-no-wrap font-mono" style="font-size:10px">ID: ${escapeHtml(id)}</p>
                         </td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                             <p class="text-gray-600 whitespace-no-wrap">${escapeHtml(data.email || '-')}</p>
@@ -1195,6 +1247,424 @@
             document.getElementById('preview-modal').classList.add('hidden');
             document.getElementById('preview-frame').src = '';
         }
+
+        // --- CSV 一括ユーザー処理 (招待・利用停止・削除) ---
+        // 列の順番は「メールアドレス, 役割, 学校名, クラス名, 状態」。状態は任意列で、
+        // 1 = 追加・有効 (招待作成 / 利用停止の解除)、2 = 利用停止、0 = 削除 (全データ)。
+        // 状態列が無い CSV は全行 1 として従来どおり動作する。
+        // テンプレート内の説明行 (1列目が '#' または '説明' で始まる行) は読み飛ばす。
+        const TCSV_MAX_ROWS = 200;
+        let tcsvRows = [];
+        // row: {email, role, roleLabel, schoolName, schoolId, className, classId, state, stateLabel,
+        //       action: 'invite'|'activate'|'suspend'|'delete'|'invite_delete'|null,
+        //       targetUid, targetName, targetRole, targetSchoolId, classIds,
+        //       status: 'ok'|'skip'|'error'|'done', message}
+        let tcsvExecuting = false;
+
+        function showTenantCsvMessage(text, isSuccess) {
+            const msg = document.getElementById('tcsv-message');
+            msg.textContent = text;
+            msg.className = 'text-sm mt-4 ' + (isSuccess ? 'text-green-600' : 'text-red-500');
+            msg.classList.remove('hidden');
+        }
+
+        function tcsvRoleLabel(role) {
+            return { student: '生徒', teacher: '先生', parent: '保護者', school_admin: '学校管理者', tenant_admin: 'テナント管理者', super_admin: 'スーパー管理者' }[role] || (role || '-');
+        }
+
+        function tcsvNormalizeRole(value) {
+            const v = (value || '').trim();
+            if (v === '生徒' || v.toLowerCase() === 'student') return 'student';
+            if (v === '先生' || v === '教師' || v.toLowerCase() === 'teacher') return 'teacher';
+            return null;
+        }
+
+        // 見出し行から列の対応を決める。見出しでなければ null。
+        function tcsvDetectHeader(cols) {
+            const norm = cols.map(c => (c || '').trim().toLowerCase());
+            const email = norm.findIndex(c => c.includes('メール') || c.includes('email') || c.includes('mail'));
+            if (email < 0) return null;
+            if ((cols[email] || '').includes('@')) return null;
+            const role = norm.findIndex(c => c.includes('役割') || c.includes('role'));
+            const school = norm.findIndex(c => c.includes('学校'));
+            const cls = norm.findIndex(c => c.includes('クラス') || c.includes('class'));
+            const state = norm.findIndex(c => c.includes('状態') || c.includes('state') || c.includes('status'));
+            return {
+                email,
+                role: role >= 0 ? role : 1,
+                school: school >= 0 ? school : 2,
+                class: cls >= 0 ? cls : 3,
+                state: state >= 0 ? state : -1
+            };
+        }
+
+        async function handleTenantCsvFile(event) {
+            const file = event.target.files && event.target.files[0];
+            event.target.value = '';
+            document.getElementById('tcsv-preview-wrap').classList.add('hidden');
+            document.getElementById('tcsv-message').classList.add('hidden');
+            tcsvRows = [];
+            if (!file) return;
+            document.getElementById('tcsv-filename').textContent = file.name;
+
+            if (!currentTenantId || !auth.currentUser) {
+                showTenantCsvMessage('テナント情報の読み込みが終わっていません。少し待ってから再度お試しください', false);
+                return;
+            }
+
+            let text;
+            try {
+                const buffer = await file.arrayBuffer();
+                text = gbCsvDecodeBuffer(buffer);
+            } catch (e) {
+                console.error(e);
+                showTenantCsvMessage('ファイルの読み込みに失敗しました', false);
+                return;
+            }
+            // 説明行 (テンプレート内の '#' / '説明' 始まりの行) は読み飛ばす
+            const rawRows = gbCsvParseText(text).filter(cols => !gbCsvIsNoteRow(cols));
+            if (rawRows.length === 0) {
+                showTenantCsvMessage('ファイルにデータがありません（説明行だけのファイルです）', false);
+                return;
+            }
+            let colMap = { email: 0, role: 1, school: 2, class: 3, state: 4 };
+            let dataRows = rawRows;
+            const header = tcsvDetectHeader(rawRows[0]);
+            if (header) { colMap = header; dataRows = rawRows.slice(1); }
+            if (dataRows.length === 0) {
+                showTenantCsvMessage('ファイルに見出ししかありません。処理する人の行を追加してください', false);
+                return;
+            }
+            if (dataRows.length > TCSV_MAX_ROWS) {
+                showTenantCsvMessage(`1つのファイルは${TCSV_MAX_ROWS}人分までです。ファイルを分けてください`, false);
+                return;
+            }
+
+            // 学校名 → ID / 学校 ID → クラス (名前 → ID) の対応表
+            const schoolNameToIds = new Map();
+            const schoolNameById = new Map();
+            const classKeyToId = new Map(); // `${schoolId}|${className}` -> classId
+            const duplicatedClassKeys = new Set();
+            const classIdsBySchool = new Map(); // schoolId -> [classId]
+            try {
+                const schoolSnap = await db.collection('schools').where('tenantId', '==', currentTenantId).get();
+                schoolSnap.forEach(doc => {
+                    const name = (doc.data().name || '').trim();
+                    schoolNameById.set(doc.id, name);
+                    if (!name) return;
+                    if (!schoolNameToIds.has(name)) schoolNameToIds.set(name, []);
+                    schoolNameToIds.get(name).push(doc.id);
+                });
+                const classSnap = await db.collection('classes').where('tenantId', '==', currentTenantId).get();
+                classSnap.forEach(doc => {
+                    const d = doc.data();
+                    if (!d.schoolId) return;
+                    if (!classIdsBySchool.has(d.schoolId)) classIdsBySchool.set(d.schoolId, []);
+                    classIdsBySchool.get(d.schoolId).push(doc.id);
+                    const key = `${d.schoolId}|${(d.name || '').trim()}`;
+                    if (classKeyToId.has(key)) duplicatedClassKeys.add(key);
+                    else classKeyToId.set(key, doc.id);
+                });
+            } catch (e) {
+                console.error(e);
+                showTenantCsvMessage('学校・クラス一覧の確認に失敗しました', false);
+                return;
+            }
+
+            // テナント内のユーザー一覧 (メールアドレス → アカウント)
+            const usersByEmail = new Map();
+            try {
+                const snap = await db.collection('users').where('tenantId', '==', currentTenantId).get();
+                snap.forEach(doc => {
+                    const d = doc.data();
+                    const em = (d.email || '').toLowerCase();
+                    if (!em) return;
+                    if (!usersByEmail.has(em)) usersByEmail.set(em, []);
+                    usersByEmail.get(em).push({ uid: doc.id, data: d });
+                });
+            } catch (e) {
+                console.error(e);
+                showTenantCsvMessage('ユーザー一覧の確認に失敗しました', false);
+                return;
+            }
+
+            // 招待済み一覧 (メールアドレス → 招待データ)
+            const existingInvites = new Map();
+            try {
+                const snap = await db.collection('whitelist').where('tenantId', '==', currentTenantId).get();
+                snap.forEach(doc => existingInvites.set((doc.data().email || doc.id || '').toLowerCase(), doc.data()));
+            } catch (e) {
+                console.error(e);
+                showTenantCsvMessage('招待済み一覧の確認に失敗しました', false);
+                return;
+            }
+
+            const seenEmails = new Set();
+            const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+            tcsvRows = dataRows.map(cols => {
+                const email = (cols[colMap.email] || '').trim().toLowerCase();
+                const state = gbCsvNormalizeState(colMap.state >= 0 ? cols[colMap.state] : '');
+                const role = tcsvNormalizeRole(cols[colMap.role]);
+                const schoolName = (cols[colMap.school] || '').trim();
+                const className = (cols[colMap.class] || '').trim();
+                const row = {
+                    email, role, schoolName, schoolId: '', className, classId: '', state,
+                    stateLabel: state === '0' ? '削除' : state === '2' ? '利用停止' : '追加・有効',
+                    roleLabel: role === 'teacher' ? '先生' : role === 'student' ? '生徒' : (cols[colMap.role] || '').trim(),
+                    action: null, targetUid: '', targetName: '', targetRole: '', targetSchoolId: '', classIds: [],
+                    status: 'ok', message: ''
+                };
+                if (!email) { row.status = 'error'; row.message = 'メールアドレスがありません'; return row; }
+                if (!emailRe.test(email)) { row.status = 'error'; row.message = 'メールアドレスの形式が正しくありません'; return row; }
+                if (seenEmails.has(email)) { row.status = 'error'; row.message = 'ファイル内で重複しています'; return row; }
+                seenEmails.add(email);
+                if (state === null) { row.status = 'error'; row.message = '状態は 1（追加・有効）/ 2（利用停止）/ 0（削除）で入力してください'; return row; }
+
+                const targets = usersByEmail.get(email) || [];
+                if (targets.length > 1) { row.status = 'error'; row.message = '同じメールアドレスのアカウントが複数あります。ユーザー一覧から個別に確認してください'; return row; }
+                const target = targets[0] || null;
+                if (target) {
+                    row.targetUid = target.uid;
+                    row.targetName = target.data.name || target.data.displayName || '';
+                    row.targetRole = target.data.role || '';
+                    row.targetSchoolId = target.data.schoolId || '';
+                    row.roleLabel = tcsvRoleLabel(target.data.role);
+                    row.classIds = classIdsBySchool.get(row.targetSchoolId) || [];
+                }
+
+                if (state === '1') {
+                    if (target) {
+                        if (target.data.suspended === true) {
+                            if (target.data.role === 'super_admin') { row.status = 'error'; row.message = '上位の管理者は処理できません'; return row; }
+                            row.action = 'activate';
+                            row.message = `利用停止を解除します${row.targetName ? `（${row.targetName}）` : ''}`;
+                        } else {
+                            row.status = 'skip'; row.message = '登録済みのため変更ありません';
+                        }
+                        return row;
+                    }
+                    if (existingInvites.has(email)) { row.status = 'skip'; row.message = '招待済みのためスキップします'; return row; }
+                    if (!role) { row.status = 'error'; row.message = '役割は「生徒」か「先生」で入力してください'; return row; }
+                    if (!schoolName) { row.status = 'error'; row.message = '学校名を入力してください'; return row; }
+                    const schoolIds = schoolNameToIds.get(schoolName) || [];
+                    if (schoolIds.length === 0) { row.status = 'error'; row.message = `学校「${schoolName}」が見つかりません`; return row; }
+                    if (schoolIds.length > 1) { row.status = 'error'; row.message = `同名の学校「${schoolName}」が複数あります`; return row; }
+                    row.schoolId = schoolIds[0];
+                    if (className) {
+                        const key = `${row.schoolId}|${className}`;
+                        if (duplicatedClassKeys.has(key)) { row.status = 'error'; row.message = `同名のクラス「${className}」が複数あります`; return row; }
+                        if (!classKeyToId.has(key)) { row.status = 'error'; row.message = `クラス「${className}」がその学校に見つかりません`; return row; }
+                        row.classId = classKeyToId.get(key);
+                    }
+                    row.action = 'invite';
+                    row.message = '招待を作成します';
+                    return row;
+                }
+
+                if (state === '2') {
+                    if (!target) {
+                        row.status = 'error';
+                        row.message = existingInvites.has(email) ? 'まだ登録されていません（招待だけがあります）' : 'このテナントに登録されていません';
+                        return row;
+                    }
+                    if (target.uid === auth.currentUser.uid) { row.status = 'error'; row.message = '自分自身は停止できません'; return row; }
+                    if (target.data.role === 'super_admin') { row.status = 'error'; row.message = '上位の管理者は停止できません'; return row; }
+                    if (target.data.suspended === true) { row.status = 'skip'; row.message = 'すでに利用停止中です'; return row; }
+                    row.action = 'suspend';
+                    row.message = `利用停止にします${row.targetName ? `（${row.targetName}）` : ''}`;
+                    return row;
+                }
+
+                // state === '0' (削除)
+                if (!target) {
+                    if (existingInvites.has(email)) {
+                        row.action = 'invite_delete';
+                        row.schoolId = existingInvites.get(email).schoolId || '';
+                        row.message = '招待を取り消します';
+                    } else {
+                        row.status = 'error';
+                        row.message = '対象が見つかりませんでした（登録も招待もありません）';
+                    }
+                    return row;
+                }
+                if (target.uid === auth.currentUser.uid) { row.status = 'error'; row.message = '自分自身は削除できません'; return row; }
+                if (target.data.role === 'super_admin') { row.status = 'error'; row.message = '上位の管理者は削除できません'; return row; }
+                row.action = 'delete';
+                row.message = `すべてのデータを削除します${row.targetName ? `（${row.targetName}）` : ''}`;
+                return row;
+            });
+
+            renderTenantCsvPreview();
+        }
+
+        function renderTenantCsvPreview() {
+            const wrap = document.getElementById('tcsv-preview-wrap');
+            const tbody = document.getElementById('tcsv-preview');
+            const summary = document.getElementById('tcsv-summary');
+            const execBtn = document.getElementById('tcsv-execute-btn');
+            tbody.innerHTML = '';
+            const okRows = tcsvRows.filter(r => r.status === 'ok');
+            const addCount = okRows.filter(r => r.action === 'invite' || r.action === 'activate').length;
+            const suspendCount = okRows.filter(r => r.action === 'suspend').length;
+            const deleteCount = okRows.filter(r => r.action === 'delete' || r.action === 'invite_delete').length;
+            const skipCount = tcsvRows.filter(r => r.status === 'skip').length;
+            const errorCount = tcsvRows.filter(r => r.status === 'error').length;
+            const doneCount = tcsvRows.filter(r => r.status === 'done').length;
+            summary.textContent = `${tcsvRows.length}件中 追加・有効 ${addCount}件 / 利用停止 ${suspendCount}件 / 削除 ${deleteCount}件 が実行できます` +
+                (doneCount ? `、${doneCount}件を実行しました` : '') +
+                (skipCount ? `、${skipCount}件は対象外のためスキップします` : '') +
+                (errorCount ? `、${errorCount}件に問題があります` : '');
+            tcsvRows.forEach(r => {
+                const tr = document.createElement('tr');
+                tr.className = 'border-b' + (r.action === 'delete' || r.action === 'invite_delete' ? ' bg-red-50' : r.action === 'suspend' ? ' bg-yellow-50' : '');
+                const tdEmail = document.createElement('td');
+                tdEmail.className = 'p-2 font-mono text-xs';
+                tdEmail.textContent = r.email || '(空欄)';
+                const tdRole = document.createElement('td');
+                tdRole.className = 'p-2 text-sm';
+                tdRole.textContent = r.roleLabel || '-';
+                const tdSchool = document.createElement('td');
+                tdSchool.className = 'p-2 text-sm';
+                tdSchool.textContent = r.schoolName || '-';
+                const tdClass = document.createElement('td');
+                tdClass.className = 'p-2 text-sm';
+                tdClass.textContent = r.className || '-';
+                const tdState = document.createElement('td');
+                tdState.className = 'p-2 text-sm font-bold ' + (r.state === '0' ? 'text-red-600' : r.state === '2' ? 'text-yellow-700' : 'text-gray-700');
+                tdState.textContent = r.stateLabel;
+                const tdResult = document.createElement('td');
+                tdResult.className = 'p-2 text-sm ' + (r.status === 'ok' || r.status === 'done' ? 'text-green-600' : r.status === 'skip' ? 'text-gray-500' : 'text-red-500');
+                tdResult.textContent = r.message;
+                tr.appendChild(tdEmail);
+                tr.appendChild(tdRole);
+                tr.appendChild(tdSchool);
+                tr.appendChild(tdClass);
+                tr.appendChild(tdState);
+                tr.appendChild(tdResult);
+                tbody.appendChild(tr);
+            });
+            execBtn.textContent = okRows.length > 0 ? `${okRows.length}件を実行` : '実行できる行がありません';
+            execBtn.disabled = tcsvExecuting || okRows.length === 0;
+            execBtn.classList.toggle('opacity-50', execBtn.disabled);
+            wrap.classList.remove('hidden');
+        }
+
+        // 状態 0 (アカウントあり) の削除本体: 関連データをすべて消し、結果文を返す。
+        async function executeTenantCsvDeleteUser(row) {
+            const report = await gbCsvDeleteAllUserData(db, row.targetUid, {
+                schoolId: row.targetSchoolId || null,
+                tenantId: currentTenantId,
+                classIds: row.classIds || []
+            });
+            try { await db.collection('whitelist').doc(row.email).delete(); } catch (e) { console.warn('招待の取り消しに失敗しました:', e); }
+            let profileDeleted = true;
+            try {
+                await db.collection('users').doc(row.targetUid).delete();
+            } catch (e) {
+                console.error(e);
+                profileDeleted = false;
+            }
+            const deletedText = report.deleted.length ? report.deleted.map(d => `${d.label} ${d.count}件`).join('、') : '対象データなし';
+            const failedText = report.failed.length ? ` ※一部削除できませんでした: ${report.failed.map(f => f.label).join('、')}` : '';
+            const auditDetail = `メール: ${row.email} / 削除: ${deletedText}` +
+                (report.failed.length ? ` / 失敗: ${report.failed.map(f => f.label).join('、')}` : '') +
+                (profileDeleted ? '' : ' / プロフィール削除失敗');
+            await gbAudit('csv_user_delete', 'user', row.targetUid, row.targetName || row.email, auditDetail, { schoolId: row.targetSchoolId || null, tenantId: currentTenantId });
+            return {
+                profileDeleted,
+                message: `削除しました（${deletedText}）。ログイン用アカウントは翌日の自動巡回で削除されます` +
+                    (profileDeleted ? '' : ' ※プロフィール文書の削除に失敗しました') + failedText
+            };
+        }
+
+        async function executeTenantCsvRows() {
+            const targets = tcsvRows.filter(r => r.status === 'ok');
+            if (targets.length === 0) return;
+            const nInvite = targets.filter(r => r.action === 'invite').length;
+            const nActivate = targets.filter(r => r.action === 'activate').length;
+            const nSuspend = targets.filter(r => r.action === 'suspend').length;
+            const nDelete = targets.filter(r => r.action === 'delete' || r.action === 'invite_delete').length;
+            const parts = [];
+            if (nInvite) parts.push(`招待の作成 ${nInvite}件`);
+            if (nActivate) parts.push(`利用停止の解除 ${nActivate}件`);
+            if (nSuspend) parts.push(`利用停止 ${nSuspend}件`);
+            if (nDelete) parts.push(`削除 ${nDelete}件`);
+            let confirmText = `${parts.join('、')} を実行しますか？`;
+            if (nDelete) confirmText += '\n\n削除したデータは元に戻せません。';
+            if (!await showConfirm(confirmText)) return;
+
+            tcsvExecuting = true;
+            renderTenantCsvPreview();
+            let invited = 0, activated = 0, suspendedCount = 0, deletedCount = 0, failed = 0;
+            try {
+                for (const row of targets) {
+                    try {
+                        if (row.action === 'invite') {
+                            const inviteData = {
+                                email: row.email,
+                                role: row.role,
+                                tenantId: currentTenantId,
+                                schoolId: row.schoolId,
+                                createdBy: auth.currentUser.uid,
+                                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                            };
+                            if (row.classId) inviteData.classId = row.classId;
+                            await db.collection('whitelist').doc(row.email).set(inviteData);
+                            row.message = '招待を作成しました';
+                            invited++;
+                        } else if (row.action === 'activate') {
+                            await db.collection('users').doc(row.targetUid).update({ suspended: false });
+                            await gbAudit('csv_user_activate', 'user', row.targetUid, row.targetName || row.email, `メール: ${row.email}`, { schoolId: row.targetSchoolId || null, tenantId: currentTenantId });
+                            row.message = '利用停止を解除しました';
+                            activated++;
+                        } else if (row.action === 'suspend') {
+                            await db.collection('users').doc(row.targetUid).update({ suspended: true });
+                            await gbAudit('csv_user_suspend', 'user', row.targetUid, row.targetName || row.email, `メール: ${row.email}`, { schoolId: row.targetSchoolId || null, tenantId: currentTenantId });
+                            row.message = '利用停止にしました';
+                            suspendedCount++;
+                        } else if (row.action === 'invite_delete') {
+                            await db.collection('whitelist').doc(row.email).delete();
+                            await gbAudit('csv_user_delete', 'invite', row.email, row.email, 'CSV一括処理で招待を取り消し', { schoolId: row.schoolId || null, tenantId: currentTenantId });
+                            row.message = '招待を取り消しました';
+                            deletedCount++;
+                        } else if (row.action === 'delete') {
+                            const result = await executeTenantCsvDeleteUser(row);
+                            row.message = result.message;
+                            if (!result.profileDeleted) {
+                                row._keepMessage = true;
+                                throw new Error('プロフィール文書の削除に失敗しました');
+                            }
+                            deletedCount++;
+                        }
+                        row.status = 'done';
+                    } catch (e) {
+                        console.error(e);
+                        row.status = 'error';
+                        if (!row._keepMessage) row.message = '処理に失敗しました: ' + e.message;
+                        failed++;
+                    }
+                    renderTenantCsvPreview();
+                }
+            } finally {
+                tcsvExecuting = false;
+            }
+            if (invited > 0) {
+                await gbAudit('invite_create', 'invite', '', 'CSV一括招待', `${invited}件作成`);
+            }
+            const summaryParts = [];
+            if (invited) summaryParts.push(`招待 ${invited}件`);
+            if (activated) summaryParts.push(`有効化 ${activated}件`);
+            if (suspendedCount) summaryParts.push(`利用停止 ${suspendedCount}件`);
+            if (deletedCount) summaryParts.push(`削除 ${deletedCount}件`);
+            showTenantCsvMessage(
+                (summaryParts.length ? summaryParts.join('、') + ' を実行しました' : '実行できた処理はありませんでした') +
+                (failed ? `。${failed}件は失敗しました` : ''),
+                failed === 0 && summaryParts.length > 0
+            );
+            renderTenantCsvPreview();
+            if (typeof loadTenantUsers === 'function') loadTenantUsers();
+        }
+
     </script>
 <footer class="text-center text-gray-500 text-sm py-6">© <span class="gb-year"></span> GakuBoard</footer>
     <script>document.querySelectorAll('.gb-year').forEach(function(el){ el.textContent = new Date().getFullYear(); });</script>
