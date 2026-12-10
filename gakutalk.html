@@ -87,6 +87,16 @@
                     <p class="text-gray-400 text-sm py-2">読み込み中...</p>
                 </div>
             </div>
+
+            <!-- Invited Channels Section (v3.10: クラスをまたぐチャネル招待) -->
+            <div id="invited-section" class="hidden">
+                <div class="flex items-center justify-between mt-10 mb-4">
+                    <h2 class="text-xl font-bold text-gray-800">招待されたチャネル</h2>
+                </div>
+                <div id="invited-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <p class="text-gray-400 text-sm">読み込み中...</p>
+                </div>
+            </div>
         </div>
 
         <!-- Group Detailed View (Hidden initially) -->
@@ -127,6 +137,7 @@
                             <button id="btn-toggle-search" class="text-sm border rounded-lg px-3 py-2 text-gray-600 hover:bg-gray-50" title="チャンネル内を検索">検索</button>
                             <button id="btn-announce-only" class="text-sm border rounded-lg px-3 py-2 text-gray-600 hover:bg-gray-50" title="お知らせだけを表示">お知らせのみ</button>
                             <button id="btn-read-receipts" class="text-sm border rounded-lg px-3 py-2 text-gray-600 hover:bg-gray-50 hidden" title="メンバーの既読状況">既読状況</button>
+                            <button id="btn-invite-member" class="text-sm border rounded-lg px-3 py-2 text-gray-600 hover:bg-gray-50 hidden" title="同じテナントの別クラスのメンバーを招待・管理">メンバー</button>
                             <button id="btn-start-meeting" onclick="startMeeting()" class="bg-green-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-green-700 flex items-center gap-2 shadow-sm transition">
                                 <span><i class="fa-solid fa-video"></i></span> 会議を開始
                             </button>
@@ -163,6 +174,8 @@
                         </div>
                         <button id="btn-cancel-reply" class="text-gray-400 hover:text-gray-600 leading-none">×</button>
                     </div>
+
+                    <div id="dm-send-blocked-notice" class="hidden mb-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-sm text-amber-800" role="status">学校の設定で、この会話への送信は停止中です</div>
 
                     <!-- Poll panel -->
                     <div id="poll-panel" class="hidden mb-3 border rounded-xl p-3 bg-gray-50">

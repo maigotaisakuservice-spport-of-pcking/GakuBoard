@@ -218,6 +218,10 @@ let pendingMentions = {};      // name -> uid (補完で選んだメンション
 let pendingChannelSelect = null; // {chanId, msgId} (ブックマーク/ディープリンク用)
 let pendingJumpId = null;
 let isDmMode = false;
+let isInvitedMode = false;      // v3.10: 招待されたチャネル (クラス外) を表示中か
+let gtInvitedChannels = {};     // v3.10: channelId -> 招待されたチャネルの文書データ
+let gtChannelsById = {};        // v3.10: channelId -> チャネル文書データ (一覧で見た分。招待可否判定とメンバー表示の元)
+let gtClassNameCache = {};      // v3.10: classId -> クラス名 (招待チャネルの所属表示用)
 let gtDmPartnerUid = null;
 let gtAllowStudentDm = false;          // 学校設定 allowStudentDm。未読込・失敗時は安全側の禁止
 let gtStudentDmSettingPromise = null;  // 学校設定は表示時に1回だけ読む
@@ -280,6 +284,7 @@ auth.onAuthStateChanged(async user => {
         gtLoadStudentDmSetting();
         loadGroups(); // キャッシュがあれば即描画、裏で最新化
         loadDmList();
+        loadInvitedChannels();
         gtInitDeepLink();
         refreshProfile(user.uid); // プロフィールの裏最新化 (所属が変わったら一覧も再取得)
         return;
@@ -309,6 +314,7 @@ auth.onAuthStateChanged(async user => {
         gtLoadStudentDmSetting();
         loadGroups();
         loadDmList();
+        loadInvitedChannels();
         gtInitDeepLink();
     } else {
         await showDialog('プロフィールが見つかりませんでした。ログイン画面に戻ります。');
@@ -902,10 +908,174 @@ async function gtCreateOrOpenDm(partnerUid, partnerName, partnerRole) {
     }
 }
 
+// ============================================================
+// クラスをまたぐチャネル招待 (v3.10): 同じテナント内の別クラスのユーザーが
+// channels.memberUids に招待されたチャネル。ホームクラスのチャネルは
+// 従来のグループ画面で扱うため、ここでは「自分の所属クラスではない
+// チャネル」だけを対象にする。一覧取得はクエリ1本 (tenantId 一致 +
+// memberUids array-contains) で、リスナーは張らない (負荷制約)。
+// 複合インデックス未作成の環境では array-contains 単独に落として
+// 手元でテナントを絞る (DM 一覧クエリの前例と同じ考え方)。
+// ============================================================
+function gtIsInvitedMember(data) {
+    return !!(data && currentUser && Array.isArray(data.memberUids)
+        && data.memberUids.includes(currentUser.uid));
+}
+
+// このチャネルへ招待できるか (作成者本人、またはスタッフ)。
+// 実際に許可される範囲はルール v3.10 (channelMembersUpdateAllowed) が決める。
+// userData.schoolId はログイン時に実効値へ正規化済み。
+function gtCanInvite(data) {
+    if (!data || !userData || !currentUser || data.type === 'dm') return false;
+    if (userData.role === 'super_admin') return true;
+    if (data.createdBy && data.createdBy === currentUser.uid) return true;
+    if (userData.role === 'tenant_admin' && data.tenantId && userData.tenantId
+        && data.tenantId === userData.tenantId) return true;
+    if ((userData.role === 'teacher' || userData.role === 'school_admin')
+        && data.schoolId && userData.schoolId && data.schoolId === userData.schoolId) return true;
+    return false;
+}
+
+// ヘッダーの「メンバー」ボタンの表示制御: 招待できる人と、招待メンバー
+// 本人 (メンバー確認・退出のため) にだけ出す。DM では常に出さない。
+function gtUpdateMemberButton() {
+    const btn = document.getElementById('btn-invite-member');
+    if (!btn) return;
+    const data = currentChannelId ? gtChannelsById[currentChannelId] : null;
+    const show = !isDmMode && !!data && data.type !== 'dm'
+        && (gtCanInvite(data) || gtIsInvitedMember(data));
+    btn.classList.toggle('hidden', !show);
+}
+
+async function gtClassName(classId) {
+    if (!classId) return '';
+    if (gtClassNameCache[classId] !== undefined) return gtClassNameCache[classId];
+    const g = gtLastGroups.find(x => x.id === classId);
+    if (g) { gtClassNameCache[classId] = g.name || ''; return gtClassNameCache[classId]; }
+    try {
+        const d = await db.collection('classes').doc(classId).get();
+        gtClassNameCache[classId] = d.exists ? (d.data().name || '') : '';
+    } catch (e) {
+        gtClassNameCache[classId] = '';
+    }
+    return gtClassNameCache[classId];
+}
+
+async function loadInvitedChannels() {
+    const section = document.getElementById('invited-section');
+    const list = document.getElementById('invited-list');
+    if (!section || !list || !currentUser || !userData) return;
+    // super_admin は全クラスをグループ一覧で見られるため対象外。
+    // tenantId の無いユーザーも対象外 (クエリが成立しない)。
+    if (!userData.tenantId || userData.role === 'super_admin') {
+        section.classList.add('hidden');
+        return;
+    }
+    try {
+        let snap;
+        try {
+            snap = await db.collection('channels')
+                .where('tenantId', '==', userData.tenantId)
+                .where('memberUids', 'array-contains', currentUser.uid).get();
+        } catch (e) {
+            console.warn('招待チャネルの取得に失敗したため、絞り込みを緩めて再試行します:', e);
+            snap = await db.collection('channels')
+                .where('memberUids', 'array-contains', currentUser.uid).get();
+        }
+        const homeClassIds = new Set(gtLastGroups.map(g => g.id));
+        gtInvitedChannels = {};
+        const items = [];
+        snap.forEach(d => {
+            const data = d.data();
+            if (data.type === 'dm') return;
+            if (data.tenantId !== userData.tenantId) return;
+            if (data.classId && homeClassIds.has(data.classId)) return; // 自分のクラスは通常一覧で見る
+            gtInvitedChannels[d.id] = data;
+            gtChannelsById[d.id] = data;
+            items.push({ id: d.id, data: data });
+        });
+        if (items.length === 0) {
+            section.classList.add('hidden');
+            list.innerHTML = '';
+            return;
+        }
+        for (const it of items) it.className = await gtClassName(it.data.classId);
+        items.sort((a, b) => (a.data.name || '') < (b.data.name || '') ? -1 : 1);
+        section.classList.remove('hidden');
+        list.innerHTML = '';
+        items.forEach(({ id, data, className }) => {
+            const card = document.createElement('div');
+            card.className = "bg-white p-4 rounded-2xl shadow-sm border border-gray-100 cursor-pointer transition hover:shadow-md hover:border-indigo-300 flex items-center justify-between gap-2";
+            card.onclick = () => enterInvitedChannel(id);
+            card.innerHTML = `
+                <div class="flex items-center gap-2 min-w-0">
+                    <span class="text-xs font-bold px-2 py-1 rounded bg-purple-50 text-purple-600">招待</span>
+                    <div class="min-w-0">
+                        <p class="font-bold text-gray-800 truncate"># ${escapeHtml(data.name || 'チャネル')}</p>
+                        <p class="text-xs text-gray-400 truncate">${escapeHtml(className || 'クラス')} のチャネル</p>
+                    </div>
+                </div>
+                <span id="invited-badge-${id}"></span>
+            `;
+            list.appendChild(card);
+        });
+        // 未読バッジ (裏で計算。DM 一覧と同じ方式)
+        for (const { id } of items) {
+            const count = await gtComputeUnread(id);
+            const el = document.getElementById('invited-badge-' + id);
+            if (el) el.innerHTML = gtBadgeHtml(count, !!gtMuted[id]);
+        }
+        gtSaveUnreadCache();
+        gtUpdateTitleBadge();
+    } catch (e) {
+        console.warn('招待されたチャネルの読み込みに失敗しました:', e);
+        section.classList.add('hidden');
+    }
+}
+
+function enterInvitedChannel(chanId) {
+    const data = gtInvitedChannels[chanId];
+    if (!data) return;
+    isDmMode = false;
+    isInvitedMode = true;
+    gtDmPartnerUid = null;
+    currentGroupId = null;
+    gtChannelsById[chanId] = data;
+    gtChannelTopics[chanId] = data.topic || '';
+    gtChannelNames[chanId] = data.name || '';
+
+    document.getElementById('group-list-screen').classList.add('hidden');
+    document.getElementById('chat-screen').classList.remove('hidden');
+    const className = gtClassNameCache[data.classId] || '';
+    document.getElementById('selected-group-name').textContent = className ? `${className}（招待）` : '招待されたチャネル';
+    document.getElementById('btn-add-channel').classList.add('hidden');
+    document.getElementById('btn-start-meeting').classList.add('hidden');
+
+    const list = document.getElementById('channel-list');
+    list.innerHTML = '';
+    const div = document.createElement('div');
+    div.className = "flex items-center group";
+    div.dataset.chanId = chanId;
+    const btn = document.createElement('button');
+    btn.className = "flex-grow text-left px-3 py-2 rounded text-sm font-medium transition bg-indigo-50 text-indigo-700 font-bold flex items-center justify-between gap-1";
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = `# ${data.name || 'チャネル'}`;
+    const badgeSpan = document.createElement('span');
+    badgeSpan.id = 'chan-badge-' + chanId;
+    badgeSpan.innerHTML = gtBadgeHtml(gtUnread[chanId] || 0, !!gtMuted[chanId]);
+    btn.appendChild(nameSpan);
+    btn.appendChild(badgeSpan);
+    div.appendChild(btn);
+    list.appendChild(div);
+
+    selectChannel(chanId, data.name || 'チャネル');
+}
+
 function enterDm(chanId) {
     const data = gtDmChannels[chanId];
     if (!data) return;
     isDmMode = true;
+    isInvitedMode = false;
     currentGroupId = null;
     gtDmPartnerUid = (data.memberUids || []).find(u => u !== currentUser.uid) || null;
     // チャンネル文書に役割情報 (memberRoles) があれば取り込む。相手が一度も
@@ -981,6 +1151,7 @@ function gtInitDeepLink() {
 
 function enterGroup(groupId, groupName) {
     isDmMode = false;
+    isInvitedMode = false;
     gtDmPartnerUid = null;
     currentGroupId = groupId;
     document.getElementById('group-list-screen').classList.add('hidden');
@@ -1004,6 +1175,7 @@ function exitGroup() {
     currentGroupId = null;
     currentChannelId = null;
     isDmMode = false;
+    isInvitedMode = false;
     gtDmPartnerUid = null;
     gtUpdateDmComposerState();
     if (msgUnsubscribe) msgUnsubscribe();
@@ -1014,6 +1186,7 @@ function exitGroup() {
     document.getElementById('group-list-screen').classList.remove('hidden');
     loadGroups();
     loadDmList();
+    loadInvitedChannels();
 }
 
 // クラス名簿 (先生・学校管理者のみ取得可能)。メンション候補と既読状況の元にする。
@@ -1084,6 +1257,7 @@ function loadChannels(groupId) {
             snap.forEach(doc => {
                 const data = doc.data();
                 chanIds.push(doc.id);
+                gtChannelsById[doc.id] = data;
                 gtChannelTopics[doc.id] = data.topic || '';
                 gtChannelNames[doc.id] = data.name || '';
                 const div = document.createElement('div');
@@ -1190,6 +1364,10 @@ async function createDefaultChannel(groupId) {
             schoolId: schoolId,
             tenantId: userData.tenantId,
             name: "一般",
+            // v3.10: クラスをまたぐ招待のため、作成者と招待メンバー置き場を持たせる
+            createdBy: currentUser.uid,
+            memberUids: [],
+            memberNames: {},
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
     } catch (e) {
@@ -1207,6 +1385,10 @@ async function createNewChannel() {
             schoolId: userData.schoolId,
             tenantId: userData.tenantId,
             name: name,
+            // v3.10: クラスをまたぐ招待のため、作成者と招待メンバー置き場を持たせる
+            createdBy: currentUser.uid,
+            memberUids: [],
+            memberNames: {},
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
     } catch (e) {
@@ -1279,6 +1461,9 @@ function selectChannel(chanId, chanName) {
         announceWrap.classList.add('hidden');
         announceWrap.classList.remove('flex');
     }
+
+    // メンバー (招待) ボタンの表示制御 (v3.10)
+    gtUpdateMemberButton();
 
     // サイドバーの選択状態
     document.querySelectorAll('#channel-list [data-chan-id]').forEach(div => {
@@ -2198,6 +2383,9 @@ function renderBookmarksPanel() {
                 pendingChannelSelect = { chanId: bm.channelId, msgId: bm.messageId };
                 const g = gtLastGroups.find(x => x.id === bm.groupId);
                 enterGroup(bm.groupId, bm.groupName || (g ? g.name : 'グループ'));
+            } else if (gtInvitedChannels[bm.channelId]) {
+                // v3.10: 招待チャネル内のブックマーク
+                enterInvitedChannel(bm.channelId);
             }
         };
         body.appendChild(row);
@@ -2253,6 +2441,210 @@ function renderReceipts() {
         row.innerHTML = `<span class="text-sm font-medium text-gray-800">${escapeHtml(r.name)}</span><span class="text-xs ${cls}">${status}${timeStr ? ` ・ ${escapeHtml(timeStr)}` : ''}</span>`;
         body.appendChild(row);
     });
+}
+
+// ============================================================
+// チャネルのメンバー管理 (v3.10): 招待・招待メンバーの削除・本人の退出。
+// 招待はメールアドレス指定で、検索は users への1クエリ。users の read
+// ルール上、証明できる範囲はロールで異なる:
+//   - super_admin / tenant_admin: email + テナント (チャネルの tenantId)
+//   - 先生 / 学校管理者: 自校のユーザーまでしか証明できないため schoolId も
+//     付ける (同じ学校内なら別クラスでも招待できる。他校のユーザーの
+//     招待はテナント管理者が行う)
+// 追加・削除は channels 文書の memberUids / memberNames だけを更新する
+// (許可範囲はルール v3.10 の channelMembersUpdateAllowed が決める)。
+// ============================================================
+function gtCurrentChannelData() {
+    return currentChannelId ? gtChannelsById[currentChannelId] : null;
+}
+
+async function gtFindInvitableUser(email, chanData) {
+    const tenantId = (chanData && chanData.tenantId) || userData.tenantId;
+    if (!tenantId) return null;
+    let q = db.collection('users').where('email', '==', email).where('tenantId', '==', tenantId);
+    if (userData.role === 'teacher' || userData.role === 'school_admin') {
+        if (!userData.schoolId) return null;
+        q = q.where('schoolId', '==', userData.schoolId);
+    }
+    const snap = await q.limit(1).get();
+    if (snap.empty) return null;
+    const d = snap.docs[0];
+    const u = d.data();
+    if (u.tenantId !== tenantId) return null;
+    return { uid: d.id, name: u.name || u.displayName || 'メンバー', role: u.role || '' };
+}
+
+function gtOpenMembersPanel() {
+    if (!currentChannelId || isDmMode) return;
+    gtOpenSidePanel('チャンネルのメンバー', 'members');
+    renderMembersPanel();
+}
+
+function renderMembersPanel(statusMsg) {
+    const body = document.getElementById('side-panel-body');
+    if (!body) return;
+    const data = gtCurrentChannelData();
+    body.innerHTML = '';
+    if (!data) {
+        body.innerHTML = '<p class="text-sm text-gray-400">チャネル情報を読み込めませんでした</p>';
+        return;
+    }
+    const canInvite = gtCanInvite(data);
+    const memberUids = Array.isArray(data.memberUids) ? data.memberUids : [];
+    const memberNames = data.memberNames || {};
+
+    if (statusMsg) {
+        const p = document.createElement('p');
+        p.className = "text-sm text-green-700 bg-green-50 border border-green-100 rounded-lg px-3 py-2";
+        p.textContent = statusMsg;
+        body.appendChild(p);
+    }
+
+    if (canInvite) {
+        const box = document.createElement('div');
+        box.className = "border rounded-xl p-3 space-y-2";
+        const title = document.createElement('p');
+        title.className = "text-sm font-bold text-gray-700";
+        title.textContent = 'メンバーを招待';
+        box.appendChild(title);
+        const note = document.createElement('p');
+        note.className = "text-xs text-gray-400";
+        note.textContent = (userData.role === 'teacher' || userData.role === 'school_admin')
+            ? '同じ学校に登録されているユーザーを、メールアドレスで招待できます（別クラスでも招待できます）。'
+            : '同じテナントに登録されているユーザーを、メールアドレスで招待できます。';
+        box.appendChild(note);
+        const row = document.createElement('div');
+        row.className = "flex gap-2";
+        const input = document.createElement('input');
+        input.type = 'email';
+        input.placeholder = 'メールアドレス';
+        input.className = "flex-grow border rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500";
+        const btn = document.createElement('button');
+        btn.className = "bg-indigo-600 text-white text-sm px-4 py-1.5 rounded-lg font-bold hover:bg-indigo-700 flex-shrink-0";
+        btn.textContent = '招待';
+        btn.onclick = () => gtInviteByEmail(input.value);
+        row.appendChild(input);
+        row.appendChild(btn);
+        box.appendChild(row);
+        body.appendChild(box);
+    }
+
+    const head = document.createElement('p');
+    head.className = "text-xs font-bold text-gray-400 uppercase tracking-wider";
+    head.textContent = '招待メンバー' + (memberUids.length > 0 ? ` (${memberUids.length})` : '');
+    body.appendChild(head);
+    if (memberUids.length === 0) {
+        const p = document.createElement('p');
+        p.className = "text-sm text-gray-400";
+        p.textContent = '招待されたメンバーはまだいません。クラス所属のメンバーは通常どおり参加できます。';
+        body.appendChild(p);
+    }
+    memberUids.forEach(uid => {
+        const rowEl = document.createElement('div');
+        rowEl.className = "flex items-center justify-between border rounded-xl px-3 py-2";
+        const name = memberNames[uid] || (gtMembers[uid] && gtMembers[uid].name) || 'メンバー';
+        const span = document.createElement('span');
+        span.className = "text-sm font-medium text-gray-800";
+        span.textContent = uid === currentUser.uid ? `${name}（自分）` : name;
+        rowEl.appendChild(span);
+        if (canInvite && uid !== currentUser.uid) {
+            const rm = document.createElement('button');
+            rm.className = "text-xs text-gray-400 hover:text-red-600 flex-shrink-0 ml-2";
+            rm.textContent = '外す';
+            rm.onclick = () => gtRemoveMember(uid, name);
+            rowEl.appendChild(rm);
+        }
+        body.appendChild(rowEl);
+    });
+
+    // 招待メンバーとして参加している本人の退出 (自クラス所属なら通常参加が
+    // 優先されるため、クラス外からの参加の場合だけ出す)
+    if (memberUids.includes(currentUser.uid)
+        && !gtLastGroups.some(g => g.id === data.classId)) {
+        const leave = document.createElement('button');
+        leave.className = "w-full text-sm border border-red-200 text-red-600 rounded-lg px-3 py-2 hover:bg-red-50";
+        leave.textContent = 'このチャネルから退出する';
+        leave.onclick = () => gtLeaveChannel();
+        body.appendChild(leave);
+    }
+}
+
+async function gtInviteByEmail(rawEmail) {
+    const data = gtCurrentChannelData();
+    if (!data || !currentChannelId) return;
+    const email = (rawEmail || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+        await showDialog('メールアドレスを入力してください');
+        return;
+    }
+    let target = null;
+    try {
+        target = await gtFindInvitableUser(email, data);
+    } catch (e) {
+        console.warn('招待先の検索に失敗しました:', e);
+    }
+    if (!target) {
+        await showDialog('そのメールアドレスのユーザーが見つかりませんでした。同じテナントに登録されているか'
+            + ((userData.role === 'teacher' || userData.role === 'school_admin') ? '、同じ学校のユーザーか' : '')
+            + 'を確認してください。');
+        return;
+    }
+    if (target.uid === currentUser.uid) {
+        await showDialog('自分自身は招待できません');
+        return;
+    }
+    const memberUids = Array.isArray(data.memberUids) ? data.memberUids : [];
+    if (memberUids.includes(target.uid)) {
+        await showDialog('そのユーザーは既に招待メンバーです');
+        return;
+    }
+    try {
+        const update = { memberUids: firebase.firestore.FieldValue.arrayUnion(target.uid) };
+        update['memberNames.' + target.uid] = target.name;
+        await db.collection('channels').doc(currentChannelId).update(update);
+        data.memberUids = [...memberUids, target.uid];
+        data.memberNames = Object.assign({}, data.memberNames || {}, { [target.uid]: target.name });
+        renderMembersPanel(`${target.name} さんを招待しました`);
+    } catch (e) {
+        console.error(e);
+        await showDialog('招待に失敗しました: ' + e.message);
+    }
+}
+
+async function gtRemoveMember(uid, name) {
+    const data = gtCurrentChannelData();
+    if (!data || !currentChannelId) return;
+    if (!(await showConfirm(`${name} さんをこのチャネルの招待メンバーから外しますか？`))) return;
+    try {
+        const update = { memberUids: firebase.firestore.FieldValue.arrayRemove(uid) };
+        update['memberNames.' + uid] = firebase.firestore.FieldValue.delete();
+        await db.collection('channels').doc(currentChannelId).update(update);
+        data.memberUids = (data.memberUids || []).filter(u => u !== uid);
+        if (data.memberNames) delete data.memberNames[uid];
+        renderMembersPanel(`${name} さんを外しました`);
+    } catch (e) {
+        console.error(e);
+        await showDialog('メンバーの削除に失敗しました: ' + e.message);
+    }
+}
+
+async function gtLeaveChannel() {
+    const data = gtCurrentChannelData();
+    if (!data || !currentChannelId) return;
+    if (!(await showConfirm('このチャネルから退出しますか？再度参加するには招待が必要です。'))) return;
+    const chanId = currentChannelId;
+    try {
+        const update = { memberUids: firebase.firestore.FieldValue.arrayRemove(currentUser.uid) };
+        update['memberNames.' + currentUser.uid] = firebase.firestore.FieldValue.delete();
+        await db.collection('channels').doc(chanId).update(update);
+    } catch (e) {
+        console.error(e);
+        await showDialog('退出に失敗しました: ' + e.message);
+        return;
+    }
+    delete gtInvitedChannels[chanId];
+    gtCloseSidePanel();
+    exitGroup();
 }
 
 // ============================================================
@@ -2493,6 +2885,8 @@ function initComposer() {
         gtOpenSidePanel('既読状況', 'receipts');
         renderReceipts();
     });
+    // メンバー (招待) パネル (v3.10)
+    document.getElementById('btn-invite-member').addEventListener('click', gtOpenMembersPanel);
     document.getElementById('btn-close-side-panel').addEventListener('click', gtCloseSidePanel);
     // Escape キーでもサイドパネルを閉じられるようにする (× が押せない状況への備え)
     document.addEventListener('keydown', (e) => {
@@ -2522,7 +2916,7 @@ function initComposer() {
 
 // Meeting
 function startMeeting() {
-    if (!currentChannelId || isDmMode) return;
+    if (!currentChannelId || isDmMode || isInvitedMode) return;
     const url = `meeting.html?groupId=${encodeURIComponent(currentGroupId)}&channelId=${encodeURIComponent(currentChannelId)}`;
     window.open(url, '_blank', 'width=1200,height=800');
 }

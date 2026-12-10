@@ -298,6 +298,46 @@ match /databases/{database}/documents {
 //   返すだけにし、js/ai-crypto.js は廃止スタブ化。付与・取り消しは
 //   super-admin.html が grantedUids を編集する。既存の envelope 形式の
 //   文書は、super_admin が新しいキーを保存し直した時点で置き換わる。
+// v3.10 (2026-12-10, GAKU-Talk クラスをまたぐチャネル招待):
+//   クラス単位のチャネルに、同じテナント内の別クラスのユーザーを招待して
+//   参加できる仕組みを追加する。招待された追加メンバーは channels 文書の
+//   memberUids（uid の配列。DM の memberUids と同じフィールド名だが、
+//   type == 'dm' の文書とは分岐で区別する）に保持し、表示名は memberNames
+//   （uid → 氏名のマップ。DM と同じ方式）に持つ。ホームクラスのメンバーは
+//   従来どおり暗黙メンバーで、既存分岐は一切変更しない（追加のみ）。
+//   (1) channels の read に channelInvitedMemberDoc() を追加: 同一テナント
+//       (resource.tenantId == 自分の tenantId) かつ自分の uid が memberUids
+//       に含まれる場合に許可する。テナントをまたぐ読み取りはこの分岐でも
+//       生じない。既存の memberUids 分岐 (DM 一覧・ディープリンク用) は不変。
+//   (2) messages の read / create と、リアクション・投票の update 分岐に
+//       channelInvitedMember(channelId)（親チャネル文書の get() で同じ判定）
+//       を追加する。create の senderId 本人限定・createdAt == request.time・
+//       announce / pinned / audioData のガードは従来どおり全員に効く。
+//   (3) reads の read / create / update にも同じ分岐を追加する。招待メンバーが
+//       自分の既読文書 (reads/{自分の uid}) を書けなければ、未読バッジが
+//       永続化して消えず、既読状況・入力中表示も成立しないため（読み書きの
+//       実働に必要な最小追加）。
+//   (4) channels の update に「memberUids / memberNames だけを変更する
+//       更新」を作成者本人・チャンネルの学校の先生/学校管理者・チャンネルの
+//       テナントのテナント管理者・本人の退出に限って許可する分岐を追加する
+//       (channelMembersUpdateAllowed())。それ以外のフィールド変更は従来
+//       分岐のまま。super_admin は従来分岐で全て可能。
+//   割り切り（既存方針と同じ）:
+//   ・追加される uid が本当に自テナントのユーザーかは、ルール言語では
+//     配列を走査して個別に get() 照合できないため検証しない。招待 UI が
+//     「email + 自テナント」で検索して実在する自テナントのユーザーだけを
+//     追加することで担保する（whitelist の linkedStudentIds と同じ考え方）。
+//   ・本人の退出は「変更後の memberUids に自分がおらず、要素数がちょうど
+//     1つ減っている」ことで判定する。要素単位の差分走査ができないため、
+//     自分以外の要素の同時入れ替えまでは検出できない（A-6 等と同方針の
+//     割り切り。実行できるのは招待メンバー本人が自分の枠と引き換えに
+//     1回だけに限られ、影響は表示名 (memberNames) と参加可否の範囲）。
+//   アプリ側: チャネル作成時に createdBy / memberUids / memberNames を
+//   付ける。createdBy の無い既存文書では「作成者による招待」だけが無効で、
+//   スタッフによる招待は従来どおり可能。招待された側の一覧は
+//   tenantId 一致 + memberUids array-contains のクエリ1本（複合インデックス
+//   を firestore.indexes.json に追加。未作成環境向けに array-contains 単独
+//   ＋手元でテナント絞り込みのフォールバックも持つ）。
 // ============================================================
 
 // --- Helper Functions ---
@@ -568,6 +608,56 @@ return hasUserDoc() && (
 || (hasRole('tenant_admin') && ('tenantId' in channelData(channelId)) && ('tenantId' in userData()) && channelData(channelId).tenantId == userData().tenantId)
 // v3.5 (i): チャンネル文書に tenantId が無い旧文書向けに、所属クラス経由でも判定する
 || (hasRole('tenant_admin') && ('classId' in channelData(channelId)) && classTenantIsMine(channelData(channelId).classId))
+);
+}
+
+// v3.10: クラスをまたぐチャネル招待のメンバー判定（親チャネル文書の get() 版。
+// messages / reads のサブコレクションから使う）。同一テナントであることと、
+// 自分の uid が memberUids に含まれることの両方を要求する。DM 文書は
+// tenantId を持たないため 'in' ガードで自動的に不一致に倒れるが、
+// 意図を明確にするため type == 'dm' の除外も明示する。全参照にガード付き。
+function channelInvitedMember(channelId) {
+return hasUserDoc() && channelDocExists(channelId)
+&& (!('type' in channelData(channelId)) || channelData(channelId).type != 'dm')
+&& ('tenantId' in channelData(channelId)) && ('tenantId' in userData())
+&& channelData(channelId).tenantId == userData().tenantId
+&& ('memberUids' in channelData(channelId)) && (channelData(channelId).memberUids is list)
+&& (request.auth.uid in channelData(channelId).memberUids);
+}
+
+// v3.10: 同じ判定の channels 本体 read 用（resource = チャネル文書）。
+function channelInvitedMemberDoc() {
+return hasUserDoc()
+&& (!('type' in resource.data) || resource.data.type != 'dm')
+&& ('tenantId' in resource.data) && ('tenantId' in userData())
+&& resource.data.tenantId == userData().tenantId
+&& ('memberUids' in resource.data) && (resource.data.memberUids is list)
+&& (request.auth.uid in resource.data.memberUids);
+}
+
+// v3.10: channels の「memberUids / memberNames だけを変更する update」の許可判定。
+// 作成者本人、チャンネルの学校の先生・学校管理者、チャンネルのテナントの
+// テナント管理者に加え、招待メンバー本人の退出（自分の uid を外すだけの
+// 変更）も許可する。それ以外のフィールドに触れる更新はこの分岐では通らない
+// （従来分岐が別途評価される）。DM は type で除外する（DM のメンバー構成は
+// 従来どおり変更不可）。
+function channelMembersUpdateAllowed() {
+return hasUserDoc()
+&& (!('type' in resource.data) || resource.data.type != 'dm')
+&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'memberNames'])
+&& (
+// 作成者本人（createdBy の無い既存文書ではこの分岐だけが無効）
+(('createdBy' in resource.data) && resource.data.createdBy == request.auth.uid)
+// チャンネルの学校の先生・学校管理者
+|| ((hasRole('teacher') || hasRole('school_admin')) && ('schoolId' in resource.data) && ('schoolId' in userData()) && resource.data.schoolId == userData().schoolId)
+// チャンネルのテナントのテナント管理者
+|| (hasRole('tenant_admin') && ('tenantId' in resource.data) && ('tenantId' in userData()) && resource.data.tenantId == userData().tenantId)
+// 本人の退出: 自分が招待メンバーで、変更後のリストに自分がおらず、
+// 要素数がちょうど1つ減っている場合のみ（割り切りの詳細は冒頭の v3.10 履歴）
+|| (('memberUids' in resource.data) && (resource.data.memberUids is list) && (request.auth.uid in resource.data.memberUids)
+&& ('memberUids' in request.resource.data) && (request.resource.data.memberUids is list)
+&& !(request.auth.uid in request.resource.data.memberUids)
+&& request.resource.data.memberUids.size() == resource.data.memberUids.size() - 1)
 );
 }
 
@@ -1280,7 +1370,10 @@ allow read: if isSuperAdmin() || docSchoolIsMine() || docClassIsMine() || (hasRo
 // 評価されるため証明可能性の問題はない）で従来どおり保護される。
 || (isAuthenticated()
 && ('memberUids' in resource.data) && (resource.data.memberUids is list)
-&& (request.auth.uid in resource.data.memberUids));
+&& (request.auth.uid in resource.data.memberUids))
+// v3.10: クラスをまたぐ招待メンバー（同一テナント + memberUids 所属）。
+// 上の DM 向け分岐とは別に、テナント一致を要求する分岐を明示する。
+|| channelInvitedMemberDoc();
 allow create: if isSuperAdmin()
 || (hasRole('tenant_admin') && newDocTenantIsMine())
 || ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine())
@@ -1299,12 +1392,18 @@ allow update: if isAuthenticated() && ('type' in resource.data) && resource.data
 && (request.auth.uid in resource.data.memberUids)
 && request.resource.data.type == resource.data.type
 && request.resource.data.memberUids == resource.data.memberUids;
+// v3.10: クラスをまたぐ招待のメンバー管理（memberUids / memberNames のみの
+// 変更）。作成者・自校スタッフ・自テナント管理者・本人の退出だけに許可する。
+// チャネル名や topic 等の変更は従来分岐のまま（この分岐では通らない）。
+allow update: if channelMembersUpdateAllowed();
 
 match /messages/{messageId} {
 // 所属判定は親チャンネル文書で行う（メッセージ文書自体に schoolId が無い場合があるため）
 // v3.4: 厳密な schoolId 一致のみだった所属判定を channelIsMine() に置き換え、
 // channels 本体の read と揃えた（トップレベル schoolId の無いユーザーでも所属で通る）。
-allow read: if isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId);
+allow read: if isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
+// v3.10: クラスをまたぐ招待メンバーも読める
+|| channelInvitedMember(channelId);
 // 送信者は本人限定。senderId / senderName の偽装と createdAt の時刻偽装を防ぐ。
 // ※ createdAt == request.time はアプリが serverTimestamp() を使う前提。
 // アプリがクライアント時刻を送っている場合はここだけ `is timestamp` に緩める必要がある（その場合は時刻偽装が残る）。
@@ -1319,7 +1418,10 @@ allow create: if hasUserDoc()
 || hasRole('teacher') || hasRole('school_admin') || isSuperAdmin())
 && (!('audioData' in request.resource.data)
 || (request.resource.data.audioData is string && request.resource.data.audioData.size() < 800000))
-&& (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId))
+&& (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
+// v3.10: クラスをまたぐ招待メンバーも送信できる（senderId 本人限定等の
+// ガードは上の条件で従来どおり全員に効く）
+|| channelInvitedMember(channelId))
 // v3.6 追補3: 既存の生徒同士 DM では、学校設定が禁止の間は新規メッセージを作れない
 && dmMessageCreateIsAllowed(channelId);
 allow update, delete: if isAuthenticated() && hasUserDoc() && (
@@ -1335,7 +1437,9 @@ request.auth.uid == resource.data.senderId
 // reactions / pollVotes フィールドだけを変更する update に限り許可する。本文・送信者・
 // 時刻など他のフィールドの変更はこの分岐では通らない（diff の affectedKeys で限定）。
 allow update: if isAuthenticated() && hasUserDoc()
-&& (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId))
+&& (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
+// v3.10: 招待メンバーもリアクション・投票ができる
+|| channelInvitedMember(channelId))
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions', 'pollVotes']);
 // v3.7 (CSV 一括削除の後片付け): テナント管理者も自テナントの発言を削除できる。
 // update は上の分岐のまま変更しない (削除だけを別文で追加する)。
@@ -1349,9 +1453,13 @@ allow delete: if isAuthenticated() && hasUserDoc() && hasRole('tenant_admin') &&
 // （未読計算・入力中表示・先生向け既読状況のため）。typingAt は入力中の短命フラグ。
 match /reads/{readerUid} {
 allow read: if isSuperAdmin() || request.auth.uid == readerUid
-|| channelIsMine(channelId) || dmChannelIsMember(channelId);
+|| channelIsMine(channelId) || dmChannelIsMember(channelId)
+// v3.10: 招待メンバーも既読状況を読める（既読パネル・入力中表示のため）
+|| channelInvitedMember(channelId);
 allow create, update: if request.auth.uid == readerUid
-&& (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId));
+&& (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
+// v3.10: 招待メンバーが自分の既読・入力中を書ける（未読バッジを消すため必須）
+|| channelInvitedMember(channelId));
 allow delete: if isSuperAdmin() || request.auth.uid == readerUid;
 // v3.7 (CSV 一括削除の後片付け): 所属チャンネルの管理者も既読を削除できる
 allow delete: if isAuthenticated() && hasUserDoc()
