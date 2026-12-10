@@ -2086,7 +2086,8 @@
             const report = await gbCsvDeleteAllUserData(db, row.targetUid, {
                 schoolId: currentSchoolId,
                 tenantId: currentTenantId,
-                targetSchoolId: row.targetSchoolId || null
+                targetSchoolId: row.targetSchoolId || null,
+                executorRole: 'school_admin'
             });
             // 招待が残っていれば取り消す (招待が無い場合も delete はそのまま成功する)
             try { await db.collection('whitelist').doc(row.email).delete(); } catch (e) { console.warn('招待の取り消しに失敗しました:', e); }

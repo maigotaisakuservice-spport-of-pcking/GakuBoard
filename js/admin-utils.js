@@ -401,7 +401,9 @@ window.gbCsvDeleteQuery = gbCsvDeleteQuery;
 
 // 1 ユーザー分のデータを uid をキーにたどって削除する (CSV 状態 0 の本体)。
 // users/{uid} 本体と whitelist は呼び出し側で削除する (結果表示を分けるため)。
-// scope: { schoolId, tenantId, targetSchoolId } — 削除クエリの所属スコープ。
+// scope: { schoolId, tenantId, targetSchoolId, executorRole } — 削除クエリの所属スコープ。
+// executorRole は実行中の管理者の role ('school_admin' / 'tenant_admin')。
+// GAKU-Talk のチャンネル列挙で、実行者の所属で証明できるクエリを選ぶために使う。
 // targetSchoolId は対象ユーザー本人の schoolId。テナント管理者は自校を持たないため、
 // 対象側の所属でクエリを絞らないとルールの所属分岐を証明できず削除が失敗する。
 // 戻り値: { deleted: [{label, count}], failed: [{label, error}] }
@@ -503,23 +505,56 @@ async function gbCsvDeleteAllUserData(db, uid, scope) {
         return n;
     });
 
-    // GAKU-Talk: 所属学校 (またはテナント) のチャンネル + 自分がメンバーの DM チャンネルをたどる。
+    // GAKU-Talk: 所属学校 (またはテナント) のチャンネル + DM チャンネルをたどる。
     // チャンネル探索は schoolId / tenantId の単一クエリにする。クラス単位の classId
     // クエリは、ルール側の分岐が親クラス文書の get() に依存していてクエリから
     // 証明できず、permission-denied になるため使わない。
+    // 通常チャンネルのクエリは「実行者の所属で証明できるもの」を使う:
+    // 学校管理者は schoolId == 自校 (docSchoolIsMine で証明可能)、テナント管理者は
+    // tenantId == 自テナント (docTenantIsMine で証明可能)。schoolScope は対象
+    // ユーザーの学校であり、テナント管理者は自校を持たないため、schoolId クエリを
+    // テナント管理者が実行しても証明できず permission-denied になる。実行者は
+    // scope.executorRole で判別する (未指定時は schoolId → tenantId の順に試し、
+    // 一方でも成功すれば列挙できたものとする。全て失敗した場合のみ本物の失敗)。
+    // DM チャンネルは channels への memberUids クエリでは列挙できない:
+    // memberUids の read 分岐は「自分 (request.auth.uid) がメンバー」の場合しか
+    // 証明できず、対象ユーザーの uid で絞ると管理者でもクエリ全体が落ちる
+    // (これが従来、対象データが無くても Talk 2カテゴリが常時失敗した原因)。
+    // そのため DM は対象ユーザーの dmIndex (文書 ID = チャンネル ID) からたどる。
+    // dmIndex の管理者 read 分岐はパス上の userId と対象ユーザーの所属で判定
+    // されるため、どちらの管理者でも証明できる。
     let channelRefs = null;
     let channelError = null;
+    let dmIndexEntries = null; // DM索引ステップと共有する (同じ list の二重発行を避ける)
     try {
         const byPath = new Map();
-        if (schoolScope) {
-            const snap = await db.collection('channels').where('schoolId', '==', schoolScope).get();
-            snap.forEach(d => byPath.set(d.ref.path, d.ref));
-        } else if (tenantScope) {
-            const snap = await db.collection('channels').where('tenantId', '==', tenantScope).get();
-            snap.forEach(d => byPath.set(d.ref.path, d.ref));
+        const candidates = [];
+        if (scope.executorRole === 'tenant_admin') {
+            if (tenantScope) candidates.push(['tenantId', tenantScope]);
+        } else if (scope.executorRole === 'school_admin') {
+            if (schoolScope) candidates.push(['schoolId', schoolScope]);
+        } else {
+            if (schoolScope) candidates.push(['schoolId', schoolScope]);
+            if (tenantScope) candidates.push(['tenantId', tenantScope]);
         }
-        const dmSnap = await db.collection('channels').where('memberUids', 'array-contains', uid).get();
-        dmSnap.forEach(d => byPath.set(d.ref.path, d.ref));
+        let enumError = null;
+        let enumOk = candidates.length === 0;
+        for (const [field, value] of candidates) {
+            try {
+                const snap = await db.collection('channels').where(field, '==', value).get();
+                snap.forEach(d => byPath.set(d.ref.path, d.ref));
+                enumOk = true;
+            } catch (e) {
+                enumError = e;
+            }
+        }
+        if (!enumOk) throw enumError;
+        const dmSnap = await db.collection('users').doc(uid).collection('dmIndex').get();
+        dmIndexEntries = dmSnap.docs.map(d => ({ ref: d.ref, channelId: d.id, partnerUid: (d.data() || {}).partnerUid || '' }));
+        for (const entry of dmIndexEntries) {
+            const cref = db.collection('channels').doc(entry.channelId);
+            byPath.set(cref.path, cref);
+        }
         channelRefs = [...byPath.values()];
     } catch (e) {
         channelError = e;
@@ -565,8 +600,13 @@ async function gbCsvDeleteAllUserData(db, uid, scope) {
 
     // DM 索引: 本人分 (users/{uid}/dmIndex) と、相手側に残る自分宛ての索引。
     await step('DM索引', async () => {
-        const snap = await db.collection('users').doc(uid).collection('dmIndex').get();
-        const entries = snap.docs.map(d => ({ ref: d.ref, channelId: d.id, partnerUid: (d.data() || {}).partnerUid || '' }));
+        // GAKU-Talk の列挙で取得済みなら使い回す。列挙が dmIndex 取得前に
+        // 失敗していた場合は従来どおりここで取得する。
+        let entries = dmIndexEntries;
+        if (!entries) {
+            const snap = await db.collection('users').doc(uid).collection('dmIndex').get();
+            entries = snap.docs.map(d => ({ ref: d.ref, channelId: d.id, partnerUid: (d.data() || {}).partnerUid || '' }));
+        }
         let n = 0;
         let ownFailed = false;
         try {

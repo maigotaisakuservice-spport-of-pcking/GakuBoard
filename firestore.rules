@@ -338,6 +338,33 @@ match /databases/{database}/documents {
 //   tenantId 一致 + memberUids array-contains のクエリ1本（複合インデックス
 //   を firestore.indexes.json に追加。未作成環境向けに array-contains 単独
 //   ＋手元でテナント絞り込みのフォールバックも持つ）。
+// v3.10 追補 (2026-12-10, CSV 一括削除の GAKU-Talk 後片付けの残件修正):
+//   本番再確認で、学校管理者の CSV 一括削除でも「GAKU-Talkの発言 / 既読」が
+//   常に失敗扱いになることが判明した。原因はアプリ側の列挙クエリにあり、
+//   channels への memberUids array-contains (対象ユーザーの uid) は、
+//   memberUids の read 分岐が「request.auth.uid 自身がメンバー」の場合しか
+//   証明できないため、管理者でもクエリ全体が permission-denied になっていた
+//   (対象データの有無にかかわらず失敗)。アプリ側は DM チャンネルの列挙を
+//   対象ユーザーの dmIndex 経由に変更し、通常チャンネルは実行者の所属で
+//   証明できるクエリ (学校管理者: schoolId / テナント管理者: tenantId) に
+//   切り替えた (js/admin-utils.js)。
+//   あわせて、列挙できても DM チャンネル配下では管理者が発言・既読を
+//   読み書きできない問題が残っていたため、以下の分岐を追加する (追加のみで
+//   既存条件は変更しない)。
+//   (1) messages の read に dmChannelAdminScope(channelId) を追加し、
+//       delete 専用の同条件分岐を新設する (update は許可しない)。
+//       DM 文書には schoolId / classId / tenantId が無く channelIsMine が
+//       常に不一致で、管理者はメンバーでもないため、従来分岐では到達
+//       できなかった。判定はチャンネルのメンバー (DM は作成ルールで
+//       同校ペアに限定される) の所属が管理者の範囲内にあることで行う。
+//       channelId はパスの定数で、親チャネル文書とメンバー文書への
+//       get() はサブコレクションのクエリでも評価できる (channelIsMine
+//       と同じ前提)。
+//   (2) reads の read に、v3.8 の delete 分岐と同条件 (対象ユーザー
+//       readerUid の所属で判定) の分岐を追加する。アプリは get() で
+//       存在確認してから削除するため、DM チャンネルでは read が無いと
+//       delete 分岐に到達する前に失敗していた。read と delete で同じ
+//       権限範囲に揃える。
 // ============================================================
 
 // --- Helper Functions ---
@@ -674,6 +701,31 @@ return isAuthenticated() && channelDocExists(channelId)
 && ('type' in channelData(channelId)) && channelData(channelId).type == 'dm'
 && ('memberUids' in channelData(channelId)) && (channelData(channelId).memberUids is list)
 && (request.auth.uid in channelData(channelId).memberUids);
+}
+
+// v3.10 追補 (CSV 一括削除の後片付け): DM チャンネルのメンバー (uid で指定) の
+// 所属が、実行中の管理者の範囲 (学校管理者: 自校 / テナント管理者: 自テナント)
+// と一致するか。users 文書の取得には既存の pmUserDocExists / pmUserData を使う。
+function dmMemberAffiliationIsMine(memberUid) {
+return pmUserDocExists(memberUid) && (
+(hasRole('school_admin') && ('schoolId' in pmUserData(memberUid)) && ('schoolId' in userData())
+&& pmUserData(memberUid).schoolId == userData().schoolId)
+|| (hasRole('tenant_admin') && ('tenantId' in pmUserData(memberUid)) && ('tenantId' in userData())
+&& pmUserData(memberUid).tenantId == userData().tenantId)
+);
+}
+
+// v3.10 追補 (CSV 一括削除の後片付け): DM チャンネルが管理者の後片付け範囲内か。
+// DM は作成ルール (dmCreateIsValid) で同校ペアの2名に限定されるため、
+// メンバーは先頭2要素まで見れば足りる。全参照に 'in' ガード付き (fail-closed)。
+function dmChannelAdminScope(channelId) {
+return hasUserDoc() && (hasRole('school_admin') || hasRole('tenant_admin')) && channelDocExists(channelId)
+&& ('type' in channelData(channelId)) && channelData(channelId).type == 'dm'
+&& ('memberUids' in channelData(channelId)) && (channelData(channelId).memberUids is list)
+&& channelData(channelId).memberUids.size() > 0
+&& (dmMemberAffiliationIsMine(channelData(channelId).memberUids[0])
+|| (channelData(channelId).memberUids.size() > 1
+&& dmMemberAffiliationIsMine(channelData(channelId).memberUids[1])));
 }
 
 // GAKU-Talk 強化 (iii): DM 作成時、相手メンバーが自分と同じ学校に所属するかを相手の
@@ -1403,7 +1455,9 @@ match /messages/{messageId} {
 // channels 本体の read と揃えた（トップレベル schoolId の無いユーザーでも所属で通る）。
 allow read: if isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
 // v3.10: クラスをまたぐ招待メンバーも読める
-|| channelInvitedMember(channelId);
+|| channelInvitedMember(channelId)
+// v3.10 追補: CSV 一括削除の後片付けで、範囲内の管理者は DM の発言も読める
+|| dmChannelAdminScope(channelId);
 // 送信者は本人限定。senderId / senderName の偽装と createdAt の時刻偽装を防ぐ。
 // ※ createdAt == request.time はアプリが serverTimestamp() を使う前提。
 // アプリがクライアント時刻を送っている場合はここだけ `is timestamp` に緩める必要がある（その場合は時刻偽装が残る）。
@@ -1446,6 +1500,10 @@ allow update: if isAuthenticated() && hasUserDoc()
 allow delete: if isAuthenticated() && hasUserDoc() && hasRole('tenant_admin') && channelDocExists(channelId)
 && ((('tenantId' in channelData(channelId)) && ('tenantId' in userData()) && channelData(channelId).tenantId == userData().tenantId)
 || (('classId' in channelData(channelId)) && classTenantIsMine(channelData(channelId).classId)));
+// v3.10 追補 (CSV 一括削除の後片付け): DM チャンネルの発言も、範囲内の
+// 管理者 (学校・テナント) が削除できる (read の dmChannelAdminScope と同条件)。
+// update は許可しない (削除だけを別文で追加する)。
+allow delete: if dmChannelAdminScope(channelId);
 }
 
 // --- GAKU-Talk: 既読・入力中（強化 (iii) で新設）---
@@ -1456,6 +1514,21 @@ allow read: if isSuperAdmin() || request.auth.uid == readerUid
 || channelIsMine(channelId) || dmChannelIsMember(channelId)
 // v3.10: 招待メンバーも既読状況を読める（既読パネル・入力中表示のため）
 || channelInvitedMember(channelId);
+// v3.10 追補 (CSV 一括削除の後片付け): DM チャンネルの既読は上の分岐では
+// 管理者が読めない (channelIsMine は DM 文書で不一致、本人の分岐にも当たらない)。
+// アプリは get() で存在確認してから削除するため、下の v3.8 delete 分岐と
+// 同条件 (対象ユーザー readerUid の所属で判定) で read も許可し、read と
+// delete の権限範囲を揃える。
+allow read: if isAuthenticated() && hasUserDoc() && (
+(hasRole('tenant_admin') && exists(/databases/$(database)/documents/users/$(readerUid))
+&& ('tenantId' in get(/databases/$(database)/documents/users/$(readerUid)).data)
+&& ('tenantId' in userData())
+&& get(/databases/$(database)/documents/users/$(readerUid)).data.tenantId == userData().tenantId)
+|| (hasRole('school_admin') && exists(/databases/$(database)/documents/users/$(readerUid))
+&& ('schoolId' in get(/databases/$(database)/documents/users/$(readerUid)).data)
+&& ('schoolId' in userData())
+&& get(/databases/$(database)/documents/users/$(readerUid)).data.schoolId == userData().schoolId)
+);
 allow create, update: if request.auth.uid == readerUid
 && (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
 // v3.10: 招待メンバーが自分の既読・入力中を書ける（未読バッジを消すため必須）

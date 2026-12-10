@@ -1549,7 +1549,8 @@
             const report = await gbCsvDeleteAllUserData(db, row.targetUid, {
                 schoolId: row.targetSchoolId || null,
                 tenantId: currentTenantId,
-                targetSchoolId: row.targetSchoolId || null
+                targetSchoolId: row.targetSchoolId || null,
+                executorRole: 'tenant_admin'
             });
             try { await db.collection('whitelist').doc(row.email).delete(); } catch (e) { console.warn('招待の取り消しに失敗しました:', e); }
             let profileDeleted = true;
