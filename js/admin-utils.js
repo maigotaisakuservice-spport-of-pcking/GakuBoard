@@ -414,9 +414,15 @@ async function gbCsvDeleteAllUserData(db, uid, scope) {
     // resource.data.schoolId / tenantId の一致で判定されるため、uid だけで絞ると
     // クエリから所属一致を証明できず、読み取り段階で permission-denied になり、
     // 対象データの有無にかかわらず手順が失敗扱いになってしまう。
-    // 学校スコープは対象ユーザーの学校 (targetSchoolId) を優先する。
+    // スコープは実行者の所属で証明できるものを選ぶ (GAKU-Talk 列挙と同じ方針):
+    // 学校管理者は対象ユーザーの学校 (targetSchoolId、自校と一致する)、
+    // テナント管理者は自テナント。テナント管理者は自校を持たないため、対象の
+    // schoolId で絞ってもルールの学校分岐を証明できず、v3.10 追補3 まで
+    // 9 カテゴリが常時失敗していた。両方を同時に付けると、tenantId を欠く
+    // 旧文書が学校管理者の列挙から漏れるため、実行者ごとに片方だけを付ける。
     const schoolScope = scope.targetSchoolId || scope.schoolId || null;
     const tenantScope = scope.tenantId || null;
+    const useTenantScope = scope.executorRole === 'tenant_admin' && !!tenantScope;
     const deleted = [];
     const failed = [];
     const step = async (label, fn) => {
@@ -432,22 +438,20 @@ async function gbCsvDeleteAllUserData(db, uid, scope) {
     };
     const scopedQuery = (collectionName) => {
         let q = db.collection(collectionName);
-        if (schoolScope) q = q.where('schoolId', '==', schoolScope);
+        if (useTenantScope) q = q.where('tenantId', '==', tenantScope);
+        else if (schoolScope) q = q.where('schoolId', '==', schoolScope);
         else if (tenantScope) q = q.where('tenantId', '==', tenantScope);
         return q;
     };
-    // uid (または対象者を指すフィールド) で引くクエリに学校スコープを併用する。
+    // uid (または対象者を指すフィールド) で引くクエリに所属スコープを併用する。
     const scopedUserQuery = (collectionName, field) => {
         let q = db.collection(collectionName).where(field, '==', uid);
-        if (schoolScope) q = q.where('schoolId', '==', schoolScope);
+        if (useTenantScope) q = q.where('tenantId', '==', tenantScope);
+        else if (schoolScope) q = q.where('schoolId', '==', schoolScope);
         return q;
     };
 
-    await step('毎日の記録', () => {
-        let q = scopedUserQuery('daily_records', 'studentId');
-        if (tenantScope) q = q.where('tenantId', '==', tenantScope);
-        return gbCsvDeleteQuery(db, q);
-    });
+    await step('毎日の記録', () => gbCsvDeleteQuery(db, scopedUserQuery('daily_records', 'studentId')));
     await step('出欠記録', () => gbCsvDeleteQuery(db, scopedUserQuery('attendance', 'studentId')));
     await step('旧テスト結果', () => gbCsvDeleteQuery(db, scopedUserQuery('mexcbt_results', 'studentId')));
     await step('旧テスト割当', () => gbCsvDeleteQuery(db, scopedUserQuery('mexcbt_assignments', 'targetId').where('targetType', '==', 'student')));
@@ -485,7 +489,8 @@ async function gbCsvDeleteAllUserData(db, uid, scope) {
         const refs = new Map();
         for (const f of ['fromUid', 'toUid', 'studentId']) {
             let q = db.collection('parentMessages').where(f, '==', uid);
-            if (schoolScope) q = q.where('schoolId', '==', schoolScope);
+            if (useTenantScope) q = q.where('tenantId', '==', tenantScope);
+            else if (schoolScope) q = q.where('schoolId', '==', schoolScope);
             const snap = await q.get();
             snap.forEach(d => refs.set(d.ref.path, d.ref));
         }

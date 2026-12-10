@@ -1367,6 +1367,12 @@ allow read: if isAuthenticated() && hasUserDoc() && (
 resource.data.studentId == request.auth.uid
 || isSuperAdmin()
 || ((hasRole('teacher') || hasRole('school_admin')) && userData().schoolId == get(/databases/$(database)/documents/surveys/$(surveyId)).data.schoolId)
+// v3.10 追補3: テナント管理者の read 分岐を追加 (delete の v3.7 分岐と対。
+// CSV 一括削除は get() で列挙してから消すため、read が無いとテナント管理者の
+// 削除手順が読み取り段階で失敗していた)
+|| (hasRole('tenant_admin') && ('tenantId' in userData())
+&& ('tenantId' in get(/databases/$(database)/documents/surveys/$(surveyId)).data)
+&& get(/databases/$(database)/documents/surveys/$(surveyId)).data.tenantId == userData().tenantId)
 );
 // 複数回回答の防止はルールだけではできない。文書IDを uid にする運用（responseId == uid）と対で使うこと。
 // v3.5 (A-6): 親アンケートの所属照合を追加（他校アンケートへの回答作成を防止）
@@ -1646,7 +1652,14 @@ allow update, delete: if isSuperAdmin()
 
 // 参加者リスト（リポジトリ版にルールが無かった保存先。所属判定は親ミーティング文書で行う）
 match /participants/{participantId} {
-allow read: if isSuperAdmin() || (hasUserDoc() && userData().schoolId == get(/databases/$(database)/documents/meetings/$(meetingId)).data.schoolId);
+allow read: if isSuperAdmin() || (hasUserDoc() && userData().schoolId == get(/databases/$(database)/documents/meetings/$(meetingId)).data.schoolId)
+// v3.10 追補3: テナント管理者の read 分岐を追加 (delete の v3.7 分岐と対。
+// CSV 一括削除は get() で列挙してから消すため、read が無いとテナント管理者の
+// 削除手順が読み取り段階で失敗していた)
+|| (hasUserDoc() && hasRole('tenant_admin')
+&& ('tenantId' in userData())
+&& ('tenantId' in get(/databases/$(database)/documents/meetings/$(meetingId)).data)
+&& userData().tenantId == get(/databases/$(database)/documents/meetings/$(meetingId)).data.tenantId);
 // v3.5 (A-6): 親会議の所属照合を追加（他校の会議への参加レコード作成を防止。割り切りは meetingParentIsMine のコメント参照）
 allow create: if hasUserDoc() && request.resource.data.userId == request.auth.uid && meetingParentIsMine(meetingId);
 allow update, delete: if isAuthenticated() && hasUserDoc() && (
@@ -1743,6 +1756,10 @@ allow read: if isAuthenticated() && hasUserDoc() && (
 resource.data.studentId == request.auth.uid
 || isSuperAdmin()
 || ((hasRole('teacher') || hasRole('school_admin')) && resource.data.schoolId == userData().schoolId)
+// v3.10 追補3: テナント管理者の read 分岐を追加 (delete には既にあった分岐。
+// CSV 一括削除は get() で列挙してから消すため、read が無いとテナント管理者の
+// 削除手順が読み取り段階で失敗していた。出欠文書は tenantId を保持する)
+|| (hasRole('tenant_admin') && docTenantIsMine())
 );
 allow create: if hasUserDoc()
 && request.resource.data.studentId == request.auth.uid
@@ -1813,12 +1830,16 @@ allow delete: if isSuperAdmin();
 // classId / schoolId / tenantId / text / readAt (作成時は null) / createdAt。
 
 match /parentMessages/{messageId} {
-// read: 当事者2名、所属校の school_admin、super_admin のみ
+// read: 当事者2名、所属校の school_admin、所属テナントの tenant_admin、super_admin のみ
+// (v3.10 追補3: テナント管理者の read 分岐を追加。delete の v3.7 分岐と対。
+// CSV 一括削除は get() で列挙してから消すため、read が無いとテナント管理者の
+// 削除手順が読み取り段階で失敗していた)
 allow read: if isAuthenticated() && hasUserDoc() && (
 resource.data.fromUid == request.auth.uid
 || resource.data.toUid == request.auth.uid
 || isSuperAdmin()
 || (hasRole('school_admin') && ('schoolId' in resource.data) && ('schoolId' in userData()) && resource.data.schoolId == userData().schoolId)
+|| (hasRole('tenant_admin') && ('tenantId' in resource.data) && ('tenantId' in userData()) && resource.data.tenantId == userData().tenantId)
 );
 // create: 送信者は本人、fromRole は自分のプロフィールの role と一致、createdAt は
 // サーバ時刻、readAt は null (既読の偽装防止)。対象生徒が実在し、所属フィールドが

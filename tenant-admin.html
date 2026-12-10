@@ -740,11 +740,13 @@
             let dailyDeleted = 0;
             try {
                 // そのユーザーの所有データ。毎日の記録の削除はベストエフォート:
-                // ルール上テナント管理者には daily_records の一覧が許可されておらず、
-                // 記録に tenantId が無いため削除ルールも通らない。その場合は黙って飛ばす
-                // （プロフィール本体の削除が主目的。ここでの失敗はエラー表示しない）。
+                // daily_records の読み取りはテナント管理者にも開かれているが、
+                // ルールのテナント分岐をクエリから証明するには tenantId の絞り込みが
+                // 必須 (v3.10 追補3)。tenantId を欠く旧記録はこの経路では消えず、
+                // その場合は黙って飛ばす（プロフィール本体の削除が主目的。
+                // ここでの失敗はエラー表示しない）。
                 try {
-                    const dailySnap = await db.collection('daily_records').where('studentId', '==', uid).get();
+                    const dailySnap = await db.collection('daily_records').where('studentId', '==', uid).where('tenantId', '==', currentTenantId).get();
                     for (const ddoc of dailySnap.docs) {
                         try {
                             await ddoc.ref.delete();
@@ -1098,8 +1100,10 @@
                     .where('tenantId', '==', currentTenantId)
                     .where('role', '==', 'student').get(),
                 db.collection('attendance').where('classId', '==', classId).where('schoolId', '==', schoolId)
+                    .where('tenantId', '==', currentTenantId)
                     .where('date', '>=', startStr).where('date', '<=', effEndStr).get(),
                 db.collection('daily_records').where('classId', '==', classId).where('schoolId', '==', schoolId)
+                    .where('tenantId', '==', currentTenantId)
                     .where('createdAt', '>=', rangeStart).where('createdAt', '<', rangeEndExcl).get()
             ]);
 
