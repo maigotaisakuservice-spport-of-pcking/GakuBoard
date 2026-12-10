@@ -452,11 +452,6 @@ async function initDashboard(data) {
     const navNameEl = document.getElementById('nav-student-name');
     if(navNameEl) navNameEl.textContent = userData.name || currentUser.email;
 
-    // AI 鍵ペアの用意（付与の前提）。失敗しても画面は止めない。プレビューでは呼ばない。
-    if (!isPreview && currentUser && typeof AIService !== 'undefined' && typeof AIService.prepareKeypair === 'function') {
-        AIService.prepareKeypair(currentUser.uid);
-    }
-
     if (isPreview && previewClassId) {
         currentAffiliations = [{ classId: previewClassId, yearType: 'current' }];
         primaryClassId = previewClassId;

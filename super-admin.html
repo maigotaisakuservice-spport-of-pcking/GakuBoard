@@ -15,7 +15,7 @@
     <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
     <script src="js/auth.js"></script> <!-- For logout -->
     <script src="js/admin-utils.js"></script> <!-- Admin Utils -->
-    <script src="js/ai-crypto.js"></script> <!-- AI hybrid encryption -->
+
 </head>
 <body class="bg-gray-100 min-h-screen">
     <nav class="gb-header bg-blue-800 text-white p-4 flex justify-between items-center">
@@ -130,19 +130,13 @@
             <div class="mb-4">
                 <label class="block text-gray-700 text-sm font-bold mb-2">Google Gemini API Key</label>
                 <input type="password" id="ai-api-key" placeholder="AIzaSy..." class="w-full border p-2 rounded bg-gray-50 font-mono text-sm">
-                <p class="text-xs text-gray-400 mt-1">※ キーはハイブリッド暗号化（RSA-OAEP + AES-256-GCM）して保存します。平文では保存されません。空欄のまま保存すると現在の設定を維持します。</p>
-                <p id="ai-crypto-status" class="text-xs text-gray-600 mt-1"></p>
-            </div>
-
-            <div id="ai-migrate-box" class="mb-4 hidden bg-yellow-50 border border-yellow-300 rounded p-3">
-                <p class="text-sm text-yellow-800 font-bold">旧形式（平文）のキーが保存されています</p>
-                <p class="text-xs text-yellow-700 mt-1">暗号化形式へ移行するまで、AI機能は誰も使えません。移行すると平文キーは削除され、暗号化された形式だけが残ります。</p>
-                <button onclick="migrateAIKey()" class="mt-2 bg-yellow-600 text-white px-3 py-1 rounded text-sm hover:bg-yellow-700">暗号化形式へ移行する</button>
+                <p class="text-xs text-gray-400 mt-1">※ キーはテナントの管理用文書に保存されます。読めるのはスーパー管理者と、付与されたユーザーだけです（Firestore ルールで制限）。空欄のまま保存すると現在のキーを維持します。</p>
+                <p id="ai-key-status" class="text-xs text-gray-600 mt-1"></p>
             </div>
 
             <div class="mb-4 border-t pt-4">
                 <h4 class="font-bold text-gray-700 mb-2">AI利用の付与</h4>
-                <p class="text-xs text-gray-500 mb-2">付与されたユーザーのみが、このテナントで AI（SOS分析・AI下書き・図形認識）を使えます。付与には本人の鍵（本人がダッシュボードを開くと自動作成）が必要です。</p>
+                <p class="text-xs text-gray-500 mb-2">付与されたユーザーのみが、このテナントで AI（SOS分析・AI下書き・図形認識）を使えます。</p>
                 <div id="ai-grant-list" class="text-sm text-gray-500">読み込み中...</div>
             </div>
 
@@ -185,10 +179,6 @@
                         await showDialog('権限がありません');
                         window.location.href = 'login.html';
                     } else {
-                        // AI 鍵ペアの用意（付与操作の前提）。失敗しても画面は止めない。
-                        if (typeof AIService !== 'undefined' && typeof AIService.prepareKeypair === 'function') {
-                            AIService.prepareKeypair(user.uid);
-                        }
                         loadTenants();
                         loadTenantAdmins();
                     }
@@ -454,11 +444,13 @@
              }
         }
 
-        // --- AI Configuration Logic (ハイブリッド暗号化 2026-12-06) ---
-        // private_config/ai に置くのは暗号文 (envelope) のみ。平文キーは書かない。
-        // 付与 = wrappedKeys に利用者の分を追加、取り消し = その項目を削除。
-        let currentAIEnvelope = null;
-        let currentAILegacy = false;
+        // --- AI Configuration Logic (簡易方式 2026-12-10) ---
+        // private_config/ai に apiKey (平文) と grantedUids を置く。
+        // 読める人は Firestore ルールで super_admin と付与済みユーザーだけ。
+        // 付与 = grantedUids への追加、取り消し = 除去。鍵ペアは使わない
+        // （旧ハイブリッド暗号化は端末に縛られる問題のため廃止）。
+        let currentAIHasKey = false;
+        let currentAIGrantedUids = [];
 
         function aiPrivateDoc() {
             return db.collection('tenants').doc(currentEditingTenantId).collection('private_config').doc('ai');
@@ -466,8 +458,8 @@
 
         async function openAIConfig(tenantId, name) {
             currentEditingTenantId = tenantId;
-            currentAIEnvelope = null;
-            currentAILegacy = false;
+            currentAIHasKey = false;
+            currentAIGrantedUids = [];
             document.getElementById('ai-modal').classList.remove('hidden');
             // テナント名は文字列引数で受け取らず、Firestore から取得して textContent で表示する (onclick 文字列埋め込み廃止)
             document.getElementById('ai-modal-title').textContent = name ? `AI設定: ${name}` : 'AI設定';
@@ -478,8 +470,7 @@
             document.getElementById('model-daily').value = 'gemini-3-pro-preview';
             document.getElementById('model-whiteboard').value = 'gemini-2.5-flash';
             document.getElementById('model-announce').value = 'gemini-2.5-flash-lite';
-            document.getElementById('ai-migrate-box').classList.add('hidden');
-            document.getElementById('ai-crypto-status').textContent = '';
+            document.getElementById('ai-key-status').textContent = '';
             document.getElementById('ai-grant-list').textContent = '読み込み中...';
 
             try {
@@ -492,20 +483,21 @@
                     document.getElementById('ai-enabled').checked = doc.data().aiSettings.contractEnabled || false;
                 }
 
-                // 2. Check Private Config (Envelope & Models) - subcollection
-                // 平文キーは画面に出さない（旧形式が残っていても入力欄には入れない）。
+                // 2. Check Private Config (API Key & Models & Grants) - subcollection
+                // キー本体は入力欄には入れない（空欄保存 = 維持）。
                 const privDoc = await aiPrivateDoc().get();
                 if (privDoc.exists) {
                     const d = privDoc.data();
+                    currentAIGrantedUids = Array.isArray(d.grantedUids) ? d.grantedUids.slice() : [];
                     if (d.apiKey) {
-                        currentAILegacy = true;
-                        document.getElementById('ai-migrate-box').classList.remove('hidden');
-                        document.getElementById('ai-crypto-status').textContent = '保存形式: 旧形式（平文）— 移行が必要です。';
-                    } else if (d.envelope && d.envelope.ciphertext) {
-                        currentAIEnvelope = d.envelope;
-                        document.getElementById('ai-crypto-status').textContent = '保存形式: ハイブリッド暗号化（RSA-OAEP + AES-256-GCM）— 付与されたユーザーのみ利用可。';
+                        currentAIHasKey = true;
+                        document.getElementById('ai-key-status').textContent = '保存状態: APIキー設定済み。付与されたユーザーのみ利用できます。';
+                    } else if (d.envelope) {
+                        // 旧形式（封筒暗号化）の文書。新方式では読めないため、
+                        // 新しいキーを保存し直すと置き換わる。
+                        document.getElementById('ai-key-status').textContent = '保存状態: 旧形式（暗号化）のため使えません。新しいAPIキーを入力して保存し直してください。';
                     } else {
-                        document.getElementById('ai-crypto-status').textContent = '保存形式: 未設定。APIキーを入力して保存すると暗号化して保存します。';
+                        document.getElementById('ai-key-status').textContent = '保存状態: 未設定。APIキーを入力して保存してください。';
                     }
                     if(d.models) {
                         if(d.models.daily) document.getElementById('model-daily').value = d.models.daily;
@@ -513,7 +505,7 @@
                         if(d.models.announce) document.getElementById('model-announce').value = d.models.announce;
                     }
                 } else {
-                    document.getElementById('ai-crypto-status').textContent = '保存形式: 未設定。APIキーを入力して保存すると暗号化して保存します。';
+                    document.getElementById('ai-key-status').textContent = '保存状態: 未設定。APIキーを入力して保存してください。';
                 }
                 await loadGrantList();
             } catch(e) {
@@ -528,20 +520,17 @@
             try {
                 const snap = await db.collection('users')
                     .where('tenantId', '==', currentEditingTenantId).limit(100).get();
-                const granted = (currentAIEnvelope && currentAIEnvelope.wrappedKeys) || {};
                 const rows = [];
                 snap.forEach(docSnap => {
                     const u = docSnap.data();
                     if (!['teacher', 'school_admin', 'tenant_admin'].includes(u.role)) return;
-                    const hasKey = !!u.publicKey;
-                    const isGranted = !!granted[docSnap.id];
+                    const isGranted = currentAIGrantedUids.includes(docSnap.id);
                     const name = escapeHtml(u.name || u.displayName || u.email || docSnap.id);
                     const roleLabel = { teacher: '先生', school_admin: '学校管理者', tenant_admin: 'テナント管理者' }[u.role] || u.role;
-                    const keyLabel = hasKey ? '鍵あり' : '鍵なし（本人がダッシュボードを開くと作成）';
                     const btn = isGranted
                         ? `<button onclick="revokeAIUser('${docSnap.id}')" class="text-red-600 border border-red-600 px-2 py-1 rounded text-xs hover:bg-red-50">取り消し</button>`
-                        : `<button onclick="grantAIUser('${docSnap.id}')" class="text-blue-600 border border-blue-600 px-2 py-1 rounded text-xs hover:bg-blue-50" ${hasKey ? '' : 'disabled'}>付与</button>`;
-                    rows.push(`<div class="flex items-center justify-between border-b py-2 gap-2"><div><span class="font-bold">${name}</span> <span class="text-gray-500 text-xs">${roleLabel} / ${keyLabel} / ${isGranted ? '付与済み' : '未付与'}</span></div>${btn}</div>`);
+                        : `<button onclick="grantAIUser('${docSnap.id}')" class="text-blue-600 border border-blue-600 px-2 py-1 rounded text-xs hover:bg-blue-50">付与</button>`;
+                    rows.push(`<div class="flex items-center justify-between border-b py-2 gap-2"><div><span class="font-bold">${name}</span> <span class="text-gray-500 text-xs">${roleLabel} / ${isGranted ? '付与済み' : '未付与'}</span></div>${btn}</div>`);
                 });
                 box.innerHTML = rows.length ? rows.join('') : '<p>対象ユーザーがいません。</p>';
             } catch (e) {
@@ -549,24 +538,17 @@
             }
         }
 
-        // 付与: 自分の秘密鍵で DEK を開き、対象ユーザーの公開鍵でラップし直して追加する。
+        // 付与: grantedUids に uid を追加するだけ（ルールが読み取り可否を判定）。
+        // 文書がまだ無い場合は set + merge で作る（キー未保存でも付与だけ先にできる）。
         async function grantAIUser(uid) {
             try {
-                if (!currentAIEnvelope) {
-                    return await showDialog("まずAPIキーを保存してください。保存時に暗号化され、付与ができるようになります。");
-                }
-                const selfUid = auth.currentUser.uid;
-                const dek = await AICrypto.unwrapDek(currentAIEnvelope, selfUid);
+                await aiPrivateDoc().set({
+                    grantedUids: firebase.firestore.FieldValue.arrayUnion(uid),
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                }, { merge: true });
+                if (!currentAIGrantedUids.includes(uid)) currentAIGrantedUids.push(uid);
                 const userDoc = await db.collection('users').doc(uid).get();
-                if (!userDoc.exists || !userDoc.data().publicKey) {
-                    return await showDialog("対象ユーザーの鍵がまだ作成されていません。本人がダッシュボードを開くと作成されます。");
-                }
-                const wrapped = await AICrypto.wrapDek(dek, userDoc.data().publicKey);
-                const update = {};
-                update['wrappedKeys.' + uid] = wrapped;
-                await aiPrivateDoc().update(update);
-                currentAIEnvelope.wrappedKeys[uid] = wrapped;
-                await gbAudit('ai_settings_change', 'user', uid, userDoc.data().name || userDoc.data().displayName || '', 'AI利用を付与', { tenantId: currentEditingTenantId });
+                await gbAudit('ai_settings_change', 'user', uid, userDoc.exists ? (userDoc.data().name || userDoc.data().displayName || '') : '', 'AI利用を付与', { tenantId: currentEditingTenantId });
                 await showDialog("AIの利用を付与しました。");
                 await loadGrantList();
             } catch (e) {
@@ -575,13 +557,14 @@
         }
 
         async function revokeAIUser(uid) {
-            const ok = await showConfirm("このユーザーのAI利用を取り消しますか？取り消すと、そのユーザーはこの端末の鍵では AI を使えなくなります。");
+            const ok = await showConfirm("このユーザーのAI利用を取り消しますか？取り消すと、そのユーザーは AI を使えなくなります。");
             if (!ok) return;
             try {
-                const update = {};
-                update['wrappedKeys.' + uid] = firebase.firestore.FieldValue.delete();
-                await aiPrivateDoc().update(update);
-                if (currentAIEnvelope && currentAIEnvelope.wrappedKeys) delete currentAIEnvelope.wrappedKeys[uid];
+                await aiPrivateDoc().set({
+                    grantedUids: firebase.firestore.FieldValue.arrayRemove(uid),
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                }, { merge: true });
+                currentAIGrantedUids = currentAIGrantedUids.filter(x => x !== uid);
                 await gbAudit('ai_settings_change', 'user', uid, '', 'AI利用を取り消し', { tenantId: currentEditingTenantId });
                 await showDialog("AIの利用を取り消しました。");
                 await loadGrantList();
@@ -590,54 +573,11 @@
             }
         }
 
-        // 旧形式（平文）→ 暗号化形式への移行。明示的なボタン操作でのみ行う。
-        async function migrateAIKey() {
-            const ok = await showConfirm("保存されている平文のAPIキーを暗号化形式へ移行します。移行後、平文キーは削除されます。よろしいですか？");
-            if (!ok) return;
-            try {
-                const privDoc = await aiPrivateDoc().get();
-                const legacyKey = privDoc.exists ? privDoc.data().apiKey : null;
-                if (!legacyKey) {
-                    return await showDialog("移行する平文キーが見つかりませんでした。");
-                }
-                const selfUid = auth.currentUser.uid;
-                await AICrypto.ensureKeypair(selfUid);
-                const publicJwks = await collectTenantPublicKeys(selfUid);
-                const envelope = await AICrypto.createEnvelope(legacyKey, publicJwks);
-                await aiPrivateDoc().set({
-                    envelope: envelope,
-                    updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-                    apiKey: firebase.firestore.FieldValue.delete()
-                }, { merge: true });
-                await gbAudit('ai_settings_change', 'tenant', currentEditingTenantId, tenantsCache[currentEditingTenantId] || '', '平文キーを暗号化形式へ移行', { tenantId: currentEditingTenantId });
-                await showDialog(`移行しました。暗号化済みの利用者: ${Object.keys(publicJwks).length}名（鍵がまだ無いユーザーは付与一覧から後で付与できます）。`);
-                await openAIConfig(currentEditingTenantId);
-            } catch (e) {
-                await showDialog("移行に失敗しました: " + (e.message || e));
-            }
-        }
-
-        // 同テナントの AI 対象ユーザー（+自分）の公開鍵を集める。鍵が無い人は除く。
-        async function collectTenantPublicKeys(selfUid) {
-            const out = {};
-            const snap = await db.collection('users')
-                .where('tenantId', '==', currentEditingTenantId).limit(100).get();
-            snap.forEach(docSnap => {
-                const u = docSnap.data();
-                if (['teacher', 'school_admin', 'tenant_admin'].includes(u.role) && u.publicKey) {
-                    out[docSnap.id] = u.publicKey;
-                }
-            });
-            const selfDoc = await db.collection('users').doc(selfUid).get();
-            if (selfDoc.exists && selfDoc.data().publicKey) out[selfUid] = selfDoc.data().publicKey;
-            return out;
-        }
-
         function closeAIConfig() {
             document.getElementById('ai-modal').classList.add('hidden');
             currentEditingTenantId = null;
-            currentAIEnvelope = null;
-            currentAILegacy = false;
+            currentAIHasKey = false;
+            currentAIGrantedUids = [];
         }
 
         async function saveAIConfig() {
@@ -651,12 +591,7 @@
                 announce: document.getElementById('model-announce').value
             };
 
-            // 旧形式が残っている間はルールが平文を含む書き込みを拒否するため、
-            // 先に移行してもらう（空欄保存でのモデル更新も同じ理由で通らない）。
-            if (currentAILegacy && !apiKey) {
-                return await showDialog("旧形式（平文）のキーが残っています。先に「暗号化形式へ移行する」で移行してください。");
-            }
-            if (enabled && !apiKey && !currentAIEnvelope && !currentAILegacy) {
+            if (enabled && !apiKey && !currentAIHasKey) {
                 return await showDialog("AI機能を有効にする場合は、API Keyを入力してください");
             }
 
@@ -673,30 +608,19 @@
                 if (enabled) aiSettingsUpdate['aiSettings.usageEnabled'] = true;
                 await db.collection('tenants').doc(currentEditingTenantId).update(aiSettingsUpdate);
 
-                // 2. Update Private Doc (Envelope & Models) — 平文キーは書かない
+                // 2. Update Private Doc (API Key & Models & Grants)
                 if (apiKey) {
-                    // 新しいキー: 付与済みユーザー + 自分向けに暗号化し直す
-                    const selfUid = auth.currentUser.uid;
-                    await AICrypto.ensureKeypair(selfUid);
-                    const grantedUids = currentAIEnvelope ? Object.keys(currentAIEnvelope.wrappedKeys || {}) : [];
-                    const publicJwks = {};
-                    for (const uid of grantedUids) {
-                        const uDoc = await db.collection('users').doc(uid).get();
-                        if (uDoc.exists && uDoc.data().publicKey) publicJwks[uid] = uDoc.data().publicKey;
-                    }
-                    const selfDoc = await db.collection('users').doc(selfUid).get();
-                    if (selfDoc.exists && selfDoc.data().publicKey) publicJwks[selfUid] = selfDoc.data().publicKey;
-                    const envelope = await AICrypto.createEnvelope(apiKey, publicJwks);
+                    // 新しいキー: 文書を丸ごと置き換える。旧形式の envelope や
+                    // wrappedKeys は残さない。付与状態 (grantedUids) は引き継ぐ。
                     await aiPrivateDoc().set({
-                        envelope: envelope,
+                        apiKey: apiKey,
                         models: models,
-                        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-                        apiKey: firebase.firestore.FieldValue.delete()
-                    }, { merge: true });
-                    currentAIEnvelope = envelope;
-                    currentAILegacy = false;
+                        grantedUids: currentAIGrantedUids,
+                        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                    });
+                    currentAIHasKey = true;
                 } else {
-                    // キー入力なし: モデル設定のみ更新（エンベロープは維持）
+                    // キー入力なし: モデル設定のみ更新（キーと付与状態は維持）
                     await aiPrivateDoc().set({
                         models: models,
                         updatedAt: firebase.firestore.FieldValue.serverTimestamp()

@@ -274,6 +274,30 @@ match /databases/{database}/documents {
 //   含まれているか確証が無いため今回は見送った。テナント管理者の CSV 削除
 //   では保護者連絡の列挙が失敗扱いになり得る (school_admin は schoolId
 //   分岐 + アプリ側の学校スコープで列挙できる)。
+// v3.9 (2026-12-10, AI キー保護方式の作り替え。ユーザー決定「簡単な方式に
+//   作り替えて」):
+//   v3.2 のハイブリッド暗号化（利用者ごとの RSA 鍵ペア + 封筒暗号化）は、
+//   秘密鍵が端末の IndexedDB に縛られ、管理者の端末が変わると秘密鍵が
+//   失われて AI 設定の保存も付与もできなくなる問題が実際に発生した。
+//   方式を廃止し、Gemini API キーは private_config/ai に平文の apiKey
+//   フィールドで保存する形に戻す。防御はルール側の読み取り制限と
+//   Google 側のキー制限（API 制限・呼び出し元制限・利用上限）で行う。
+//   ルール変更は private_config/ai のみ:
+//   (1) read: super_admin、または「同一テナント所属で、自分の uid が
+//       文書の grantedUids 配列に含まれる」ユーザーだけに変更する。
+//       v3.2〜v3.8 の「同一テナントの AI 対象ロール全員が読める」は、
+//       文書に平文キーが戻るため広すぎる（読める = キーが見える）。
+//       grantedUids が無い文書（旧 envelope 形式）は 'in' ガードで
+//       fail-closed に倒す。
+//   (2) write: super_admin のみ（変更なし）。ただし旧方式で付けていた
+//       「apiKey フィールドを含む書き込みの拒否」は、新方式では apiKey
+//       そのものが正規の保存形式のため外す。書き込みできる人の範囲は
+//       広げていない。
+//   aiSettings（契約・利用スイッチ）の read / write は現行維持。
+//   アプリ側: js/ai-service.js は private_config/ai を読んで apiKey を
+//   返すだけにし、js/ai-crypto.js は廃止スタブ化。付与・取り消しは
+//   super-admin.html が grantedUids を編集する。既存の envelope 形式の
+//   文書は、super_admin が新しいキーを保存し直した時点で置き換わる。
 // ============================================================
 
 // --- Helper Functions ---
@@ -702,16 +726,19 @@ allow update: if isSuperAdmin()
 ));
 allow create, delete: if isSuperAdmin();
 
-// AI 設定（暗号化済みエンベロープ置き場）:
-// v3.2: 文書には暗号文 (envelope) とラップ済みデータ鍵のみを置く。平文キーは含まない。
-// read は super_admin と同一テナントの teacher / school_admin / tenant_admin。
-// write は super_admin のみ。平文 apiKey フィールドを含む書き込みは拒否する
-// （旧形式の再保存を防ぐ。移行時は FieldValue.delete() で apiKey を消すため通る）。
+// AI 設定（API キーと付与状態の置き場）:
+// v3.9: 方式変更により文書には平文の apiKey と grantedUids（付与済み
+// uid の配列）、models を置く。read は super_admin と、同一テナント
+// 所属で自分の uid が grantedUids に含まれるユーザーだけ（平文キーが
+// あるため、v3.2 の「対象ロール全員」は不可）。grantedUids が無い
+// 文書は 'in' ガードで誰にも読ませない（fail-closed）。
+// write は super_admin のみ。
 match /private_config/ai {
 allow read: if isSuperAdmin()
 || (hasUserDoc() && userData().tenantId == tenantId
-&& (hasRole('teacher') || hasRole('school_admin') || hasRole('tenant_admin')));
-allow write: if isSuperAdmin() && !('apiKey' in request.resource.data);
+&& ('grantedUids' in resource.data) && (resource.data.grantedUids is list)
+&& (request.auth.uid in resource.data.grantedUids));
+allow write: if isSuperAdmin();
 }
 }
 

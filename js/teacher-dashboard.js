@@ -633,11 +633,6 @@ auth.onAuthStateChanged(async user => {
                 }
             } catch(e) { console.warn("Feature flag check failed", e); }
 
-            // AI 鍵ペアの用意（付与の前提）。失敗しても画面は止めない。
-            if (typeof AIService !== 'undefined' && typeof AIService.prepareKeypair === 'function') {
-                AIService.prepareKeypair(currentUser.uid);
-            }
-
             // GAKU-Talk の先読み（裏でキャッシュを温める。本体表示はブロックしない）
             prefetchGakuTalkGroups(data);
 

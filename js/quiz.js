@@ -239,6 +239,21 @@ function qzRenderList() {
     });
 }
 
+// quizAnswers の読み取りルール (先生・学校管理者分岐) は schoolId 一致が条件のため、
+// quizId だけのクエリでは証明できず一覧全体が permission-denied になる
+// (テスト一覧で直したのと同じパターン)。対象テストの schoolId を併せて絞り込む。
+function qzAnswersQuery(quiz) {
+    let schoolId = quiz && quiz.schoolId;
+    if (!schoolId && quiz) {
+        const cls = qzClasses.find(c => c.id === quiz.classId);
+        if (cls && cls.schoolId) schoolId = cls.schoolId;
+    }
+    if (!schoolId && qzProfile) schoolId = qzProfile.schoolId;
+    let query = db.collection('quizAnswers').where('quizId', '==', quiz.id);
+    if (schoolId) query = query.where('schoolId', '==', schoolId);
+    return query;
+}
+
 async function qzToggleStatus(quiz) {
     const next = quiz.status === 'open' ? 'closed' : 'open';
     if (next === 'closed' && !await showConfirm('「' + (quiz.title || '') + '」を受付締め切りにしますか？生徒は回答できなくなります。')) return;
@@ -256,7 +271,7 @@ async function qzToggleStatus(quiz) {
 async function qzDeleteQuiz(quiz) {
     if (!await showConfirm('「' + (quiz.title || '') + '」を削除しますか？生徒の回答もすべて消えます。')) return;
     try {
-        const snap = await db.collection('quizAnswers').where('quizId', '==', quiz.id).get();
+        const snap = await qzAnswersQuery(quiz).get();
         const refs = [];
         snap.forEach(d => refs.push(db.collection('quizAnswers').doc(d.id)));
         const scoreSnap = await db.collection('quizzes').doc(quiz.id).collection('scores').get();
@@ -484,7 +499,7 @@ async function qzOpenDetail(quizId) {
     try {
         const [roster, ansSnap, scoreSnap, keyAnswers] = await Promise.all([
             qzLoadRoster(quiz),
-            db.collection('quizAnswers').where('quizId', '==', quizId).get(),
+            qzAnswersQuery(quiz).get(),
             db.collection('quizzes').doc(quizId).collection('scores').get(),
             qzFetchKeyAnswers(quizId)
         ]);
@@ -669,7 +684,7 @@ async function qzGrade() {
     if (!keyAnswers) { await showDialog('正解データが無いため採点できません'); return; }
     if (!await showConfirm('全員の回答を採点しますか？（採点済みの回答も再計算します）')) return;
     try {
-        const snap = await db.collection('quizAnswers').where('quizId', '==', quiz.id).get();
+        const snap = await qzAnswersQuery(quiz).get();
         const updates = [];
         snap.forEach(d => {
             const a = d.data();

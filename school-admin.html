@@ -30,7 +30,6 @@
     <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
     <script src="js/auth.js"></script>
     <script src="js/admin-utils.js"></script>
-    <script src="js/ai-crypto.js"></script>
     <script src="js/ai-service.js"></script>
 </head>
 <body class="bg-gray-100 min-h-screen">
@@ -554,11 +553,6 @@
                     currentSchoolId = data.schoolId;
                     currentTenantId = data.tenantId;
                     currentAdminProfile = data;
-
-                    // AI 鍵ペアの用意（付与の前提）。失敗しても画面は止めない。
-                    if (typeof AIService !== 'undefined' && typeof AIService.prepareKeypair === 'function') {
-                        AIService.prepareKeypair(user.uid);
-                    }
 
                     // Check AI Config
                     // AI が使えない場合もボタンは隠さず、無効化して理由を表示する

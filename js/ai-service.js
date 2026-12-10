@@ -1,27 +1,29 @@
 // js/ai-service.js
 //
-// Gemini API キーの扱い（2026-12-06 ハイブリッド暗号化へ移行）:
+// Gemini API キーの扱い（2026-12-10 簡易方式へ作り替え。ユーザー決定）:
 // - キーは URL のクエリ (?key=...) には載せない。Gemini REST が対応する
 //   `x-goog-api-key` ヘッダで送る（クエリはプロキシ・ブラウザ履歴・
 //   サーバのアクセスログに残りやすいため）。
-// - キーの保存はハイブリッド暗号化（js/ai-crypto.js 参照）:
-//   private_config/ai に置くのは AES-256-GCM の暗号文と、利用者ごとの
-//   RSA-OAEP でラップしたデータ鍵のみ。平文キーは Firestore に書かない。
-//   利用は super_admin が付与したユーザー（teacher / school_admin /
-//   tenant_admin）に広がった。読み取りは同一テナントの AI 対象ロールに
-//   許可されているが、読めるのは暗号文だけで、復号には自分の端末の
-//   秘密鍵と、付与されたラップ済みデータ鍵の両方が要る。
-//   旧形式（平文 apiKey フィールド）が残っている場合は getConfig() は
-//   使わず、移行が必要な旨を返す。平文の読み取り・利用はしない。
-// - 残存リスク（正直な注記）: キーは今も呼び出し元のブラウザに届く。
-//   そのロールの決意した利用者は DevTools やネットワーク記録からキーを
-//   抜き出せる。本方式が守るのは「保存時の平文露出」と「利用者ごとの
+// - キーの保存は private_config/ai の apiKey フィールド（平文）。
+//   読める人は Firestore ルールで「super_admin と、付与されたユーザー
+//   （文書の grantedUids に自分の uid が含まれる人）だけ」に制限する。
+//   付与・取り消しは super_admin が grantedUids を編集して行う。
+//   旧方式（利用者ごとの RSA 鍵ペア + 封筒暗号化、js/ai-crypto.js）は
+//   秘密鍵が端末に縛られ、管理者の端末が変わると設定も付与もできなく
+//   なる問題があったため廃止した。鍵ペアはもう使わない。
+//   旧形式（envelope フィールドのみの文書）が残っている場合は
+//   getConfig() は使わず、キーの保存し直しが必要な旨を返す。
+// - 鍵そのものの防御は Google 側で行う前提: API 制限（Gemini のみ）、
+//   呼び出し元（gakuboard.f5.si）の制限、利用上限。
+// - 残存リスク（正直な注記）: キーは呼び出し元のブラウザに届く。
+//   付与された利用者は DevTools やネットワーク記録からキーを
+//   抜き出せる。本方式が守るのは「読める人の制限」と「利用者ごとの
 //   付与・取り消し」であり、サーバ側プロキシの代わりにはならない。
 //   真の対策はサーバ側プロキシ経由の呼び出しだが、
 //   現行アーキテクチャ（サーバなし・Spark プラン）では対象外。
-// - キーは呼び出しのたびに getConfig() で復号し、呼び出しスコープ内の
+// - キーは呼び出しのたびに getConfig() で取得し、呼び出しスコープ内の
 //   ローカル変数としてのみ保持する。グローバルへのキャッシュや
-//   console への出力はしない。復号失敗・未付与・鍵なしはそれぞれ
+//   console への出力はしない。未設定・未付与はそれぞれ
 //   区別できる日本語メッセージで返す。
 //
 // D10: Gemini の応答テキストから JSON を取り出す。モデルが前置き文を付けても
@@ -50,33 +52,15 @@ function extractGeminiText(data) {
 const AIService = {
 
     /**
-     * ダッシュボード読み込み時に呼ぶ鍵ペア用意 (2026-12-06)。
-     * 鍵ペアが無ければ生成して公開鍵を users/{uid}.publicKey に登録する
-     * （ルール v3.2 で publicKey のみの本人更新は許可済み）。
-     * 失敗しても画面は止めない。付与は後からでもできる。
-     * 戻り値は返さない（fire-and-forget で呼ぶこと）。
-     */
-    async prepareKeypair(uid) {
-        if (!uid) return;
-        if (typeof AICrypto === 'undefined' || typeof AICrypto.ensureKeypair !== 'function') return;
-        try {
-            await AICrypto.ensureKeypair(uid);
-        } catch (e) {
-            // 'no-keypair'（別端末で作った鍵）や 'unsupported' など。
-            // この端末では AI を使えないが、画面の他の機能には影響しない。
-            console.warn('AI keypair not ready:', e && e.code ? e.code : e);
-        }
-    },
-
-    /**
      * Check if AI is enabled for the tenant and get config.
-     * ハイブリッド暗号化 (2026-12-06): private_config/ai のエンベロープを
-     * 自分の秘密鍵で復号して Gemini キーを取り出す。
+     * 簡易方式 (2026-12-10): private_config/ai を読んで apiKey を返す。
+     * 文書を読めるのはルールで super_admin と付与済みユーザー
+     * （grantedUids に uid が含まれる人）だけなので、付与されていない
+     * ユーザーの読み取りは permission-denied になり、ここで捕捉して
+     * 'not-granted' を返す。
      * Returns { enabled: boolean, apiKey: string, models: object }
      * or { enabled: false, reason: string, message: string }.
-     * reason: 'no-config' | 'legacy-plaintext' | 'not-signed-in'
-     *       | 'access-denied' | 'no-keypair' | 'not-granted'
-     *       | 'unsupported' | 'decrypt-failed'
+     * reason: 'disabled' | 'not-signed-in' | 'no-config' | 'not-granted'
      */
     async getConfig(tenantId) {
         // 1. Check Public Settings (Usage Switch)
@@ -97,53 +81,32 @@ const AIService = {
             return { enabled: false, reason: 'not-signed-in', message: 'AIを使うにはログインし直してください。' };
         }
 
-        // 2. Fetch Envelope (ciphertext only — plaintext key is never stored)
+        // 2. Fetch Private Config (API キー本体。読み取り可否はルールが判定)
         let privateDoc;
         try {
             privateDoc = await db.collection('tenants').doc(tenantId).collection('private_config').doc('ai').get();
         } catch(e) {
+            // permission-denied = 付与されていない（または所属外）。
             // エラーオブジェクトはログに出さない（中身に依存しないため）。
             console.warn("AI Key Access Denied");
-            return { enabled: false, reason: 'access-denied', message: 'AIの設定を読み取れませんでした。管理者に確認してください。' };
+            return { enabled: false, reason: 'not-granted', message: 'このユーザーにはAIの利用が付与されていません。スーパー管理者に付与を依頼してください。' };
         }
         if (!privateDoc.exists) {
             return { enabled: false, reason: 'no-config', message: 'AIが設定されていません。スーパー管理者に設定を依頼してください。' };
         }
 
         const privData = privateDoc.data();
-        // 旧形式（平文 apiKey）が残っている場合は使わない。移行が必須。
-        if (privData.apiKey) {
-            return { enabled: false, reason: 'legacy-plaintext', message: 'AIの鍵が旧形式（平文）で保存されています。スーパー管理者による暗号化への移行が必要です。' };
-        }
-        if (!privData.envelope || !privData.envelope.ciphertext) {
+        if (!privData.apiKey) {
+            // 旧形式（封筒暗号化 envelope のみ）の文書が残っている場合もここ。
+            // super_admin が新しいキーを保存し直すと置き換わる。
             return { enabled: false, reason: 'no-config', message: 'AIが設定されていません。スーパー管理者に設定を依頼してください。' };
         }
 
-        // 3. 秘密鍵の用意（初回は生成して公開鍵を登録する）。失敗しても
-        // 復号の段階で区別できるエラーを返すため、ここでは握り潰す。
-        try { await AICrypto.ensureKeypair(user.uid); } catch (e) { /* fall through to decrypt */ }
-
-        // 4. 復号（自分の秘密鍵 + 自分向けラップ済み DEK が要る）
-        try {
-            const apiKey = await AICrypto.decryptApiKey(privData.envelope, user.uid);
-            return {
-                enabled: true,
-                apiKey: apiKey,
-                models: privData.models || {}
-            };
-        } catch (e) {
-            const code = e && e.code;
-            if (code === 'no-keypair') {
-                return { enabled: false, reason: 'no-keypair', message: e.message };
-            }
-            if (code === 'not-granted') {
-                return { enabled: false, reason: 'not-granted', message: 'このユーザーにはAIの利用が付与されていません。スーパー管理者に付与を依頼してください。' };
-            }
-            if (code === 'unsupported') {
-                return { enabled: false, reason: 'unsupported', message: 'このブラウザーはAI用の暗号化に対応していません。' };
-            }
-            return { enabled: false, reason: 'decrypt-failed', message: 'AIの鍵の復号に失敗しました。管理者に再付与を依頼してください。' };
-        }
+        return {
+            enabled: true,
+            apiKey: privData.apiKey,
+            models: privData.models || {}
+        };
     },
 
     /**

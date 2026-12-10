@@ -537,7 +537,7 @@
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">AI 設定はどこでしますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> スーパー管理者画面のテナント一覧の各テナントの「AI設定」から、契約の有効化（contract）と Gemini API キーの設定を行います。API キーはハイブリッド暗号化（利用者ごとの鍵で暗号化）して保存され、テナント管理者には表示されません。先生・学校管理者・テナント管理者が AI を使うには、同じ画面の「AI利用の付与」でスーパー管理者が付与する必要があります。テナント側で実際に AI を使うかどうかは、テナント管理者のトグルで決まります。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> スーパー管理者画面のテナント一覧の各テナントの「AI設定」から、契約の有効化（contract）と Gemini API キーの設定を行います。API キーはテナントの管理用文書に保存され、読めるのはスーパー管理者と付与されたユーザーだけに制限されています（Firestore のルールで制御）。テナント管理者にもキーは表示されません。先生・学校管理者・テナント管理者が AI を使うには、同じ画面の「AI利用の付与」でスーパー管理者が付与する必要があります。テナント側で実際に AI を使うかどうかは、テナント管理者のトグルで決まります。</div>
             </details>
         </section>
 
