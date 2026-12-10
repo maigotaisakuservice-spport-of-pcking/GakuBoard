@@ -912,10 +912,21 @@ async function gtCreateOrOpenDm(partnerUid, partnerName, partnerRole) {
 // クラスをまたぐチャネル招待 (v3.10): 同じテナント内の別クラスのユーザーが
 // channels.memberUids に招待されたチャネル。ホームクラスのチャネルは
 // 従来のグループ画面で扱うため、ここでは「自分の所属クラスではない
-// チャネル」だけを対象にする。一覧取得はクエリ1本 (tenantId 一致 +
-// memberUids array-contains) で、リスナーは張らない (負荷制約)。
-// 複合インデックス未作成の環境では array-contains 単独に落として
-// 手元でテナントを絞る (DM 一覧クエリの前例と同じ考え方)。
+// チャネル」だけを対象にする。リスナーは張らない (負荷制約)。
+//
+// 【v3.10 追補2: 一覧取得を索引方式に変更】当初は channels への
+// 「tenantId 一致 + memberUids array-contains」クエリ1本で一覧を引いたが、
+// 本番で permission-denied になり続け、招待された側に一覧が出なかった。
+// channels の read ルールには、resource.data.classId をキーに親クラス文書を
+// get() する分岐 (channelClassSchoolIsMine 等) があり、classId を制約しない
+// 一覧クエリではルール全体が証明不能になるためである (DM 一覧クエリが
+// 証明不能で 403 になり続け、dmIndex 方式へ再設計された前例と同一の原因。
+// フォールバックの array-contains 単独クエリも同じ理由で拒否される)。
+// そのため DM と同じく、本人の索引 users/{uid}/channelIndex を読み、
+// チャネル文書は単独 get で取得する方式に変えた。単独 get は実文書で
+// ルールが評価されるため、招待メンバーは channelInvitedMemberDoc() で
+// 必ず読める。索引の正はあくまで channels.memberUids で、索引は
+// 招待・取り消し・退出のタイミングで付随的に維持する。
 // ============================================================
 function gtIsInvitedMember(data) {
     return !!(data && currentUser && Array.isArray(data.memberUids)
@@ -961,39 +972,74 @@ async function gtClassName(classId) {
     return gtClassNameCache[classId];
 }
 
+function gtChannelIndexCol(ownerUid) {
+    return db.collection('users').doc(ownerUid).collection('channelIndex');
+}
+
+// 招待された側の索引 (users/{uid}/channelIndex/{channelId}) の書き込み。
+// 索引は一覧表示のための補助で、正は channels.memberUids。失敗しても
+// 招待・取り消しそのものは成立させるため、呼び出し側では完了を待たない。
+function gtSetChannelIndex(ownerUid, channelId, data) {
+    return gtChannelIndexCol(ownerUid).doc(channelId).set({
+        channelId: channelId,
+        channelName: (data && data.name) || '',
+        classId: (data && data.classId) || '',
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }, { merge: true }).catch(e => console.warn('チャネル索引の書き込みに失敗しました:', e));
+}
+
+function gtDeleteChannelIndex(ownerUid, channelId) {
+    return gtChannelIndexCol(ownerUid).doc(channelId).delete()
+        .catch(e => console.warn('チャネル索引の削除に失敗しました:', e));
+}
+
 async function loadInvitedChannels() {
     const section = document.getElementById('invited-section');
     const list = document.getElementById('invited-list');
     if (!section || !list || !currentUser || !userData) return;
     // super_admin は全クラスをグループ一覧で見られるため対象外。
-    // tenantId の無いユーザーも対象外 (クエリが成立しない)。
+    // tenantId の無いユーザーも対象外 (索引が作られない)。
     if (!userData.tenantId || userData.role === 'super_admin') {
         section.classList.add('hidden');
         return;
     }
     try {
-        let snap;
-        try {
-            snap = await db.collection('channels')
-                .where('tenantId', '==', userData.tenantId)
-                .where('memberUids', 'array-contains', currentUser.uid).get();
-        } catch (e) {
-            console.warn('招待チャネルの取得に失敗したため、絞り込みを緩めて再試行します:', e);
-            snap = await db.collection('channels')
-                .where('memberUids', 'array-contains', currentUser.uid).get();
-        }
+        // 一覧は本人の索引だけを読み、チャネル文書は単独 get で取得する
+        // (channels への memberUids 一覧クエリは使わない。理由はこの
+        // セクション冒頭のコメントを参照)。
+        const idxSnap = await gtChannelIndexCol(currentUser.uid).get();
         const homeClassIds = new Set(gtLastGroups.map(g => g.id));
         gtInvitedChannels = {};
         const items = [];
-        snap.forEach(d => {
-            const data = d.data();
-            if (data.type === 'dm') return;
-            if (data.tenantId !== userData.tenantId) return;
-            if (data.classId && homeClassIds.has(data.classId)) return; // 自分のクラスは通常一覧で見る
-            gtInvitedChannels[d.id] = data;
-            gtChannelsById[d.id] = data;
-            items.push({ id: d.id, data: data });
-        });
+        for (const idxDoc of idxSnap.docs) {
+            const channelId = (idxDoc.data() && idxDoc.data().channelId) || idxDoc.id;
+            let data = null;
+            let stale = false;
+            try {
+                const chanDoc = await db.collection('channels').doc(channelId).get();
+                if (chanDoc.exists) {
+                    data = chanDoc.data();
+                    stale = data.type === 'dm' || !gtIsInvitedMember(data)
+                        || data.tenantId !== userData.tenantId;
+                } else {
+                    stale = true; // チャネル自体が削除されている
+                }
+            } catch (e) {
+                // 権限喪失 (招待取り消し等) の場合は索引を掃除する。
+                // それ以外の一時的な失敗では索引を残し、表示だけ見送る。
+                stale = !!(e && (e.code === 'permission-denied' || e.code === 'not-found'));
+                if (!stale) console.warn('招待チャネルの取得に失敗しました:', channelId, e);
+            }
+            if (stale) {
+                gtDeleteChannelIndex(currentUser.uid, channelId);
+                continue;
+            }
+            if (!data) continue;
+            if (data.classId && homeClassIds.has(data.classId)) continue; // 自分のクラスは通常一覧で見る
+            gtInvitedChannels[channelId] = data;
+            gtChannelsById[channelId] = data;
+            items.push({ id: channelId, data: data });
+        }
         if (items.length === 0) {
             section.classList.add('hidden');
             list.innerHTML = '';
@@ -2595,6 +2641,8 @@ async function gtInviteByEmail(rawEmail) {
     }
     const memberUids = Array.isArray(data.memberUids) ? data.memberUids : [];
     if (memberUids.includes(target.uid)) {
+        // 既にメンバーの場合も索引だけは書き直す (索引が無い旧データの修復)。
+        gtSetChannelIndex(target.uid, currentChannelId, data);
         await showDialog('そのユーザーは既に招待メンバーです');
         return;
     }
@@ -2602,6 +2650,7 @@ async function gtInviteByEmail(rawEmail) {
         const update = { memberUids: firebase.firestore.FieldValue.arrayUnion(target.uid) };
         update['memberNames.' + target.uid] = target.name;
         await db.collection('channels').doc(currentChannelId).update(update);
+        gtSetChannelIndex(target.uid, currentChannelId, data);
         data.memberUids = [...memberUids, target.uid];
         data.memberNames = Object.assign({}, data.memberNames || {}, { [target.uid]: target.name });
         renderMembersPanel(`${target.name} さんを招待しました`);
@@ -2619,6 +2668,7 @@ async function gtRemoveMember(uid, name) {
         const update = { memberUids: firebase.firestore.FieldValue.arrayRemove(uid) };
         update['memberNames.' + uid] = firebase.firestore.FieldValue.delete();
         await db.collection('channels').doc(currentChannelId).update(update);
+        gtDeleteChannelIndex(uid, currentChannelId);
         data.memberUids = (data.memberUids || []).filter(u => u !== uid);
         if (data.memberNames) delete data.memberNames[uid];
         renderMembersPanel(`${name} さんを外しました`);
@@ -2642,6 +2692,7 @@ async function gtLeaveChannel() {
         await showDialog('退出に失敗しました: ' + e.message);
         return;
     }
+    gtDeleteChannelIndex(currentUser.uid, chanId);
     delete gtInvitedChannels[chanId];
     gtCloseSidePanel();
     exitGroup();

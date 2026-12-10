@@ -365,6 +365,30 @@ match /databases/{database}/documents {
 //       存在確認してから削除するため、DM チャンネルでは read が無いと
 //       delete 分岐に到達する前に失敗していた。read と delete で同じ
 //       権限範囲に揃える。
+// v3.10 追補2 (2026-12-10, 招待された側にチャネルが表示されない不具合の修正):
+//   本番確認で、招待された生徒の一覧に「招待されたチャネル」が一切出ない
+//   ことが判明した。招待データ (channels.memberUids) はサーバーに書けて
+//   おり、複合インデックス (tenantId + memberUids) も READY であったため、
+//   原因はアプリの一覧クエリそのものがルールで証明不能だったことにある。
+//   channels の read には channelClassSchoolIsMine() /
+//   channelClassTenantIsMine() のように resource.data.classId をキーに
+//   親クラス文書を get() する分岐があり、classId を制約しない一覧クエリ
+//   (tenantId 一致 + memberUids array-contains、およびフォールバックの
+//   array-contains 単独) では、memberUids 分岐が単独では一致しても
+//   ルール全体として証明できず permission-denied になっていた。DM 一覧
+//   クエリが証明不能のまま 403 になり続け dmIndex 方式へ再設計された
+//   前例、および上の追補で管理者の memberUids 列挙クエリも拒否された
+//   件と同一の仕組みである。アプリはエラーを握り潰してセクションを
+//   隠していたため「招待が無い」状態と見分けが付かなかった。
+//   修正は DM と同じ索引方式に統一する (アプリ側 js/gakutalk.js):
+//   招待された側の一覧は本人の索引 users/{uid}/channelIndex を読み、
+//   チャネル文書は単独 get で取得する。単独 get は実文書でルール全体が
+//   評価されるため、招待メンバーは channelInvitedMemberDoc() で必ず
+//   読める (証明可能性の問題は生じない)。あわせて本ファイルに
+//   channelIndex の match を追加する (dmIndex と同じ構成: 本人の
+//   read/delete、CSV 一括削除の後片付け用の管理者 read/delete、
+//   メンバー管理者による create/update と後片付け delete)。
+//   channels 本体の既存条件は一切変更しない。
 // ============================================================
 
 // --- Helper Functions ---
@@ -1127,6 +1151,62 @@ allow create, update: if isAuthenticated() && hasUserDoc()
 && (get(/databases/$(database)/documents/channels/$(dmId)).data.memberUids is list)
 && (userId in get(/databases/$(database)/documents/channels/$(dmId)).data.memberUids)
 && (request.auth.uid in get(/databases/$(database)/documents/channels/$(dmId)).data.memberUids))
+);
+}
+
+// --- チャネル招待索引 (v3.10 追補2) ---
+// users/{userId}/channelIndex/{channelId}: 招待されたチャネルの本人の索引
+// {channelId, channelName, classId, updatedAt}。招待された側の一覧は
+// channels への memberUids 一覧クエリを使わず、この索引とチャネル文書の
+// 単独 get だけで成立させる (DM の dmIndex と同じ方式。理由は冒頭の
+// v3.10 追補2 を参照)。正はあくまで channels.memberUids で、索引は
+// 招待・取り消し・退出に付随して維持される補助データ。
+match /users/{userId}/channelIndex/{channelId} {
+// read / delete: 本人のみ
+allow read, delete: if isAuthenticated() && request.auth.uid == userId;
+// CSV 一括削除の後片付け: dmIndex と同じ管理者分岐 (対象ユーザーの所属で判定)
+allow read, delete: if isAuthenticated() && hasUserDoc() && (
+(hasRole('tenant_admin') && exists(/databases/$(database)/documents/users/$(userId))
+&& ('tenantId' in get(/databases/$(database)/documents/users/$(userId)).data)
+&& ('tenantId' in userData())
+&& get(/databases/$(database)/documents/users/$(userId)).data.tenantId == userData().tenantId)
+|| (hasRole('school_admin') && exists(/databases/$(database)/documents/users/$(userId))
+&& ('schoolId' in get(/databases/$(database)/documents/users/$(userId)).data)
+&& ('schoolId' in userData())
+&& get(/databases/$(database)/documents/users/$(userId)).data.schoolId == userData().schoolId)
+);
+// create / update: 本人 (自己修復)、またはそのチャネルのメンバー管理者が、
+// memberUids に実際に含まれるユーザーの索引を書く場合のみ。管理者性は
+// channelMembersUpdateAllowed と同じ範囲 (作成者本人・チャンネルの学校の
+// 先生/学校管理者・チャンネルのテナントのテナント管理者) を、チャネル
+// 文書の get() で確認する。DM は type で除外する。フィールドは
+// channelId (文書 ID と一致) / channelName / classId / updatedAt のみ。
+allow create, update: if isAuthenticated() && hasUserDoc()
+&& ('channelId' in request.resource.data) && (request.resource.data.channelId is string)
+&& request.resource.data.channelId == channelId
+&& ('channelName' in request.resource.data) && (request.resource.data.channelName is string)
+&& ('classId' in request.resource.data) && (request.resource.data.classId is string)
+&& request.resource.data.keys().hasOnly(['channelId', 'channelName', 'classId', 'updatedAt'])
+&& (
+request.auth.uid == userId
+|| (channelDocExists(channelId)
+&& (!('type' in channelData(channelId)) || channelData(channelId).type != 'dm')
+&& ('memberUids' in channelData(channelId)) && (channelData(channelId).memberUids is list)
+&& (userId in channelData(channelId).memberUids)
+&& (
+(('createdBy' in channelData(channelId)) && channelData(channelId).createdBy == request.auth.uid)
+|| ((hasRole('teacher') || hasRole('school_admin')) && ('schoolId' in channelData(channelId)) && ('schoolId' in userData()) && channelData(channelId).schoolId == userData().schoolId)
+|| (hasRole('tenant_admin') && ('tenantId' in channelData(channelId)) && ('tenantId' in userData()) && channelData(channelId).tenantId == userData().tenantId)
+))
+);
+// delete: メンバー管理者が招待を取り消した際の後片付け。対象は memberUids
+// から外れた後でも消せるよう、メンバー性ではなく管理者性だけで判定する。
+allow delete: if isAuthenticated() && hasUserDoc() && channelDocExists(channelId)
+&& (!('type' in channelData(channelId)) || channelData(channelId).type != 'dm')
+&& (
+(('createdBy' in channelData(channelId)) && channelData(channelId).createdBy == request.auth.uid)
+|| ((hasRole('teacher') || hasRole('school_admin')) && ('schoolId' in channelData(channelId)) && ('schoolId' in userData()) && channelData(channelId).schoolId == userData().schoolId)
+|| (hasRole('tenant_admin') && ('tenantId' in channelData(channelId)) && ('tenantId' in userData()) && channelData(channelId).tenantId == userData().tenantId)
 );
 }
 

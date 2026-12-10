@@ -203,7 +203,7 @@ const AIService = {
         const config = await this.getConfig(tenantId);
         if (!config.enabled) throw new Error(config.message || "AI機能が無効です");
 
-        const model = config.models.announce || 'gemini-2.5-flash-lite'; // Fallback to user wish or standard
+        const model = config.models.announce || 'gemini-3.5-flash-lite'; // Fallback to user wish or standard
         const prompt = `
 あなたは学校の先生です。以下のトピックについて、保護者や生徒向けのお知らせ文を作成してください。
 文体は丁寧で、親しみやすくしてください。
@@ -275,7 +275,7 @@ ${anonymized.text}
         const config = await this.getConfig(tenantId);
         if (!config.enabled) throw new Error(config.message || "AI機能が無効です");
 
-        const model = config.models.whiteboard || 'gemini-2.5-flash';
+        const model = config.models.whiteboard || 'gemini-3.5-flash-lite';
         const prompt = `
 Analyze the hand-drawn stroke in this image.
 1. If it looks like a geometric shape (Rectangle, Circle, Triangle, Line), return:
