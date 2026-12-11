@@ -22,7 +22,7 @@
 var SUPPORT_TICKET_GAS_URL = 'https://script.google.com/macros/s/AKfycbxdvq08Eh83p9m3K2y5hHLzQ_AV2Df5b5J3bEGVy2n8PkqVSPoXP4QQG2s-n8stIo5l/exec';
 
 // 上限に当たったときに表示する直接の問い合わせ先 (差し替え可能)。
-var SUPPORT_CONTACT_EMAIL = 'pcdaimaou@gmail.com';
+var SUPPORT_CONTACT_EMAIL = 'pcdaimaou+gakuboard@gmail.com';
 
 var CATEGORIES = [
 { value: 'usage', label: '使い方'},
