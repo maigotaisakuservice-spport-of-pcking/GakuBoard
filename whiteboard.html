@@ -68,7 +68,7 @@
             <button class="btn-tool" id="aiPenBtn" onclick="setTool('ai_pen')" title="AI Magic Pen"><i class="fas fa-magic"></i></button>
             <button class="btn-tool" id="eraserBtn" onclick="setTool('eraser')"><i class="fas fa-eraser"></i></button>
             <input type="color" id="colorPicker" class="color-picker" value="#000000" onchange="setColor(this.value)">
-            <button class="btn-tool" onclick="clearBoard()"><i class="fas fa-trash"></i></button>
+            <button class="btn-tool" id="clearBtn" onclick="clearBoard()"><i class="fas fa-trash"></i></button>
         </div>
 
         <div class="tool-group">
@@ -230,6 +230,15 @@
             });
         }
 
+        function loadCurrentPageFromMemory() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            if (pageData[currentPage]) {
+                const img = new Image();
+                img.onload = () => ctx.drawImage(img, 0, 0);
+                img.src = pageData[currentPage];
+            }
+        }
+
         function resizeCanvas() {
             // Save current content before resize clears it
             const currentContent = canvas.toDataURL();
@@ -306,13 +315,14 @@
                     });
                 });
 
-                // Cleanup on exit
-                window.addEventListener('beforeunload', () => {
-                     db.collection('classes').doc(classId).collection('active_boards').doc(boardId).delete();
-                });
+                // 再読み込み (beforeunload) ではボード文書を削除しない。
+                // 削除すると生徒側が「先生がボードを閉じました」で退出させられるため。
+                // 文書の削除は「退出」ボタン (exitBoard) の明示操作時のみ行う。
+                // 再読み込み後は initTeacher が hostPeerId を更新し、生徒は自動で再接続する。
             } else {
                 initStudent(user);
                 document.getElementById('aiPenBtn').remove();
+                document.getElementById('clearBtn').remove(); // 全消去は先生のみ
             }
         });
         });
@@ -386,11 +396,17 @@
 
             const forceProject = document.getElementById('force-project-check').checked;
 
-            // Update Board Doc
-            await db.collection('classes').doc(classId).collection('active_boards').doc(boardId).update({
-                allowedStudents: allowed,
-                forceProject: forceProject
-            });
+            // Update Board Doc (文書が無い場合も作れるよう set merge)
+            try {
+                await db.collection('classes').doc(classId).collection('active_boards').doc(boardId).set({
+                    allowedStudents: allowed,
+                    forceProject: forceProject
+                }, { merge: true });
+            } catch (e) {
+                console.error('Failed to save broadcast settings', e);
+                await showDialog("配信設定の保存に失敗しました。通信環境を確認して、もう一度お試しください。");
+                return; // モーダルは開いたままにして再試行できるようにする
+            }
 
             document.getElementById('broadcast-modal').style.display = 'none';
             await showDialog("配信設定を更新しました" + (forceProject ? " (強制表示ON)" : ""));
@@ -506,6 +522,9 @@
 
             if(broadcastMove && mode === 'teacher') {
                 broadcast({ type: 'change_page', pageIndex: currentPage });
+                // 切替先ページの既存描画も送る (途中参加・未受信の生徒と揃える)。
+                // ページ画像の読み込み完了を待ってから撮る。
+                setTimeout(broadcastSnapshot, 350);
             }
         }
 
@@ -522,13 +541,17 @@
             peer.on('open', (id) => {
                 document.getElementById('statusDisplay').textContent = 'Online (Waiting for students)';
 
-                // Register Board
-                db.collection('classes').doc(classId).collection('active_boards').doc(boardId).set({
-                    name: boardName,
-                    hostPeerId: id,
-                    studentCanDraw: false,
-                    studentCount: 0,
-                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                // Register Board (merge: 開き直しで allowedStudents / forceProject /
+                // studentCanDraw / studentCount 等の既存設定を初期化しない)
+                const boardRef = db.collection('classes').doc(classId).collection('active_boards').doc(boardId);
+                boardRef.get().then(snap => {
+                    const data = { name: boardName, hostPeerId: id };
+                    if (!snap.exists) {
+                        data.studentCanDraw = false;
+                        data.studentCount = 0;
+                        data.createdAt = firebase.firestore.FieldValue.serverTimestamp();
+                    }
+                    return boardRef.set(data, { merge: true });
                 }).catch(e => {
                     console.error(e);
                     document.getElementById('statusDisplay').textContent = 'ボードの登録に失敗しました';
@@ -538,11 +561,18 @@
                 db.collection('classes').doc(classId).collection('active_boards').doc(boardId).onSnapshot(doc => {
                     const el = document.getElementById('studentCountDisplay');
                     if (el && doc.exists) el.textContent = `参加中: ${doc.data().studentCount || 0}名`;
+                    // 開き直し時も書き込み許可の表示を実状態に合わせる
+                    if (doc.exists && doc.data().studentCanDraw !== undefined) {
+                        document.getElementById('studentDrawStatus').textContent = doc.data().studentCanDraw ? 'ON' : 'OFF';
+                    }
                 }, err => { console.error(err); });
             });
 
             peer.on('connection', (conn) => {
                 connections.push(conn);
+
+                // 途中参加の生徒へ現在のページの描画を送る
+                conn.on('open', () => sendSnapshot(conn));
 
                 conn.on('data', (data) => {
                     handleData(data);
@@ -633,6 +663,69 @@
             conn.on('data', (data) => {
                 handleData(data);
             });
+
+            conn.on('close', () => {
+                // 先生の再読み込み等で切れたら、hostPeerId 更新時の再接続に備えて空にする
+                if (connections[0] === conn) connections = [];
+            });
+        }
+
+        // --- スナップショット同期 (途中参加・ページ切替) ---
+        // PeerJS DataConnection は大きなメッセージで失敗しうるため、
+        // 縮小 JPEG 化した上で一定サイズごとに分割して送る。
+        const SNAPSHOT_CHUNK_SIZE = 120000; // 文字数 (約120KB)
+        let snapshotSeq = 0;
+        const snapshotBuffers = {}; // 受信側: id -> {parts, received, total, pageIndex}
+
+        function makeSnapshotDataUrl() {
+            // 現在ページの描画。未描画ページは null (受信側で白紙にする)
+            const src = (mode === 'teacher') ? canvas : null;
+            if (!src) return pageData[currentPage] || null;
+            const maxW = 1280;
+            const scale = Math.min(1, maxW / canvas.width);
+            const t = document.createElement('canvas');
+            t.width = Math.max(1, Math.round(canvas.width * scale));
+            t.height = Math.max(1, Math.round(canvas.height * scale));
+            const tCtx = t.getContext('2d');
+            tCtx.fillStyle = 'white';
+            tCtx.fillRect(0, 0, t.width, t.height);
+            tCtx.drawImage(canvas, 0, 0, t.width, t.height);
+            return t.toDataURL('image/jpeg', 0.7);
+        }
+
+        function sendSnapshot(conn) {
+            try {
+                const dataUrl = makeSnapshotDataUrl();
+                if (!dataUrl) {
+                    conn.send({ type: 'snapshot', pageIndex: currentPage, dataUrl: null });
+                    return;
+                }
+                const id = 'snap_' + (++snapshotSeq) + '_' + Date.now();
+                const total = Math.ceil(dataUrl.length / SNAPSHOT_CHUNK_SIZE);
+                for (let i = 0; i < total; i++) {
+                    conn.send({
+                        type: 'snapshot_chunk', id: id, index: i, total: total,
+                        pageIndex: currentPage,
+                        data: dataUrl.slice(i * SNAPSHOT_CHUNK_SIZE, (i + 1) * SNAPSHOT_CHUNK_SIZE)
+                    });
+                }
+            } catch (e) {
+                console.error('Failed to send snapshot', e);
+            }
+        }
+
+        function broadcastSnapshot() {
+            connections.forEach(conn => sendSnapshot(conn));
+        }
+
+        function applySnapshot(pageIndex, dataUrl) {
+            pageData[pageIndex] = dataUrl;
+            if (pageIndex !== currentPage) return;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            if (!dataUrl) return;
+            const img = new Image();
+            img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            img.src = dataUrl;
         }
 
         function handleData(data) {
@@ -645,6 +738,28 @@
                 ctx.fillRect(data.x, data.y, data.w, data.h);
             } else if (data.type === 'shape') {
                 drawShapeLocal(data);
+            } else if (data.type === 'text') {
+                // AIペンの文字認識結果
+                drawTextLocal(data);
+            } else if (data.type === 'snapshot') {
+                applySnapshot(data.pageIndex, data.dataUrl || null);
+            } else if (data.type === 'snapshot_chunk') {
+                let buf = snapshotBuffers[data.id];
+                if (!buf) {
+                    buf = snapshotBuffers[data.id] = {
+                        parts: new Array(data.total), received: 0,
+                        total: data.total, pageIndex: data.pageIndex
+                    };
+                }
+                if (buf.parts[data.index] === undefined) {
+                    buf.parts[data.index] = data.data;
+                    buf.received++;
+                }
+                if (buf.received >= buf.total) {
+                    const dataUrl = buf.parts.join('');
+                    delete snapshotBuffers[data.id];
+                    applySnapshot(buf.pageIndex, dataUrl);
+                }
             } else if (data.type === 'change_page') {
                 // Sync Page
                 // Force save current locally just in case? No, viewer is passive.
@@ -848,6 +963,7 @@
         }
 
         function drawShapeLocal(d) {
+             if (!d.shape) return;
              ctx.beginPath();
              ctx.strokeStyle = d.color;
              ctx.lineWidth = 3;
@@ -946,6 +1062,11 @@
         }
 
         function exitBoard() {
+            if (mode === 'teacher') {
+                // 明示退出時のみボード文書を削除する (生徒側に終了を通知)
+                db.collection('classes').doc(classId).collection('active_boards').doc(boardId).delete()
+                    .catch(e => console.error('Failed to delete board doc', e));
+            }
             window.close();
             // スクリプトで開いていないタブ (生徒が同一タブ遷移で入室した場合) は close() が効かないため、ダッシュボードへ戻る
             setTimeout(() => {

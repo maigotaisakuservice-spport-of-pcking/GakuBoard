@@ -3,7 +3,7 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3.5 + v3.6 追記（本番用ドラフト）
+// GakuBoard 修正版 Firestore ルール v3.15（v3.14 まで本番反映済み、v3.15 は要デプロイ）
 // v3 変更点（2026-12-03）: 先生・生徒の受け入れを「whitelist 招待」方式に再設計（ユーザー決定）。
 // 招待文書の ID は招待先メールアドレスそのものにする（ルールはクエリできないため、
 // get() で招待を照合できる形にする）。users の create に「招待と完全一致する場合のみ
@@ -227,7 +227,7 @@ match /databases/{database}/documents {
 // (3) お知らせ: announcements の read で保護者だけは汎用の docSchoolIsMine
 //   分岐から外し、「同じ学校で、classId が無い (学校全体宛て) か、自分の
 //   classIds に含まれるクラス宛て」の専用分岐に限定する (他ロールは不変)。
-// v3.7 (2026-12-09, CSV 一括ユーザー処理対応ドラフト。本番未反映・要デプロイ):
+// v3.7 (2026-12-09, CSV 一括ユーザー処理対応):
 //   管理画面の CSV 一括処理 (状態 0 = 全データ削除 / 2 = 利用停止) が必要とする
 //   削除権限だけを、所属範囲内の管理者に絞って追加する。追加はいずれも
 //   「delete の分岐追加」が中心で、既存の read / create / update 条件は変更しない。
@@ -252,7 +252,7 @@ match /databases/{database}/documents {
 //   利用停止 (users.suspended) の書き込みは既存の users update 分岐で
 //   従来どおり可能 (school_admin は自校の student / teacher、tenant_admin は
 //   自テナントの super_admin 以外) なため、ルール変更は不要。
-// v3.8 (2026-12-09, CSV 一括削除の部分失敗修正。本番未反映・要デプロイ):
+// v3.8 (2026-12-09, CSV 一括削除の部分失敗修正):
 //   v3.7 公開後の実機確認で、CSV 状態 0 (全データ削除) の後片付けが複数の
 //   保存先で失敗扱いになることが判明した。主因はアプリ側にある: 削除クエリが
 //   uid だけで絞られていたため、ルールの所属分岐 (resource.data.schoolId /
@@ -389,6 +389,14 @@ match /databases/{database}/documents {
 //   read/delete、CSV 一括削除の後片付け用の管理者 read/delete、
 //   メンバー管理者による create/update と後片付け delete)。
 //   channels 本体の既存条件は一切変更しない。
+// v3.11 (2026-12-10, サポートチケット): supportTickets の match を新設。
+//   作成は tenant_admin (自テナント・schoolId は null) と school_admin
+//   (自校・自テナント) のみで、uid / role は本人と一致必須、status は
+//   'open' から開始、createdAt はサーバ時刻、カテゴリは許可リスト、
+//   件名200字・本文2000字まで、フィールドは固定リストのみ。read は
+//   super_admin と作成者本人、update は super_admin の status 変更のみ、
+//   delete は super_admin と作成者本人 (GAS 上限超過時のロールバック用)。
+//   通知メールと件数・間隔の上限は GAS 側で担当する。
 // v3.12 (2026-12-10, 緊急ロックアウト): 攻撃時の非常停止用に、対象ユーザーの
 // プロフィール (users/{uid}) に locked=true / lockIncidentId を立てると、その
 // ユーザーのテナントデータへの読み書きを全面拒否する。判定は既存の
@@ -424,6 +432,19 @@ match /databases/{database}/documents {
 // 足りるため、新しい許可分岐は追加しない。唯一の変更は保護者分岐の学校全体判定に
 // classId == null を加えたこと (従来はフィールド欠落のみ。保護者アカウントは
 // 廃止済みだが判定を実データ形式に合わせる)。既存の許可は狭めていない。
+// v3.15 (2026-12-11, 未ガード参照の評価エラー修正): トップレベル schoolId を
+// 持たないユーザー (所属は affiliations 内のみ) や所属フィールドを欠く文書で、
+// 未ガード参照 (userData().schoolId == classSchoolId(classId) 等) が評価エラーに
+// なり、正規の読み取りまで全拒否されていた。対象をガード付き判定に置き換えた:
+// (1) classes 配下 active_boards の read / 生徒 update (classBoardIsMine 新設)。
+// (2) 同じく class_posts / posts / meetings / activities の read を
+//     classBoardIsMine に統一。
+// (3) トップレベル meetings 本体の read / create / update と participants の
+//     read / update / delete の先生・管理者分岐を meetingAffiliationIsMine
+//     (文書の schoolId / classId と、自分のトップレベル所属・affiliations
+//     先頭のいずれかが一致) に置き換え。participants の read は親会議文書の
+//     存在も必須にした (親が無い会議の参加者名簿は読めない。fail-closed)。
+// いずれも許可範囲は「自分の所属の範囲内」に限定したままで、広げていない。
 // ============================================================
 
 // --- Helper Functions ---
@@ -525,6 +546,24 @@ return hasUserDoc() && classDocExists(classId)
 && get(/databases/$(database)/documents/classes/$(classId)).data.schoolId == userData().schoolId;
 }
 
+// v3.15: active_boards 用の所属判定（ガード付き）。従来の read は
+// userData().schoolId == classSchoolId(classId) の未ガード参照で、トップレベル
+// schoolId を持たない生徒（所属は affiliations 内のみ）や schoolId を欠くクラス文書
+// では評価エラーになり、正規の生徒でもボード一覧が全拒否されていた。
+// トップレベル schoolId / classId、affiliations 先頭の classId / schoolId の
+// いずれかが親クラスと一致すれば許可する（channelIsMine と同じ方針）。
+function classBoardIsMine(classId) {
+return classSchoolIsMine(classId)
+|| (hasUserDoc() && ('classId' in userData()) && userData().classId == classId)
+|| (hasUserDoc() && ('affiliations' in userData()) && (userData().affiliations is list)
+&& userData().affiliations.size() > 0 && (userData().affiliations[0] is map)
+&& ((('classId' in userData().affiliations[0]) && userData().affiliations[0].classId == classId)
+|| (('schoolId' in userData().affiliations[0]) && classDocExists(classId)
+&& ('schoolId' in get(/databases/$(database)/documents/classes/$(classId)).data)
+&& userData().affiliations[0].schoolId
+== get(/databases/$(database)/documents/classes/$(classId)).data.schoolId)));
+}
+
 // v3.6 (第3波-a): announcements 親文書経由の所属判定（ガード付き。confirmations 用）。
 function announceDocExists(announceId) {
 return exists(/databases/$(database)/documents/announcements/$(announceId));
@@ -588,6 +627,21 @@ return !exists(/databases/$(database)/documents/meetings/$(meetingId))
 && (userData().affiliations[0] is map) && ('classId' in userData().affiliations[0]) && meetingData(meetingId).classId == userData().affiliations[0].classId)
 || (('schoolId' in meetingData(meetingId)) && ('affiliations' in userData()) && (userData().affiliations is list) && userData().affiliations.size() > 0
 && (userData().affiliations[0] is map) && ('schoolId' in userData().affiliations[0]) && meetingData(meetingId).schoolId == userData().affiliations[0].schoolId);
+}
+
+// v3.15: 会議文書 (または作成・更新後の会議文書) の所属が自分の所属と
+// 一致するか。文書の schoolId / classId と、自分のトップレベル所属・
+// affiliations 先頭のいずれかが一致すればよい (全参照に 'in' ガード付き)。
+// 所属フィールドを欠く文書は不一致に倒す (fail-closed)。
+function meetingAffiliationIsMine(data) {
+return hasUserDoc() && (
+(('schoolId' in data) && ('schoolId' in userData()) && data.schoolId == userData().schoolId)
+|| (('classId' in data) && ('classId' in userData()) && data.classId == userData().classId)
+|| (('classId' in data) && ('affiliations' in userData()) && (userData().affiliations is list) && userData().affiliations.size() > 0
+&& (userData().affiliations[0] is map) && ('classId' in userData().affiliations[0]) && data.classId == userData().affiliations[0].classId)
+|| (('schoolId' in data) && ('affiliations' in userData()) && (userData().affiliations is list) && userData().affiliations.size() > 0
+&& (userData().affiliations[0] is map) && ('schoolId' in userData().affiliations[0]) && data.schoolId == userData().affiliations[0].schoolId)
+);
 }
 
 // v3.5 (A-6): アンケートの親文書（surveys/{surveyId}）
@@ -986,8 +1040,11 @@ allow create: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && 
 allow delete: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(resource.data.schoolId)));
 
 // Active Boards（開催中ボード。所属判定は親クラス文書で行う）
+// v3.15: read / 生徒 update の所属判定をガード付き classBoardIsMine() に変更
+// （未ガード参照の評価エラーで生徒のボード一覧が読めなかった問題の修正）。
 match /active_boards/{boardId} {
-allow read: if isSuperAdmin() || (!isLocked() && ((hasUserDoc() && userData().schoolId == classSchoolId(classId))));
+allow read: if isSuperAdmin() || (!isLocked() && (classBoardIsMine(classId)
+|| (hasRole('tenant_admin') && classTenantIsMine(classId))));
 allow create, delete: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolId(classId))
 || (hasRole('tenant_admin') && userData().tenantId == classTenantId(classId))
 || amTeacherOfClass(classId)));
@@ -995,7 +1052,7 @@ allow create, delete: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(clas
 allow update: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolId(classId))
 || (hasRole('tenant_admin') && userData().tenantId == classTenantId(classId))
 || amTeacherOfClass(classId)
-|| (hasUserDoc() && ((('classId' in userData()) && userData().classId == classId) || (('schoolId' in userData()) && userData().schoolId == classSchoolId(classId)))
+|| (classBoardIsMine(classId)
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['studentCount'])
 && request.resource.data.studentCount is int
 && request.resource.data.studentCount >= 0
@@ -1003,24 +1060,26 @@ allow update: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolI
 }
 
 // クラス投稿（本番側にだけあった class_posts / posts。用途が不明なため先生・管理者のみ作成可）
+// v3.15: read の所属判定をガード付き classBoardIsMine() に変更 (active_boards と同じ理由)。
 match /class_posts/{postId} {
-allow read: if isSuperAdmin() || (!isLocked() && ((hasUserDoc() && userData().schoolId == classSchoolId(classId))));
+allow read: if isSuperAdmin() || (!isLocked() && (classBoardIsMine(classId)));
 allow create: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolId(classId)) || amTeacherOfClass(classId)));
 allow update, delete: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolId(classId)) || (hasRole('teacher') && request.auth.uid == resource.data.authorId)));
 }
 match /posts/{postId} {
-allow read: if isSuperAdmin() || (!isLocked() && ((hasUserDoc() && userData().schoolId == classSchoolId(classId))));
+allow read: if isSuperAdmin() || (!isLocked() && (classBoardIsMine(classId)));
 allow create: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolId(classId)) || amTeacherOfClass(classId)));
 allow update, delete: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolId(classId)) || (hasRole('teacher') && request.auth.uid == resource.data.authorId)));
 }
 
 // クラス配下の会議・画面共有（本番側にだけあったもの。所属判定は親クラス文書で行う）
+// v3.15: read の所属判定をガード付き classBoardIsMine() に変更 (active_boards と同じ理由)。
 match /meetings/{meetingId} {
-allow read: if isSuperAdmin() || (!isLocked() && ((hasUserDoc() && userData().schoolId == classSchoolId(classId))));
+allow read: if isSuperAdmin() || (!isLocked() && (classBoardIsMine(classId)));
 allow create, update, delete: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolId(classId)) || amTeacherOfClass(classId)));
 }
 match /activities/{activityId} {
-allow read: if isSuperAdmin() || (!isLocked() && ((hasUserDoc() && userData().schoolId == classSchoolId(classId))));
+allow read: if isSuperAdmin() || (!isLocked() && (classBoardIsMine(classId)));
 // 画面共有の制御フィールドは先生・管理者のみ。生徒の書き込みは不可
 allow create, update, delete: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolId(classId)) || amTeacherOfClass(classId)));
 }
@@ -1672,19 +1731,26 @@ allow delete: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 // --- GAKU-Talk: Meetings ---
 
 match /meetings/{meetingId} {
-allow read: if isSuperAdmin() || (!isLocked() && (docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine())));
+// v3.15: 所属判定を affiliations 対応の meetingAffiliationIsMine に変更
+// (トップレベル schoolId の無い先生・生徒が会議文書を読めなかったため)。
+allow read: if isSuperAdmin() || (!isLocked() && (meetingAffiliationIsMine(resource.data) || (hasRole('tenant_admin') && docTenantIsMine())));
 allow create: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && newDocTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine())));
+|| ((hasRole('school_admin') || hasRole('teacher')) && meetingAffiliationIsMine(request.resource.data))));
 allow update, delete: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && docTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine())));
+|| ((hasRole('school_admin') || hasRole('teacher')) && meetingAffiliationIsMine(resource.data))));
 
 // 参加者リスト（リポジトリ版にルールが無かった保存先。所属判定は親ミーティング文書で行う）
 match /participants/{participantId} {
-allow read: if isSuperAdmin() || (!isLocked() && ((hasUserDoc() && userData().schoolId == get(/databases/$(database)/documents/meetings/$(meetingId)).data.schoolId)
+// v3.15: 未ガード参照 (親文書が無い・schoolId を欠く・自分のトップレベル
+// schoolId が無い場合に評価エラーで全拒否) を、親文書の存在確認 +
+// meetingAffiliationIsMine に置き換えた。
+allow read: if isSuperAdmin() || (!isLocked() && ((exists(/databases/$(database)/documents/meetings/$(meetingId))
+&& meetingAffiliationIsMine(get(/databases/$(database)/documents/meetings/$(meetingId)).data))
 // v3.10 追補3: テナント管理者の read 分岐を追加 (delete の v3.7 分岐と対。
 // CSV 一括削除は get() で列挙してから消すため、read が無いとテナント管理者の
 // 削除手順が読み取り段階で失敗していた)
 || (hasUserDoc() && hasRole('tenant_admin')
+&& exists(/databases/$(database)/documents/meetings/$(meetingId))
 && ('tenantId' in userData())
 && ('tenantId' in get(/databases/$(database)/documents/meetings/$(meetingId)).data)
 && userData().tenantId == get(/databases/$(database)/documents/meetings/$(meetingId)).data.tenantId)));
@@ -1693,7 +1759,9 @@ allow create: if !isLocked() && (hasUserDoc() && request.resource.data.userId ==
 allow update, delete: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 request.auth.uid == resource.data.userId
 || isSuperAdmin()
-|| ((hasRole('teacher') || hasRole('school_admin')) && userData().schoolId == get(/databases/$(database)/documents/meetings/$(meetingId)).data.schoolId)
+|| ((hasRole('teacher') || hasRole('school_admin'))
+&& exists(/databases/$(database)/documents/meetings/$(meetingId))
+&& meetingAffiliationIsMine(get(/databases/$(database)/documents/meetings/$(meetingId)).data))
 ));
 // v3.7 (CSV 一括削除の後片付け): テナント管理者 (親会議の tenantId 一致) の削除を追加
 allow delete: if !isLocked() && (isAuthenticated() && hasUserDoc() && hasRole('tenant_admin')

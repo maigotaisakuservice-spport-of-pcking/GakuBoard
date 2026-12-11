@@ -340,9 +340,11 @@
 
     <script>
         let currentTenantId = null;
+        let currentTab = 'school';
 
         // Tab Switching
         function switchTab(tabId) {
+            currentTab = tabId;
             ['school', 'portal'].forEach(t => {
                 document.getElementById(`content-${t}`).classList.add('hidden');
                 const btn = document.getElementById(`tab-${t}`);
@@ -377,6 +379,8 @@
                          return;
                     }
                     currentTenantId = userDoc.data().tenantId;
+                    // 認証完了前にポータルタブを開いていた場合は、テナント確定後に読み直す
+                    if (currentTab === 'portal') loadTenantPortalLinks();
                     loadTenantInfo();
                     loadSchools();
                     loadTenantUsers();
@@ -532,12 +536,16 @@
             }
         }
 
+        let schoolListLoadGen = 0;
         async function loadSchools() {
             const list = document.getElementById('school-list');
+            const gen = ++schoolListLoadGen;
             list.innerHTML = '<tr><td colspan="6" class="gb-loading px-5 py-5 text-center text-gray-500">読み込み中...</td></tr>';
 
           try {
             const snap = await db.collection('schools').where('tenantId', '==', currentTenantId).get();
+            if (gen !== schoolListLoadGen) return; // 古い読み込みの描画は捨てる
+            list.innerHTML = ''; // 「読み込み中...」行を消してから行を追加する
             schoolListCache = [];
             snap.forEach(doc => { schoolListCache.push({ id: doc.id, name: doc.data().name, allowStudentDm: doc.data().allowStudentDm === true }); });
             renderExistingSchoolSelect();
@@ -1162,6 +1170,12 @@
         // --- Tenant Portal ---
         async function loadTenantPortalLinks() {
             const container = document.getElementById('portal-list');
+            // 認証完了前 (currentTenantId 未確定) に呼ばれたら、空の一覧で
+            // 上書きせず読み込み中のままにする。認証完了時に読み直される。
+            if (!currentTenantId) {
+                container.innerHTML = '<p class="text-sm text-gray-500">読み込み中...</p>';
+                return;
+            }
             container.innerHTML = '読み込み中...';
 
             // Scope: Tenant Wide
@@ -1175,6 +1189,10 @@
                 .get();
 
             container.innerHTML = '';
+            if (snap.empty) {
+                container.innerHTML = '<p class="text-sm text-gray-500">テナント共通アプリはまだ登録されていません。上のフォームから追加できます。</p>';
+                return;
+            }
             snap.forEach(doc => {
                 const d = doc.data();
                 const div = document.createElement('div');

@@ -266,8 +266,14 @@ async function joinMeetingRoom() {
         channelId: channelId,
         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     };
-    if (userData && userData.schoolId) parentData.schoolId = userData.schoolId;
-    if (userData && userData.tenantId) parentData.tenantId = userData.tenantId;
+    // トップレベルに schoolId / tenantId が無く affiliations のみを持つ
+    // ユーザーでも親文書に所属を付けられるよう、先頭要素で代替する。
+    // 所属の無い親文書は作れず (ルール)、参加者一覧が取得エラーになるため。
+    const aff0 = (userData && Array.isArray(userData.affiliations) && userData.affiliations[0]) || {};
+    const mySchoolId = (userData && userData.schoolId) || aff0.schoolId;
+    const myTenantId = (userData && userData.tenantId) || aff0.tenantId;
+    if (mySchoolId) parentData.schoolId = mySchoolId;
+    if (myTenantId) parentData.tenantId = myTenantId;
     // 会議の開始/再開の記録: 文書が無い、または前回が終了済みのときだけ
     // 終了フラグを解除し、開始者 (ホスト) を記録する。開催中の会議に途中
     // 参加した場合は既存の開始記録に触れない。
@@ -393,13 +399,7 @@ async function joinMeetingRoom() {
         }).catch(() => {});
     }
 
-    if (participantsUnsub) participantsUnsub();
-    participantsUnsub = meetingRef.collection('participants').onSnapshot(snap => {
-        processParticipantsSnapshot(snap);
-    }, err => {
-        console.error(err);
-        document.getElementById('participant-count').textContent = '参加者: 取得エラー';
-    });
+    subscribeParticipants(meetingRef);
 
     // 会議内チャット (GAKU-Talk の同じチャンネル) の購読を開始する
     initChat();
@@ -414,6 +414,26 @@ async function joinMeetingRoom() {
     window.addEventListener('beforeunload', removePresence);
     // beforeunload が発火しない環境でも除去を試みる
     window.addEventListener('pagehide', removePresence);
+}
+
+// 参加者一覧の購読。親会議文書がまだ無い (生徒が先生より先に入った) 等で
+// 読み取りが拒否されると onSnapshot はエラーで終了し、二度と回復しない。
+// そのためエラー時は間隔を空けて購読し直す (親文書ができれば通る)。
+// 負荷対策: 再試行は 5秒→最大30秒の間隔で、成功したら間隔を戻す。
+let participantsRetryMs = 5000;
+let participantsRetryTimer = null;
+function subscribeParticipants(meetingRef) {
+    if (participantsUnsub) participantsUnsub();
+    participantsUnsub = meetingRef.collection('participants').onSnapshot(snap => {
+        participantsRetryMs = 5000;
+        processParticipantsSnapshot(snap);
+    }, err => {
+        console.error(err);
+        document.getElementById('participant-count').textContent = '参加者: 取得中...';
+        if (participantsRetryTimer) clearTimeout(participantsRetryTimer);
+        participantsRetryTimer = setTimeout(() => subscribeParticipants(meetingRef), participantsRetryMs);
+        participantsRetryMs = Math.min(participantsRetryMs * 2, 30000);
+    });
 }
 
 function connectToNewUser(pid) {

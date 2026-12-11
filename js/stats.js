@@ -81,13 +81,24 @@ window.__firebaseReady.then(() => {
             opt.textContent = c.name || '(名称未設定)';
             select.appendChild(opt);
         });
+        // クラスが1つだけの先生は選択欄を出さず、対象クラス名を表示する
         select.classList.toggle('hidden', statsClasses.length <= 1);
+        const classNameEl = document.getElementById('stats-class-name');
+        if (classNameEl) {
+            classNameEl.textContent = statsClasses.length === 1 ? (statsClasses[0].name || '(名称未設定)') : '';
+            classNameEl.classList.toggle('hidden', statsClasses.length !== 1);
+        }
+        document.getElementById('stats-status').textContent = statsClasses.length <= 1
+            ? '期間を選んで「集計する」を押してください。'
+            : 'クラスと期間を選んで「集計する」を押してください。';
         select.onchange = e => {
             statsClassId = e.target.value;
             statsRows = [];
             statsMeta = null;
             document.getElementById('stats-result').classList.add('hidden');
-            document.getElementById('stats-status').textContent = 'クラスと期間を選んで「集計する」を押してください。';
+            document.getElementById('stats-status').textContent = statsClasses.length <= 1
+                ? '期間を選んで「集計する」を押してください。'
+                : 'クラスと期間を選んで「集計する」を押してください。';
         };
         const paramClassId = new URLSearchParams(window.location.search).get('classId');
         statsClassId = (paramClassId && statsClasses.some(c => c.id === paramClassId)) ? paramClassId : statsClasses[0].id;

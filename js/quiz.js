@@ -19,6 +19,7 @@ let qzMyScores = {};           // 生徒: quizId -> scores 文書の data (結�
 let qzDetail = null;           // 先生の詳細表示キャッシュ { quiz, roster, answersByStudent, scoresByStudent, keyAnswers }
 let qzTaking = null;           // 生徒が回答中のテスト
 let qzQuestionSeq = 0;         // 作成フォームの問題ブロック採番
+let qzListLoadError = false;   // 一覧読み込み失敗時、空白でなくエラー表示にする
 
 function qzIsStaff() {
     return qzProfile && (qzProfile.role === 'teacher' || qzProfile.role === 'school_admin');
@@ -175,8 +176,10 @@ async function qzLoadQuizzes() {
         const snap = await query.get();
         snap.forEach(d => qzQuizzes.push({ id: d.id, ...d.data() }));
         qzQuizzes.sort((a, b) => qzTsMs(b) - qzTsMs(a));
+        qzListLoadError = false;
     } catch (e) {
         console.error(e);
+        qzListLoadError = true;
         await showDialog('テスト一覧の読み込みに失敗しました: ' + (e && e.message ? e.message : e));
     }
     qzRenderList();
@@ -188,7 +191,9 @@ function qzRenderList() {
     if (!qzQuizzes.length) {
         const none = document.createElement('p');
         none.className = 'text-gray-400 text-sm';
-        none.textContent = 'このクラスのテストはまだありません。「新しいテストを作る」から作成できます。';
+        none.textContent = qzListLoadError
+            ? 'テスト一覧の読み込みに失敗しました。ページを再読み込みしてください。'
+            : 'このクラスのテストはまだありません。「新しいテストを作る」から作成できます。';
         wrap.appendChild(none);
         return;
     }
@@ -765,8 +770,10 @@ async function qzLoadStudentData() {
                 console.error(err);
             }
         }));
+        qzListLoadError = false;
     } catch (e) {
         console.error(e);
+        qzListLoadError = true;
         await showDialog('テスト一覧の読み込みに失敗しました: ' + (e && e.message ? e.message : e));
     }
     qzRenderStudentList();
@@ -778,7 +785,9 @@ function qzRenderStudentList() {
     if (!qzQuizzes.length) {
         const none = document.createElement('p');
         none.className = 'text-gray-400 text-sm';
-        none.textContent = 'テストはまだありません。';
+        none.textContent = qzListLoadError
+            ? 'テスト一覧の読み込みに失敗しました。ページを再読み込みしてください。'
+            : 'テストはまだありません。';
         wrap.appendChild(none);
         return;
     }
