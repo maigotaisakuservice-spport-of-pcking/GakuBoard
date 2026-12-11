@@ -5,6 +5,10 @@
   - 「パスワードをお忘れですか」リンクと再設定メール送信フォームを追加（handlePasswordReset）。
   - hCaptcha ウィジェットを設置。トークンが無い間はログイン/登録/Google/Microsoft の各ボタンを押せない。
     ※ これはクライアント側の抑止であり、トークンのサーバ側検証は未実装（将来課題。本格検証にはサーバが必要）。
+  2026-12-10 の変更点:
+  - hCaptcha は Bot 対策のため最初は表示せず、メール/パスワード認証に3回連続で
+    失敗したら表示する方式に変更（失敗回数は localStorage に保持、成功でリセット。
+    制御は js/auth.js）。表示されるまでは各ボタンをそのまま押せる。
   - 入力欄に required / placeholder / autocomplete / ラベル（for）を整備。
   - エラー表示に加えて、完了メッセージ用の info-message 欄を追加。
   2026-12-05 の変更点:
@@ -107,10 +111,12 @@
             </div>
         </div>
 
-        <!-- ===== hCaptcha（ログイン/登録 共通） ===== -->
-        <div class="flex flex-col items-center mt-6">
+        <!-- ===== hCaptcha（ログイン/登録 共通） =====
+             Bot 対策のため最初は非表示。メール/パスワード認証に3回連続で失敗したら
+             js/auth.js が表示し、以降は完了が必須になる。 -->
+        <div id="captcha-section" class="hidden flex-col items-center mt-6">
             <div class="h-captcha" data-sitekey="d34aa11a-565c-48f4-aa7e-98dc9720cf46" data-callback="onCaptchaVerified" data-expired-callback="onCaptchaExpired" data-error-callback="onCaptchaExpired"></div>
-            <p class="text-xs text-gray-400 mt-2">ロボット認証を完了すると、ログイン・登録ボタンが押せるようになります。</p>
+            <p class="text-xs text-gray-400 mt-2">ログインに続けて失敗したため、ロボット認証を完了してください。完了するとボタンが押せるようになります。</p>
             <!-- hCaptcha 読み込み失敗時の案内（計画 A-4, 2026-12-05）。通常は hidden で、下部スクリプトが表示を切り替える -->
             <div id="captcha-load-error" class="hidden w-full mt-3 bg-yellow-100 text-yellow-800 text-sm p-3 rounded" role="alert">
                 ロボット認証を読み込めませんでした。通信環境を確認して、ページを再読み込みしてください。
@@ -159,12 +165,14 @@
 
         // hCaptcha 読み込み失敗時の案内（計画 A-4, 2026-12-05）
         // ページ表示から5秒たっても hcaptcha が未定義なら、読み込み失敗の通知を出す。
-        // 遅れて読み込みが成功した場合は通知を消す。認証が使えない間はボタンが押せない
-        // 仕様（フェイルクローズド）は従来どおりで、この案内は理由を示すためのもの。
+        // 遅れて読み込みが成功した場合は通知を消す。
+        // 2026-12-10: ロボット認証は失敗が続いたときだけ表示される方式になったため、
+        // 認証欄が表示されている場合にだけ案内を出す（非表示の間はログインできる）。
         setTimeout(function () {
             if (typeof hcaptcha !== 'undefined') return;
+            var section = document.getElementById('captcha-section');
             var notice = document.getElementById('captcha-load-error');
-            if (!notice) return;
+            if (!notice || !section || section.classList.contains('hidden')) return;
             notice.classList.remove('hidden');
             var timer = setInterval(function () {
                 if (typeof hcaptcha !== 'undefined') {

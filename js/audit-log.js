@@ -30,7 +30,9 @@ const AUDIT_ACTION_LABELS = {
     class_delete: 'クラス削除',
     ai_settings_change: 'AI設定の変更',
     password_reset: 'パスワードリセット送信',
-    year_rollover: '年度更新の実行'
+    year_rollover: '年度更新の実行',
+    emergency_announcement_send: '緊急連絡の送信',
+    student_dm_setting_change: '生徒同士のDM設定の変更'
 };
 
 const AUDIT_ROLE_LABELS = {

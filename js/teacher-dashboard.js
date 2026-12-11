@@ -212,7 +212,7 @@ function renderTodayCard() {
     // SOS 未対応 (要対応の健康記録が未対応のまま残っている時だけ)
     if (st.sos && !st.sos.skip && st.sos.count > 0) {
         rowsEl.appendChild(buildTodayRow('fa-triangle-exclamation', {
-            text: '未対応の健康記録 (要対応) が ' + st.sos.count + ' 件あります',
+            text: '未対応の要対応記録 (健康・SOS) が ' + st.sos.count + ' 件あります',
             onClick: () => showSection('daily')
         }));
         shown++;
@@ -309,8 +309,13 @@ async function loadTodayAnnouncements(force) {
     const classId = currentClassId;
     todayAnnounceClassId = classId;
     try {
-        const snap = await db.collection('announcements').where('classId', '==', classId).where('schoolId', '==', currentProfile.schoolId).get();
-        const docs = []; snap.forEach(d => docs.push(d));
+        // クラス宛て + 学校全体宛て (classId: null。学校管理者の緊急連絡など) を合わせて読む
+        const [classSnap, schoolSnap] = await Promise.all([
+            db.collection('announcements').where('classId', '==', classId).where('schoolId', '==', currentProfile.schoolId).get(),
+            db.collection('announcements').where('classId', '==', null).where('schoolId', '==', currentProfile.schoolId).get()
+        ]);
+        const docs = []; const seenIds = new Set();
+        [classSnap, schoolSnap].forEach(s => s.forEach(d => { if (!seenIds.has(d.id)) { seenIds.add(d.id); docs.push(d); } }));
         docs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
         if (classId !== currentClassId) return; // 取得中にクラスが切り替わっていたら破棄する
         todayState.announce = { count: docs.length, latestTitle: docs.length ? (docs[0].data().title || '') : '' };
@@ -776,15 +781,19 @@ async function loadHomeStats() {
         .where('schoolId', '==', userDoc.data().schoolId)
         .where('createdAt', '>=', today).get();
     // SOS 未対応件数も同じ取得結果から数える (「今日やること」用。追加クエリなし)
+    // 生徒の SOS (sos: true) も mood: 'bad' としてここに数えられる。
+    // 健康観察の提出人数には SOS を含めない。
     let sosCount = 0;
+    let submittedCount = 0;
     recordsSnap.forEach(doc => {
         const d = doc.data();
+        if (!d.sos) submittedCount++;
         const isAbnormal = (d.temperature > 37.5) || (d.mood === 'bad');
         if (isAbnormal && (d.status || 'unhandled') === 'unhandled') sosCount++;
     });
     todayState.sos = sosCount > 0 ? { count: sosCount } : { skip: true };
     renderTodayCard();
-    const html = `<div class="text-4xl font-bold text-center text-indigo-600">${recordsSnap.size} <span class="text-lg text-gray-400 font-normal">人</span></div><p class="text-center text-sm text-gray-500 mt-2">本日の健康観察提出済み</p>`;
+    const html = `<div class="text-4xl font-bold text-center text-indigo-600">${submittedCount} <span class="text-lg text-gray-400 font-normal">人</span></div><p class="text-center text-sm text-gray-500 mt-2">本日の健康観察提出済み</p>`;
     if (statsEl) statsEl.innerHTML = html;
     } catch (e) { console.error(e); if (statsEl) showListError(statsEl, undefined, loadHomeStats); }
 }
@@ -1118,9 +1127,12 @@ async function loadDailyRecords() {
             handlingBtns += `<button onclick="editRecordNote('${doc.id}')" class="${btnCls}">メモ</button>`;
             // 操作要素は tr 直下に div では置けない (ブラウザが表の外へ移動させてしまい表示されない) ため、
             // colspan の td を持つ専用の行として、ホバーに依存せず常時表示する。
-            actionRowHtml = `<td colspan="5" class="px-3 pb-3 pt-0"><div class="flex flex-wrap items-center gap-2"><span class="font-bold text-red-600">⚠️ 要対応: 保健室へ誘導してください</span>${notifyBtn}${notifiedText}${handlerText}${noteText}${handlingBtns}</div></td>`;
+            const alertText = d.sos ? '⚠️ SOS: 生徒から助けを求める連絡です' : '⚠️ 要対応: 保健室へ誘導してください';
+            actionRowHtml = `<td colspan="5" class="px-3 pb-3 pt-0"><div class="flex flex-wrap items-center gap-2"><span class="font-bold text-red-600">${alertText}</span>${notifyBtn}${notifiedText}${handlerText}${noteText}${handlingBtns}</div></td>`;
         }
-        tr.innerHTML = `<td class="p-3 font-bold">${escapeHtml(d.studentName || '不明')}${statusBadge}</td><td class="p-3 text-2xl">${d.mood === 'good' ? '😊' : d.mood === 'bad' ? '😫' : '😐'}</td><td class="p-3 ${d.temperature > 37.5 ? 'text-red-600 font-bold' : ''}">${escapeHtml(d.temperature)}℃</td><td class="p-3 text-gray-600 truncate max-w-xs">${escapeHtml(d.comment || '')}</td><td class="p-3 text-xs text-gray-400">${escapeHtml(time)}</td>`;
+        const sosBadge = d.sos ? '<span class="text-xs px-2 py-0.5 rounded-full font-bold ml-2 bg-red-600 text-white">SOS</span>' : '';
+        const tempText = (typeof d.temperature === 'number') ? escapeHtml(d.temperature) + '℃' : '—';
+        tr.innerHTML = `<td class="p-3 font-bold">${escapeHtml(d.studentName || '不明')}${sosBadge}${statusBadge}</td><td class="p-3 text-2xl">${d.mood === 'good' ? '😊' : d.mood === 'bad' ? '😫' : '😐'}</td><td class="p-3 ${d.temperature > 37.5 ? 'text-red-600 font-bold' : ''}">${tempText}</td><td class="p-3 text-gray-600 truncate max-w-xs">${escapeHtml(d.comment || '')}</td><td class="p-3 text-xs text-gray-400">${escapeHtml(time)}</td>`;
         list.appendChild(tr);
         if (actionRowHtml) {
             const actionTr = document.createElement('tr'); actionTr.className = "bg-red-50 border-l-4 border-red-500";
@@ -1188,8 +1200,13 @@ let announceDataMap = {};
 async function loadAnnouncements() {
     const div = document.getElementById('announce-history'); div.innerHTML = '';
     try {
-    const snap = await db.collection('announcements').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get();
-    const announceDocs = []; snap.forEach(d => announceDocs.push(d));
+    // クラス宛て + 学校全体宛て (classId: null。学校管理者の緊急連絡など) を合わせて読む
+    const [classSnap, schoolSnap] = await Promise.all([
+        db.collection('announcements').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get(),
+        db.collection('announcements').where('classId', '==', null).where('schoolId', '==', currentProfile.schoolId).get()
+    ]);
+    const announceDocs = []; const announceSeenIds = new Set();
+    [classSnap, schoolSnap].forEach(s => s.forEach(d => { if (!announceSeenIds.has(d.id)) { announceSeenIds.add(d.id); announceDocs.push(d); } }));
     announceDocs.forEach(d => { announceDataMap[d.id] = d.data(); });
     announceDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
     if (announceDocs.length === 0) { div.innerHTML = '<p class="gb-empty">お知らせはありません</p>'; return; }

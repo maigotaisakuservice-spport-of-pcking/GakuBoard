@@ -17,7 +17,9 @@
 //    - パスワード再設定（handlePasswordReset、sendPasswordResetEmail）を追加。
 //    - 登録・ログインの入力チェック（メール形式、パスワード6文字以上、名前必須）を追加。
 // 3. hCaptcha（login.html 側）:
-//    - ロボット認証のトークンが無い間は認証系ボタンを押せない。
+//    - Bot 対策のため、最初は表示しない。メール/パスワード認証に3回連続で
+//      失敗したら表示し、以降はロボット認証の完了が必須になる（2026-12-10、
+//      ユーザー指示）。失敗回数は localStorage に保持し、成功でリセットする。
 //    - これはクライアント側の抑止であり、トークンのサーバ側検証は未実装（将来課題）。
 //      本格検証にはサーバ（Functions 等）が必要。
 // 4. ログアウト時（handleLogout）に Firestore のローカルキャッシュを消去する
@@ -35,7 +37,7 @@
 // ------------------------------------------------------------
 var AUTH_ERROR_MESSAGES_JA = {
     'auth/invalid-email': 'メールアドレスの形式が正しくありません。',
-    'auth/user-disabled': 'このアカウントは無効化されています。管理者にお問い合わせください。',
+    'auth/user-disabled': 'このアカウントは緊急停止中です。学校の管理者にお問い合わせください。',
     'auth/user-not-found': 'このメールアドレスのアカウントは見つかりませんでした。',
     'auth/wrong-password': 'パスワードが間違っています。',
     'auth/invalid-credential': 'メールアドレスまたはパスワードが間違っています。',
@@ -130,8 +132,131 @@ function setAuthBusy(button, busy) {
 
 // ------------------------------------------------------------
 // hCaptcha（login.html 専用。ダッシュボード等の画面では要素が無いので何もしない）
+// Bot 対策のため最初は表示せず、メール/パスワード認証に3回連続で失敗したら
+// 表示して、以降はロボット認証の完了を必須にする（2026-12-10、ユーザー指示）。
+// 表示状態はページごとに保持し、リロード後も引き継ぐ。
+// 認証に成功したらリセットし、次回は再び非表示から始まる。
+// 保存値は符号化した文字列で、読み取れない値は表示側に倒す。
 // ------------------------------------------------------------
+var CAPTCHA_FAILURE_THRESHOLD = 3;
 var _captchaVerified = false;
+var _captchaFailures = loadCaptchaFailures();
+
+function captchaPageTag() {
+    var page = (typeof window !== 'undefined' && window.location && window.location.pathname)
+        ? window.location.pathname : 'login';
+    var hash = 0x811c9dc5;
+    for (var i = 0; i < page.length; i++) {
+        hash ^= page.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return hash.toString(36);
+}
+
+function captchaFailureStorageKey() {
+    return '_gb_meta_8c41.' + captchaPageTag();
+}
+
+function captchaValueChecksum(count) {
+    var text = '8c41.' + captchaPageTag() + '.' + count;
+    var hash = 0x811c9dc5;
+    for (var i = 0; i < text.length; i++) {
+        hash ^= text.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    // 末尾の数文字だけを照合用に使う
+    return (hash % 1679616).toString(36);
+}
+
+function encodeCaptchaFailures(count) {
+    var masked = ((count + 7) * 37 + 11) ^ 0x2f6e;
+    return masked.toString(36) + '.' + captchaValueChecksum(count);
+}
+
+function decodeCaptchaFailures(raw) {
+    if (typeof raw !== 'string') return null;
+    var parts = raw.split('.');
+    if (parts.length !== 2) return null;
+    var masked = parseInt(parts[0], 36);
+    if (isNaN(masked) || masked.toString(36) !== parts[0]) return null;
+    var shifted = (masked ^ 0x2f6e) - 11;
+    if (shifted < 0 || shifted % 37 !== 0) return null;
+    var count = shifted / 37 - 7;
+    if (count < 0 || count > 10000 || Math.floor(count) !== count) return null;
+    if (parts[1] !== captchaValueChecksum(count)) return null;
+    return count;
+}
+
+function removeLegacyCaptchaFailureKeys() {
+    var legacyKeys = [];
+    for (var i = 0; i < localStorage.length; i++) {
+        var key = localStorage.key(i);
+        if (key && key.indexOf('gb-captcha-failures:') === 0) legacyKeys.push(key);
+    }
+    for (var j = 0; j < legacyKeys.length; j++) {
+        localStorage.removeItem(legacyKeys[j]);
+    }
+}
+
+function loadCaptchaFailures() {
+    try {
+        removeLegacyCaptchaFailureKeys();
+        var raw = localStorage.getItem(captchaFailureStorageKey());
+        if (raw === null) return 0;
+        var value = decodeCaptchaFailures(raw);
+        // 値が読み取れない場合は、表示が必要な状態として扱う
+        return (value === null) ? CAPTCHA_FAILURE_THRESHOLD : value;
+    } catch (e) {
+        return 0;
+    }
+}
+
+function saveCaptchaFailures() {
+    try {
+        if (_captchaFailures > 0) {
+            localStorage.setItem(captchaFailureStorageKey(), encodeCaptchaFailures(_captchaFailures));
+        } else {
+            localStorage.removeItem(captchaFailureStorageKey());
+        }
+    } catch (e) { /* 保存できない環境ではページ内変数のみで数える */ }
+}
+
+// ロボット認証が必須になっているか（ウィジェットがあり、失敗回数が閾値以上）
+function captchaRequired() {
+    if (!document.querySelector('.h-captcha')) return false;
+    return _captchaFailures >= CAPTCHA_FAILURE_THRESHOLD;
+}
+
+// メール/パスワード認証の失敗を記録する。今回の失敗で初めて表示される場合は
+// true を返す（呼び出し側が案内文を足すため）。
+function recordAuthFailure() {
+    var wasRequired = captchaRequired();
+    _captchaFailures++;
+    saveCaptchaFailures();
+    refreshCaptchaGate();
+    var nowRequired = captchaRequired();
+    if (nowRequired && !wasRequired) {
+        var section = document.getElementById('captcha-section');
+        if (section && typeof section.scrollIntoView === 'function') {
+            section.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        // hCaptcha 自体が読み込めていない場合は、読み込み失敗の案内も出す
+        if (typeof hcaptcha === 'undefined') {
+            var notice = document.getElementById('captcha-load-error');
+            if (notice) notice.classList.remove('hidden');
+        }
+        return true;
+    }
+    return false;
+}
+
+// 認証に成功したら失敗カウンタをリセットする
+function recordAuthSuccess() {
+    if (_captchaFailures === 0) return;
+    _captchaFailures = 0;
+    saveCaptchaFailures();
+    refreshCaptchaGate();
+}
 
 function onCaptchaVerified(token) {
     _captchaVerified = !!token;
@@ -143,19 +268,27 @@ function onCaptchaExpired() {
     refreshCaptchaGate();
 }
 
-// トークンが無い間は、data-captcha-gate が付いたボタンを押せないようにする
+// ロボット認証が必須な間だけウィジェットを表示し、トークンが無い間は
+// data-captcha-gate が付いたボタンを押せないようにする。
+// 必須でない間はウィジェットを隠し、ボタンはそのまま押せる。
 function refreshCaptchaGate() {
+    var required = captchaRequired();
+    var section = document.getElementById('captcha-section');
+    if (section) {
+        section.classList.toggle('hidden', !required);
+        section.classList.toggle('flex', required);
+    }
     var buttons = document.querySelectorAll('[data-captcha-gate]');
     for (var i = 0; i < buttons.length; i++) {
         // 処理中表示のボタンは setAuthBusy 側で管理するのでここでは触らない
         if (buttons[i].textContent === '処理中…') continue;
-        buttons[i].disabled = !_captchaVerified;
+        buttons[i].disabled = required && !_captchaVerified;
     }
 }
 
 function hasCaptchaToken() {
-    // ウィジェット自体が無い画面（ダッシュボード等）ではゲートしない
-    if (!document.querySelector('.h-captcha')) return true;
+    // ロボット認証が必須でない間（通常時・ウィジェットが無い画面）はゲートしない
+    if (!captchaRequired()) return true;
     if (typeof hcaptcha === 'undefined') return false;
     try {
         return !!hcaptcha.getResponse();
@@ -178,6 +311,11 @@ function checkCaptchaOrWarn() {
     return false;
 }
 
+// 初期表示: 失敗回数が閾値未満ならウィジェットを隠してボタンを押せる状態にし、
+// 前回までに閾値へ達していればウィジェットを表示してゲートを閉じる。
+// auth.js は body 末尾で読み込まれるため、この時点で要素は存在する。
+refreshCaptchaGate();
+
 // ------------------------------------------------------------
 // 入力チェック
 // ------------------------------------------------------------
@@ -193,6 +331,11 @@ var NOT_INVITED_MESSAGE = '招待されていません。管理者に招待を�
 // 利用停止 (users/{uid}.suspended === true) の共通メッセージ。
 // CSV 一括処理 (状態 2) などで管理者が付け外しする。
 var SUSPENDED_MESSAGE = 'このアカウントは利用停止中です。学校の管理者に連絡してください。';
+
+// 緊急ロックアウト (users/{uid}.locked === true) の共通メッセージ。
+// 攻撃時の非常停止で付けられ、解除はスーパー管理者の判断による。
+// アカウント無効化が間に合っていない場合の保険として、ログイン成功後にも判定する。
+var LOCKED_MESSAGE = 'このアカウントは緊急停止中です。学校の管理者にお問い合わせください。';
 
 // 保護者アカウント廃止（2026-12-09）の案内文
 var PARENT_ACCOUNT_CLOSED_MESSAGE = '保護者アカウントは終了しました。お子さんのアカウントからご覧ください。';
@@ -267,10 +410,13 @@ async function handleLogin() {
     try {
         setAuthBusy(button, true);
         await auth.signInWithEmailAndPassword(email, password);
+        recordAuthSuccess();
         await redirectBasedOnRole(false);
     } catch (error) {
         console.error("Login failed:", error);
-        showAuthError('ログインに失敗しました: ' + authErrorMessageJa(error));
+        var captchaJustShown = recordAuthFailure();
+        showAuthError('ログインに失敗しました: ' + authErrorMessageJa(error)
+            + (captchaJustShown ? ' ロボット認証が表示されました。完了してから再度お試しください。' : ''));
         resetCaptcha();
     } finally {
         setAuthBusy(button, false);
@@ -314,12 +460,15 @@ async function handleRegister() {
         // 1. アカウント作成「前」に招待を確認する（招待が無ければアカウントを作らない）
         var invite = await fetchInvite(email);
         if (!invite) {
-            showAuthError(NOT_INVITED_MESSAGE);
+            var captchaJustShown = recordAuthFailure();
+            showAuthError(NOT_INVITED_MESSAGE
+                + (captchaJustShown ? ' ロボット認証が表示されました。完了してから再度お試しください。' : ''));
             resetCaptcha();
             return;
         }
         // 保護者アカウントは廃止済み。保護者の招待が残っていても登録は受け付けない。
         if (invite.role === 'parent') {
+            recordAuthFailure();
             showAuthError(PARENT_ACCOUNT_CLOSED_MESSAGE);
             resetCaptcha();
             return;
@@ -332,6 +481,7 @@ async function handleRegister() {
         // 3. プロフィールを招待と完全一致する内容で作成し、招待を消費する
         await createProfileFromInvite(createdUser, invite, name);
         profileCreated = true;
+        recordAuthSuccess();
 
         // 4. ロール別ダッシュボードへ
         await redirectBasedOnRole(false);
@@ -342,7 +492,9 @@ async function handleRegister() {
             try { await createdUser.delete(); } catch (e) { console.warn('Failed to delete orphan account:', e); }
             try { await auth.signOut(); } catch (e) { /* 無視 */ }
         }
-        showAuthError('登録に失敗しました: ' + authErrorMessageJa(error));
+        var captchaJustShownOnError = recordAuthFailure();
+        showAuthError('登録に失敗しました: ' + authErrorMessageJa(error)
+            + (captchaJustShownOnError ? ' ロボット認証が表示されました。完了してから再度お試しください。' : ''));
         resetCaptcha();
     } finally {
         setAuthBusy(button, false);
@@ -360,9 +512,11 @@ async function handleOAuthLogin(provider, providerLabel, button) {
     try {
         setAuthBusy(button, true);
         await auth.signInWithPopup(provider);
+        recordAuthSuccess();
         // プロフィールが無い場合は招待を確認する。招待が無ければアカウント自体を削除する。
         await redirectBasedOnRole(true);
     } catch (error) {
+        // ソーシャルログインの失敗・キャンセルでは失敗カウンタを増やさない
         console.error(providerLabel + " Login failed:", error);
         showAuthError(providerLabel + 'ログインに失敗しました: ' + authErrorMessageJa(error));
         resetCaptcha();
@@ -474,6 +628,14 @@ async function redirectBasedOnRole(deleteUninvited) {
 
         const userData = userDoc.data();
 
+        // 緊急ロックアウト中のアカウントは、役割を問わずここで止める
+        // (アカウント無効化が間に合っていない場合の保険)
+        if (userData.locked === true) {
+            try { await auth.signOut(); } catch (e) { /* メッセージ表示は続ける */ }
+            showAuthError(LOCKED_MESSAGE);
+            return;
+        }
+
         // 利用停止中のアカウントは、役割を問わずここで止める
         if (userData.suspended === true) {
             try { await auth.signOut(); } catch (e) { /* メッセージ表示は続ける */ }
@@ -561,9 +723,9 @@ async function handleLogout() {
 }
 
 // ------------------------------------------------------------
-// 利用停止 (suspended) の共通ブロック（全画面）
+// 利用停止 (suspended)・緊急ロックアウト (locked) の共通ブロック（全画面）
 // auth.js を読み込む全画面で、サインイン中のプロフィールに
-// suspended === true が付いていたら、メッセージを表示してサインアウトし
+// suspended / locked === true が付いていたら、メッセージを表示してサインアウトし
 // ログイン画面へ戻す。判定はこの 1 か所に集約する（各ダッシュボード側の
 // 個別チェックは不要）。ログイン画面自体は redirectBasedOnRole 側で判定する
 // ため、ここでは対象外にする。
@@ -577,6 +739,12 @@ async function handleLogout() {
             if (!user) return;
             try {
                 var doc = await db.collection('users').doc(user.uid).get();
+                if (doc.exists && doc.data().locked === true) {
+                    alert(LOCKED_MESSAGE);
+                    try { await auth.signOut(); } catch (e) { /* 遷移は続ける */ }
+                    window.location.href = 'login.html';
+                    return;
+                }
                 if (doc.exists && doc.data().suspended === true) {
                     alert(SUSPENDED_MESSAGE);
                     try { await auth.signOut(); } catch (e) { /* 遷移は続ける */ }

@@ -13,6 +13,10 @@
     保護者は生徒のアカウントから子どもの情報を見る運用に変更。
   - 招待一覧では、廃止前に作られた保護者の招待が残っていれば「保護者」と表示する
     (取り消しできるようにするための表示のみ。登録側では受け付けない)。
+  緊急連絡タブの追加 (2026-12-11、ユーザー決定「最新のに準拠」):
+  - 先生ダッシュボードにしか無かった緊急連絡 (announcements の urgent: true) を
+    学校管理者も自校宛てに送れるようにした。宛先は「学校全体」(classId: null) か
+    自校のクラス指定。送信済み一覧と確認状況 (確認済み/未確認) も表示する。
 -->
 <html lang="ja">
 <head>
@@ -31,6 +35,8 @@
     <script src="js/auth.js"></script>
     <script src="js/admin-utils.js"></script>
     <script src="js/ai-service.js"></script>
+    <script src="js/qa-data.js"></script>
+    <script src="js/support-ticket.js"></script>
 </head>
 <body class="bg-gray-100 min-h-screen">
     <nav class="gb-header bg-green-700 text-white p-4 flex justify-between items-center">
@@ -42,6 +48,7 @@
             <a href="rollover.html" target="_blank" class="text-sm underline hover:text-gray-200">年度更新</a>
             <a href="audit-log.html" target="_blank" class="text-sm underline hover:text-gray-200">監査ログ</a>
             <a href="qa.html?q=%E5%AD%A6%E6%A0%A1%E7%AE%A1%E7%90%86" target="_blank" class="text-sm underline hover:text-gray-200">Q&A・ヘルプ</a>
+            <button onclick="openSupportTicketDialog()" class="text-sm underline hover:text-gray-200">サポートへ問い合わせ</button>
             <button onclick="openDisplaySettings()" class="text-sm underline hover:text-gray-200">表示設定</button>
             <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
         </div>
@@ -57,6 +64,7 @@
             <button onclick="switchTab('portal')" id="tab-portal" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white">学習ポータル管理</button>
             <button onclick="switchTab('gakutalk')" id="tab-gakutalk" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white">GAKU-Talk管理</button>
             <button onclick="switchTab('alerts')" id="tab-alerts" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white text-red-600"><i class="fas fa-triangle-exclamation"></i> 要確認</button>
+            <button onclick="switchTab('emergency')" id="tab-emergency" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white text-red-600"><i class="fas fa-bullhorn"></i> 緊急連絡</button>
         </div>
 
         <div id="school-info" class="mb-8 p-4 bg-white rounded shadow">
@@ -328,7 +336,7 @@
                 </div>
                 <p id="ai-analyze-note" class="text-xs text-gray-500 mb-4 hidden"></p>
                 <p class="mb-2 text-sm text-gray-600">このタブは、体調不良の報告や先生からの通知など、学校管理者が確認・対応すべき生徒を確認する場所です。対応が終わったら各行の「対応済みにする」を押してください。</p>
-                <p class="mb-4 text-sm text-gray-600">37.5℃以上、または気分が優れない生徒、および先生から通知された生徒が表示されます。(直近24時間)</p>
+                <p class="mb-4 text-sm text-gray-600">体温が37.5℃を超えた生徒、気分が優れない生徒、SOSを送った生徒、および先生から通知された生徒が表示されます。(直近24時間)</p>
 
                 <div class="overflow-x-auto">
                 <table class="w-full min-w-[900px] text-sm">
@@ -348,6 +356,37 @@
                         <!-- Filled by JS -->
                     </tbody>
                 </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB: EMERGENCY (緊急連絡) -->
+        <div id="content-emergency" class="hidden">
+            <div class="bg-white p-6 rounded shadow mb-8 border-l-4 border-red-500">
+                <h2 class="text-2xl font-bold text-red-700 mb-2"><i class="fas fa-bullhorn"></i> 緊急連絡</h2>
+                <p class="mb-4 text-sm text-gray-600">自校の生徒・先生に緊急連絡を送ります。受け取った人の画面に「確認しました」を押すまで大きく表示され、確認状況をここで確認できます。宛先は「学校全体」か、クラスを指定できます。</p>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                    <div>
+                        <label class="block text-xs font-bold mb-1" for="emergency-target">宛先</label>
+                        <select id="emergency-target" class="w-full border p-2 rounded">
+                            <option value="">学校全体</option>
+                        </select>
+                    </div>
+                    <div class="md:col-span-2">
+                        <label class="block text-xs font-bold mb-1" for="emergency-title">件名</label>
+                        <input type="text" id="emergency-title" placeholder="例: 明日は臨時休校です" class="w-full border p-2 rounded">
+                    </div>
+                </div>
+                <div class="mb-4">
+                    <label class="block text-xs font-bold mb-1" for="emergency-body">本文</label>
+                    <textarea id="emergency-body" rows="4" placeholder="連絡内容を入力してください" class="w-full border p-2 rounded"></textarea>
+                </div>
+                <button id="btn-send-emergency" onclick="sendEmergencyAnnouncement()" class="bg-red-600 text-white px-6 py-2 rounded font-bold hover:bg-red-700 transition">緊急連絡を送信</button>
+            </div>
+            <div class="bg-white p-6 rounded shadow mb-8">
+                <h3 class="text-lg font-bold mb-4">送信済みの緊急連絡</h3>
+                <div id="emergency-list" class="space-y-3">
+                    <!-- Filled by JS -->
                 </div>
             </div>
         </div>
@@ -483,7 +522,7 @@
 
         // Tab Switching
         function switchTab(tabId) {
-            ['manage', 'invite', 'clubs', 'portal', 'alerts', 'gakutalk'].forEach(t => {
+            ['manage', 'invite', 'clubs', 'portal', 'alerts', 'emergency', 'gakutalk'].forEach(t => {
                 const el = document.getElementById(`content-${t}`);
                 if(el) el.classList.add('hidden');
                 const btn = document.getElementById(`tab-${t}`);
@@ -498,10 +537,148 @@
             if(tabId === 'invite') { loadInviteClasses(); loadInvites(); }
             if(tabId === 'portal') loadSchoolPortalLinks();
             if(tabId === 'alerts') loadAlerts();
+            if(tabId === 'emergency') loadEmergencyTab();
             if(tabId === 'gakutalk') loadGakuTalkGroups();
             if(tabId === 'clubs') {
                 loadClubs();
                 loadClassesForClub(); // Populate source dropdown
+            }
+        }
+
+        // --- 緊急連絡 (2026-12-11 追加) ---
+        // 先生ダッシュボードの緊急連絡と同じ仕組み: announcements に urgent: true で
+        // 書き、受け取った人は announcements/{id}/confirmations/{自分のuid} に確認を記録する。
+        // 宛先は学校全体 (classId: null) か自校のクラス指定。購読はせず、タブを開いた時と
+        // 送信後に一回だけ取得する。
+        let emergencyDataMap = {}; // 一覧で読み込んだ本文のキャッシュ (確認状況の対象判定に再利用)
+
+        async function loadEmergencyTab() {
+            if (!window.classListCache) await loadClasses();
+            const select = document.getElementById('emergency-target');
+            const selected = select.value;
+            select.innerHTML = '<option value="">学校全体</option>';
+            (window.classListCache || []).forEach(c => {
+                const opt = document.createElement('option');
+                opt.value = c.id;
+                opt.textContent = c.name;
+                select.appendChild(opt);
+            });
+            select.value = selected;
+            loadEmergencyAnnouncements();
+        }
+
+        function emergencyTargetLabel(classId) {
+            if (!classId) return '学校全体';
+            const cls = (window.classListCache || []).find(c => c.id === classId);
+            return cls ? cls.name : 'クラス指定';
+        }
+
+        async function loadEmergencyAnnouncements() {
+            const list = document.getElementById('emergency-list');
+            list.innerHTML = '<p class="text-gray-500">読み込み中...</p>';
+            try {
+                // 自校の緊急連絡だけ (先生が送った分も含む)。等値条件のみなので
+                // 複合インデックスは不要。schoolId の等値でルールの読み取り分岐も証明できる。
+                const snap = await db.collection('announcements')
+                    .where('schoolId', '==', currentSchoolId)
+                    .where('urgent', '==', true)
+                    .get();
+                const docs = [];
+                snap.forEach(d => { docs.push(d); emergencyDataMap[d.id] = d.data(); });
+                docs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
+                list.innerHTML = '';
+                if (!docs.length) { list.innerHTML = '<p class="text-gray-400">送信済みの緊急連絡はありません</p>'; return; }
+                docs.slice(0, 20).forEach(doc => {
+                    const d = doc.data();
+                    const date = d.createdAt ? d.createdAt.toDate().toLocaleString('ja-JP') : '';
+                    const card = document.createElement('div');
+                    card.className = 'border p-4 rounded-xl bg-white shadow-sm';
+                    card.innerHTML = `<div class="flex justify-between items-start mb-2"><span class="font-bold text-lg">${escapeHtml(d.title || '')}<span class="bg-red-600 text-white text-xs px-2 py-0.5 rounded-full font-bold ml-2 align-middle">緊急</span></span><span class="flex-none"><button onclick="showEmergencyConfirmations('${doc.id}')" class="text-xs bg-red-50 text-red-700 border border-red-200 px-2 py-1 rounded hover:bg-red-100 mr-2">確認状況</button><span class="text-xs text-gray-500">${escapeHtml(date)}</span></span></div><p class="text-xs text-gray-500 mb-1">宛先: ${escapeHtml(emergencyTargetLabel(d.classId || null))}</p><p class="text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(d.body || '')}</p>`;
+                    list.appendChild(card);
+                });
+            } catch (e) {
+                console.error('Emergency announcements load error:', e);
+                showLoadError(list, '緊急連絡一覧の読み込みに失敗しました', loadEmergencyAnnouncements);
+            }
+        }
+
+        async function sendEmergencyAnnouncement() {
+            if (!currentSchoolId) return await showDialog('学校情報の読み込みが終わっていません。少し待ってから再度お試しください');
+            const title = document.getElementById('emergency-title').value.trim();
+            const body = document.getElementById('emergency-body').value.trim();
+            if (!title || !body) return await showDialog('件名と本文を入力してください');
+            const classId = document.getElementById('emergency-target').value || null;
+            const targetLabel = emergencyTargetLabel(classId);
+            if (!await showConfirm(`宛先「${targetLabel}」に緊急連絡を送信します。\n受け取った人の画面に、確認するまで大きく表示されます。\n\n送信しますか？`)) return;
+            const btn = document.getElementById('btn-send-emergency');
+            btn.disabled = true;
+            const originalText = btn.textContent;
+            btn.textContent = '送信中...';
+            try {
+                const ref = await db.collection('announcements').add({
+                    classId: classId, // null = 学校全体宛て
+                    schoolId: currentSchoolId,
+                    tenantId: currentTenantId,
+                    title: title,
+                    body: body,
+                    urgent: true,
+                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                });
+                await gbAudit('emergency_announcement_send', 'announcement', ref.id, title, `宛先: ${targetLabel}`, { schoolId: currentSchoolId, tenantId: currentTenantId });
+                document.getElementById('emergency-title').value = '';
+                document.getElementById('emergency-body').value = '';
+                await showDialog('緊急連絡を送信しました');
+                loadEmergencyAnnouncements();
+            } catch (e) {
+                console.error(e);
+                await showDialog('送信に失敗しました: ' + (e && e.message ? e.message : e));
+            } finally {
+                btn.disabled = false;
+                btn.textContent = originalText;
+            }
+        }
+
+        // 確認状況: 対象はお知らせ自体の宛先で決める (先生側 showAnnouncementConfirmations と同じ判定)。
+        // クラス宛てならそのクラスの生徒+先生、学校全体宛てなら自校の生徒+先生全員。
+        // 名簿の読み取りはボタンを押した時だけ行う。
+        async function showEmergencyConfirmations(announceId) {
+            try {
+                let announce = emergencyDataMap[announceId] || null;
+                if (!announce) {
+                    const adoc = await db.collection('announcements').doc(announceId).get();
+                    if (!adoc.exists) { await showDialog('お知らせが見つかりませんでした。'); return; }
+                    announce = adoc.data();
+                }
+                const targetClassId = announce.classId || null; // null = 学校全体宛て
+                const [confSnap, usersSnap] = await Promise.all([
+                    db.collection('announcements').doc(announceId).collection('confirmations').get(),
+                    db.collection('users').where('schoolId', '==', currentSchoolId).where('tenantId', '==', currentTenantId).get()
+                ]);
+                const confirmed = new Set();
+                confSnap.forEach(d => confirmed.add(d.id));
+                const targets = [];
+                usersSnap.forEach(doc => {
+                    const d = doc.data();
+                    if (d.role !== 'student' && d.role !== 'teacher') return;
+                    if (targetClassId) {
+                        if (d.classId === targetClassId || (d.affiliations && d.affiliations.some(a => a.classId === targetClassId))) {
+                            targets.push({ id: doc.id, name: d.name || d.displayName || '(名前なし)' });
+                        }
+                    } else {
+                        targets.push({ id: doc.id, name: d.name || d.displayName || '(名前なし)' });
+                    }
+                });
+                targets.sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+                const done = targets.filter(t => confirmed.has(t.id));
+                const pending = targets.filter(t => !confirmed.has(t.id));
+                let msg = `宛先: ${emergencyTargetLabel(targetClassId)}\n確認済み: ${done.length} / ${targets.length} 人`;
+                if (pending.length) msg += '\n\n未確認:\n' + pending.map(t => '・' + t.name).join('\n');
+                else if (targets.length) msg += '\n\n全員が確認済みです。';
+                if (done.length) msg += '\n\n確認済み:\n' + done.map(t => '・' + t.name).join('\n');
+                await showDialog(msg, { title: '緊急連絡の確認状況' });
+            } catch (e) {
+                console.error(e);
+                await showDialog('確認状況の読み込みに失敗しました。');
             }
         }
 
@@ -1264,7 +1441,9 @@
 
                         // Highlight
                         const rowClass = isNotified ? "bg-red-100" : "bg-white";
-                        const statusBadge = isNotified
+                        const statusBadge = d.sos
+                            ? '<span class="bg-red-600 text-white px-2 py-1 rounded text-xs font-bold">SOS</span>'
+                            : isNotified
                             ? '<span class="bg-red-600 text-white px-2 py-1 rounded text-xs">通知あり</span>'
                             : '<span class="bg-yellow-500 text-white px-2 py-1 rounded text-xs">要注意</span>';
 
@@ -1287,7 +1466,7 @@
                         tr.innerHTML = `
                             <td class="p-3">${escapeHtml(clsName)}</td>
                             <td class="p-3 font-bold">${escapeHtml(d.studentName)}</td>
-                            <td class="p-3 ${isHighTemp ? 'text-red-600 font-bold' : ''}">${escapeHtml(d.temperature)}℃</td>
+                            <td class="p-3 ${isHighTemp ? 'text-red-600 font-bold' : ''}">${typeof d.temperature === 'number' ? escapeHtml(d.temperature) + '℃' : '—'}</td>
                             <td class="p-3 text-xl">${moodIcon}</td>
                             <td class="p-3 text-gray-600 truncate max-w-xs">${escapeHtml(d.comment || '')}</td>
                             <td class="p-3">${statusBadge}</td>

@@ -111,6 +111,42 @@
                 </table>
             </div>
         </div>
+
+        <!-- Incidents (緊急ロックアウト要確認) -->
+        <div class="bg-white p-6 rounded shadow mt-8">
+            <div class="flex justify-between items-center mb-4">
+                <h2 class="text-2xl font-bold">要確認（緊急ロックアウト） <span id="incident-open-count" class="text-base text-red-600"></span></h2>
+                <button onclick="loadIncidents()" class="text-blue-500 underline text-sm">更新</button>
+            </div>
+            <p class="text-sm text-gray-500 mb-4">攻撃時の非常停止の案件です。申請があると対象は自動で遮断され、ここで解除・暗号化・復元・却下を判断します（新しい順・最大50件）。</p>
+            <details class="text-sm text-gray-600 bg-gray-50 border border-gray-200 rounded p-3 mb-4">
+                <summary class="cursor-pointer font-bold text-gray-700">ボタンの説明と状態の意味</summary>
+                <ul class="list-disc pl-5 mt-2 space-y-1">
+                    <li><strong>解除</strong>: 遮断を解き、ログインアカウントの有効化と招待の復元まで行って通常に戻します。暗号化済みデータが残っている間は実行できません（先に「復元（復号）」が必要です）。</li>
+                    <li><strong>暗号化を実行</strong>: 氏名・メール・メッセージ本文などの個人情報の項目を暗号化して読めなくします。遮断は続きます。鍵は GAS の環境変数に保管され、復号できるのは「復元（復号）」を判断したときだけです。途中で失敗したら、もう一度押すと続きから処理できます。</li>
+                    <li><strong>却下（解除して終了）</strong>: 申請を却下し、遮断を解除して案件を終了します。誤申請・いたずら申請のときに使います。</li>
+                    <li><strong>復元（復号）</strong>: 暗号化したデータを元に戻します。遮断自体は続くので、通常に戻すには続けて「解除」を押してください。</li>
+                    <li><strong>緊急停止</strong>（テナント一覧のボタン）: 申請なしでスーパー管理者が直接遮断します。学校IDを指定すれば学校単位でも止められます。</li>
+                </ul>
+                <p class="mt-2"><strong>状態の意味</strong>: 遮断中＝止まっていて判断待ち／暗号化中・復元中＝処理中（完了後に「更新」）／暗号化済み＝データは読めない状態で判断待ち／失敗＝処理が途中で止まった状態（再実行・復元・解除から選ぶ）／解除済み・却下＝終了した案件。</p>
+            </details>
+            <p id="lockout-gas-note" class="text-sm text-red-600 mb-4 hidden">緊急ロックアウト用 GAS が未設定のため、判断ボタンとテナント一覧の「緊急停止」ボタンは無効です。</p>
+            <div id="incident-list" class="space-y-3">
+                <p class="text-gray-500">読み込み中...</p>
+            </div>
+        </div>
+
+        <!-- Support Tickets -->
+        <div class="bg-white p-6 rounded shadow mt-8">
+            <div class="flex justify-between items-center mb-4">
+                <h2 class="text-2xl font-bold">サポートチケット <span id="support-ticket-open-count" class="text-base text-red-600"></span></h2>
+                <button onclick="loadSupportTickets()" class="text-blue-500 underline text-sm">更新</button>
+            </div>
+            <p class="text-sm text-gray-500 mb-4">テナント管理者・学校管理者からの問い合わせです。返信はメールで行い、対応が終わったら「対応済みにする」を押してください（新しい順・最大50件）。</p>
+            <div id="support-ticket-list" class="space-y-3">
+                <p class="text-gray-500">読み込み中...</p>
+            </div>
+        </div>
     </div>
 
     <!-- AI Config Modal -->
@@ -165,6 +201,10 @@
     </div>
 
     <script>
+        // 緊急ロックアウト用 GAS の Web アプリ URL。未設定 (空文字) の間は
+        // 判断ボタンと「緊急停止」ボタンを無効化し、注記を表示する。
+        const LOCKOUT_GAS_URL = 'https://script.google.com/macros/s/AKfycbxpcPU2_ZKMJLbuUJ0PrBLSX2NDxwas_WkjeKgK89F67KorGgAG9iqisK2KGZEiCcEc/exec';
+
         let currentEditingTenantId = null;
 
         // Security Check
@@ -181,6 +221,8 @@
                     } else {
                         loadTenants();
                         loadTenantAdmins();
+                        loadSupportTickets();
+                        loadIncidents();
                     }
                 }).catch(async e => {
                     console.error(e);
@@ -241,6 +283,7 @@
                         <button onclick="openAIConfig('${doc.id}')" class="text-blue-600 border border-blue-600 px-3 py-1 rounded text-sm hover:bg-blue-50">AI設定</button>
                         <button onclick="renameTenant('${doc.id}')" class="text-gray-600 border border-gray-400 px-3 py-1 rounded text-sm hover:bg-gray-50">名前変更</button>
                         <button onclick="deleteTenantFull('${doc.id}')" class="text-red-500 border border-red-500 px-3 py-1 rounded text-sm hover:bg-red-50">削除 (全データ)</button>
+                        <button data-lockout-tenant-id="${escapeHtml(doc.id)}" ${LOCKOUT_GAS_URL ? '' : 'disabled title="緊急ロックアウト用 GAS が未設定です"'} class="lockout-direct-btn text-red-700 border border-red-700 px-3 py-1 rounded text-sm hover:bg-red-50 ${LOCKOUT_GAS_URL ? '' : 'opacity-40 cursor-not-allowed'}">緊急停止</button>
                     </div>
                 `;
                 list.appendChild(li);
@@ -253,6 +296,9 @@
             if (snap.empty) {
                 list.innerHTML = '<li class="gb-empty py-4 text-gray-500">テナントがありません</li>';
             }
+            list.querySelectorAll('.lockout-direct-btn').forEach(btn => {
+                btn.addEventListener('click', () => directLockTenant(btn.getAttribute('data-lockout-tenant-id')));
+            });
         }
 
         async function createTenantWithAdmin() {
@@ -326,12 +372,12 @@
         }
 
         async function deleteTenantFull(id) {
-            if(!await showConfirm("警告: テナントを削除すると、紐づく学校、クラス、ユーザー、記録など全てのデータが削除されます。\n\n本当に削除しますか？")) return;
+            if(!await showConfirm("警告: テナントを削除すると、紐づく学校・クラス・ユーザー（プロフィール）と、その毎日の記録・出欠記録・招待が削除され、元に戻せません。\nお知らせ・課題・GAKU-Talkの発言など一部のデータと、ログインアカウント自体は削除されずに残ります。\n\n本当に削除しますか？")) return;
             const tenantName = tenantsCache[id] || '';
             try {
                 await deleteTenantAndData(db, id);
                 await gbAudit('tenant_delete', 'tenant', id, tenantName, '', { tenantId: id });
-                await showDialog("テナントと関連データを全て削除しました。");
+                await showDialog("テナントと、学校・クラス・ユーザー等の関連データを削除しました。");
                 loadTenants();
                 loadTenantAdmins();
             } catch (e) {
@@ -635,6 +681,280 @@
                 await showDialog("保存失敗: " + (e.message || e));
             }
         }
+        // ---- サポートチケット一覧 (2026-12-10) ----
+        // supportTickets を新しい順に最大50件だけ読む (常時監視はしない)。
+        let supportTicketsLoadGen = 0;
+        const SUPPORT_CATEGORY_LABELS = { usage: '使い方', bug: '不具合', request: '要望', other: 'その他' };
+        const SUPPORT_ROLE_LABELS = { tenant_admin: 'テナント管理者', school_admin: '学校管理者' };
+
+        async function loadSupportTickets() {
+            const list = document.getElementById('support-ticket-list');
+            const countEl = document.getElementById('support-ticket-open-count');
+            if (!list) return;
+            const gen = ++supportTicketsLoadGen;
+            list.innerHTML = '<p class="text-gray-500">読み込み中...</p>';
+            let snap;
+            try {
+                snap = await db.collection('supportTickets')
+                    .orderBy('createdAt', 'desc')
+                    .limit(50)
+                    .get();
+            } catch (e) {
+                console.error(e);
+                if (gen !== supportTicketsLoadGen) return;
+                showLoadError(list, 'サポートチケットの読み込みに失敗しました', loadSupportTickets);
+                return;
+            }
+            if (gen !== supportTicketsLoadGen) return;
+            list.innerHTML = '';
+            if (snap.empty) {
+                list.innerHTML = '<p class="text-gray-500">チケットはありません。</p>';
+                if (countEl) countEl.textContent = '';
+                return;
+            }
+            let openCount = 0;
+            snap.forEach(doc => {
+                const d = doc.data() || {};
+                const isOpen = d.status === 'open';
+                if (isOpen) openCount++;
+                const created = (d.createdAt && d.createdAt.toDate) ? d.createdAt.toDate().toLocaleString('ja-JP') : '';
+                const card = document.createElement('div');
+                card.className = 'border rounded p-4 ' + (isOpen ? 'border-red-300 bg-red-50' : 'border-gray-200 bg-gray-50');
+                card.innerHTML = `
+                    <div class="flex flex-wrap items-center gap-2 mb-1">
+                        <span class="text-xs font-bold px-2 py-0.5 rounded ${isOpen ? 'bg-red-600 text-white' : 'bg-gray-400 text-white'}">${isOpen ? '未対応' : '対応済み'}</span>
+                        <span class="text-xs px-2 py-0.5 rounded bg-blue-100 text-blue-800">${escapeHtml(SUPPORT_CATEGORY_LABELS[d.category] || d.category || '')}</span>
+                        <span class="font-bold text-gray-800">${escapeHtml(d.subject || '(件名なし)')}</span>
+                    </div>
+                    <p class="text-sm text-gray-700 whitespace-pre-wrap break-words mb-2">${escapeHtml(d.body || '')}</p>
+                    <p class="text-xs text-gray-500">
+                        ${escapeHtml(created)} /
+                        ${escapeHtml(SUPPORT_ROLE_LABELS[d.role] || d.role || '')} /
+                        <a class="text-blue-600 underline" href="mailto:${escapeHtml(d.email || '')}">${escapeHtml(d.email || '')}</a> /
+                        テナントID: ${escapeHtml(d.tenantId || '')}${d.schoolId ? ' / 学校ID: ' + escapeHtml(d.schoolId) : ''}
+                    </p>
+                    <div class="flex justify-end mt-2">
+                        <button data-ticket-id="${escapeHtml(doc.id)}" data-next-status="${isOpen ? 'closed' : 'open'}"
+                            class="support-ticket-toggle text-sm font-bold px-3 py-1 rounded ${isOpen ? 'bg-green-600 text-white hover:bg-green-700' : 'border border-gray-400 text-gray-600 hover:bg-gray-100'}">
+                            ${isOpen ? '対応済みにする' : '未対応に戻す'}
+                        </button>
+                    </div>`;
+                list.appendChild(card);
+            });
+            if (countEl) countEl.textContent = openCount > 0 ? `（未対応 ${openCount}件）` : '';
+            list.querySelectorAll('.support-ticket-toggle').forEach(btn => {
+                btn.addEventListener('click', () => toggleSupportTicketStatus(btn));
+            });
+        }
+
+
+        // ---- 緊急ロックアウト「要確認」(2026-12-10) ----
+        // incidents を新しい順に最大50件だけ読む (常時監視はしない)。
+        // 判断 (解除 / 暗号化 / 復元 / 却下) と直接遮断は GAS 経由で
+        // GitHub Actions を起動する。アプリから incidents へは直接書かない。
+        let incidentsLoadGen = 0;
+        const INCIDENT_STATE_LABELS = {
+            applied: '申請受付・遮断処理中',
+            locked: '遮断中（要判断）',
+            encrypting: '暗号化中',
+            encrypted: '暗号化済み（要判断）',
+            restoring: '復元中',
+            unlocked: '解除済み',
+            rejected: '却下（解除して終了）',
+            failed: '失敗（要確認）'
+        };
+        const INCIDENT_OPEN_STATES = ['locked', 'encrypting', 'encrypted', 'failed'];
+        const INCIDENT_ROLE_LABELS = { tenant_admin: 'テナント管理者', school_admin: '学校管理者', super_admin: 'スーパー管理者' };
+        const INCIDENT_DECISION_LABELS = {
+            unlock: '解除',
+            encrypt: '暗号化を実行',
+            restore: '復元（復号）',
+            reject: '却下（解除して終了）'
+        };
+
+        function incidentTimeText(v) {
+            return (v && v.toDate) ? v.toDate().toLocaleString('ja-JP') : '';
+        }
+
+        function incidentProgressText(progress) {
+            if (!progress || typeof progress !== 'object') return '';
+            const parts = Object.keys(progress).map(k => {
+                const v = progress[k];
+                const text = (v === null || typeof v !== 'object') ? String(v) : JSON.stringify(v);
+                return k + ': ' + text;
+            });
+            const joined = parts.join(' / ');
+            return joined.length > 300 ? joined.slice(0, 300) + '…' : joined;
+        }
+
+        async function loadIncidents() {
+            const list = document.getElementById('incident-list');
+            const countEl = document.getElementById('incident-open-count');
+            const noteEl = document.getElementById('lockout-gas-note');
+            if (!list) return;
+            if (noteEl) noteEl.classList.toggle('hidden', !!LOCKOUT_GAS_URL);
+            const gen = ++incidentsLoadGen;
+            list.innerHTML = '<p class="text-gray-500">読み込み中...</p>';
+            let snap;
+            try {
+                snap = await db.collection('incidents')
+                    .orderBy('createdAt', 'desc')
+                    .limit(50)
+                    .get();
+            } catch (e) {
+                console.error(e);
+                if (gen !== incidentsLoadGen) return;
+                showLoadError(list, '要確認（緊急ロックアウト）の読み込みに失敗しました', loadIncidents);
+                return;
+            }
+            if (gen !== incidentsLoadGen) return;
+            list.innerHTML = '';
+            if (snap.empty) {
+                list.innerHTML = '<p class="text-gray-500">案件はありません。</p>';
+                if (countEl) countEl.textContent = '';
+                return;
+            }
+            let openCount = 0;
+            snap.forEach(doc => {
+                const d = doc.data() || {};
+                const state = d.state || '';
+                const isOpen = INCIDENT_OPEN_STATES.indexOf(state) !== -1;
+                if (isOpen) openCount++;
+                const progressText = incidentProgressText(d.progress);
+                const history = Array.isArray(d.history) ? d.history : [];
+                const lastHistory = history.length ? history[history.length - 1] : null;
+                const gasDisabled = LOCKOUT_GAS_URL ? '' : 'disabled title="緊急ロックアウト用 GAS が未設定です"';
+                const gasClass = LOCKOUT_GAS_URL ? '' : ' opacity-40 cursor-not-allowed';
+                let actionsHtml = '';
+                if (state === 'locked') {
+                    actionsHtml = `
+                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="unlock" ${gasDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded bg-green-600 text-white hover:bg-green-700${gasClass}">解除</button>
+                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="encrypt" ${gasDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded bg-red-600 text-white hover:bg-red-700${gasClass}">暗号化を実行</button>
+                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="reject" ${gasDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded border border-gray-400 text-gray-600 hover:bg-gray-100${gasClass}">却下（解除して終了）</button>
+                        <span class="w-full text-xs text-gray-500 text-right">解除＝通常に戻す／暗号化を実行＝個人情報を読めなくする（遮断は続く）／却下＝誤申請として解除して終了</span>`;
+                } else if (state === 'encrypted') {
+                    actionsHtml = `
+                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="restore" ${gasDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded bg-green-600 text-white hover:bg-green-700${gasClass}">復元（復号）</button>
+                        <button disabled title="暗号化したまま解除はできません" class="text-sm font-bold px-3 py-1 rounded border border-gray-300 text-gray-400 opacity-40 cursor-not-allowed">解除のみ</button>
+                        <span class="w-full text-xs text-gray-500 text-right">復元（復号）＝データを元に戻す（遮断は続く。戻したら「解除」で通常へ）。暗号化したまま解除はできません。</span>`;
+                } else if (state === 'encrypting' || state === 'restoring') {
+                    actionsHtml = `<span class="text-xs text-gray-500">処理中です。完了後に「更新」で再読み込みしてください。</span>`;
+                } else if (state === 'applied') {
+                    actionsHtml = `<span class="text-xs text-gray-500">遮断処理中です。完了後に「更新」で再読み込みしてください。</span>`;
+                } else if (state === 'failed') {
+                    actionsHtml = `
+                        <span class="text-xs text-red-600">処理に失敗しています。再実行するか解除してください。</span>
+                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="unlock" ${gasDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded bg-green-600 text-white hover:bg-green-700${gasClass}">解除</button>
+                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="encrypt" ${gasDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded bg-red-600 text-white hover:bg-red-700${gasClass}">暗号化を実行</button>
+                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="restore" ${gasDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded border border-gray-400 text-gray-600 hover:bg-gray-100${gasClass}">復元（復号）</button>
+                        <span class="w-full text-xs text-gray-500 text-right">解除＝通常に戻す（暗号化済みが残る間は不可）／暗号化を実行＝続きから再実行／復元（復号）＝暗号化分を元に戻す</span>`;
+                }
+                const card = document.createElement('div');
+                card.className = 'border rounded p-4 ' + (isOpen ? 'border-red-300 bg-red-50' : 'border-gray-200 bg-gray-50');
+                card.innerHTML = `
+                    <div class="flex flex-wrap items-center gap-2 mb-1">
+                        <span class="text-xs font-bold px-2 py-0.5 rounded ${isOpen ? 'bg-red-600 text-white' : 'bg-gray-400 text-white'}">${escapeHtml(INCIDENT_STATE_LABELS[state] || state || '不明')}</span>
+                        <span class="text-xs px-2 py-0.5 rounded bg-blue-100 text-blue-800">${d.scope === 'school' ? '学校単位' : 'テナント全体'}</span>
+                        <span class="font-bold text-gray-800">${escapeHtml(tenantsCache[d.tenantId] || d.tenantId || '')}</span>
+                    </div>
+                    <p class="text-sm text-gray-700 whitespace-pre-wrap break-words mb-2">理由: ${escapeHtml(d.reason || '(なし)')}</p>
+                    <p class="text-xs text-gray-500">
+                        申請: ${escapeHtml(incidentTimeText(d.createdAt))} /
+                        ${escapeHtml(INCIDENT_ROLE_LABELS[d.applicantRole] || d.applicantRole || '')} /
+                        <a class="text-blue-600 underline" href="mailto:${escapeHtml(d.applicantEmail || '')}">${escapeHtml(d.applicantEmail || '')}</a> /
+                        テナントID: ${escapeHtml(d.tenantId || '')}${d.schoolId ? ' / 学校ID: ' + escapeHtml(d.schoolId) : ''} /
+                        ロック人数: ${escapeHtml(d.lockedUserCount == null ? '-' : String(d.lockedUserCount))} /
+                        更新: ${escapeHtml(incidentTimeText(d.updatedAt))}
+                    </p>
+                    ${progressText ? `<p class="text-xs text-gray-500 mt-1">進捗: ${escapeHtml(progressText)}</p>` : ''}
+                    ${lastHistory ? `<p class="text-xs text-gray-500 mt-1">直近の記録: ${escapeHtml(lastHistory.action || '')}${lastHistory.note ? ' - ' + escapeHtml(lastHistory.note) : ''}</p>` : ''}
+                    ${actionsHtml ? `<div class="flex flex-wrap items-center justify-end gap-2 mt-2">${actionsHtml}</div>` : ''}`;
+                list.appendChild(card);
+            });
+            if (countEl) countEl.textContent = openCount > 0 ? `（要対応 ${openCount}件）` : '';
+            list.querySelectorAll('.incident-judge-btn').forEach(btn => {
+                btn.addEventListener('click', () => judgeIncident(btn));
+            });
+        }
+
+        async function postLockoutGas(payload) {
+            const user = auth.currentUser;
+            if (!user) throw new Error('ログイン状態を確認できませんでした');
+            payload.idToken = await user.getIdToken();
+            const res = await fetch(LOCKOUT_GAS_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify(payload)
+            });
+            let data = null;
+            try { data = await res.json(); } catch (e) { /* JSON でない応答は失敗として扱う */ }
+            if (!data || data.ok !== true) {
+                throw new Error((data && data.detail) ? data.detail : 'GAS から正常な応答がありませんでした');
+            }
+            return data;
+        }
+
+        async function judgeIncident(btn) {
+            const incidentId = btn.getAttribute('data-incident-id');
+            const decision = btn.getAttribute('data-decision');
+            const label = INCIDENT_DECISION_LABELS[decision] || decision;
+            if (!await showConfirm(`この案件について「${label}」を実行しますか？`)) return;
+            btn.disabled = true;
+            try {
+                const data = await postLockoutGas({ action: 'judge', incidentId: incidentId, decision: decision });
+                await showDialog(`「${label}」を受け付けました。${data.detail ? '\n' + data.detail : ''}\n処理の完了は「更新」で確認してください。`);
+                await loadIncidents();
+            } catch (e) {
+                console.error(e);
+                btn.disabled = false;
+                await showDialog('実行に失敗しました: ' + (e.message || e));
+            }
+        }
+
+        async function directLockTenant(tenantId) {
+            if (!LOCKOUT_GAS_URL) return;
+            const tenantName = tenantsCache[tenantId] || tenantId;
+            const schoolIdInput = await showInputDialog(
+                `「${tenantName}」を緊急停止します。\n学校単位で止める場合は学校IDを入力してください。空欄のまま進むとテナント全体を止めます。`,
+                { title: '緊急停止（学校指定は任意）', defaultValue: '', placeholder: '学校ID（任意）' });
+            if (schoolIdInput === null) return;
+            const schoolId = (schoolIdInput || '').trim();
+            const reason = await showInputDialog('緊急停止の理由を入力してください（必須）。',
+                { title: '緊急停止の理由', defaultValue: '', placeholder: '例: 不正アクセスの疑い' });
+            if (reason === null) return;
+            if (!reason.trim()) return await showDialog('理由を入力してください');
+            const scopeText = schoolId ? `学校単位（学校ID: ${schoolId}）` : 'テナント全体';
+            if (!await showConfirm(`対象: ${tenantName}\n範囲: ${scopeText}\n理由: ${reason.trim()}\n\n対象ユーザーは即時遮断され、ログインも無効化されます。実行しますか？`)) return;
+            try {
+                const data = await postLockoutGas({
+                    action: 'direct-lock',
+                    tenantId: tenantId,
+                    schoolId: schoolId || null,
+                    scope: schoolId ? 'school' : 'tenant',
+                    reason: reason.trim()
+                });
+                await showDialog(`緊急停止を受け付けました。${data.detail ? '\n' + data.detail : ''}\n状態は「要確認」で確認してください。`);
+                await loadIncidents();
+            } catch (e) {
+                console.error(e);
+                await showDialog('緊急停止に失敗しました: ' + (e.message || e));
+            }
+        }
+
+        async function toggleSupportTicketStatus(btn) {
+            const ticketId = btn.getAttribute('data-ticket-id');
+            const nextStatus = btn.getAttribute('data-next-status');
+            btn.disabled = true;
+            try {
+                await db.collection('supportTickets').doc(ticketId).update({ status: nextStatus });
+                await loadSupportTickets();
+            } catch (e) {
+                console.error(e);
+                btn.disabled = false;
+                await showDialog('状態の変更に失敗しました: ' + (e.message || e));
+            }
+        }
+
     </script>
 <footer class="text-center text-gray-500 text-sm py-6">© <span class="gb-year"></span> GakuBoard</footer>
     <script>document.querySelectorAll('.gb-year').forEach(function(el){ el.textContent = new Date().getFullYear(); });</script>

@@ -764,8 +764,13 @@ async function loadHomeAnnouncements() {
     const list = document.getElementById('announce-list-home');
     if(!list) return;
     try {
-    const snap = await db.collection('announcements').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
-    const homeAnnounceDocs = []; snap.forEach(d => homeAnnounceDocs.push(d));
+    // クラス宛て + 学校全体宛て (classId: null。学校管理者の緊急連絡など) を合わせて読む
+    const [classSnap, schoolSnap] = await Promise.all([
+        db.collection('announcements').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get(),
+        db.collection('announcements').where('classId', '==', null).where('schoolId', '==', userData.schoolId).get()
+    ]);
+    const homeAnnounceDocs = []; const homeSeenIds = new Set();
+    [classSnap, schoolSnap].forEach(s => s.forEach(d => { if (!homeSeenIds.has(d.id)) { homeSeenIds.add(d.id); homeAnnounceDocs.push(d); } }));
     homeAnnounceDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
     // 「今日やること」カードにも同じ取得結果を渡す (追加クエリなし)
     todayState.announce = { count: homeAnnounceDocs.length, latestTitle: homeAnnounceDocs.length ? (homeAnnounceDocs[0].data().title || '') : '' };
@@ -789,8 +794,13 @@ async function loadAnnouncementsList() {
     const list = document.getElementById('announce-list-full');
     list.innerHTML = '読み込み中...';
     try {
-    const snap = await db.collection('announcements').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
-    const fullAnnounceDocs = []; snap.forEach(d => fullAnnounceDocs.push(d));
+    // クラス宛て + 学校全体宛て (classId: null。学校管理者の緊急連絡など) を合わせて読む
+    const [classSnap, schoolSnap] = await Promise.all([
+        db.collection('announcements').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get(),
+        db.collection('announcements').where('classId', '==', null).where('schoolId', '==', userData.schoolId).get()
+    ]);
+    const fullAnnounceDocs = []; const fullSeenIds = new Set();
+    [classSnap, schoolSnap].forEach(s => s.forEach(d => { if (!fullSeenIds.has(d.id)) { fullSeenIds.add(d.id); fullAnnounceDocs.push(d); } }));
     fullAnnounceDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
     list.innerHTML = '';
     if(fullAnnounceDocs.length === 0) { list.innerHTML = '<p class="text-gray-400">お知らせはありません</p>'; return; }
@@ -1065,9 +1075,12 @@ function joinActivity(type, boardId, cid) {
 
 async function checkDailySubmission() {
     try {
-    const snap = await db.collection('daily_records').where('studentId', '==', currentUser.uid).orderBy('createdAt', 'desc').limit(1).get();
-    if(!snap.empty) {
-        const d = snap.docs[0].data();
+    // SOS (sos: true) は毎日の記録の提出ではないため、提出済み判定から外す。
+    // 直近の数件を見て、SOS でない最新の記録で判定する (クエリは1回だけ)。
+    const snap = await db.collection('daily_records').where('studentId', '==', currentUser.uid).orderBy('createdAt', 'desc').limit(10).get();
+    const dailyDoc = snap.docs.find(doc => !doc.data().sos);
+    if(dailyDoc) {
+        const d = dailyDoc.data();
         const rDate = d.createdAt ? d.createdAt.toDate() : new Date(0);
         const today = new Date();
         if(rDate.toDateString() === today.toDateString()) {
@@ -1100,6 +1113,62 @@ async function submitDaily() {
     document.getElementById('daily-form').classList.add('hidden');
     document.getElementById('daily-done').classList.remove('hidden');
 }
+
+// --- SOS (こまったとき先生に知らせる) ---
+// 記録は毎日の記録 (daily_records) と同じ保存先に、sos: true + mood: 'bad' で入れる。
+// 先生側の「要対応」判定 (mood === 'bad') と対応フロー (status / 担当者 / メモ /
+// 管理者通知) がそのまま効くため、新しい保存先や先生側の新しい一覧は作らない。
+// 体温は測っていないので temperature: null。ひとことは comment に【SOS】を付けて入れ、
+// 先生・学校管理者の一覧のコメント欄でそのまま読めるようにする。
+// 連打・いたずら防止として、送信後5分間は再送できない (端末内の記録のみ。
+// ルールでは回数を数えられないため、これは画面側の抑止にすぎない)。
+const SOS_RESEND_WAIT_MS = 5 * 60 * 1000;
+let sosSending = false;
+
+function sosLastSentKey() {
+    return 'gb-sos-last-sent:' + (currentUser ? currentUser.uid : '');
+}
+
+window.openSosModal = function() {
+    if (isPreview) return showDialog("プレビューモードでは操作できません");
+    const last = Number(localStorage.getItem(sosLastSentKey()) || 0);
+    const waitMs = SOS_RESEND_WAIT_MS - (Date.now() - last);
+    if (last && waitMs > 0) {
+        const min = Math.ceil(waitMs / 60000);
+        return showDialog("SOSはもう先生に送ってあります。先生が確認しますので、少し待ってね。\n（次に送れるのは約" + min + "分後です。急ぐときは近くの大人に声をかけてください）");
+    }
+    document.getElementById('sos-message').value = '';
+    document.getElementById('sos-modal').classList.remove('hidden');
+};
+
+window.closeSosModal = function() {
+    document.getElementById('sos-modal').classList.add('hidden');
+};
+
+window.sendSos = async function() {
+    if (sosSending) return;
+    if (!currentUser || !userData) return showDialog("ログイン情報を読み込めていません。ページを開き直してください。");
+    const message = document.getElementById('sos-message').value.trim().slice(0, 500);
+    sosSending = true;
+    const ok = await withBusy(document.getElementById('btn-send-sos'), '送信中...', async () => {
+        await db.collection('daily_records').add({
+            studentId: currentUser.uid, studentName: userData.name || userData.displayName || '',
+            // クラス未所属でも送れるよう、classId が無い場合は付けない
+            // (学校管理者の要確認は schoolId で拾うため届く)
+            ...(primaryClassId ? { classId: primaryClassId } : {}),
+            schoolId: userData.schoolId,
+            tenantId: userData.tenantId,
+            sos: true, mood: 'bad', temperature: null,
+            comment: message ? '【SOS】' + message : '【SOS】先生、助けてください',
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+    });
+    sosSending = false;
+    if (!ok) return; // 失敗時はモーダルを開いたままにして再送できるようにする
+    try { localStorage.setItem(sosLastSentKey(), String(Date.now())); } catch (e) { /* 保存できなくても送信自体は完了している */ }
+    closeSosModal();
+    await showDialog("先生に知らせました。\n先生が確認します。つらいときは、近くの大人にも声をかけてね。");
+};
 
 window.switchAttendTab = function(tab) {
     document.getElementById('panel-daily').classList.toggle('hidden', tab!=='daily');

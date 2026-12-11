@@ -212,7 +212,8 @@ async function statsRun() {
             const d = doc.data();
             const row = byStudent.get(d.studentId);
             if (!row) return;
-            if (d.createdAt) row.healthDates.add(statsLocalDateStr(d.createdAt.toDate()));
+            // SOS (sos: true) は健康観察の提出ではないため提出日数に数えない (要対応件数には数える)
+            if (d.createdAt && !d.sos) row.healthDates.add(statsLocalDateStr(d.createdAt.toDate()));
             if ((typeof d.temperature === 'number' && d.temperature > 37.5) || d.mood === 'bad') row.flags++;
         });
 

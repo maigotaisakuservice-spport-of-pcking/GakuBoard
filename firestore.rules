@@ -389,6 +389,41 @@ match /databases/{database}/documents {
 //   read/delete、CSV 一括削除の後片付け用の管理者 read/delete、
 //   メンバー管理者による create/update と後片付け delete)。
 //   channels 本体の既存条件は一切変更しない。
+// v3.12 (2026-12-10, 緊急ロックアウト): 攻撃時の非常停止用に、対象ユーザーの
+// プロフィール (users/{uid}) に locked=true / lockIncidentId を立てると、その
+// ユーザーのテナントデータへの読み書きを全面拒否する。判定は既存の
+// userData() 読み取りに相乗りする isLocked() ヘルパーで行い、追加の get() は
+// 増やさない (プロフィール文書の取得は評価内で共有される)。変更は機械的に
+// 全 allow へ適用した: super_admin 分岐は温存し (isSuperAdmin() || (!isLocked()
+// && (...)))、super_admin を含まない許可は全体を !isLocked() で包んだ。
+// isLocked() 自体も super_admin を除外するため、全体を包んだ許可の中にある
+// isSuperAdmin() 分岐も従来どおり効く。例外は users/{uid} 本人のプロフィール
+// 読み取りのみ (ロック状態の表示用)。本人書き込みもロック中は拒否する。
+// 付けなかった許可: super_admin のみの許可、whitelist の get (登録前の招待
+// 事前チェック。個人情報を持たない前提で、ロック時は招待自体を退避・削除する
+// 運用)、auditLogs の update (if false)。プロフィールが無いユーザー
+// (招待経由の本人作成など) は isLocked() が false になり従来どおり。
+// あわせて incidents (ロックアウト案件記録) の match を追加: read / update は
+// super_admin のみ (update は state / history / updatedAt のみ)、create /
+// delete はクライアント全面禁止 (GitHub Actions の Admin SDK が書く)。
+// v3.13 (2026-12-11, 生徒 SOS 入口): 生徒ダッシュボードの「こまったとき
+// (SOS)」は daily_records に sos: true + mood: 'bad' + temperature: null +
+// comment【SOS】… で記録し、既存の要対応判定・SOS対応フローにそのまま乗せる。
+// 作成自体は既存の daily_records create (本人・所属一致・コメント2000文字)
+// で許可済みのため、新しい保存先・新しい許可分岐は追加しない。代わりに
+// create へ最小限の検証を足す: 対応フロー用フィールド (status / handledBy /
+// handledByName / handlingNote / handledAt / notifiedAt) を作成時に持たせる
+// ことを禁止する (status: 'resolved' を先回りで付けて要対応検知をすり抜ける
+// 経路を塞ぐ。正規の作成フローは毎日の記録も SOS もこれらを付けない)。
+// あわせて sos は真偽値、mood は good / normal / bad、temperature は数値か
+// null の場合のみ許可する。既存の許可範囲は狭めていない (正規操作は不変)。
+// v3.14 (2026-12-11, 学校管理者の緊急連絡): 学校管理者画面から自校宛てに
+// 緊急連絡 (announcements の urgent: true) を送れるようにした。学校全体宛ては
+// classId: null で表す (フィールド欠落だとクエリで拾えないため明示する)。
+// school_admin の announcements create / read と confirmations read は既存許可で
+// 足りるため、新しい許可分岐は追加しない。唯一の変更は保護者分岐の学校全体判定に
+// classId == null を加えたこと (従来はフィールド欠落のみ。保護者アカウントは
+// 廃止済みだが判定を実データ形式に合わせる)。既存の許可は狭めていない。
 // ============================================================
 
 // --- Helper Functions ---
@@ -416,6 +451,15 @@ return hasUserDoc() && userData().role == role;
 
 function isSuperAdmin() {
 return hasRole('super_admin');
+}
+
+// v3.12: 緊急ロックアウト中か。プロフィールの locked == true で判定する。
+// userData() の既存読み取りに相乗りするため追加の get() は発生しない。
+// プロフィールが無い場合と super_admin は常に false (ロック対象外)。
+function isLocked() {
+return hasUserDoc()
+&& ('locked' in userData()) && userData().locked == true
+&& !(('role' in userData()) && userData().role == 'super_admin');
 }
 
 function isTenantAdminOf(tenantId) {
@@ -868,7 +912,7 @@ return hasRole('teacher') && (
 
 match /tenants/{tenantId} {
 // read は同テナントの所属者と super_admin のみ（旧: 認証済み全員）
-allow read: if isSuperAdmin() || (hasUserDoc() && userData().tenantId == tenantId);
+allow read: if isSuperAdmin() || (!isLocked() && ((hasUserDoc() && userData().tenantId == tenantId)));
 // update は super_admin、または自テナントの tenant_admin。
 // v3 修正: v1/v2 は aiSettings 全体と gakutalkEnabled の不変を要求していたため、テナント管理画面の
 // 正規のトグル（AI 利用 ON/OFF = aiSettings.usageEnabled、GAKU-Talk ON/OFF）まで拒否していた。
@@ -879,8 +923,7 @@ allow read: if isSuperAdmin() || (hasUserDoc() && userData().tenantId == tenantI
 // 修正後は「更新後の contractEnabled が更新前と同値であること（両方に無い場合を含む）」を
 // 双方向の2句で強制する。usageEnabled のみの設定（aiSettings 新規作成でも contractEnabled を
 // 含まないもの）は従来どおり許可される。
-allow update: if isSuperAdmin()
-|| (isTenantAdminOf(tenantId)
+allow update: if isSuperAdmin() || (!isLocked() && ((isTenantAdminOf(tenantId)
 && (
 // contractEnabled は tenant_admin には作らせない・消させない・変えさせない
 (!('aiSettings' in request.resource.data) || !('contractEnabled' in request.resource.data.aiSettings)
@@ -889,7 +932,7 @@ allow update: if isSuperAdmin()
 && (!('aiSettings' in resource.data) || !('contractEnabled' in resource.data.aiSettings)
 || (('aiSettings' in request.resource.data) && ('contractEnabled' in request.resource.data.aiSettings)
 && request.resource.data.aiSettings.contractEnabled == resource.data.aiSettings.contractEnabled))
-));
+))));
 allow create, delete: if isSuperAdmin();
 
 // AI 設定（API キーと付与状態の置き場）:
@@ -900,10 +943,9 @@ allow create, delete: if isSuperAdmin();
 // 文書は 'in' ガードで誰にも読ませない（fail-closed）。
 // write は super_admin のみ。
 match /private_config/ai {
-allow read: if isSuperAdmin()
-|| (hasUserDoc() && userData().tenantId == tenantId
+allow read: if isSuperAdmin() || (!isLocked() && ((hasUserDoc() && userData().tenantId == tenantId
 && ('grantedUids' in resource.data) && (resource.data.grantedUids is list)
-&& (request.auth.uid in resource.data.grantedUids));
+&& (request.auth.uid in resource.data.grantedUids))));
 allow write: if isSuperAdmin();
 }
 }
@@ -911,28 +953,26 @@ allow write: if isSuperAdmin();
 // --- Schools ---
 
 match /schools/{schoolId} {
-allow read: if isSuperAdmin() || (hasUserDoc() && userData().tenantId == resource.data.tenantId);
-allow create: if isSuperAdmin() || (hasRole('tenant_admin') && newDocTenantIsMine());
+allow read: if isSuperAdmin() || (!isLocked() && ((hasUserDoc() && userData().tenantId == resource.data.tenantId)));
+allow create: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && newDocTenantIsMine())));
 // v3.5 (A-5): tenant_admin の update では tenantId の不変を必須にする（他テナントへの移籍防止）
 // v3.6 追補3: school_admin は自校について allowStudentDm だけを変更できる
 // (diff の affectedKeys で当該フィールド以外への波及を防ぐ)。
-allow update: if isSuperAdmin()
-|| (isTenantAdminOf(resource.data.tenantId)
+allow update: if isSuperAdmin() || (!isLocked() && ((isTenantAdminOf(resource.data.tenantId)
 && request.resource.data.tenantId == resource.data.tenantId)
 || (isSchoolAdminOf(schoolId)
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['allowStudentDm'])
 && ('allowStudentDm' in request.resource.data)
-&& request.resource.data.allowStudentDm is bool);
+&& request.resource.data.allowStudentDm is bool)));
 allow delete: if isSuperAdmin();
 }
 
 // --- Classes ---
 
 match /classes/{classId} {
-allow read: if isSuperAdmin() || docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine());
+allow read: if isSuperAdmin() || (!isLocked() && (docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine())));
 // 先生は schoolId / tenantId / webhookUrl を変えられない（webhookUrl の外部送信先すり替えを防ぐ）
-allow update: if isSuperAdmin()
-|| isSchoolAdminOf(resource.data.schoolId)
+allow update: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(resource.data.schoolId)
 // v3.5 (A-4): tenant_admin 分岐にも teacher 分岐と同じ固定を追加（webhookUrl すり替え・所属書き換え防止）
 || (hasRole('tenant_admin') && docTenantIsMine()
 && request.resource.data.schoolId == resource.data.schoolId
@@ -941,79 +981,79 @@ allow update: if isSuperAdmin()
 || (hasRole('teacher') && ((('classId' in userData()) && userData().classId == classId) || (('schoolId' in userData()) && userData().schoolId == resource.data.schoolId))
 && request.resource.data.schoolId == resource.data.schoolId
 && request.resource.data.tenantId == resource.data.tenantId
-&& (!('webhookUrl' in resource.data) ||!('webhookUrl' in request.resource.data) || request.resource.data.webhookUrl == resource.data.webhookUrl));
-allow create: if isSuperAdmin() || (hasRole('tenant_admin') && newDocTenantIsMine()) || (hasRole('school_admin') && newDocSchoolIsMine());
-allow delete: if isSuperAdmin() || isSchoolAdminOf(resource.data.schoolId);
+&& (!('webhookUrl' in resource.data) ||!('webhookUrl' in request.resource.data) || request.resource.data.webhookUrl == resource.data.webhookUrl))));
+allow create: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && newDocTenantIsMine()) || (hasRole('school_admin') && newDocSchoolIsMine())));
+allow delete: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(resource.data.schoolId)));
 
 // Active Boards（開催中ボード。所属判定は親クラス文書で行う）
 match /active_boards/{boardId} {
-allow read: if isSuperAdmin() || (hasUserDoc() && userData().schoolId == classSchoolId(classId));
-allow create, delete: if isSuperAdmin()
-|| isSchoolAdminOf(classSchoolId(classId))
+allow read: if isSuperAdmin() || (!isLocked() && ((hasUserDoc() && userData().schoolId == classSchoolId(classId))));
+allow create, delete: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolId(classId))
 || (hasRole('tenant_admin') && userData().tenantId == classTenantId(classId))
-|| amTeacherOfClass(classId);
+|| amTeacherOfClass(classId)));
 // 生徒は studentCount のみ、0〜500 の整数で直接設定可（増減ではなく値そのもの。負数・巨大値は拒否）
-allow update: if isSuperAdmin()
-|| isSchoolAdminOf(classSchoolId(classId))
+allow update: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolId(classId))
 || (hasRole('tenant_admin') && userData().tenantId == classTenantId(classId))
 || amTeacherOfClass(classId)
 || (hasUserDoc() && ((('classId' in userData()) && userData().classId == classId) || (('schoolId' in userData()) && userData().schoolId == classSchoolId(classId)))
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['studentCount'])
 && request.resource.data.studentCount is int
 && request.resource.data.studentCount >= 0
-&& request.resource.data.studentCount <= 500);
+&& request.resource.data.studentCount <= 500)));
 }
 
 // クラス投稿（本番側にだけあった class_posts / posts。用途が不明なため先生・管理者のみ作成可）
 match /class_posts/{postId} {
-allow read: if isSuperAdmin() || (hasUserDoc() && userData().schoolId == classSchoolId(classId));
-allow create: if isSuperAdmin() || isSchoolAdminOf(classSchoolId(classId)) || amTeacherOfClass(classId);
-allow update, delete: if isSuperAdmin() || isSchoolAdminOf(classSchoolId(classId)) || (hasRole('teacher') && request.auth.uid == resource.data.authorId);
+allow read: if isSuperAdmin() || (!isLocked() && ((hasUserDoc() && userData().schoolId == classSchoolId(classId))));
+allow create: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolId(classId)) || amTeacherOfClass(classId)));
+allow update, delete: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolId(classId)) || (hasRole('teacher') && request.auth.uid == resource.data.authorId)));
 }
 match /posts/{postId} {
-allow read: if isSuperAdmin() || (hasUserDoc() && userData().schoolId == classSchoolId(classId));
-allow create: if isSuperAdmin() || isSchoolAdminOf(classSchoolId(classId)) || amTeacherOfClass(classId);
-allow update, delete: if isSuperAdmin() || isSchoolAdminOf(classSchoolId(classId)) || (hasRole('teacher') && request.auth.uid == resource.data.authorId);
+allow read: if isSuperAdmin() || (!isLocked() && ((hasUserDoc() && userData().schoolId == classSchoolId(classId))));
+allow create: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolId(classId)) || amTeacherOfClass(classId)));
+allow update, delete: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolId(classId)) || (hasRole('teacher') && request.auth.uid == resource.data.authorId)));
 }
 
 // クラス配下の会議・画面共有（本番側にだけあったもの。所属判定は親クラス文書で行う）
 match /meetings/{meetingId} {
-allow read: if isSuperAdmin() || (hasUserDoc() && userData().schoolId == classSchoolId(classId));
-allow create, update, delete: if isSuperAdmin() || isSchoolAdminOf(classSchoolId(classId)) || amTeacherOfClass(classId);
+allow read: if isSuperAdmin() || (!isLocked() && ((hasUserDoc() && userData().schoolId == classSchoolId(classId))));
+allow create, update, delete: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolId(classId)) || amTeacherOfClass(classId)));
 }
 match /activities/{activityId} {
-allow read: if isSuperAdmin() || (hasUserDoc() && userData().schoolId == classSchoolId(classId));
+allow read: if isSuperAdmin() || (!isLocked() && ((hasUserDoc() && userData().schoolId == classSchoolId(classId))));
 // 画面共有の制御フィールドは先生・管理者のみ。生徒の書き込みは不可
-allow create, update, delete: if isSuperAdmin() || isSchoolAdminOf(classSchoolId(classId)) || amTeacherOfClass(classId);
+allow create, update, delete: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolId(classId)) || amTeacherOfClass(classId)));
 }
 match /attendance/{attendId} {
-allow read: if isSuperAdmin() || resource.data.studentId == request.auth.uid || amSchoolStaff(resource.data.schoolId);
-allow create: if hasUserDoc() && request.resource.data.studentId == request.auth.uid && request.resource.data.schoolId == userData().schoolId;
+allow read: if isSuperAdmin() || (!isLocked() && (resource.data.studentId == request.auth.uid || amSchoolStaff(resource.data.schoolId)));
+allow create: if !isLocked() && (hasUserDoc() && request.resource.data.studentId == request.auth.uid && request.resource.data.schoolId == userData().schoolId);
 // v3.5 (A-2): 本人 update は reason のみ変更可（出欠・所属の書き換え防止）
-allow update: if isSuperAdmin()
-|| (resource.data.studentId == request.auth.uid
+allow update: if isSuperAdmin() || (!isLocked() && ((resource.data.studentId == request.auth.uid
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reason']))
-|| amSchoolStaff(resource.data.schoolId);
-allow delete: if isSuperAdmin() || isSchoolAdminOf(resource.data.schoolId);
+|| amSchoolStaff(resource.data.schoolId)));
+allow delete: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(resource.data.schoolId)));
 }
 // v3.6: その日だけの時間割変更（classes/{classId}/scheduleOverrides/{YYYY-MM-DD}）。
 // 表示はその日の分だけを取得する想定で、所属判定は親クラス文書経由（ガード付きヘルパー）。
 match /scheduleOverrides/{dateId} {
-allow read: if isSuperAdmin() || classSchoolIsMine(classId) || classTenantIsMine(classId)
-|| (hasUserDoc() && ('classId' in userData()) && userData().classId == classId);
-allow create, update, delete: if isSuperAdmin()
-|| isSchoolAdminOf(classSchoolId(classId))
+allow read: if isSuperAdmin() || (!isLocked() && (classSchoolIsMine(classId) || classTenantIsMine(classId)
+|| (hasUserDoc() && ('classId' in userData()) && userData().classId == classId)));
+allow create, update, delete: if isSuperAdmin() || (!isLocked() && (isSchoolAdminOf(classSchoolId(classId))
 || (hasRole('tenant_admin') && userData().tenantId == classTenantId(classId))
-|| amTeacherOfClass(classId);
+|| amTeacherOfClass(classId)));
 }
 }
 
 // --- Users（最重要。無条件 allow write は全面削除）---
 
 match /users/{userId} {
+// v3.12: ロック中でも本人のプロフィールだけは読める (ロック状態の表示用)。
+// 読めるのは自分の文書のみで、従来の本人読み取りと同じ範囲 (広げていない)。
+allow read: if isAuthenticated() && request.auth.uid == userId
+&& exists(/databases/$(database)/documents/users/$(userId));
 // read: 本人、super_admin、同テナントの tenant_admin、同校の school_admin・teacher のみ
 // （旧: 同一テナントなら全員＝他校の氏名・メールが全員分読めた）
-allow read: if isAuthenticated() && hasUserDoc() && (
+allow read: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 request.auth.uid == userId
 || isSuperAdmin()
 || (hasRole('tenant_admin') && ('tenantId' in resource.data) && ('tenantId' in userData()) && resource.data.tenantId == userData().tenantId)
@@ -1024,10 +1064,10 @@ request.auth.uid == userId
 || (hasRole('parent') && ('studentIds' in userData()) && (userData().studentIds is list) && (userId in userData().studentIds))
 || (hasRole('parent') && ('role' in resource.data) && resource.data.role in ['teacher', 'school_admin']
 && ('schoolId' in resource.data) && ('schoolId' in userData()) && resource.data.schoolId == userData().schoolId)
-);
+));
 // create: 原則は管理者のみ。v3 で唯一の例外として「whitelist 招待と完全一致する本人作成」を許可する。
 // role 検証あり: tenant_admin は super_admin を作れない。school_admin は student・teacher のみ。
-allow create: if (hasUserDoc() && (
+allow create: if !isLocked() && ((hasUserDoc() && (
 isSuperAdmin()
 || (hasRole('tenant_admin') && request.resource.data.tenantId == userData().tenantId
 && request.resource.data.role!= 'super_admin')
@@ -1061,13 +1101,13 @@ isSuperAdmin()
 && ('studentIds' in request.resource.data) && request.resource.data.studentIds == inviteData().linkedStudentIds
 && ('linkedClassIds' in inviteData()) && (inviteData().linkedClassIds is list)
 && ('classIds' in request.resource.data) && request.resource.data.classIds == inviteData().linkedClassIds
-&& !('classId' in request.resource.data));
+&& !('classId' in request.resource.data)));
 // update: 本人は role / tenantId / schoolId / classId を変えられない。
 // 管理者は所属内に限り、super_admin 文書の変更と super_admin への昇格は super_admin のみ。
 // v3.2: 本人が自分の publicKey（AI 用公開鍵）だけを書き換える更新も許可する。
 // diff().affectedKeys().hasOnly(['publicKey']) で publicKey 以外の変更は通らない。
 // （既存の本人更新の分岐でも publicKey の追加は通るが、ここで意図を明示する）
-allow update: if isAuthenticated() && hasUserDoc() && (
+allow update: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 (request.auth.uid == userId
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['publicKey']))
 || (request.auth.uid == userId
@@ -1094,18 +1134,17 @@ allow update: if isAuthenticated() && hasUserDoc() && (
 && request.resource.data.role == 'student'
 && request.resource.data.tenantId == resource.data.tenantId
 && request.resource.data.schoolId == resource.data.schoolId)
-);
+));
 // delete: super_admin、または同テナントの tenant_admin（super_admin 文書は除く）。自己削除は不可。
 // ※ Firestore 文書の削除だけでは Auth アカウントは消えない。退会処理は別途 Auth 側の削除が必要。
 // v3.7: school_admin (自校の student / teacher のみ。update の条件と揃える) を追加。
-allow delete: if isSuperAdmin()
-|| (hasRole('tenant_admin') && resource.data.tenantId == userData().tenantId
+allow delete: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && resource.data.tenantId == userData().tenantId
 && resource.data.role!= 'super_admin')
 || (hasRole('school_admin') && ('schoolId' in resource.data) && ('schoolId' in userData())
 && resource.data.schoolId == userData().schoolId
 && ('tenantId' in resource.data) && ('tenantId' in userData())
 && resource.data.tenantId == userData().tenantId
-&& resource.data.role in ['student', 'teacher']);
+&& resource.data.role in ['student', 'teacher'])));
 }
 
 // --- DM 索引 (v3.6 追補2) ---
@@ -1114,13 +1153,13 @@ allow delete: if isSuperAdmin()
 // この索引と決定的 ID (dm_<uidA>_<uidB>) の単独 get だけで成立させる。
 match /users/{userId}/dmIndex/{dmId} {
 // read / delete: 本人のみ
-allow read, delete: if isAuthenticated() && request.auth.uid == userId;
+allow read, delete: if !isLocked() && (isAuthenticated() && request.auth.uid == userId);
 // v3.7 (CSV 一括削除の後片付け): 所属範囲内の管理者も削除できる。
 // 対象ユーザーの所属は親文書 users/{userId} の get() で判定する。
 // v3.8: 同じ条件分岐を read にも効かせる。CSV 一括削除では削除対象の索引を
 // 先に list で列挙する必要があり、read が本人のみだと列挙の段階で
 // permission-denied になり、後片付け全体が失敗扱いになっていた。
-allow read, delete: if isAuthenticated() && hasUserDoc() && (
+allow read, delete: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 (hasRole('tenant_admin') && exists(/databases/$(database)/documents/users/$(userId))
 && ('tenantId' in get(/databases/$(database)/documents/users/$(userId)).data)
 && ('tenantId' in userData())
@@ -1129,13 +1168,13 @@ allow read, delete: if isAuthenticated() && hasUserDoc() && (
 && ('schoolId' in get(/databases/$(database)/documents/users/$(userId)).data)
 && ('schoolId' in userData())
 && get(/databases/$(database)/documents/users/$(userId)).data.schoolId == userData().schoolId)
-);
+));
 // create / update: 本人、または DM の相手のみ。相手の場合は、対象チャンネル文書が
 // 実在し type == 'dm' で、本⼈ (userId) と書き手の両方が memberUids に含まれる
 // ことをチャンネル文書の get() で確認する。フィールドは channelId (文書 ID と
 // 一致する文字列) / partnerUid (文字列。自分の索引では相手、相手の索引では自分)
 // / partnerName (文字列) / updatedAt のみに限定する。
-allow create, update: if isAuthenticated() && hasUserDoc()
+allow create, update: if !isLocked() && (isAuthenticated() && hasUserDoc()
 && ('channelId' in request.resource.data) && (request.resource.data.channelId is string)
 && request.resource.data.channelId == dmId
 && ('partnerUid' in request.resource.data) && (request.resource.data.partnerUid is string)
@@ -1151,7 +1190,7 @@ allow create, update: if isAuthenticated() && hasUserDoc()
 && (get(/databases/$(database)/documents/channels/$(dmId)).data.memberUids is list)
 && (userId in get(/databases/$(database)/documents/channels/$(dmId)).data.memberUids)
 && (request.auth.uid in get(/databases/$(database)/documents/channels/$(dmId)).data.memberUids))
-);
+));
 }
 
 // --- チャネル招待索引 (v3.10 追補2) ---
@@ -1163,9 +1202,9 @@ allow create, update: if isAuthenticated() && hasUserDoc()
 // 招待・取り消し・退出に付随して維持される補助データ。
 match /users/{userId}/channelIndex/{channelId} {
 // read / delete: 本人のみ
-allow read, delete: if isAuthenticated() && request.auth.uid == userId;
+allow read, delete: if !isLocked() && (isAuthenticated() && request.auth.uid == userId);
 // CSV 一括削除の後片付け: dmIndex と同じ管理者分岐 (対象ユーザーの所属で判定)
-allow read, delete: if isAuthenticated() && hasUserDoc() && (
+allow read, delete: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 (hasRole('tenant_admin') && exists(/databases/$(database)/documents/users/$(userId))
 && ('tenantId' in get(/databases/$(database)/documents/users/$(userId)).data)
 && ('tenantId' in userData())
@@ -1174,14 +1213,14 @@ allow read, delete: if isAuthenticated() && hasUserDoc() && (
 && ('schoolId' in get(/databases/$(database)/documents/users/$(userId)).data)
 && ('schoolId' in userData())
 && get(/databases/$(database)/documents/users/$(userId)).data.schoolId == userData().schoolId)
-);
+));
 // create / update: 本人 (自己修復)、またはそのチャネルのメンバー管理者が、
 // memberUids に実際に含まれるユーザーの索引を書く場合のみ。管理者性は
 // channelMembersUpdateAllowed と同じ範囲 (作成者本人・チャンネルの学校の
 // 先生/学校管理者・チャンネルのテナントのテナント管理者) を、チャネル
 // 文書の get() で確認する。DM は type で除外する。フィールドは
 // channelId (文書 ID と一致) / channelName / classId / updatedAt のみ。
-allow create, update: if isAuthenticated() && hasUserDoc()
+allow create, update: if !isLocked() && (isAuthenticated() && hasUserDoc()
 && ('channelId' in request.resource.data) && (request.resource.data.channelId is string)
 && request.resource.data.channelId == channelId
 && ('channelName' in request.resource.data) && (request.resource.data.channelName is string)
@@ -1198,16 +1237,16 @@ request.auth.uid == userId
 || ((hasRole('teacher') || hasRole('school_admin')) && ('schoolId' in channelData(channelId)) && ('schoolId' in userData()) && channelData(channelId).schoolId == userData().schoolId)
 || (hasRole('tenant_admin') && ('tenantId' in channelData(channelId)) && ('tenantId' in userData()) && channelData(channelId).tenantId == userData().tenantId)
 ))
-);
+));
 // delete: メンバー管理者が招待を取り消した際の後片付け。対象は memberUids
 // から外れた後でも消せるよう、メンバー性ではなく管理者性だけで判定する。
-allow delete: if isAuthenticated() && hasUserDoc() && channelDocExists(channelId)
+allow delete: if !isLocked() && (isAuthenticated() && hasUserDoc() && channelDocExists(channelId)
 && (!('type' in channelData(channelId)) || channelData(channelId).type != 'dm')
 && (
 (('createdBy' in channelData(channelId)) && channelData(channelId).createdBy == request.auth.uid)
 || ((hasRole('teacher') || hasRole('school_admin')) && ('schoolId' in channelData(channelId)) && ('schoolId' in userData()) && channelData(channelId).schoolId == userData().schoolId)
 || (hasRole('tenant_admin') && ('tenantId' in channelData(channelId)) && ('tenantId' in userData()) && channelData(channelId).tenantId == userData().tenantId)
-);
+));
 }
 
 // --- Whitelist（招待）---
@@ -1224,15 +1263,15 @@ match /whitelist/{inviteId} {
 // （list は不可。一覧の列挙はできない。）そのため招待文書には氏名などの個人情報を入れないこと。
 // 入れてよいのは email / role / tenantId / schoolId / classId / createdBy / createdAt のみ。
 allow get: if true;
-allow list: if isAuthenticated() && (
+allow list: if !isLocked() && (isAuthenticated() && (
 resource.data.email == request.auth.token.email
 || isSuperAdmin()
 || (hasRole('tenant_admin') && resource.data.tenantId == userData().tenantId)
 || (hasRole('school_admin') && resource.data.schoolId == userData().schoolId)
-);
+));
 // teacher の招待作成は不可。管理者のみ、所属内に限る。文書IDとメールアドレスの一致を必須にする。
 // v3.6 (第4波): 招待対象に 'parent' (保護者) を追加。parent の場合は追加フィールド検証も課す。
-allow create: if hasUserDoc()
+allow create: if !isLocked() && (hasUserDoc()
 && request.resource.data.email == inviteId
 && request.resource.data.role in ['student', 'teacher', 'parent']
 && inviteParentFieldsAreValid()
@@ -1240,11 +1279,11 @@ allow create: if hasUserDoc()
 isSuperAdmin()
 || (hasRole('tenant_admin') && newDocTenantIsMine())
 || (hasRole('school_admin') && newDocSchoolIsMine())
-);
+));
 // v3.5 (A-3): update にも作成時と同じ書き込み側検証を課す（email == 文書ID、role 制限、
 // 変更後の所属も自分の範囲内）。招待の再送（.set() 上書き）はこの範囲で従来どおり可能。
 // v3.6 (第4波): update にも parent の追加フィールド検証を課す (create と同じ)。
-allow update: if hasUserDoc()
+allow update: if !isLocked() && (hasUserDoc()
 && request.resource.data.email == inviteId
 && request.resource.data.role in ['student', 'teacher', 'parent']
 && inviteParentFieldsAreValid()
@@ -1252,32 +1291,43 @@ allow update: if hasUserDoc()
 isSuperAdmin()
 || (hasRole('tenant_admin') && docTenantIsMine() && newDocTenantIsMine())
 || (hasRole('school_admin') && docSchoolIsMine() && newDocSchoolIsMine())
-);
+));
 // delete: 管理者、または招待された本人（使用後の消費）。
-allow delete: if isSuperAdmin()
-|| (hasRole('tenant_admin') && resource.data.tenantId == userData().tenantId)
+allow delete: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && resource.data.tenantId == userData().tenantId)
 || (hasRole('school_admin') && resource.data.schoolId == userData().schoolId)
-|| (isAuthenticated() && resource.data.email == request.auth.token.email);
+|| (isAuthenticated() && resource.data.email == request.auth.token.email)));
 }
 
 // --- Daily Records（健康記録）---
 
 match /daily_records/{recordId} {
-allow read: if isAuthenticated() && hasUserDoc() && (
+allow read: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 resource.data.studentId == request.auth.uid
 || isSuperAdmin()
 || ((hasRole('teacher') || hasRole('school_admin')) && resource.data.schoolId == userData().schoolId)
 || (hasRole('tenant_admin') && docTenantIsMine())
-);
+));
 // create: 本人のみ。schoolId / classId は自分の所属と一致必須（他校への付け替えを防ぐ）。
 // adminNotified=true を最初から付ける偽装（要対応の検知すり抜け）を禁止。コメントは2000文字まで。
-allow create: if hasUserDoc()
+// v3.13: SOS対応フローのフィールドを作成時に持たせることも禁止する (status 等の先回り
+// 設定による検知すり抜け防止)。sos / mood / temperature の型も検証する (SOS は
+// sos: true + mood: 'bad' + temperature: null で作成される)。
+allow create: if !isLocked() && (hasUserDoc()
 && request.resource.data.studentId == request.auth.uid
 && request.resource.data.schoolId == userData().schoolId
 && (!('classId' in request.resource.data) || !('classId' in userData()) || request.resource.data.classId == userData().classId)
 && (!('adminNotified' in request.resource.data) || request.resource.data.adminNotified == false)
-&& (!('comment' in request.resource.data) || (request.resource.data.comment is string && request.resource.data.comment.size() <= 2000));
-allow update: if isAuthenticated() && hasUserDoc() && (
+&& !('status' in request.resource.data)
+&& !('handledBy' in request.resource.data)
+&& !('handledByName' in request.resource.data)
+&& !('handlingNote' in request.resource.data)
+&& !('handledAt' in request.resource.data)
+&& !('notifiedAt' in request.resource.data)
+&& (!('sos' in request.resource.data) || request.resource.data.sos is bool)
+&& (!('mood' in request.resource.data) || request.resource.data.mood in ['good', 'normal', 'bad'])
+&& (!('temperature' in request.resource.data) || request.resource.data.temperature == null || request.resource.data.temperature is number)
+&& (!('comment' in request.resource.data) || (request.resource.data.comment is string && request.resource.data.comment.size() <= 2000)));
+allow update: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 // v3.5 (A-1): 本人 update は健康入力フィールドのみ変更可。adminNotified / notifiedAt /
 // 所属（studentId / schoolId / classId / tenantId）は本人が触れない。コメントは作成時と同じ 2000 文字まで。
 (resource.data.studentId == request.auth.uid
@@ -1285,85 +1335,77 @@ allow update: if isAuthenticated() && hasUserDoc() && (
 && (!('comment' in request.resource.data) || (request.resource.data.comment is string && request.resource.data.comment.size() <= 2000)))
 || isSuperAdmin()
 || ((hasRole('teacher') || hasRole('school_admin')) && resource.data.schoolId == userData().schoolId)
-);
-allow delete: if isSuperAdmin() || (hasRole('tenant_admin') && docTenantIsMine()) || (hasRole('school_admin') && docSchoolIsMine());
+));
+allow delete: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && docTenantIsMine()) || (hasRole('school_admin') && docSchoolIsMine())));
 }
 
 // --- Portal Links / Teaching Materials ---
 // create は request.resource.data だけで判定し、update / delete は既存文書の所属で判定する。
 
 match /portal_links/{linkId} {
-allow read: if isSuperAdmin() || docTenantIsMine() || docSchoolIsMine();
-allow create: if isSuperAdmin()
-|| (hasRole('tenant_admin') && newDocTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine());
-allow update, delete: if isSuperAdmin()
-|| (hasRole('tenant_admin') && docTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine());
+allow read: if isSuperAdmin() || (!isLocked() && (docTenantIsMine() || docSchoolIsMine()));
+allow create: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && newDocTenantIsMine())
+|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine())));
+allow update, delete: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && docTenantIsMine())
+|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine())));
 }
 
 match /materials/{materialId} {
-allow read: if isSuperAdmin() || docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine());
-allow create: if isSuperAdmin()
-|| (hasRole('tenant_admin') && newDocTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine());
-allow update, delete: if isSuperAdmin()
-|| (hasRole('tenant_admin') && docTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine());
+allow read: if isSuperAdmin() || (!isLocked() && (docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine())));
+allow create: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && newDocTenantIsMine())
+|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine())));
+allow update, delete: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && docTenantIsMine())
+|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine())));
 }
 
 // --- Assignments ---
 
 match /assignments/{assignmentId} {
-allow read: if isSuperAdmin() || docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine());
-allow create: if isSuperAdmin()
-|| (hasRole('tenant_admin') && newDocTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine());
-allow update, delete: if isSuperAdmin()
-|| (hasRole('tenant_admin') && docTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine());
+allow read: if isSuperAdmin() || (!isLocked() && (docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine())));
+allow create: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && newDocTenantIsMine())
+|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine())));
+allow update, delete: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && docTenantIsMine())
+|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine())));
 
 match /submissions/{submissionId} {
-allow read: if isAuthenticated() && hasUserDoc() && (
+allow read: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 resource.data.studentId == request.auth.uid
 || isSuperAdmin()
 || ((hasRole('teacher') || hasRole('school_admin')) && userData().schoolId == get(/databases/$(database)/documents/assignments/$(assignmentId)).data.schoolId)
 // v3.7: テナント管理者 (親課題の tenantId 一致) の読み取りを追加 (CSV 一括削除の対象確認用)
 || (hasRole('tenant_admin') && ('tenantId' in userData()) && ('tenantId' in get(/databases/$(database)/documents/assignments/$(assignmentId)).data)
 && userData().tenantId == get(/databases/$(database)/documents/assignments/$(assignmentId)).data.tenantId)
-);
+));
 // 生徒は feedback（先生コメント欄）を書けない。提出 URL は https のみ。
-allow create: if hasUserDoc()
+allow create: if !isLocked() && (hasUserDoc()
 && request.resource.data.studentId == request.auth.uid
 &&!('feedback' in request.resource.data)
-&& (!('url' in request.resource.data) || (request.resource.data.url is string && request.resource.data.url.matches('^https://.*')));
-allow update: if isAuthenticated() && hasUserDoc() && (
+&& (!('url' in request.resource.data) || (request.resource.data.url is string && request.resource.data.url.matches('^https://.*'))));
+allow update: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 // v3.5 (A-7): 生徒 update にも作成時と同じ url の https 検証を再適用する
 (resource.data.studentId == request.auth.uid &&!('feedback' in request.resource.data)
 && (!('url' in request.resource.data) || (request.resource.data.url is string && request.resource.data.url.matches('^https://.*'))))
 || isSuperAdmin()
 || ((hasRole('teacher') || hasRole('school_admin')) && userData().schoolId == get(/databases/$(database)/documents/assignments/$(assignmentId)).data.schoolId)
-);
-allow delete: if isSuperAdmin() || ((hasRole('teacher') || hasRole('school_admin')) && userData().schoolId == get(/databases/$(database)/documents/assignments/$(assignmentId)).data.schoolId)
+));
+allow delete: if isSuperAdmin() || (!isLocked() && (((hasRole('teacher') || hasRole('school_admin')) && userData().schoolId == get(/databases/$(database)/documents/assignments/$(assignmentId)).data.schoolId)
 // v3.7: テナント管理者 (親課題の tenantId 一致) の削除を追加 (CSV 一括削除の後片付け用)
 || (hasRole('tenant_admin') && ('tenantId' in userData()) && ('tenantId' in get(/databases/$(database)/documents/assignments/$(assignmentId)).data)
-&& userData().tenantId == get(/databases/$(database)/documents/assignments/$(assignmentId)).data.tenantId);
+&& userData().tenantId == get(/databases/$(database)/documents/assignments/$(assignmentId)).data.tenantId)));
 }
 }
 
 // --- Surveys ---
 
 match /surveys/{surveyId} {
-allow read: if isSuperAdmin() || docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine());
-allow create: if isSuperAdmin()
-|| (hasRole('tenant_admin') && newDocTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine());
-allow update, delete: if isSuperAdmin()
-|| (hasRole('tenant_admin') && docTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine());
+allow read: if isSuperAdmin() || (!isLocked() && (docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine())));
+allow create: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && newDocTenantIsMine())
+|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine())));
+allow update, delete: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && docTenantIsMine())
+|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine())));
 
 match /responses/{responseId} {
-allow read: if isAuthenticated() && hasUserDoc() && (
+allow read: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 resource.data.studentId == request.auth.uid
 || isSuperAdmin()
 || ((hasRole('teacher') || hasRole('school_admin')) && userData().schoolId == get(/databases/$(database)/documents/surveys/$(surveyId)).data.schoolId)
@@ -1373,19 +1415,18 @@ resource.data.studentId == request.auth.uid
 || (hasRole('tenant_admin') && ('tenantId' in userData())
 && ('tenantId' in get(/databases/$(database)/documents/surveys/$(surveyId)).data)
 && get(/databases/$(database)/documents/surveys/$(surveyId)).data.tenantId == userData().tenantId)
-);
+));
 // 複数回回答の防止はルールだけではできない。文書IDを uid にする運用（responseId == uid）と対で使うこと。
 // v3.5 (A-6): 親アンケートの所属照合を追加（他校アンケートへの回答作成を防止）
-allow create: if hasUserDoc() && request.resource.data.studentId == request.auth.uid && surveyIsMine(surveyId);
+allow create: if !isLocked() && (hasUserDoc() && request.resource.data.studentId == request.auth.uid && surveyIsMine(surveyId));
 allow update: if isSuperAdmin();
 // v3.7 (CSV 一括削除の後片付け): 親アンケートの所属が一致する管理者も回答を削除できる
-allow delete: if isSuperAdmin()
-|| (hasRole('school_admin') && ('schoolId' in userData())
+allow delete: if isSuperAdmin() || (!isLocked() && ((hasRole('school_admin') && ('schoolId' in userData())
 && ('schoolId' in get(/databases/$(database)/documents/surveys/$(surveyId)).data)
 && get(/databases/$(database)/documents/surveys/$(surveyId)).data.schoolId == userData().schoolId)
 || (hasRole('tenant_admin') && ('tenantId' in userData())
 && ('tenantId' in get(/databases/$(database)/documents/surveys/$(surveyId)).data)
-&& get(/databases/$(database)/documents/surveys/$(surveyId)).data.tenantId == userData().tenantId);
+&& get(/databases/$(database)/documents/surveys/$(surveyId)).data.tenantId == userData().tenantId)));
 }
 }
 
@@ -1397,14 +1438,12 @@ allow delete: if isSuperAdmin()
 
 match /quizzes/{quizId} {
 // read: 先生・学校管理者は所属校、テナント管理者は所属テナント、生徒は所属クラスのみ
-allow read: if isSuperAdmin()
-|| ((hasRole('teacher') || hasRole('school_admin')) && docSchoolIsMine())
+allow read: if isSuperAdmin() || (!isLocked() && (((hasRole('teacher') || hasRole('school_admin')) && docSchoolIsMine())
 || (hasRole('tenant_admin') && docTenantIsMine())
-|| (hasRole('student') && ('classId' in resource.data) && amMemberOfClass(resource.data.classId));
+|| (hasRole('student') && ('classId' in resource.data) && amMemberOfClass(resource.data.classId))));
 // create: 先生・学校管理者のみ。所属（schoolId / tenantId / classId）が自分の範囲内で、
 // 作成者は本人であること。正解の写し（publishedAnswers）を最初から付けた作成は不可。
-allow create: if isSuperAdmin()
-|| ((hasRole('teacher') || hasRole('school_admin'))
+allow create: if isSuperAdmin() || (!isLocked() && (((hasRole('teacher') || hasRole('school_admin'))
 && request.resource.data.createdBy == request.auth.uid
 && newDocSchoolIsMine()
 && ('tenantId' in request.resource.data) && ('tenantId' in userData()) && request.resource.data.tenantId == userData().tenantId
@@ -1413,23 +1452,20 @@ allow create: if isSuperAdmin()
 && ('questions' in request.resource.data) && (request.resource.data.questions is list) && request.resource.data.questions.size() > 0
 && (!('status' in request.resource.data) || request.resource.data.status == 'open')
 && (!('resultsPublished' in request.resource.data) || request.resource.data.resultsPublished == false)
-&& !('publishedAnswers' in request.resource.data));
+&& !('publishedAnswers' in request.resource.data))));
 // update: 所属（classId / schoolId / tenantId）と作成者は不変。状態変更・結果公開は先生側の操作。
-allow update: if isSuperAdmin()
-|| ((hasRole('teacher') || hasRole('school_admin')) && docSchoolIsMine()
+allow update: if isSuperAdmin() || (!isLocked() && (((hasRole('teacher') || hasRole('school_admin')) && docSchoolIsMine()
 && request.resource.data.classId == resource.data.classId
 && request.resource.data.schoolId == resource.data.schoolId
 && request.resource.data.tenantId == resource.data.tenantId
-&& request.resource.data.createdBy == resource.data.createdBy);
-allow delete: if isSuperAdmin()
-|| ((hasRole('teacher') || hasRole('school_admin')) && docSchoolIsMine());
+&& request.resource.data.createdBy == resource.data.createdBy)));
+allow delete: if isSuperAdmin() || (!isLocked() && (((hasRole('teacher') || hasRole('school_admin')) && docSchoolIsMine())));
 
 // 正解（answerKey）。read / write とも先生・学校管理者（所属校）と super_admin のみ。
 // 生徒には分岐自体が無いため一切アクセスできない。
 match /key/{keyId} {
-allow read, create, update, delete: if isSuperAdmin()
-|| ((hasRole('teacher') || hasRole('school_admin')) && ('schoolId' in userData())
-&& quizDocExists(quizId) && ('schoolId' in quizData(quizId)) && quizData(quizId).schoolId == userData().schoolId);
+allow read, create, update, delete: if isSuperAdmin() || (!isLocked() && (((hasRole('teacher') || hasRole('school_admin')) && ('schoolId' in userData())
+&& quizDocExists(quizId) && ('schoolId' in quizData(quizId)) && quizData(quizId).schoolId == userData().schoolId)));
 }
 
 // 点数（scores）。文書ID = 生徒の uid、内容は {score, gradedAt, studentId}。
@@ -1440,38 +1476,35 @@ allow read, create, update, delete: if isSuperAdmin()
 // studentId は文書IDと一致すること、score は 0 以上の整数であることを検証する。
 // delete: テスト削除時の後片付け用に、write と同じ所属条件で許可する。
 match /scores/{studentUid} {
-allow read: if isSuperAdmin()
-|| ((hasRole('teacher') || hasRole('school_admin')) && ('schoolId' in userData())
+allow read: if isSuperAdmin() || (!isLocked() && (((hasRole('teacher') || hasRole('school_admin')) && ('schoolId' in userData())
 && quizDocExists(quizId) && ('schoolId' in quizData(quizId)) && quizData(quizId).schoolId == userData().schoolId)
 || (hasRole('tenant_admin') && ('tenantId' in userData())
 && quizDocExists(quizId) && ('tenantId' in quizData(quizId)) && quizData(quizId).tenantId == userData().tenantId)
 || (hasRole('student') && request.auth.uid == studentUid
-&& quizDocExists(quizId) && ('resultsPublished' in quizData(quizId)) && quizData(quizId).resultsPublished == true);
-allow create, update: if isSuperAdmin()
-|| ((hasRole('teacher') || hasRole('school_admin')) && ('schoolId' in userData())
+&& quizDocExists(quizId) && ('resultsPublished' in quizData(quizId)) && quizData(quizId).resultsPublished == true)));
+allow create, update: if isSuperAdmin() || (!isLocked() && (((hasRole('teacher') || hasRole('school_admin')) && ('schoolId' in userData())
 && quizDocExists(quizId) && ('schoolId' in quizData(quizId)) && quizData(quizId).schoolId == userData().schoolId
 && ('studentId' in request.resource.data) && request.resource.data.studentId == studentUid
-&& ('score' in request.resource.data) && (request.resource.data.score is int) && request.resource.data.score >= 0);
-allow delete: if isSuperAdmin()
-|| ((hasRole('teacher') || hasRole('school_admin')) && ('schoolId' in userData())
+&& ('score' in request.resource.data) && (request.resource.data.score is int) && request.resource.data.score >= 0)));
+allow delete: if isSuperAdmin() || (!isLocked() && (((hasRole('teacher') || hasRole('school_admin')) && ('schoolId' in userData())
 && quizDocExists(quizId) && ('schoolId' in quizData(quizId)) && quizData(quizId).schoolId == userData().schoolId)
 // v3.7: テナント管理者 (親クイズの tenantId 一致) の削除を追加 (read の分岐と揃える)
 || (hasRole('tenant_admin') && ('tenantId' in userData())
-&& quizDocExists(quizId) && ('tenantId' in quizData(quizId)) && quizData(quizId).tenantId == userData().tenantId);
+&& quizDocExists(quizId) && ('tenantId' in quizData(quizId)) && quizData(quizId).tenantId == userData().tenantId)));
 }
 }
 
 match /quizAnswers/{answerId} {
-allow read: if isAuthenticated() && hasUserDoc() && (
+allow read: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 resource.data.studentId == request.auth.uid
 || isSuperAdmin()
 || ((hasRole('teacher') || hasRole('school_admin')) && ('schoolId' in resource.data) && ('schoolId' in userData()) && resource.data.schoolId == userData().schoolId)
 || (hasRole('tenant_admin') && docTenantIsMine())
-);
+));
 // create: 生徒本人のみ。対象テストが存在し open で、所属クラス・学校が一致すること。
 // score / gradedAt フィールドは持たせない（点数は scores サブコレクションに分離し、
 // 公開前に生徒が自分の点数を読む経路を無くす）。
-allow create: if hasUserDoc() && hasRole('student')
+allow create: if !isLocked() && (hasUserDoc() && hasRole('student')
 && request.resource.data.studentId == request.auth.uid
 && !('score' in request.resource.data)
 && !('gradedAt' in request.resource.data)
@@ -1481,13 +1514,12 @@ allow create: if hasUserDoc() && hasRole('student')
 && ('schoolId' in quizData(request.resource.data.quizId)) && quizData(request.resource.data.quizId).schoolId == request.resource.data.schoolId
 && ('schoolId' in userData()) && request.resource.data.schoolId == userData().schoolId
 && amMemberOfClass(request.resource.data.classId)
-&& ('answers' in request.resource.data) && (request.resource.data.answers is list);
+&& ('answers' in request.resource.data) && (request.resource.data.answers is list));
 // update: 分岐なし（回答は作成後不変。採点結果は quizzes/{quizId}/scores に書くため、
 // 回答文書を書き換える正規の操作は存在しない）。
-allow delete: if isSuperAdmin()
-|| ((hasRole('teacher') || hasRole('school_admin')) && ('schoolId' in resource.data) && ('schoolId' in userData()) && resource.data.schoolId == userData().schoolId)
+allow delete: if isSuperAdmin() || (!isLocked() && (((hasRole('teacher') || hasRole('school_admin')) && ('schoolId' in resource.data) && ('schoolId' in userData()) && resource.data.schoolId == userData().schoolId)
 // v3.7: テナント管理者の削除を追加 (read には既にあった分岐。CSV 一括削除の後片付け用)
-|| (hasRole('tenant_admin') && docTenantIsMine());
+|| (hasRole('tenant_admin') && docTenantIsMine())));
 }
 
 // --- GAKU-Talk: Channels & Messages ---
@@ -1495,7 +1527,7 @@ allow delete: if isSuperAdmin()
 match /channels/{channelId} {
 // v3.5: schoolId / tenantId を欠く旧チャンネル向けに、親クラス経由（school / tenant）と
 // affiliations 先頭 classId の分岐を追加（(i) tenant_admin の読み取り、(ii) バグハント N9）
-allow read: if isSuperAdmin() || docSchoolIsMine() || docClassIsMine() || (hasRole('tenant_admin') && docTenantIsMine())
+allow read: if isSuperAdmin() || (!isLocked() && (docSchoolIsMine() || docClassIsMine() || (hasRole('tenant_admin') && docTenantIsMine())
 || channelClassSchoolIsMine()
 || channelAffiliationClassIsMine()
 || (hasRole('tenant_admin') && channelClassTenantIsMine())
@@ -1511,45 +1543,43 @@ allow read: if isSuperAdmin() || docSchoolIsMine() || docClassIsMine() || (hasRo
 && (request.auth.uid in resource.data.memberUids))
 // v3.10: クラスをまたぐ招待メンバー（同一テナント + memberUids 所属）。
 // 上の DM 向け分岐とは別に、テナント一致を要求する分岐を明示する。
-|| channelInvitedMemberDoc();
-allow create: if isSuperAdmin()
-|| (hasRole('tenant_admin') && newDocTenantIsMine())
+|| channelInvitedMemberDoc()));
+allow create: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && newDocTenantIsMine())
 || ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine())
 // GAKU-Talk 強化 (iii): DM の作成（メンバー2名・相手は同校）
-|| dmCreateIsValid();
-allow update, delete: if isSuperAdmin()
-|| (hasRole('tenant_admin') && docTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine());
+|| dmCreateIsValid()));
+allow update, delete: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && docTenantIsMine())
+|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine())));
 // GAKU-Talk 強化 (iii): DM のメンバーは削除可。update は type / memberUids を変えない場合のみ
 // （トピック等の表示情報だけを想定。メンバー構成の書き換えは不可）
-allow delete: if isAuthenticated() && ('type' in resource.data) && resource.data.type == 'dm'
+allow delete: if !isLocked() && (isAuthenticated() && ('type' in resource.data) && resource.data.type == 'dm'
 && ('memberUids' in resource.data) && (resource.data.memberUids is list)
-&& (request.auth.uid in resource.data.memberUids);
-allow update: if isAuthenticated() && ('type' in resource.data) && resource.data.type == 'dm'
+&& (request.auth.uid in resource.data.memberUids));
+allow update: if !isLocked() && (isAuthenticated() && ('type' in resource.data) && resource.data.type == 'dm'
 && ('memberUids' in resource.data) && (resource.data.memberUids is list)
 && (request.auth.uid in resource.data.memberUids)
 && request.resource.data.type == resource.data.type
-&& request.resource.data.memberUids == resource.data.memberUids;
+&& request.resource.data.memberUids == resource.data.memberUids);
 // v3.10: クラスをまたぐ招待のメンバー管理（memberUids / memberNames のみの
 // 変更）。作成者・自校スタッフ・自テナント管理者・本人の退出だけに許可する。
 // チャネル名や topic 等の変更は従来分岐のまま（この分岐では通らない）。
-allow update: if channelMembersUpdateAllowed();
+allow update: if !isLocked() && (channelMembersUpdateAllowed());
 
 match /messages/{messageId} {
 // 所属判定は親チャンネル文書で行う（メッセージ文書自体に schoolId が無い場合があるため）
 // v3.4: 厳密な schoolId 一致のみだった所属判定を channelIsMine() に置き換え、
 // channels 本体の read と揃えた（トップレベル schoolId の無いユーザーでも所属で通る）。
-allow read: if isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
+allow read: if isSuperAdmin() || (!isLocked() && (channelIsMine(channelId) || dmChannelIsMember(channelId)
 // v3.10: クラスをまたぐ招待メンバーも読める
 || channelInvitedMember(channelId)
 // v3.10 追補: CSV 一括削除の後片付けで、範囲内の管理者は DM の発言も読める
-|| dmChannelAdminScope(channelId);
+|| dmChannelAdminScope(channelId)));
 // 送信者は本人限定。senderId / senderName の偽装と createdAt の時刻偽装を防ぐ。
 // ※ createdAt == request.time はアプリが serverTimestamp() を使う前提。
 // アプリがクライアント時刻を送っている場合はここだけ `is timestamp` に緩める必要がある（その場合は時刻偽装が残る）。
 // GAKU-Talk 強化 (iii): お知らせ (announce) / ピン留め (pinned) を付けた作成は先生・
 // 学校管理者・super_admin のみ。音声 (audioData) は文字列かつ 800,000 文字未満に制限する。
-allow create: if hasUserDoc()
+allow create: if !isLocked() && (hasUserDoc()
 && request.resource.data.senderId == request.auth.uid
 && request.resource.data.createdAt == request.time
 && (!('announce' in request.resource.data) || request.resource.data.announce != true
@@ -1563,8 +1593,8 @@ allow create: if hasUserDoc()
 // ガードは上の条件で従来どおり全員に効く）
 || channelInvitedMember(channelId))
 // v3.6 追補3: 既存の生徒同士 DM では、学校設定が禁止の間は新規メッセージを作れない
-&& dmMessageCreateIsAllowed(channelId);
-allow update, delete: if isAuthenticated() && hasUserDoc() && (
+&& dmMessageCreateIsAllowed(channelId));
+allow update, delete: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 request.auth.uid == resource.data.senderId
 || isSuperAdmin()
 // v3.5 (A-9): 未ガード参照を 'in' ガード付き＋クラス経由の照合に置き換え（範囲は広げていない）
@@ -1572,40 +1602,40 @@ request.auth.uid == resource.data.senderId
 (('schoolId' in userData()) && ('schoolId' in channelData(channelId)) && userData().schoolId == channelData(channelId).schoolId)
 || (('classId' in channelData(channelId)) && classSchoolIsMine(channelData(channelId).classId))
 ))
-);
+));
 // GAKU-Talk 強化 (iii): リアクションと投票は、チャンネル所属者（DM はメンバー）が
 // reactions / pollVotes フィールドだけを変更する update に限り許可する。本文・送信者・
 // 時刻など他のフィールドの変更はこの分岐では通らない（diff の affectedKeys で限定）。
-allow update: if isAuthenticated() && hasUserDoc()
+allow update: if !isLocked() && (isAuthenticated() && hasUserDoc()
 && (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
 // v3.10: 招待メンバーもリアクション・投票ができる
 || channelInvitedMember(channelId))
-&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions', 'pollVotes']);
+&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions', 'pollVotes']));
 // v3.7 (CSV 一括削除の後片付け): テナント管理者も自テナントの発言を削除できる。
 // update は上の分岐のまま変更しない (削除だけを別文で追加する)。
-allow delete: if isAuthenticated() && hasUserDoc() && hasRole('tenant_admin') && channelDocExists(channelId)
+allow delete: if !isLocked() && (isAuthenticated() && hasUserDoc() && hasRole('tenant_admin') && channelDocExists(channelId)
 && ((('tenantId' in channelData(channelId)) && ('tenantId' in userData()) && channelData(channelId).tenantId == userData().tenantId)
-|| (('classId' in channelData(channelId)) && classTenantIsMine(channelData(channelId).classId)));
+|| (('classId' in channelData(channelId)) && classTenantIsMine(channelData(channelId).classId))));
 // v3.10 追補 (CSV 一括削除の後片付け): DM チャンネルの発言も、範囲内の
 // 管理者 (学校・テナント) が削除できる (read の dmChannelAdminScope と同条件)。
 // update は許可しない (削除だけを別文で追加する)。
-allow delete: if dmChannelAdminScope(channelId);
+allow delete: if !isLocked() && (dmChannelAdminScope(channelId));
 }
 
 // --- GAKU-Talk: 既読・入力中（強化 (iii) で新設）---
 // 文書は本人のものだけ作成・更新できる。読み取りは本人とチャンネル所属者
 // （未読計算・入力中表示・先生向け既読状況のため）。typingAt は入力中の短命フラグ。
 match /reads/{readerUid} {
-allow read: if isSuperAdmin() || request.auth.uid == readerUid
+allow read: if isSuperAdmin() || (!isLocked() && (request.auth.uid == readerUid
 || channelIsMine(channelId) || dmChannelIsMember(channelId)
 // v3.10: 招待メンバーも既読状況を読める（既読パネル・入力中表示のため）
-|| channelInvitedMember(channelId);
+|| channelInvitedMember(channelId)));
 // v3.10 追補 (CSV 一括削除の後片付け): DM チャンネルの既読は上の分岐では
 // 管理者が読めない (channelIsMine は DM 文書で不一致、本人の分岐にも当たらない)。
 // アプリは get() で存在確認してから削除するため、下の v3.8 delete 分岐と
 // 同条件 (対象ユーザー readerUid の所属で判定) で read も許可し、read と
 // delete の権限範囲を揃える。
-allow read: if isAuthenticated() && hasUserDoc() && (
+allow read: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 (hasRole('tenant_admin') && exists(/databases/$(database)/documents/users/$(readerUid))
 && ('tenantId' in get(/databases/$(database)/documents/users/$(readerUid)).data)
 && ('tenantId' in userData())
@@ -1614,19 +1644,19 @@ allow read: if isAuthenticated() && hasUserDoc() && (
 && ('schoolId' in get(/databases/$(database)/documents/users/$(readerUid)).data)
 && ('schoolId' in userData())
 && get(/databases/$(database)/documents/users/$(readerUid)).data.schoolId == userData().schoolId)
-);
-allow create, update: if request.auth.uid == readerUid
+));
+allow create, update: if !isLocked() && (request.auth.uid == readerUid
 && (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
 // v3.10: 招待メンバーが自分の既読・入力中を書ける（未読バッジを消すため必須）
-|| channelInvitedMember(channelId));
-allow delete: if isSuperAdmin() || request.auth.uid == readerUid;
+|| channelInvitedMember(channelId)));
+allow delete: if isSuperAdmin() || (!isLocked() && (request.auth.uid == readerUid));
 // v3.7 (CSV 一括削除の後片付け): 所属チャンネルの管理者も既読を削除できる
-allow delete: if isAuthenticated() && hasUserDoc()
-&& (hasRole('school_admin') || hasRole('tenant_admin')) && channelIsMine(channelId);
+allow delete: if !isLocked() && (isAuthenticated() && hasUserDoc()
+&& (hasRole('school_admin') || hasRole('tenant_admin')) && channelIsMine(channelId));
 // v3.8 (CSV 一括削除の後片付け): DM チャンネルの既読は channelIsMine で判定できない
 // (DM 文書には schoolId / classId / tenantId が無い) ため、対象ユーザー
 // (readerUid) の所属で判定する管理者分岐を追加する。dmIndex の v3.7 分岐と同じ書き方。
-allow delete: if isAuthenticated() && hasUserDoc() && (
+allow delete: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 (hasRole('tenant_admin') && exists(/databases/$(database)/documents/users/$(readerUid))
 && ('tenantId' in get(/databases/$(database)/documents/users/$(readerUid)).data)
 && ('tenantId' in userData())
@@ -1635,43 +1665,41 @@ allow delete: if isAuthenticated() && hasUserDoc() && (
 && ('schoolId' in get(/databases/$(database)/documents/users/$(readerUid)).data)
 && ('schoolId' in userData())
 && get(/databases/$(database)/documents/users/$(readerUid)).data.schoolId == userData().schoolId)
-);
+));
 }
 }
 
 // --- GAKU-Talk: Meetings ---
 
 match /meetings/{meetingId} {
-allow read: if isSuperAdmin() || docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine());
-allow create: if isSuperAdmin()
-|| (hasRole('tenant_admin') && newDocTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine());
-allow update, delete: if isSuperAdmin()
-|| (hasRole('tenant_admin') && docTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine());
+allow read: if isSuperAdmin() || (!isLocked() && (docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine())));
+allow create: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && newDocTenantIsMine())
+|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine())));
+allow update, delete: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && docTenantIsMine())
+|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine())));
 
 // 参加者リスト（リポジトリ版にルールが無かった保存先。所属判定は親ミーティング文書で行う）
 match /participants/{participantId} {
-allow read: if isSuperAdmin() || (hasUserDoc() && userData().schoolId == get(/databases/$(database)/documents/meetings/$(meetingId)).data.schoolId)
+allow read: if isSuperAdmin() || (!isLocked() && ((hasUserDoc() && userData().schoolId == get(/databases/$(database)/documents/meetings/$(meetingId)).data.schoolId)
 // v3.10 追補3: テナント管理者の read 分岐を追加 (delete の v3.7 分岐と対。
 // CSV 一括削除は get() で列挙してから消すため、read が無いとテナント管理者の
 // 削除手順が読み取り段階で失敗していた)
 || (hasUserDoc() && hasRole('tenant_admin')
 && ('tenantId' in userData())
 && ('tenantId' in get(/databases/$(database)/documents/meetings/$(meetingId)).data)
-&& userData().tenantId == get(/databases/$(database)/documents/meetings/$(meetingId)).data.tenantId);
+&& userData().tenantId == get(/databases/$(database)/documents/meetings/$(meetingId)).data.tenantId)));
 // v3.5 (A-6): 親会議の所属照合を追加（他校の会議への参加レコード作成を防止。割り切りは meetingParentIsMine のコメント参照）
-allow create: if hasUserDoc() && request.resource.data.userId == request.auth.uid && meetingParentIsMine(meetingId);
-allow update, delete: if isAuthenticated() && hasUserDoc() && (
+allow create: if !isLocked() && (hasUserDoc() && request.resource.data.userId == request.auth.uid && meetingParentIsMine(meetingId));
+allow update, delete: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 request.auth.uid == resource.data.userId
 || isSuperAdmin()
 || ((hasRole('teacher') || hasRole('school_admin')) && userData().schoolId == get(/databases/$(database)/documents/meetings/$(meetingId)).data.schoolId)
-);
+));
 // v3.7 (CSV 一括削除の後片付け): テナント管理者 (親会議の tenantId 一致) の削除を追加
-allow delete: if isAuthenticated() && hasUserDoc() && hasRole('tenant_admin')
+allow delete: if !isLocked() && (isAuthenticated() && hasUserDoc() && hasRole('tenant_admin')
 && ('tenantId' in userData())
 && ('tenantId' in get(/databases/$(database)/documents/meetings/$(meetingId)).data)
-&& userData().tenantId == get(/databases/$(database)/documents/meetings/$(meetingId)).data.tenantId;
+&& userData().tenantId == get(/databases/$(database)/documents/meetings/$(meetingId)).data.tenantId);
 }
 }
 
@@ -1680,34 +1708,30 @@ allow delete: if isAuthenticated() && hasUserDoc() && hasRole('tenant_admin')
 match /announcements/{announceId} {
 // v3.6 (第4波): 保護者は学校全体ではなく「classId が無い (学校全体宛て) か、
 // 自分の classIds に含まれるクラス宛て」だけに限定する。他ロールは従来どおり。
-allow read: if isSuperAdmin()
-|| (hasRole('tenant_admin') && docTenantIsMine())
+// v3.14: 学校全体宛ては classId: null で書くため、その形式も学校全体として扱う。
+allow read: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && docTenantIsMine())
 || (docSchoolIsMine() && !hasRole('parent'))
 || (hasRole('parent') && docSchoolIsMine()
-&& (!('classId' in resource.data)
-|| (('classIds' in userData()) && (userData().classIds is list) && (resource.data.classId in userData().classIds))));
-allow create: if isSuperAdmin()
-|| (hasRole('tenant_admin') && newDocTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine());
-allow update, delete: if isSuperAdmin()
-|| (hasRole('tenant_admin') && docTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine());
+&& (!('classId' in resource.data) || resource.data.classId == null
+|| (('classIds' in userData()) && (userData().classIds is list) && (resource.data.classId in userData().classIds))))));
+allow create: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && newDocTenantIsMine())
+|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine())));
+allow update, delete: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && docTenantIsMine())
+|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine())));
 
 // v3.6 (第3波-a): 緊急連絡の確認記録。文書ID = 確認した本人の uid。
 // 書けるのは本人のみで、フィールドは confirmedAt だけ（他人の確認の偽装・改ざんを防ぐ）。
 match /confirmations/{uid} {
-allow read: if isSuperAdmin()
-|| request.auth.uid == uid
+allow read: if isSuperAdmin() || (!isLocked() && (request.auth.uid == uid
 || ((hasRole('teacher') || hasRole('school_admin')) && announceSchoolIsMine(announceId))
-|| (hasRole('tenant_admin') && announceTenantIsMine(announceId));
-allow create, update: if hasUserDoc()
+|| (hasRole('tenant_admin') && announceTenantIsMine(announceId))));
+allow create, update: if !isLocked() && (hasUserDoc()
 && request.auth.uid == uid
 && announceSchoolIsMine(announceId)
-&& request.resource.data.keys().hasOnly(['confirmedAt']);
+&& request.resource.data.keys().hasOnly(['confirmedAt']));
 // v3.7 (CSV 一括削除の後片付け): read と同じ所属条件で管理者も削除できる (従来は super_admin のみ)
-allow delete: if isSuperAdmin()
-|| ((hasRole('teacher') || hasRole('school_admin')) && announceSchoolIsMine(announceId))
-|| (hasRole('tenant_admin') && announceTenantIsMine(announceId));
+allow delete: if isSuperAdmin() || (!isLocked() && (((hasRole('teacher') || hasRole('school_admin')) && announceSchoolIsMine(announceId))
+|| (hasRole('tenant_admin') && announceTenantIsMine(announceId))));
 }
 }
 
@@ -1715,44 +1739,39 @@ allow delete: if isSuperAdmin()
 // date は 'YYYY-MM-DD' 文字列。classId が無い文書 = 学校全体の行事。
 
 match /schoolEvents/{eventId} {
-allow read: if isSuperAdmin() || docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine());
-allow create: if isSuperAdmin()
-|| ((hasRole('teacher') || hasRole('school_admin')) && newDocSchoolIsMine()
+allow read: if isSuperAdmin() || (!isLocked() && (docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine())));
+allow create: if isSuperAdmin() || (!isLocked() && (((hasRole('teacher') || hasRole('school_admin')) && newDocSchoolIsMine()
 && request.resource.data.createdBy == request.auth.uid
 && (request.resource.data.title is string && request.resource.data.title.size() > 0)
 && (request.resource.data.date is string && request.resource.data.date.size() == 10)
-&& (!('classId' in request.resource.data) || classSchoolIsMine(request.resource.data.classId)));
-allow update: if isSuperAdmin()
-|| ((hasRole('teacher') || hasRole('school_admin')) && docSchoolIsMine()
+&& (!('classId' in request.resource.data) || classSchoolIsMine(request.resource.data.classId)))));
+allow update: if isSuperAdmin() || (!isLocked() && (((hasRole('teacher') || hasRole('school_admin')) && docSchoolIsMine()
 && request.resource.data.schoolId == resource.data.schoolId
 && request.resource.data.createdBy == resource.data.createdBy
 && (!('tenantId' in resource.data) || !('tenantId' in request.resource.data) || request.resource.data.tenantId == resource.data.tenantId)
 && (!('classId' in request.resource.data) || classSchoolIsMine(request.resource.data.classId))
 && (hasRole('school_admin') || resource.data.createdBy == request.auth.uid
-|| (('classId' in resource.data) && amMemberOfClass(resource.data.classId))));
-allow delete: if isSuperAdmin()
-|| (hasRole('school_admin') && docSchoolIsMine())
+|| (('classId' in resource.data) && amMemberOfClass(resource.data.classId))))));
+allow delete: if isSuperAdmin() || (!isLocked() && ((hasRole('school_admin') && docSchoolIsMine())
 || (hasRole('teacher') && docSchoolIsMine()
 && (resource.data.createdBy == request.auth.uid
-|| (('classId' in resource.data) && amMemberOfClass(resource.data.classId))));
+|| (('classId' in resource.data) && amMemberOfClass(resource.data.classId))))));
 }
 
 // --- Activities（画面共有の制御フィールド。全面書き込みを廃止）---
 
 match /activities/{activityId} {
-allow read: if isSuperAdmin() || resource == null || docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine());
-allow create: if isSuperAdmin()
-|| (hasRole('tenant_admin') && newDocTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine());
-allow update, delete: if isSuperAdmin()
-|| (hasRole('tenant_admin') && docTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine());
+allow read: if isSuperAdmin() || (!isLocked() && (resource == null || docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine())));
+allow create: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && newDocTenantIsMine())
+|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine())));
+allow update, delete: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && docTenantIsMine())
+|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine())));
 }
 
 // --- Attendance（本番版で全員に丸見え＋改ざん可だった穴を塞ぐ）---
 
 match /attendance/{attendId} {
-allow read: if isAuthenticated() && hasUserDoc() && (
+allow read: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 resource.data.studentId == request.auth.uid
 || isSuperAdmin()
 || ((hasRole('teacher') || hasRole('school_admin')) && resource.data.schoolId == userData().schoolId)
@@ -1760,47 +1779,45 @@ resource.data.studentId == request.auth.uid
 // CSV 一括削除は get() で列挙してから消すため、read が無いとテナント管理者の
 // 削除手順が読み取り段階で失敗していた。出欠文書は tenantId を保持する)
 || (hasRole('tenant_admin') && docTenantIsMine())
-);
-allow create: if hasUserDoc()
+));
+allow create: if !isLocked() && (hasUserDoc()
 && request.resource.data.studentId == request.auth.uid
-&& request.resource.data.schoolId == userData().schoolId;
-allow update: if isAuthenticated() && hasUserDoc() && (
+&& request.resource.data.schoolId == userData().schoolId);
+allow update: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 // v3.5 (A-2): 本人 update は reason のみ変更可（出欠・所属の書き換え防止）
 (resource.data.studentId == request.auth.uid
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reason']))
 || isSuperAdmin()
 || ((hasRole('teacher') || hasRole('school_admin')) && resource.data.schoolId == userData().schoolId)
-);
-allow delete: if isSuperAdmin() || (hasRole('tenant_admin') && docTenantIsMine()) || (hasRole('school_admin') && docSchoolIsMine());
+));
+allow delete: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && docTenantIsMine()) || (hasRole('school_admin') && docSchoolIsMine())));
 }
 
 // --- ルールが無かった保存先（削除処理が対象にしているもの）---
 // 無いままでは管理者のカスケード削除が途中で失敗する。生徒・先生は触れない。
 
 match /integrations/{integrationId} {
-allow read, write: if isSuperAdmin() || (hasRole('tenant_admin') && docTenantIsMine());
+allow read, write: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && docTenantIsMine())));
 }
 
 match /mexcbt_results/{resultId} {
-allow read: if isAuthenticated() && hasUserDoc() && (
+allow read: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 resource.data.studentId == request.auth.uid
 || isSuperAdmin()
 || ((hasRole('teacher') || hasRole('school_admin')) && resource.data.schoolId == userData().schoolId)
 // v3.8: tenant_admin の read 分岐を追加 (従来は分岐自体が無く、CSV 一括削除の
 // 列挙が tenant_admin では常に permission-denied になっていた)。
 || (hasRole('tenant_admin') && docTenantIsMine())
-);
-allow create, update, delete: if isSuperAdmin() || (hasRole('tenant_admin') && docTenantIsMine()) || (hasRole('school_admin') && docSchoolIsMine());
+));
+allow create, update, delete: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && docTenantIsMine()) || (hasRole('school_admin') && docSchoolIsMine())));
 }
 
 match /mexcbt_assignments/{assignmentId} {
-allow read: if isSuperAdmin() || docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine());
-allow create: if isSuperAdmin()
-|| (hasRole('tenant_admin') && newDocTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine());
-allow update, delete: if isSuperAdmin()
-|| (hasRole('tenant_admin') && docTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine());
+allow read: if isSuperAdmin() || (!isLocked() && (docSchoolIsMine() || (hasRole('tenant_admin') && docTenantIsMine())));
+allow create: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && newDocTenantIsMine())
+|| ((hasRole('school_admin') || hasRole('teacher')) && newDocSchoolIsMine())));
+allow update, delete: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && docTenantIsMine())
+|| ((hasRole('school_admin') || hasRole('teacher')) && docSchoolIsMine())));
 }
 
 // --- Audit Logs（管理操作の監査ログ。第3波-b で追加）---
@@ -1808,17 +1825,16 @@ allow update, delete: if isSuperAdmin()
 // 他人の名前での記録や、所属外への記録は create の検証で防ぐ。
 
 match /auditLogs/{logId} {
-allow read: if isSuperAdmin()
-|| (hasRole('tenant_admin') && docTenantIsMine())
-|| (hasRole('school_admin') && docSchoolIsMine());
-allow create: if hasUserDoc()
+allow read: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && docTenantIsMine())
+|| (hasRole('school_admin') && docSchoolIsMine())));
+allow create: if !isLocked() && (hasUserDoc()
 && request.resource.data.actorUid == request.auth.uid
 && request.resource.data.actorRole == userData().role
 && request.resource.data.createdAt == request.time
 && request.resource.data.keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'targetName', 'detail', 'schoolId', 'tenantId', 'createdAt'])
 && (isSuperAdmin()
 || (hasRole('tenant_admin') && newDocTenantIsMine())
-|| (hasRole('school_admin') && newDocSchoolIsMine()));
+|| (hasRole('school_admin') && newDocSchoolIsMine())));
 allow update: if false;
 allow delete: if isSuperAdmin();
 }
@@ -1834,20 +1850,20 @@ match /parentMessages/{messageId} {
 // (v3.10 追補3: テナント管理者の read 分岐を追加。delete の v3.7 分岐と対。
 // CSV 一括削除は get() で列挙してから消すため、read が無いとテナント管理者の
 // 削除手順が読み取り段階で失敗していた)
-allow read: if isAuthenticated() && hasUserDoc() && (
+allow read: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 resource.data.fromUid == request.auth.uid
 || resource.data.toUid == request.auth.uid
 || isSuperAdmin()
 || (hasRole('school_admin') && ('schoolId' in resource.data) && ('schoolId' in userData()) && resource.data.schoolId == userData().schoolId)
 || (hasRole('tenant_admin') && ('tenantId' in resource.data) && ('tenantId' in userData()) && resource.data.tenantId == userData().tenantId)
-);
+));
 // create: 送信者は本人、fromRole は自分のプロフィールの role と一致、createdAt は
 // サーバ時刻、readAt は null (既読の偽装防止)。対象生徒が実在し、所属フィールドが
 // 生徒文書と一致すること。相手は関係が正しい場合のみ:
 // ・保護者 → 自分の studentIds に紐づく生徒の担任 (teacher でクラス所属) または学校管理者
 // ・先生 → 自分が所属するクラスの生徒の保護者
 // ・学校管理者 → 自校の生徒の保護者
-allow create: if hasUserDoc()
+allow create: if !isLocked() && (hasUserDoc()
 && request.resource.data.fromUid == request.auth.uid
 && ('fromRole' in request.resource.data) && request.resource.data.fromRole == userData().role
 && request.resource.data.fromRole in ['parent', 'teacher', 'school_admin']
@@ -1866,19 +1882,86 @@ allow create: if hasUserDoc()
 && pmRecipientIsParentOf(request.resource.data.toUid, request.resource.data.studentId, request.resource.data.schoolId))
 || (hasRole('school_admin') && ('schoolId' in userData()) && userData().schoolId == request.resource.data.schoolId
 && pmRecipientIsParentOf(request.resource.data.toUid, request.resource.data.studentId, request.resource.data.schoolId))
-);
+));
 // update: 受信者本人が readAt だけをサーバ時刻に変える既読化のみ。
 // それ以外のフィールド変更・送信者側の更新は不可。
-allow update: if isAuthenticated() && hasUserDoc()
+allow update: if !isLocked() && (isAuthenticated() && hasUserDoc()
 && resource.data.toUid == request.auth.uid
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt'])
-&& request.resource.data.readAt == request.time;
+&& request.resource.data.readAt == request.time);
 // delete: 原則不可 (連絡の記録を残す)。
 // v3.7 方針変更: アカウント削除 (CSV 一括削除) の後片付けに限り、所属範囲内の
 // 管理者がその人の関係する連絡を削除できる。通常の削除導線はアプリ側に無い。
-allow delete: if isSuperAdmin()
-|| (hasRole('tenant_admin') && ('tenantId' in resource.data) && ('tenantId' in userData()) && resource.data.tenantId == userData().tenantId)
-|| (hasRole('school_admin') && ('schoolId' in resource.data) && ('schoolId' in userData()) && resource.data.schoolId == userData().schoolId);
+allow delete: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && ('tenantId' in resource.data) && ('tenantId' in userData()) && resource.data.tenantId == userData().tenantId)
+|| (hasRole('school_admin') && ('schoolId' in resource.data) && ('schoolId' in userData()) && resource.data.schoolId == userData().schoolId)));
 }
+
+// --- Support Tickets（サポートチケット。v3.11、2026-12-10 新設）---
+// テナント管理者・学校管理者が運営へ問い合わせるチケット。返信はメールで行い、
+// アプリ内返信は無い。通知メールと件数・間隔の上限は GAS が担当し、
+// 未対応件数の上限はアプリ側で確認する (ルールでは件数を数えられないため)。
+// フィールド: tenantId / schoolId (tenant_admin は null) / uid / email / role /
+// category / subject / body / status ('open' | 'closed') / createdAt。
+
+match /supportTickets/{ticketId} {
+// read: スーパー管理者、または作成者本人 (自分の未対応件数の確認用)。
+allow read: if isSuperAdmin() || (!isLocked() && ((isAuthenticated() && ('uid' in resource.data) && resource.data.uid == request.auth.uid)));
+// create: テナント管理者は自分のテナント宛て (schoolId は null)、
+// 学校管理者は自分の学校・テナント宛てのみ。uid・role は本人と一致必須、
+// status は 'open' から開始、createdAt はサーバ時刻、件名200字・本文2000字まで。
+allow create: if !isLocked() && (hasUserDoc()
+&& request.resource.data.keys().hasOnly(['tenantId', 'schoolId', 'uid', 'email', 'role', 'category', 'subject', 'body', 'status', 'createdAt'])
+&& request.resource.data.keys().hasAll(['tenantId', 'schoolId', 'uid', 'email', 'role', 'category', 'subject', 'body', 'status', 'createdAt'])
+&& request.resource.data.uid == request.auth.uid
+&& request.resource.data.role == userData().role
+&& request.resource.data.status == 'open'
+&& request.resource.data.createdAt == request.time
+&& request.resource.data.category in ['usage', 'bug', 'request', 'other']
+&& (request.resource.data.subject is string)
+&& request.resource.data.subject.size() > 0
+&& request.resource.data.subject.size() <= 200
+&& (request.resource.data.body is string)
+&& request.resource.data.body.size() > 0
+&& request.resource.data.body.size() <= 2000
+&& (request.resource.data.email is string)
+&& request.resource.data.email.size() > 0
+&& request.resource.data.email.size() <= 200
+&& (
+(hasRole('tenant_admin') && newDocTenantIsMine() && request.resource.data.schoolId == null)
+|| (hasRole('school_admin') && newDocTenantIsMine() && newDocSchoolIsMine())
+));
+// update: スーパー管理者のみ。変更できるのは status だけで、
+// 所属・本文などのフィールドは不変 (diff の affectedKeys で限定)。
+allow update: if isSuperAdmin()
+&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+&& request.resource.data.status in ['open', 'closed'];
+// delete: スーパー管理者、または作成者本人
+// (GAS が上限超過を返したときのアプリ側ロールバック用)。
+allow delete: if isSuperAdmin() || (!isLocked() && ((isAuthenticated() && ('uid' in resource.data) && resource.data.uid == request.auth.uid)));
+}
+
+// --- Incidents（緊急ロックアウト案件。v3.12、2026-12-10 新設）---
+// 管理者の申請を受けた GitHub Actions が作成し、遮断・暗号化・復元の進捗を
+// 記録する。スーパー管理者は「要確認」画面で読み、判断 (解除 / 暗号化 /
+// 復元 / 却下) は GAS 経由で Actions を起動する (アプリから直接は書かない)。
+// フィールド: tenantId / schoolId (null 可) / scope ('tenant' | 'school') /
+// applicantEmail / applicantRole / reason /
+// state ('applied' | 'locked' | 'encrypting' | 'encrypted' | 'restoring' |
+// 'unlocked' | 'rejected' | 'failed') / createdAt / updatedAt /
+// lockedUserCount / progress / history ({at, by, action, note} の配列)。
+
+match /incidents/{incidentId} {
+// read: スーパー管理者のみ (申請者本人にも開かない。状態はメールで通知する)。
+allow read: if isSuperAdmin();
+// create / delete: クライアント全面禁止 (Actions の Admin SDK が書く)。
+allow create, delete: if false;
+// update: スーパー管理者のみ。変更できるのは判断記録 (state / history /
+// updatedAt) だけで、tenantId / schoolId / scope / 申請者などの所属・
+// 申請情報は不変 (diff の affectedKeys で限定)。
+allow update: if isSuperAdmin()
+&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state', 'history', 'updatedAt'])
+&& request.resource.data.state in ['applied', 'locked', 'encrypting', 'encrypted', 'restoring', 'unlocked', 'rejected', 'failed'];
+}
+
 }
 }

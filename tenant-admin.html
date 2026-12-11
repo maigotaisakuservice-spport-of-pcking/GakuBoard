@@ -33,6 +33,8 @@
     <script src="js/auth.js"></script>
     <script src="js/admin-utils.js"></script>
     <script src="js/ai-service.js"></script>
+    <script src="js/qa-data.js"></script>
+    <script src="js/support-ticket.js"></script>
 </head>
 <body class="bg-gray-100 min-h-screen">
     <nav class="gb-header bg-indigo-800 text-white p-4 flex justify-between items-center">
@@ -41,6 +43,7 @@
         <div class="flex items-center gap-3">
             <a href="audit-log.html" target="_blank" class="text-sm underline hover:text-gray-200">監査ログ</a>
             <a href="qa.html?q=%E3%83%86%E3%83%8A%E3%83%B3%E3%83%88%E7%AE%A1%E7%90%86" target="_blank" class="text-sm underline hover:text-gray-200">Q&A・ヘルプ</a>
+            <button onclick="openSupportTicketDialog()" class="text-sm underline hover:text-gray-200">サポートへ問い合わせ</button>
             <button onclick="openDisplaySettings()" class="text-sm underline hover:text-gray-200">表示設定</button>
             <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
         </div>
