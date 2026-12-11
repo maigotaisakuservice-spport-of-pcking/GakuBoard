@@ -3,7 +3,13 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3.16（v3.15 まで本番反映済み、v3.16 は要デプロイ）
+// GakuBoard 修正版 Firestore ルール v3.17（v3.16 まで本番反映済み、v3.17 は要デプロイ）
+// v3.17 (2026-12-12): meetings 本体の read に resource == null を追加 (activities の
+// v3.3 追加と同じ理由)。親会議文書がまだ無い状態の get / 購読は所属判定ができず
+// 拒否されていたため、生徒が先に開始した場合にアプリ側が「新規開始」と判定できず
+// 開始記録フィールド無しで作成を試みて生徒 create 条件を満たせず、参加者表示が
+// 「取得できません」のままになっていた。存在しない文書に漏れるデータは無い。
+// アプリ側 (js/meeting.js) も get 失敗時に開始記録を付けて作成を試みるよう修正済み。
 // v3.16 (2026-12-11): 生徒が先生より先に会議を開始した場合に親会議文書を作成できず、
 // participants の read が exists(親) で恒常的に拒否され参加者表示が「取得中」のまま
 // になる問題を修正。生徒の create を、所属一致・本人ホスト・ホスト機能フィールド
@@ -1737,7 +1743,9 @@ allow delete: if !isLocked() && (isAuthenticated() && hasUserDoc() && (
 match /meetings/{meetingId} {
 // v3.15: 所属判定を affiliations 対応の meetingAffiliationIsMine に変更
 // (トップレベル schoolId の無い先生・生徒が会議文書を読めなかったため)。
-allow read: if isSuperAdmin() || (!isLocked() && (meetingAffiliationIsMine(resource.data) || (hasRole('tenant_admin') && docTenantIsMine())));
+// v3.17: 存在しない親文書の get / 購読を通すため resource == null を追加
+// (activities と同じ。所属判定は実在する文書に対してのみ行う)。
+allow read: if isSuperAdmin() || (!isLocked() && (resource == null || meetingAffiliationIsMine(resource.data) || (hasRole('tenant_admin') && docTenantIsMine())));
 // v3.16: 生徒が先に会議を開始した場合も親文書を作れるようにする。participants の
 // read は親文書の存在が前提のため、親が無いと参加者一覧が取得できない。生徒の
 // create は所属一致に加え、本人ホスト・終了フラグなし・ホスト機能フィールド

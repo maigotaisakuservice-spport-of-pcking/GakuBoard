@@ -278,24 +278,32 @@ async function joinMeetingRoom() {
     // 終了フラグを解除し、開始者 (ホスト) を記録する。開催中の会議に途中
     // 参加した場合は既存の開始記録に触れない。
     let startedMeeting = false;
+    let existing = null;
     try {
         const existingSnap = await meetingRef.get();
-        const existing = existingSnap && existingSnap.exists ? existingSnap.data() : null;
+        existing = existingSnap && existingSnap.exists ? existingSnap.data() : null;
         if (existing) meetingDocData = existing;
-        if (!existing || existing.ended) {
-            parentData.ended = false;
-            parentData.startedAt = firebase.firestore.FieldValue.serverTimestamp();
-            parentData.hostUid = currentUser.uid;
-            parentData.hostName = userData.name || '';
-            // 前回の会議のホスト機能の状態 (指名・ミュート依頼・退出リスト) は引き継がない
-            parentData.spotlightUid = null;
-            parentData.muteRequests = firebase.firestore.FieldValue.delete();
-            parentData.removedUids = [];
-            startedMeeting = true;
-        }
     } catch (e) {
-        // 読めない場合は従来どおり merge セットのみで続行する
+        // 親文書がまだ無い場合、ルール上 get が拒否されることがある
+        // (存在しない文書は所属判定ができないため)。その場合も「新規開始」
+        // として開始記録フィールドを付けて作成を試みる。付けないと生徒の
+        // create 条件 (ended / hostUid 等が必須) を満たせず親文書を作れず、
+        // 参加者一覧が恒常的に取得できなくなる。親が実在して読めないだけの
+        // 場合は merge セットが update として拒否されるだけで実害はない。
         console.warn('Meeting parent doc read skipped:', e);
+    }
+    if (!existing || existing.ended) {
+        parentData.ended = false;
+        parentData.startedAt = firebase.firestore.FieldValue.serverTimestamp();
+        parentData.hostUid = currentUser.uid;
+        parentData.hostName = userData.name || '';
+        // 前回の会議のホスト機能の状態 (指名・ミュート依頼・退出リスト) は引き継がない
+        parentData.spotlightUid = null;
+        // muteRequests の削除は既存文書がある場合のみ (新規作成では不要で、
+        // 生徒 create の許可フィールド一覧にも含まれない)
+        if (existing) parentData.muteRequests = firebase.firestore.FieldValue.delete();
+        parentData.removedUids = [];
+        startedMeeting = true;
     }
     let parentSetOk = false;
     try {
