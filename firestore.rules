@@ -3,7 +3,11 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3.15（v3.14 まで本番反映済み、v3.15 は要デプロイ）
+// GakuBoard 修正版 Firestore ルール v3.16（v3.15 まで本番反映済み、v3.16 は要デプロイ）
+// v3.16 (2026-12-11): 生徒が先生より先に会議を開始した場合に親会議文書を作成できず、
+// participants の read が exists(親) で恒常的に拒否され参加者表示が「取得中」のまま
+// になる問題を修正。生徒の create を、所属一致・本人ホスト・ホスト機能フィールド
+// （removedUids / spotlightUid / muteRequests）を操作できない形に限定して許可する。
 // v3 変更点（2026-12-03）: 先生・生徒の受け入れを「whitelist 招待」方式に再設計（ユーザー決定）。
 // 招待文書の ID は招待先メールアドレスそのものにする（ルールはクエリできないため、
 // get() で招待を照合できる形にする）。users の create に「招待と完全一致する場合のみ
@@ -1734,8 +1738,20 @@ match /meetings/{meetingId} {
 // v3.15: 所属判定を affiliations 対応の meetingAffiliationIsMine に変更
 // (トップレベル schoolId の無い先生・生徒が会議文書を読めなかったため)。
 allow read: if isSuperAdmin() || (!isLocked() && (meetingAffiliationIsMine(resource.data) || (hasRole('tenant_admin') && docTenantIsMine())));
+// v3.16: 生徒が先に会議を開始した場合も親文書を作れるようにする。participants の
+// read は親文書の存在が前提のため、親が無いと参加者一覧が取得できない。生徒の
+// create は所属一致に加え、本人ホスト・終了フラグなし・ホスト機能フィールド
+// （退出リスト・指名・ミュート依頼）を操作できない初期値のみに限定する
+// （update / delete は従来どおり先生・管理者のみ）。
 allow create: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && newDocTenantIsMine())
-|| ((hasRole('school_admin') || hasRole('teacher')) && meetingAffiliationIsMine(request.resource.data))));
+|| ((hasRole('school_admin') || hasRole('teacher')) && meetingAffiliationIsMine(request.resource.data))
+|| (hasRole('student') && meetingAffiliationIsMine(request.resource.data)
+&& request.resource.data.keys().hasOnly(['classId', 'channelId', 'schoolId', 'tenantId', 'updatedAt', 'ended', 'startedAt', 'hostUid', 'hostName', 'spotlightUid', 'removedUids'])
+&& ('channelId' in request.resource.data) && request.resource.data.channelId == meetingId
+&& ('hostUid' in request.resource.data) && request.resource.data.hostUid == request.auth.uid
+&& ('ended' in request.resource.data) && request.resource.data.ended == false
+&& ('removedUids' in request.resource.data) && request.resource.data.removedUids == []
+&& ('spotlightUid' in request.resource.data) && request.resource.data.spotlightUid == null)));
 allow update, delete: if isSuperAdmin() || (!isLocked() && ((hasRole('tenant_admin') && docTenantIsMine())
 || ((hasRole('school_admin') || hasRole('teacher')) && meetingAffiliationIsMine(resource.data))));
 

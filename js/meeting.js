@@ -422,14 +422,20 @@ async function joinMeetingRoom() {
 // 負荷対策: 再試行は 5秒→最大30秒の間隔で、成功したら間隔を戻す。
 let participantsRetryMs = 5000;
 let participantsRetryTimer = null;
+let participantsErrorCount = 0;
 function subscribeParticipants(meetingRef) {
     if (participantsUnsub) participantsUnsub();
     participantsUnsub = meetingRef.collection('participants').onSnapshot(snap => {
         participantsRetryMs = 5000;
+        participantsErrorCount = 0;
         processParticipantsSnapshot(snap);
     }, err => {
         console.error(err);
-        document.getElementById('participant-count').textContent = '参加者: 取得中...';
+        participantsErrorCount++;
+        // 恒常的な権限エラー等で取得できないまま「取得中」と表示し続けない。
+        // 再購読自体は続ける (親文書ができれば回復するため)。
+        document.getElementById('participant-count').textContent =
+            participantsErrorCount >= 3 ? '参加者: 取得できません' : '参加者: 取得中...';
         if (participantsRetryTimer) clearTimeout(participantsRetryTimer);
         participantsRetryTimer = setTimeout(() => subscribeParticipants(meetingRef), participantsRetryMs);
         participantsRetryMs = Math.min(participantsRetryMs * 2, 30000);
