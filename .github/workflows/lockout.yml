@@ -1,0 +1,114 @@
+name: lockout
+
+# GakuBoard 緊急ロックアウト (不正利用時の非常停止)
+# GAS の申請ページ / スーパー管理者画面「要確認」から workflow_dispatch で起動される。
+# 仕様の詳細は tools/lockout/lockout.mjs の冒頭コメントと tools/lockout/README.md 参照。
+#
+# 操作:
+#   lock    : 申請者照合 → 遮断 (locked フラグ + 招待退避 + Auth 無効化)
+#   unlock  : 解除 (フラグ解除 + 招待復元 + Auth 有効化)
+#   encrypt : 個人情報フィールドの暗号化 (鍵は GAS の Script Properties へ預ける)
+#   restore : 復号 (スーパー管理者の承認記録がある場合のみ GAS から鍵を受け取る)
+#
+# 認証: Workload Identity Federation（鍵ファイルなし、patrol と同方式）。
+# サービスアカウント gakuboard-patrol はこのリポジトリからの借用だけに限定されている。
+#
+# 必要な Actions secrets:
+#   GAS_LOCKOUT_URL    : GAS ウェブアプリの URL
+#   GAS_SHARED_SECRET  : GAS との鍵受け渡し用共有シークレット
+#
+# 注意: 初回実行前に tools/lockout で `npm install` を実行して
+# package-lock.json を生成し、コミットしておくこと（npm ci は lockfile が必要）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 'lock / unlock / encrypt / restore'
+        required: true
+        type: choice
+        options:
+          - lock
+          - unlock
+          - encrypt
+          - restore
+      incident_id:
+        description: '案件ID (lock 以外で必須)'
+        required: false
+        type: string
+      tenant_id:
+        description: 'テナントID (lock で必須)'
+        required: false
+        type: string
+      school_id:
+        description: '学校ID (scope=school の lock で必須)'
+        required: false
+        type: string
+      scope:
+        description: '遮断範囲 (lock で必須)'
+        required: false
+        type: choice
+        options:
+          - tenant
+          - school
+      applicant_email:
+        description: '申請者メールアドレス (lock のみ)'
+        required: false
+        type: string
+      applicant_role:
+        description: '申請者役割 tenant_admin / school_admin / super_admin (lock のみ)'
+        required: false
+        type: string
+      reason:
+        description: '申請理由 (lock のみ)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  id-token: write # Workload Identity Federation の OIDC トークン発行に必要
+
+# 同時実行を直列化する (遮断と解除・暗号化が競合しないように)。
+# 実行中のジョブはキャンセルしない (途中状態で止めないため)。
+concurrency:
+  group: lockout
+  cancel-in-progress: false
+
+jobs:
+  lockout:
+    runs-on: ubuntu-latest
+    # 大規模テナントの暗号化は長くかかる。途中失敗しても再実行で続きから処理できる。
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: 'projects/503011631132/locations/global/workloadIdentityPools/github-pool/providers/github-provider'
+          service_account: 'gakuboard-patrol@gakuboard.iam.gserviceaccount.com'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        working-directory: tools/lockout
+        run: npm ci
+
+      - name: Run lockout
+        env:
+          # 入力はシェルへ直接展開せず環境変数で渡す (スクリプトインジェクション防止)。
+          LOCKOUT_OPERATION: ${{ inputs.operation }}
+          LOCKOUT_INCIDENT_ID: ${{ inputs.incident_id }}
+          LOCKOUT_TENANT_ID: ${{ inputs.tenant_id }}
+          LOCKOUT_SCHOOL_ID: ${{ inputs.school_id }}
+          LOCKOUT_SCOPE: ${{ inputs.scope }}
+          LOCKOUT_APPLICANT_EMAIL: ${{ inputs.applicant_email }}
+          LOCKOUT_APPLICANT_ROLE: ${{ inputs.applicant_role }}
+          LOCKOUT_REASON: ${{ inputs.reason }}
+          GAS_LOCKOUT_URL: ${{ secrets.GAS_LOCKOUT_URL }}
+          GAS_SHARED_SECRET: ${{ secrets.GAS_SHARED_SECRET }}
+        run: node tools/lockout/lockout.mjs
