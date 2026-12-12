@@ -1212,7 +1212,7 @@ allow create: if !isLocked() && (hasUserDoc()
 // v3.5 (A-2): 本人 update は reason のみ変更可（出欠・所属の書き換え防止）
 allow update: if isSuperAdmin() || (!isLocked() && ((('studentId' in resource.data) && resource.data.studentId == request.auth.uid)
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reason']))
-|| (('schoolId' in resource.data) && amSchoolStaff(resource.data.schoolId))));
+|| (('schoolId' in resource.data) && amSchoolStaff(resource.data.schoolId)));
 allow delete: if isSuperAdmin() || (!isLocked() && (('schoolId' in resource.data) && isSchoolAdminOf(resource.data.schoolId)));
 }
 // v3.6: その日だけの時間割変更（classes/{classId}/scheduleOverrides/{YYYY-MM-DD}）。
