@@ -23,8 +23,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>学校管理 | GakuBoard</title>
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
     <link rel="stylesheet" href="css/common.css">
     <script src="js/display-settings.js"></script>
     <script src="js/dialog.js"></script>
@@ -127,10 +127,14 @@
 
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-2">パスワード</label>
-                        <input type="text" id="user-password" placeholder="パスワード" class="w-full border p-2 rounded">
+                        <input type="password" id="user-password" placeholder="パスワード" autocomplete="new-password" class="w-full border p-2 rounded">
                         <label class="inline-flex items-center mt-1">
                             <input type="checkbox" id="auto-generate-pass" class="form-checkbox h-4 w-4 text-blue-600" onchange="togglePasswordGen()">
                             <span class="ml-2 text-gray-600 text-sm">自動生成</span>
+                        </label>
+                        <label class="inline-flex items-center mt-1 ml-3">
+                            <input type="checkbox" class="form-checkbox h-4 w-4 text-blue-600" onchange="togglePasswordVisibility('user-password', this)">
+                            <span class="ml-2 text-gray-600 text-sm">表示</span>
                         </label>
                     </div>
 
@@ -471,7 +475,7 @@
 
             <div class="mb-4">
                 <label class="block text-sm font-bold text-gray-700 mb-1">Webhook URL (通知用)</label>
-                <input type="text" id="settings-webhook" placeholder="https://..." class="w-full border p-2 rounded text-sm">
+                <input type="url" id="settings-webhook" placeholder="https://..." class="w-full border p-2 rounded text-sm">
                 <p class="text-xs text-gray-400 mt-1">ホワイトボード保存時などに通知を送ります (Google Chat/Teamsなど)</p>
             </div>
 
@@ -622,6 +626,7 @@
                     title: title,
                     body: body,
                     urgent: true,
+                    createdBy: auth.currentUser.uid,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
                 await gbAudit('emergency_announcement_send', 'announcement', ref.id, title, `宛先: ${targetLabel}`, { schoolId: currentSchoolId, tenantId: currentTenantId });
@@ -735,7 +740,8 @@
                     // AI が使えない場合もボタンは隠さず、無効化して理由を表示する
                     // （隠すと「ボタンが無い」ように見えて原因が分からないため）。
                     try {
-                        const aiConfig = await AIService.getConfig(currentTenantId);
+                        // 有効判定だけなので平文キーを取得しない checkAvailability を使う (M-11)
+                        const aiConfig = await AIService.checkAvailability(currentTenantId);
                         setAiAnalyzeAvailability(aiConfig);
                     } catch(e) {
                         setAiAnalyzeAvailability({ enabled: false, message: 'AIの設定を確認できませんでした。通信環境を確認してください。' });
@@ -753,6 +759,13 @@
 
         // ... Existing functions (togglePasswordGen, loadSchoolInfo, loadClasses, createClass, etc.) ...
         // Keeping them as is, just appending new logic below
+
+        // パスワード欄は type=password が既定。「表示」チェック時のみ一時的に平文表示する
+        // (自動生成したパスワードを本人へ伝える必要があるため)。
+        function togglePasswordVisibility(inputId, checkbox) {
+            const input = document.getElementById(inputId);
+            if (input) input.type = checkbox.checked ? 'text' : 'password';
+        }
 
         function togglePasswordGen() {
             const checkbox = document.getElementById('auto-generate-pass');
@@ -1052,7 +1065,22 @@
                 if(doc.exists) {
                     if (!className) document.getElementById('settings-class-name').value = doc.data().name || '';
                     document.getElementById('settings-term').value = doc.data().termType || 'school_year';
-                    document.getElementById('settings-webhook').value = doc.data().webhookUrl || '';
+                    // Webhook URL の新旧両読み取り互換 (M-8):
+                    // classes 文書は同校の生徒も読めるため、移設先は
+                    // classes/{classId}/private_config/webhook (先生・学校管理者のみ)。
+                    // 保存先は private_config/webhook (M-8)。旧 classes.webhookUrl は
+                    // 移行前の値の読み取り互換としてのみ参照する。
+                    let webhookUrl = doc.data().webhookUrl || '';
+                    try {
+                        const privDoc = await db.collection('classes').doc(classId)
+                            .collection('private_config').doc('webhook').get();
+                        if (privDoc.exists && privDoc.data().webhookUrl) {
+                            webhookUrl = privDoc.data().webhookUrl;
+                        }
+                    } catch (e) {
+                        // 移設先が読めない場合は旧フィールドへフォールバックする。
+                    }
+                    document.getElementById('settings-webhook').value = webhookUrl;
                     loadSettingsSchedule(doc.data().schedule);
                 }
             } catch(e) {
@@ -1064,16 +1092,34 @@
 
         async function saveClassSettings() {
             const classId = document.getElementById('settings-class-id').value;
-            const webhookUrl = document.getElementById('settings-webhook').value;
+            const webhookUrl = (document.getElementById('settings-webhook').value || '').trim();
+            // Webhook URL は https のみ保存できる (M-8)。空欄は「通知なし」として許可する。
+            // 既存の http URL が残っている場合は、https に直すか空欄にするまで保存できない。
+            if (webhookUrl) {
+                let parsedWebhook = null;
+                try { parsedWebhook = new URL(webhookUrl); } catch (e) { /* 下で案内する */ }
+                if (!parsedWebhook || parsedWebhook.protocol !== 'https:' || !parsedWebhook.hostname
+                        || parsedWebhook.username || parsedWebhook.password) {
+                    return await showDialog('Webhook URL は https:// で始まるURLのみ保存できます。URLを確認してください');
+                }
+            }
             const termType = document.getElementById('settings-term').value || 'school_year';
             const className = (document.getElementById('settings-class-name').value || '').trim();
             if (!className) return await showDialog('クラス名を入力してください');
 
             try {
+                // M-8: Webhook URL は生徒も読める classes 文書ではなく、
+                // 先生・学校管理者・テナント管理者のみ読める
+                // classes/{classId}/private_config/webhook に保存し、
+                // 旧 classes.webhookUrl フィールドは削除する
+                // (読み取り側の旧フィールド互換は移行完了まで維持)。
+                await db.collection('classes').doc(classId)
+                    .collection('private_config').doc('webhook')
+                    .set({ webhookUrl: webhookUrl, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
                 const updateData = {
                     name: className,
                     termType: termType,
-                    webhookUrl: webhookUrl
+                    webhookUrl: firebase.firestore.FieldValue.delete()
                 };
                 // 時間割が読み込めた場合のみ schedule も保存する (読み込み失敗時に既存の時間割を消さないため)
                 if (settingsScheduleLoaded) updateData.schedule = buildSettingsScheduleForSave();
@@ -1354,6 +1400,7 @@
                     isSchoolWide: true,
                     classId: null, // Distinct from class-specific
                     title, url, iconUrl,
+                    createdBy: auth.currentUser.uid,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
                 document.getElementById('portal-title').value = '';
@@ -1957,6 +2004,7 @@
         // テンプレート内の説明行 (1列目が '#' または '説明' で始まる行) は読み飛ばす。
         // ExcelのShift_JIS保存にも対応するため、UTF-8での読み込みに失敗したらShift_JISで読み直す。
         const CSV_INVITE_MAX_ROWS = 200;
+        const CSV_INVITE_MAX_FILE_BYTES = 5 * 1024 * 1024; // CSVインポートのファイルサイズ上限 (5MB)
         let csvInviteRows = [];
         // row: {email, role, roleLabel, className, classId, state, stateLabel,
         //       action: 'invite'|'activate'|'suspend'|'delete'|'invite_delete'|null,
@@ -2048,6 +2096,11 @@
             csvInviteRows = [];
             if (!file) return;
             document.getElementById('csv-invite-filename').textContent = file.name;
+
+            if (file.size > CSV_INVITE_MAX_FILE_BYTES) {
+                showCsvInviteMessage(`ファイルが大きすぎます（${(file.size / 1024 / 1024).toFixed(1)}MB）。CSVファイルは5MBまでにしてください`, false);
+                return;
+            }
 
             if (!currentSchoolId || !currentTenantId || !auth.currentUser) {
                 showCsvInviteMessage('学校情報の読み込みが終わっていません。少し待ってから再度お試しください', false);

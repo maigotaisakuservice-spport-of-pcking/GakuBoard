@@ -4,12 +4,12 @@
     <meta charset="UTF-8">
     <title>画面共有 | GakuBoard</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
     <link rel="stylesheet" href="css/common.css">
     <script src="js/display-settings.js"></script>
     <script src="js/dialog.js"></script>
-    <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+    <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js" integrity="sha384-QfGw0R4npwfR5dPhK7V7G0NNR+eDrkBOqtXT22mGx56CokD6Gx18KyAQMtDQbQne" crossorigin="anonymous"></script>
     <script src="js/firebase-ready.js"></script>
     <script src="js/firebase-config.js"></script>
     <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
@@ -68,6 +68,14 @@
         let currentCall = null;
         let isSharing = false;
         let userProfile = null; // users/{uid} プロフィール (schoolId / tenantId の供給元)
+        let myUid = null;
+        let profileRejected = false;
+        // activities 文書の最新状態 (発表者の確認・権限の再確認に使う)
+        let activityState = { isPresenting: false, presenterPeerId: null, studentCanShare: false };
+        const outgoingCalls = new Map(); // 視聴者 peerId -> call (発表者側)
+        const usedJoinCodes = new Set(); // 使用済み使い捨てコード (uid:code)
+        const MAX_VIEWER_CALLS = 30;
+        let requestingPresenterId = null; // request_stream 送付済みの発表者 peerId
 
         // ルール v3 は activities 文書の schoolId が本人の所属と一致することを要求する。
         // set() が文書作成になる場合に備え、書き込みには必ず所属フィールドを含める。
@@ -91,15 +99,48 @@
         // Phase C: Firebase 初期化 (モジュール) の完了後に登録する
         window.__firebaseReady.then(() => {
         auth.onAuthStateChanged(async user => {
+            if (profileRejected) return;
             if (user) {
-                // SECURITY (A5): derive role from Firestore profile, never from the URL.
+                myUid = user.uid;
+                // M-2: プロフィール必須。無い/停止中/ロック中/保護者/不明ロールは
+                // 生徒扱いで入室させず、サインアウトしてログイン画面へ戻す。
+                let profile = null;
                 try {
                     const profileDoc = await db.collection('users').doc(user.uid).get();
-                    userProfile = profileDoc.exists ? profileDoc.data() : null;
-                    mode = (userProfile && userProfile.role === 'teacher') ? 'teacher' : 'student';
+                    profile = profileDoc.exists ? (profileDoc.data() || {}) : null;
                 } catch (e) {
-                    console.error('Failed to load user profile; falling back to student mode', e);
-                    mode = 'student';
+                    console.error('Failed to load user profile', e);
+                    await rejectScreenshareProfile('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。');
+                    return;
+                }
+                if (!profile) {
+                    await rejectScreenshareProfile('プロフィールが見つかりません。ログイン画面に戻ります。');
+                    return;
+                }
+                if (profile.locked === true) {
+                    await rejectScreenshareProfile('このアカウントは緊急停止中です。学校の管理者にお問い合わせください。');
+                    return;
+                }
+                if (profile.suspended === true) {
+                    await rejectScreenshareProfile('このアカウントは利用停止中です。学校の管理者に連絡してください。');
+                    return;
+                }
+                if (profile.role === 'parent') {
+                    await rejectScreenshareProfile('保護者アカウントは終了しました。お子さんのアカウントからご覧ください。');
+                    return;
+                }
+                if (!['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin'].includes(profile.role)) {
+                    await rejectScreenshareProfile('不明なロールです。管理者にお問い合わせください。');
+                    return;
+                }
+                userProfile = profile;
+                mode = (profile.role === 'teacher') ? 'teacher' : 'student';
+                // PeerJS 読み込み失敗時は案内して戻る (無言で止まらない)
+                if (typeof Peer === 'undefined') {
+                    document.getElementById('status').textContent = '接続できません';
+                    await showDialog('画面共有の接続プログラムを読み込めませんでした。通信環境を確認して、入り直してください。');
+                    window.location.href = (mode === 'teacher') ? 'teacher-dashboard.html' : 'student-dashboard.html';
+                    return;
                 }
                 if (mode === 'teacher') setupTeacherSessionCleanup();
                 initPeer(user.uid);
@@ -112,6 +153,47 @@
             }
         });
         });
+
+        // M-2: プロフィール不備時の共通拒否処理
+        async function rejectScreenshareProfile(message) {
+            profileRejected = true;
+            document.getElementById('status').textContent = '入室できません';
+            await showDialog(message);
+            try { await auth.signOut(); } catch (e) { /* 遷移は続ける */ }
+            window.location.href = 'login.html';
+        }
+
+        function profileSchoolIds(profile) {
+            const ids = [];
+            if (profile && typeof profile.schoolId === 'string' && profile.schoolId) ids.push(profile.schoolId);
+            if (profile && Array.isArray(profile.affiliations)) {
+                profile.affiliations.forEach(a => {
+                    if (a && typeof a.schoolId === 'string' && a.schoolId && !ids.includes(a.schoolId)) ids.push(a.schoolId);
+                });
+            }
+            return ids;
+        }
+
+        function profileClassIds(profile) {
+            const ids = [];
+            if (profile && typeof profile.classId === 'string' && profile.classId) ids.push(profile.classId);
+            if (profile && Array.isArray(profile.affiliations)) {
+                profile.affiliations.forEach(a => {
+                    if (a && typeof a.classId === 'string' && a.classId && !ids.includes(a.classId)) ids.push(a.classId);
+                });
+            }
+            return ids;
+        }
+
+        function generateJoinCode() {
+            const bytes = new Uint8Array(16);
+            if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+                window.crypto.getRandomValues(bytes);
+            } else {
+                for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+            }
+            return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+        }
 
         // 先生が画面共有ページを開いたら、activities 文書が無ければ作っておく。
         // 文書が存在しない間、生徒側の購読はルールにより拒否され「読み込みエラー」に
@@ -129,29 +211,120 @@
         }
 
         function initPeer(uid) {
+            if (typeof Peer === 'undefined') {
+                document.getElementById('status').textContent = '接続できません';
+                showDialog('画面共有の接続プログラムを読み込めませんでした。通信環境を確認して、入り直してください。');
+                return;
+            }
             peer = new Peer({
                 host: '0.peerjs.com',
                 port: 443,
                 secure: true,
-                // Teacher has fixed ID for easier fallback, but we use Firestore for signaling current presenter
-                // Actually, let's just use random IDs and sync via Firestore
             });
 
             peer.on('open', id => {
                 document.getElementById('status').textContent = `接続完了 (ID: ${id})`;
-
-                // If I am teacher, I might want to update my ID somewhere?
-                // Or just wait for actions.
             });
 
             peer.on('call', call => {
-                // Incoming call (View stream)
+                // M-3: 現在の発表者 (activities 文書の presenterPeerId) からの
+                // 着信にのみ応答し、それ以外は切断する。
+                if (!activityState.isPresenting || !activityState.presenterPeerId
+                    || call.peer !== activityState.presenterPeerId) {
+                    try { call.close(); } catch (e) {}
+                    return;
+                }
                 call.answer();
-                call.on('stream', stream => {
-                    showStream(stream);
-                });
                 currentCall = call;
+                call.on('stream', stream => {
+                    if (currentCall === call) showStream(stream);
+                });
+                call.on('close', () => {
+                    if (currentCall === call) { currentCall = null; closeViewer(); }
+                });
+                call.on('error', () => {
+                    if (currentCall === call) { currentCall = null; closeViewer(); }
+                });
             });
+
+            // 発表者側: request_stream の受付。
+            // M-3: 送付先は自己申告の peerId ではなく conn.peer に固定し、
+            // 要求者の資格を確認してから発信する。
+            peer.on('connection', conn => {
+                let handled = false;
+                conn.on('data', async data => {
+                    if (handled) return;
+                    if (!data || data.type !== 'request_stream') return;
+                    handled = true;
+                    if (!isSharing || !myStream) return;
+                    if (activityState.isPresenting && activityState.presenterPeerId
+                        && peer && activityState.presenterPeerId !== peer.id) return;
+                    if (outgoingCalls.has(conn.peer)) return;
+                    if (outgoingCalls.size >= MAX_VIEWER_CALLS) {
+                        try { conn.close(); } catch (e) {}
+                        return;
+                    }
+                    const ok = await verifyStreamRequest(conn, data);
+                    if (!ok || !isSharing || !myStream) {
+                        try { conn.close(); } catch (e) {}
+                        return;
+                    }
+                    if (outgoingCalls.has(conn.peer) || outgoingCalls.size >= MAX_VIEWER_CALLS) return;
+                    const call = peer.call(conn.peer, myStream);
+                    if (!call) return;
+                    outgoingCalls.set(conn.peer, call);
+                    const cleanup = () => {
+                        if (outgoingCalls.get(conn.peer) === call) outgoingCalls.delete(conn.peer);
+                    };
+                    call.on('close', cleanup);
+                    call.on('error', cleanup);
+                });
+            });
+
+            window.addEventListener('beforeunload', () => {
+                if (myStream) myStream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+                outgoingCalls.forEach(call => { try { call.close(); } catch (e) {} });
+                if (currentCall) { try { currentCall.close(); } catch (e) {} }
+                try { peer.destroy(); } catch (e) {}
+            });
+        }
+
+        // M-3: request_stream 要求者の資格確認。
+        // 要求者は接続前に使い捨てコードを自分の users 文書 (ssJoinAuth) へ書き、
+        // uid+コードを送る。先生が発表者の場合は users 文書と照合する
+        // (コード一致・クラス/peerId 一致・期限内・未使用・ロール/停止状態・所属)。
+        // 生徒が発表者の場合はルール上他人の users 文書を読めないため照合できず、
+        // uid の提示と conn.peer 固定のみで受け付ける (限界として報告)。
+        async function verifyStreamRequest(conn, data) {
+            const uid = data.uid;
+            if (typeof uid !== 'string' || !uid || uid.length > 128) return false;
+            if (mode !== 'teacher') return true;
+            const code = data.code;
+            if (typeof code !== 'string' || !/^[0-9a-f]{32,64}$/.test(code)) return false;
+            if (usedJoinCodes.has(uid + ':' + code)) return false;
+            try {
+                const profileDoc = await db.collection('users').doc(uid).get();
+                if (!profileDoc.exists) return false;
+                const profile = profileDoc.data() || {};
+                if (profile.locked === true || profile.suspended === true || profile.role === 'parent') return false;
+                if (!['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin'].includes(profile.role)) return false;
+                const join = profile.ssJoinAuth;
+                if (!join || typeof join !== 'object') return false;
+                const now = Date.now();
+                if (join.code !== code || join.classId !== classId || join.peerId !== conn.peer) return false;
+                if (typeof join.expiresAt !== 'number' || join.expiresAt <= now || join.expiresAt > now + 10 * 60 * 1000) return false;
+                const mySchools = profileSchoolIds(userProfile);
+                const affiliated = profileClassIds(profile).includes(classId)
+                    || profileSchoolIds(profile).some(id => mySchools.includes(id))
+                    || profile.role === 'super_admin'
+                    || (profile.role === 'tenant_admin' && userProfile && profile.tenantId && profile.tenantId === userProfile.tenantId);
+                if (!affiliated) return false;
+                usedJoinCodes.add(uid + ':' + code);
+                return true;
+            } catch (e) {
+                console.warn('Stream request verification failed:', e);
+                return false;
+            }
         }
 
         // Firestore Signaling for "Who is presenting?"
@@ -162,6 +335,11 @@
             db.collection('activities').doc(activityId).onSnapshot(async doc => {
                 if (!doc.exists) return;
                 const data = doc.data();
+                activityState = {
+                    isPresenting: data.isPresenting === true,
+                    presenterPeerId: data.presenterPeerId || null,
+                    studentCanShare: data.studentCanShare === true
+                };
                 if (data.isPresenting) seenPresenting = true;
 
                 // Permission Check for Student
@@ -179,21 +357,52 @@
                 }
 
                 // Connect to Presenter if it's not me
-                if (data.presenterPeerId && data.presenterPeerId !== peer.id && data.isPresenting) {
+                if (peer && data.presenterPeerId && data.presenterPeerId !== peer.id && data.isPresenting) {
                     // Check if already connected or calling
                     if (currentCall && currentCall.peer === data.presenterPeerId && currentCall.open) return;
+                    if (requestingPresenterId === data.presenterPeerId) return;
+                    requestingPresenterId = data.presenterPeerId;
+                    const presenterPeerId = data.presenterPeerId;
 
-                    // Establish Data Connection to request stream
-                    // Wait a bit to ensure peer is ready?
-                    setTimeout(() => {
-                        const con = peer.connect(data.presenterPeerId);
+                    // M-3: 使い捨てコードを自分の users 文書へ書いてから
+                    // request_stream を送る (発表者側の資格確認用)。
+                    // peerId は互換のため含めるが、発表者側は conn.peer を使う。
+                    setTimeout(async () => {
+                        if (requestingPresenterId !== presenterPeerId) return;
+                        let code = null;
+                        try {
+                            code = generateJoinCode();
+                            await db.collection('users').doc(myUid).update({
+                                ssJoinAuth: {
+                                    code: code,
+                                    classId: classId,
+                                    peerId: peer.id,
+                                    expiresAt: Date.now() + 120000
+                                }
+                            });
+                        } catch (e) {
+                            console.warn('Failed to register join code:', e);
+                            code = null;
+                        }
+                        if (requestingPresenterId !== presenterPeerId || !peer || peer.destroyed) return;
+                        const con = peer.connect(presenterPeerId);
                         con.on('open', () => {
-                            con.send({ type: 'request_stream', peerId: peer.id });
+                            con.send({ type: 'request_stream', peerId: peer.id, uid: myUid, code: code });
                         });
-                        con.on('error', e => console.error("Connection error:", e));
+                        con.on('error', e => {
+                            console.error("Connection error:", e);
+                            if (requestingPresenterId === presenterPeerId) requestingPresenterId = null;
+                        });
+                        con.on('close', () => {
+                            if (requestingPresenterId === presenterPeerId
+                                && !(currentCall && currentCall.peer === presenterPeerId)) {
+                                requestingPresenterId = null;
+                            }
+                        });
                     }, 1000);
 
                 } else if (!data.isPresenting && seenPresenting) {
+                    requestingPresenterId = null;
                     // 開始を見てからの終了だけを終了として扱う (開始前の false では閉じない)
                     closeViewer();
                 }
@@ -203,15 +412,7 @@
                 if (statusEl) statusEl.textContent = '共有状態の読み込みに失敗しました';
             });
 
-            // If I am presenter, listen for connection requests to add to call list
-            // Done in peer.on('connection')
-             peer.on('connection', conn => {
-                conn.on('data', data => {
-                    if (data.type === 'request_stream' && isSharing && myStream) {
-                        peer.call(data.peerId, myStream);
-                    }
-                });
-            });
+            // 発表者側の request_stream 受付は initPeer の peer.on('connection') で行う
         }
 
         // Cleanup on teacher exit — registered only after the Firestore
@@ -266,65 +467,116 @@
             if (isSharing) {
                 // Stop
                 stopSharing();
-            } else {
-                // Start - Check Singleton
-                // Note: The Activity ID is constant per class.
-                // We check if 'isPresenting' is true and presenter is NOT us.
+                return;
+            }
+            // M-3: 開始前に役割・studentCanShare 許可を activities 文書で再確認する
+            // (画面表示時のボタン状態だけに頼らない)。確認できない場合は開始しない。
+            if (typeof Peer === 'undefined' || !peer || peer.destroyed) {
+                await showDialog('画面共有の接続プログラムを読み込めませんでした。通信環境を確認して、入り直してください。');
+                return;
+            }
+            if (mode !== 'teacher' && mode !== 'student') return;
+            let data = {};
+            try {
                 const doc = await db.collection('activities').doc(activityId).get();
-                if (doc.exists) {
-                    const data = doc.data();
-                    if (data.isPresenting && data.presenterPeerId && data.presenterPeerId !== peer.id) {
-                        if(!await showConfirm("既に他の人が画面共有中です。\n\n強制的に終了させ、あなたが共有を開始しますか？")) {
-                            return;
-                        }
-                        // Takeover: Logic continues below to overwrite
-                    }
+                data = doc.exists ? (doc.data() || {}) : {};
+            } catch (e) {
+                console.error('Failed to check share permission:', e);
+                await showDialog('共有状態を確認できませんでした。通信環境を確認して、もう一度お試しください。');
+                return;
+            }
+            activityState = {
+                isPresenting: data.isPresenting === true,
+                presenterPeerId: data.presenterPeerId || null,
+                studentCanShare: data.studentCanShare === true
+            };
+            if (mode === 'student' && data.studentCanShare !== true) {
+                await showDialog('先生が生徒の画面共有を許可していません。');
+                return;
+            }
+            // Singleton: 既に他の人が共有中なら、生徒は強制終了できない (先生のみ確認の上で切替)
+            if (data.isPresenting && data.presenterPeerId && data.presenterPeerId !== peer.id) {
+                if (mode !== 'teacher') {
+                    await showDialog('既に他の人が画面共有中です。');
+                    return;
                 }
+                if (!await showConfirm("既に他の人が画面共有中です。\n\n強制的に終了させ、あなたが共有を開始しますか？")) {
+                    return;
+                }
+            }
 
-                try {
-                    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-                    myStream = stream;
-                    isSharing = true;
+            let stream = null;
+            try {
+                stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+                myStream = stream;
+                isSharing = true;
 
-                    const btn = document.getElementById(mode === 'teacher' ? 'btn-share' : 'btn-student-share');
+                const btn = document.getElementById(mode === 'teacher' ? 'btn-share' : 'btn-student-share');
+                if (btn) {
                     btn.textContent = "共有を停止";
                     btn.classList.replace('bg-blue-600', 'bg-red-600');
                     btn.classList.replace('bg-green-600', 'bg-red-600');
-
-                    // Update Firestore to notify others
-                    await db.collection('activities').doc(activityId).set(activityPayload({
-                        presenterPeerId: peer.id,
-                        isPresenting: true
-                    }), { merge: true });
-
-                    // Show local preview?
-                    // Optional.
-
-                    stream.getVideoTracks()[0].onended = () => stopSharing();
-
-                } catch (e) {
-                    console.error(e);
-                    await showDialog("共有に失敗しました");
                 }
+
+                // Update Firestore to notify others
+                await db.collection('activities').doc(activityId).set(activityPayload({
+                    presenterPeerId: peer.id,
+                    isPresenting: true
+                }), { merge: true });
+                activityState = {
+                    isPresenting: true,
+                    presenterPeerId: peer.id,
+                    studentCanShare: data.studentCanShare === true
+                };
+
+                const videoTrack = stream.getVideoTracks()[0];
+                if (videoTrack) videoTrack.onended = () => stopSharing();
+
+            } catch (e) {
+                console.error(e);
+                // 開始に失敗したら掴んだ画面トラックを必ず止める
+                if (stream) stream.getTracks().forEach(t => { try { t.stop(); } catch (err) {} });
+                myStream = null;
+                isSharing = false;
+                const btn = document.getElementById(mode === 'teacher' ? 'btn-share' : 'btn-student-share');
+                if (btn) {
+                    btn.textContent = mode === 'teacher' ? "画面共有を開始" : "画面共有する";
+                    btn.classList.replace('bg-red-600', mode === 'teacher' ? 'bg-blue-600' : 'bg-green-600');
+                }
+                await showDialog("共有に失敗しました");
             }
         }
 
         async function stopSharing() {
-            if (myStream) myStream.getTracks().forEach(t => t.stop());
+            if (myStream) myStream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
             isSharing = false;
             myStream = null;
+            outgoingCalls.forEach(call => { try { call.close(); } catch (e) {} });
+            outgoingCalls.clear();
+            if (activityState.presenterPeerId && peer && activityState.presenterPeerId === peer.id) {
+                activityState.isPresenting = false;
+                activityState.presenterPeerId = null;
+            }
 
             const btn = document.getElementById(mode === 'teacher' ? 'btn-share' : 'btn-student-share');
-            btn.textContent = mode === 'teacher' ? "画面共有を開始" : "画面共有する";
-            btn.classList.replace('bg-red-600', mode === 'teacher' ? 'bg-blue-600' : 'bg-green-600');
+            if (btn) {
+                btn.textContent = mode === 'teacher' ? "画面共有を開始" : "画面共有する";
+                btn.classList.replace('bg-red-600', mode === 'teacher' ? 'bg-blue-600' : 'bg-green-600');
+            }
 
-            await db.collection('activities').doc(activityId).set(activityPayload({
-                isPresenting: false
-            }), { merge: true });
+            try {
+                await db.collection('activities').doc(activityId).set(activityPayload({
+                    isPresenting: false
+                }), { merge: true });
+            } catch (e) {
+                console.warn('Failed to update presenting state:', e);
+            }
         }
 
         async function togglePermission() {
+            if (mode !== 'teacher') return;
             const btn = document.getElementById('btn-perm');
+            if (!btn) return;
             const isOff = btn.textContent.includes('OFF');
             const newState = isOff;
 
@@ -345,7 +597,17 @@
 
         function closeViewer() {
             document.getElementById('fullscreen-viewer').style.display = 'none';
-            document.getElementById('remote-video').srcObject = null;
+            const video = document.getElementById('remote-video');
+            if (video.srcObject) {
+                video.srcObject.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+                video.srcObject = null;
+            }
+            if (currentCall) {
+                const call = currentCall;
+                currentCall = null;
+                try { call.close(); } catch (e) {}
+            }
+            requestingPresenterId = null;
         }
 
     </script>

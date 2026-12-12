@@ -274,8 +274,13 @@ function subRender() {
 // --- CSV 出力 (クライアント側生成。追加の読み取りはしない) ---
 
 function subCsvCell(v) {
-    const s = (v === null || v === undefined) ? '' : String(v);
-    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    // 数式インジェクション対策込みの共通実装 (js/escape.js)。未読込時は同じ判定で代替する。
+    if (typeof window !== 'undefined' && typeof window.gbCsvCell === 'function') return window.gbCsvCell(v);
+    let s = (v === null || v === undefined) ? '' : String(v);
+    const dangerous = /^[=+\-@\t\r|%]/.test(s) || /^ +[=+\-@|%]/.test(s);
+    const pureNumber = /^[+-]?(\d+\.?\d*|\.\d+)$/.test(s.trim());
+    if (dangerous && !pureNumber) s = "'" + s;
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 
 function subDownloadCsv() {

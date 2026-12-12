@@ -1,7 +1,7 @@
 // escape.js 未読込ページでも安全側に倒すためのフォールバック (通常は js/escape.js が先に読まれる)
 if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
     window.escapeHtml = function (v) { if (v === null || v === undefined) return ''; return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\//g, '&#x2F;'); };
-    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).trim(); return /^(https?:\/\/|\/|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
+    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).trim(); if (/^[\/\\]{2}/.test(u)) return '#'; return /^(https?:\/\/|\/|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
 }
 // js/gakutalk.js
 
@@ -273,24 +273,11 @@ auth.onAuthStateChanged(async user => {
     gtSummaryLogged = false;
     gtUnread = gtReadCache('unread', user.uid) || {};
 
-    // 1) キャッシュがあれば即描画 (uid 付きキーなので他ユーザーのデータは混ざらない)
-    const cachedProfile = gtReadCache('profile', user.uid);
-    if (cachedProfile) {
-        userData = gtNormalizeSchoolId(cachedProfile);
-        gtLoadPrefs();
-        document.getElementById('user-info').textContent = `${userData.name} さん`;
-        // テナントチェックとグループ一覧を並行開始 (一覧はチェック完了を待たない)
-        checkTenantGakutalk(userData.tenantId);
-        gtLoadStudentDmSetting();
-        loadGroups(); // キャッシュがあれば即描画、裏で最新化
-        loadDmList();
-        loadInvitedChannels();
-        gtInitDeepLink();
-        refreshProfile(user.uid); // プロフィールの裏最新化 (所属が変わったら一覧も再取得)
-        return;
-    }
-
-    // キャッシュ無し: プロフィールを取得
+    // 共通チェック (プロフィール必須・suspended / locked / parent / 不明ロール拒否)。
+    // キャッシュ描画より前に最新プロフィールで判定する。キャッシュは停止前の
+    // 状態のまま残り得るため、判定には使わない (グループ一覧キャッシュの
+    // 即描画はチェック通過後に loadGroups() が行う)。
+    // 判定と強制サインアウトは auth.js の共通関数を使う。
     let doc;
     try {
         doc = await db.collection('users').doc(user.uid).get();
@@ -301,26 +288,35 @@ auth.onAuthStateChanged(async user => {
         return;
     }
     gtMark('profile-get');
-    if (doc.exists) {
-        userData = doc.data();
-        if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
-        gtNormalizeSchoolId(userData);
-        gtLoadPrefs();
-        gtWriteCache('profile', user.uid, userData);
-
-        document.getElementById('user-info').textContent = `${userData.name} さん`;
-        // テナントチェックとグループ一覧を並行開始 (一覧はチェック完了を待たない)
-        checkTenantGakutalk(userData.tenantId);
-        gtLoadStudentDmSetting();
-        loadGroups();
-        loadDmList();
-        loadInvitedChannels();
-        gtInitDeepLink();
-    } else {
-        await showDialog('プロフィールが見つかりませんでした。ログイン画面に戻ります。');
-        window.location.href = 'login.html';
+    const profile = doc.exists ? doc.data() : null;
+    const blockReason = (typeof checkProfileAccess === 'function')
+        ? checkProfileAccess(profile)
+        : (!profile ? 'プロフィールが見つかりませんでした。学校の管理者に連絡してください。' : null);
+    if (blockReason) {
+        if (typeof forceSignOutWithCleanup === 'function') {
+            await forceSignOutWithCleanup(blockReason);
+        } else {
+            await showDialog(blockReason);
+            try { await auth.signOut(); } catch (e) { /* 遷移は続ける */ }
+            window.location.href = 'login.html';
+        }
         return;
     }
+
+    userData = profile;
+    if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
+    gtNormalizeSchoolId(userData);
+    gtLoadPrefs();
+    gtWriteCache('profile', user.uid, userData);
+
+    document.getElementById('user-info').textContent = `${userData.name} さん`;
+    // テナントチェックとグループ一覧を並行開始 (一覧はチェック完了を待たない)
+    checkTenantGakutalk(userData.tenantId);
+    gtLoadStudentDmSetting();
+    loadGroups(); // キャッシュがあれば即描画、裏で最新化
+    loadDmList();
+    loadInvitedChannels();
+    gtInitDeepLink();
 });
 });
 
@@ -359,34 +355,6 @@ function checkTenantGakutalk(tenantId) {
         await showDialog('テナント情報の読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
         window.location.href = 'login.html';
     });
-}
-
-// キャッシュ表示の裏でプロフィールを最新化する。所属が変わっていた場合のみ一覧を再取得する。
-async function refreshProfile(uid) {
-    try {
-        const doc = await db.collection('users').doc(uid).get();
-        if (!doc.exists) return;
-        const fresh = doc.data();
-        if (!fresh.name && fresh.displayName) fresh.name = fresh.displayName;
-        gtNormalizeSchoolId(fresh);
-        const groupsChanged = gtProfileGroupsKey(fresh) !== gtProfileGroupsKey(userData);
-        const tenantChanged = fresh.tenantId !== userData.tenantId;
-        userData = fresh;
-        gtLoadPrefs();
-        gtWriteCache('profile', uid, fresh);
-        const el = document.getElementById('user-info');
-        if (el) el.textContent = `${userData.name} さん`;
-        if (groupsChanged) {
-            // 所属校が変わった場合だけ、学校設定も読み直す (通常表示では1回だけ)
-            gtStudentDmSettingPromise = null;
-            gtAllowStudentDm = false;
-            gtLoadStudentDmSetting();
-            loadGroups();
-        }
-        if (tenantChanged) checkTenantGakutalk(fresh.tenantId); // 所属テナントが変わっていたら有効チェックもやり直す
-    } catch (e) {
-        console.error(e); // 裏での最新化の失敗は画面を止めない
-    }
 }
 
 async function loadGroups() {

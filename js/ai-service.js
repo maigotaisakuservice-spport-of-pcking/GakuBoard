@@ -21,6 +21,8 @@
 //   付与・取り消し」であり、サーバ側プロキシの代わりにはならない。
 //   真の対策はサーバ側プロキシ経由の呼び出しだが、
 //   現行アーキテクチャ（サーバなし・Spark プラン）では対象外。
+// - 有効判定だけの場面では checkAvailability() を使い、キーを取得しない
+//   (ボタン表示のために平文キーをブラウザへ届けないため)。
 // - キーは呼び出しのたびに getConfig() で取得し、呼び出しスコープ内の
 //   ローカル変数としてのみ保持する。グローバルへのキャッシュや
 //   console への出力はしない。未設定・未付与はそれぞれ
@@ -52,18 +54,17 @@ function extractGeminiText(data) {
 const AIService = {
 
     /**
-     * Check if AI is enabled for the tenant and get config.
-     * 簡易方式 (2026-12-10): private_config/ai を読んで apiKey を返す。
-     * 文書を読めるのはルールで super_admin と付与済みユーザー
-     * （grantedUids に uid が含まれる人）だけなので、付与されていない
-     * ユーザーの読み取りは permission-denied になり、ここで捕捉して
-     * 'not-granted' を返す。
-     * Returns { enabled: boolean, apiKey: string, models: object }
-     * or { enabled: false, reason: string, message: string }.
-     * reason: 'disabled' | 'not-signed-in' | 'no-config' | 'not-granted'
+     * 有効判定だけを行う (API キーは取得しない)。
+     * ボタンの有効/無効表示など、キー自体が不要な場面ではこちらを使うこと。
+     * 判定材料は tenants 文書の aiSettings (contractEnabled / usageEnabled) と
+     * ログイン状態のみで、private_config/ai は読まない。
+     * 注意: 付与状態 (grantedUids) とキーの有無は private_config/ai の中にあるため
+     * ここでは判定できない。enabled: true は「契約・利用スイッチ上は有効」の意味で、
+     * 未付与・未設定の場合は実際の AI 呼び出し時 (getConfig) に
+     * 'not-granted' / 'no-config' のメッセージで分かる。
+     * Returns { enabled: boolean, reason?: string, message?: string }
      */
-    async getConfig(tenantId) {
-        // 1. Check Public Settings (Usage Switch)
+    async checkAvailability(tenantId) {
         const publicDoc = await db.collection('tenants').doc(tenantId).get();
         if (!publicDoc.exists) throw new Error("Tenant not found");
 
@@ -80,6 +81,25 @@ const AIService = {
         if (!user) {
             return { enabled: false, reason: 'not-signed-in', message: 'AIを使うにはログインし直してください。' };
         }
+
+        return { enabled: true, reason: 'available' };
+    },
+
+    /**
+     * Check if AI is enabled for the tenant and get config.
+     * 簡易方式 (2026-12-10): private_config/ai を読んで apiKey を返す。
+     * 文書を読めるのはルールで super_admin と付与済みユーザー
+     * （grantedUids に uid が含まれる人）だけなので、付与されていない
+     * ユーザーの読み取りは permission-denied になり、ここで捕捉して
+     * 'not-granted' を返す。
+     * Returns { enabled: boolean, apiKey: string, models: object }
+     * or { enabled: false, reason: string, message: string }.
+     * reason: 'disabled' | 'not-signed-in' | 'no-config' | 'not-granted'
+     */
+    async getConfig(tenantId) {
+        // 1. Check Public Settings (Usage Switch) — キー取得なしの判定を再利用
+        const availability = await this.checkAvailability(tenantId);
+        if (!availability.enabled) return availability;
 
         // 2. Fetch Private Config (API キー本体。読み取り可否はルールが判定)
         let privateDoc;

@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <title>GakuTalk | GakuBoard</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
     <link rel="stylesheet" href="css/common.css">
     <script src="js/display-settings.js"></script>
     <script src="js/firebase-ready.js"></script>
@@ -230,6 +230,11 @@
         <div id="side-panel-body" class="flex-grow overflow-y-auto p-4 space-y-3"></div>
     </div>
 
+    <!-- 共通チェック (auth.js の checkProfileAccess / forceSignOutWithCleanup) を使う。
+         描画前に gakutalk.js 側で同じチェックを行うため、auth.js の全画面
+         ブロックは二重実行を避けて止める -->
+    <script>window.__gbOwnAccessCheck = true;</script>
+    <script src="js/auth.js"></script>
     <script src="js/dialog.js"></script>
     <script src="js/gakutalk.js"></script>
     <script>
@@ -237,13 +242,15 @@
             // Check role to redirect
             if(!currentUser) return window.location.href = 'login.html';
             db.collection('users').doc(currentUser.uid).get().then(doc => {
-                if(doc.exists) {
-                    const role = doc.data().role;
-                    if(role === 'student') window.location.href = 'student-dashboard.html';
-                    else if(role === 'teacher') window.location.href = 'teacher-dashboard.html';
-                    else window.location.href = 'super-admin.html';
-                }
-            });
+                if(!doc.exists) return window.location.href = 'login.html';
+                const role = doc.data().role;
+                if(role === 'student') window.location.href = 'student-dashboard.html';
+                else if(role === 'teacher') window.location.href = 'teacher-dashboard.html';
+                else if(role === 'school_admin') window.location.href = 'school-admin.html';
+                else if(role === 'tenant_admin') window.location.href = 'tenant-admin.html';
+                else if(role === 'super_admin') window.location.href = 'super-admin.html';
+                else window.location.href = 'login.html';
+            }).catch(() => { window.location.href = 'login.html'; });
         }
     </script>
 </body>

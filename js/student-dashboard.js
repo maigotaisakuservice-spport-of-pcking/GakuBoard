@@ -1,7 +1,7 @@
 // escape.js 未読込ページでも安全側に倒すためのフォールバック (通常は js/escape.js が先に読まれる)
 if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
     window.escapeHtml = function (v) { if (v === null || v === undefined) return ''; return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\//g, '&#x2F;'); };
-    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).trim(); return /^(https?:\/\/|\/|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
+    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).trim(); if (/^[\/\\]{2}/.test(u)) return '#'; return /^(https?:\/\/|\/|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
 }
 // js/student-dashboard.js
 
@@ -392,26 +392,114 @@ function prefetchGakuTalkGroups(profile) {
     })();
 }
 
-// NEW: Preview Mode Detection
+// Preview Mode Detection
 const urlParams = new URLSearchParams(window.location.search);
 const isPreview = urlParams.get('preview') === 'true';
 const previewClassId = urlParams.get('classId');
 const previewSchoolId = urlParams.get('schoolId');
 
+// プレビューは先生・管理者が生徒画面の見え方を確認するためのもの。
+// URL パラメータだけでは開始せず、初期化前に必ず
+//   1. 認証済みであること
+//   2. プロフィールがあり、利用停止・緊急ロックアウト・保護者でないこと
+//      (auth.js の共通チェック)
+//   3. ロールが teacher / 管理者であること
+//   4. 対象クラス・学校が自分の管理範囲 (担当クラス／自校／自テナント) 内であること
+// を照合する。不適合ならプレビューを開始しない (fail-closed)。
+// 呼び出し元: teacher-dashboard (classId のみ)、school-admin / tenant-admin
+// (schoolId のみ)。mock の schoolId / tenantId は URL の申告値ではなく
+// 照合済みのクラス・学校・プロフィールから決める。
+async function verifyPreviewAccess() {
+    const user = await new Promise(resolve => {
+        const unsub = auth.onAuthStateChanged(u => { unsub(); resolve(u); });
+    });
+    if (!user) return null;
+    if (!previewClassId && !previewSchoolId) return null;
+
+    const profileDoc = await db.collection('users').doc(user.uid).get();
+    if (!profileDoc.exists) return null;
+    const profile = profileDoc.data();
+    if (typeof checkProfileAccess === 'function' && checkProfileAccess(profile)) return null;
+    if (!['teacher', 'school_admin', 'tenant_admin', 'super_admin'].includes(profile.role)) return null;
+
+    let classData = null;
+    if (previewClassId) {
+        const classDoc = await db.collection('classes').doc(previewClassId).get();
+        if (!classDoc.exists) return null;
+        classData = classDoc.data();
+        if (previewSchoolId && classData.schoolId !== previewSchoolId) return null;
+    }
+    const targetSchoolId = (classData && classData.schoolId) || previewSchoolId || null;
+    if (!targetSchoolId) return null;
+
+    // テナント判定に必要な場合だけ学校文書を読む
+    let schoolData = null;
+    const targetTenantId = async () => {
+        if (classData && classData.tenantId) return classData.tenantId;
+        if (!schoolData) {
+            const schoolDoc = await db.collection('schools').doc(targetSchoolId).get();
+            schoolData = schoolDoc.exists ? schoolDoc.data() : {};
+        }
+        return schoolData.tenantId || null;
+    };
+
+    let inScope = false;
+    if (profile.role === 'super_admin') {
+        inScope = true;
+    } else if (profile.role === 'teacher') {
+        const ownClassIds = new Set();
+        if (profile.classId) ownClassIds.add(profile.classId);
+        (profile.affiliations || []).forEach(a => { if (a && a.classId) ownClassIds.add(a.classId); });
+        inScope = previewClassId
+            ? ownClassIds.has(previewClassId)
+            : (profile.schoolId === targetSchoolId);
+    } else if (profile.role === 'school_admin') {
+        inScope = !!profile.schoolId && profile.schoolId === targetSchoolId;
+    } else if (profile.role === 'tenant_admin') {
+        const tenantId = await targetTenantId();
+        inScope = !!profile.tenantId && !!tenantId && profile.tenantId === tenantId;
+    }
+    if (!inScope) return null;
+
+    return {
+        schoolId: targetSchoolId,
+        // 学校文書はテナント判定で読んだ場合だけ使う (余分な読み取りをしない)
+        tenantId: (classData && classData.tenantId) || (schoolData && schoolData.tenantId) || profile.tenantId || null
+    };
+}
+
+// プレビュー中の書き込みを止める共通ガード (全書き込み関数の冒頭で呼ぶ)
+function previewWriteBlocked() {
+    if (!isPreview) return false;
+    showDialog("プレビューモードでは操作できません");
+    return true;
+}
+
 // Phase C: Firebase 初期化 (モジュール) の完了後に初期化・登録する
 // (プレビュー初期化も db を使うため、両分岐とも完了を待つ)
 window.__firebaseReady.then(() => {
 if (isPreview) {
-    currentUser = { uid: 'preview_user', email: 'preview@student.com' };
-    const mockData = {
-        name: 'プレビュー生徒',
-        role: 'student',
-        schoolId: previewSchoolId || 'mock_school',
-        tenantId: 'mock_tenant',
-        affiliations: []
-    };
-    if (previewClassId) mockData.affiliations.push({ classId: previewClassId, yearType: 'current' });
-    initDashboard(mockData);
+    verifyPreviewAccess().then(scope => {
+        if (!scope) {
+            showDialog('プレビューを表示する権限がありません。先生・管理者アカウントでログインし、自分の担当クラス・学校のプレビューを開いてください。')
+                .then(() => { window.location.href = 'login.html'; });
+            return;
+        }
+        currentUser = { uid: 'preview_user', email: 'preview@student.com' };
+        const mockData = {
+            name: 'プレビュー生徒',
+            role: 'student',
+            schoolId: scope.schoolId,
+            tenantId: scope.tenantId,
+            affiliations: []
+        };
+        if (previewClassId) mockData.affiliations.push({ classId: previewClassId, yearType: 'current' });
+        initDashboard(mockData);
+    }).catch(e => {
+        console.error('Preview verification failed:', e);
+        showDialog('プレビューの確認に失敗しました。通信環境を確認して、もう一度お試しください。')
+            .then(() => { window.location.href = 'login.html'; });
+    });
 } else {
     auth.onAuthStateChanged(async user => {
         if (user) {
@@ -543,6 +631,7 @@ function toggleSidebar() {
 
 // サイドバーの「アカウント設定」: プロフィール設定モーダルを強制表示モードで開く
 window.editProfile = function() {
+    if (isPreview) return showDialog("プレビューモードでは操作できません");
     if (!currentUser || typeof checkAndShowProfileSetup !== 'function') return;
     const sb = document.getElementById('dashboard-sidebar');
     if (sb) sb.classList.remove('gb-sidebar-open');
@@ -571,6 +660,7 @@ function loadStudentSectionData(id) {
 }
 
 window.switchStudentContext = function(classId) {
+    if (isPreview && classId !== previewClassId) return;
     primaryClassId = classId;
     loadHomeAnnouncements();
     loadTodayEvents();
@@ -654,6 +744,7 @@ async function loadAssignments() {
 
 let activeAssignId = null;
 async function openSubmitModal(id) {
+    if (previewWriteBlocked()) return;
     activeAssignId = id;
     // タイトル/説明は文字列引数で受け取らず、Firestore から取得して textContent で表示する (onclick 文字列埋め込み廃止)
     let title = '', desc = '';
@@ -665,6 +756,7 @@ async function openSubmitModal(id) {
 }
 
 async function performSubmitAssignment() {
+    if (previewWriteBlocked()) return;
     const url = document.getElementById('submit-url').value;
     if(!url) return showDialog("URLを入力してください");
     const ok = await withBusy(document.getElementById('btn-submit-assignment'), '提出中...', async () => {
@@ -727,6 +819,7 @@ async function loadSurveys() {
 
 let activeSurveyId = null;
 async function openSurveyModal(id) {
+    if (previewWriteBlocked()) return;
     activeSurveyId = id;
     // タイトル/説明/選択肢は Firestore から取得する (onclick 文字列埋め込み廃止)
     let title = '', desc = '', options = [];
@@ -745,6 +838,7 @@ async function openSurveyModal(id) {
 }
 
 async function performSubmitSurvey() {
+    if (previewWriteBlocked()) return;
     const selected = document.querySelector('input[name="survey-opt"]:checked');
     if(!selected) return showDialog("選択してください");
     const ok = await withBusy(document.getElementById('btn-submit-survey'), '送信中...', async () => {
@@ -882,6 +976,7 @@ function renderUrgentBanner() {
 }
 
 async function confirmUrgent(announceId) {
+    if (previewWriteBlocked()) return;
     try {
         await db.collection('announcements').doc(announceId).collection('confirmations').doc(currentUser.uid)
             .set({ confirmedAt: firebase.firestore.FieldValue.serverTimestamp() });
@@ -1040,7 +1135,10 @@ function loadUnifiedActivities() {
             const b = doc.data();
             const div = document.createElement('div');
             div.className = "flex justify-between items-center bg-blue-50 p-3 rounded-xl border border-blue-100 mb-2";
-            div.innerHTML = `<div><span class="font-bold text-blue-900 text-sm">${escapeHtml(b.name)}</span></div><button onclick="joinActivity('whiteboard', '${doc.id}', '${primaryClassId}')" class="bg-blue-600 text-white px-4 py-1 rounded-lg text-xs font-bold shadow-sm">参加</button>`;
+            div.innerHTML = `<div><span class="font-bold text-blue-900 text-sm">${escapeHtml(b.name)}</span></div><button class="bg-blue-600 text-white px-4 py-1 rounded-lg text-xs font-bold shadow-sm">参加</button>`;
+            const boardId = doc.id;
+            const boardClassId = primaryClassId;
+            div.querySelector('button').addEventListener('click', () => joinActivity('whiteboard', boardId, boardClassId));
             list.appendChild(div);
         });
     }, err => {
@@ -1098,6 +1196,7 @@ async function checkDailySubmission() {
 }
 
 async function submitDaily() {
+    if (previewWriteBlocked()) return;
     if(!selectedMood) return showDialog("気分を選択してね");
     const temp = document.getElementById('temp').value;
     if(!temp) return showDialog("体温を入力してね");
@@ -1146,6 +1245,7 @@ window.closeSosModal = function() {
 };
 
 window.sendSos = async function() {
+    if (previewWriteBlocked()) return;
     if (sosSending) return;
     if (!currentUser || !userData) return showDialog("ログイン情報を読み込めていません。ページを開き直してください。");
     const message = document.getElementById('sos-message').value.trim().slice(0, 500);
@@ -1186,6 +1286,7 @@ window.toggleSuspendDate = function(show) {
 };
 
 window.submitAttendance = async function() {
+    if (previewWriteBlocked()) return;
     const date = document.getElementById('attend-date').value;
     const type = document.querySelector('input[name="attend-type"]:checked').value;
     if(!date) return showDialog("日付を選択してね");

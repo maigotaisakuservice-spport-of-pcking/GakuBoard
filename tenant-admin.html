@@ -21,8 +21,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>テナント管理 | GakuBoard</title>
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
     <link rel="stylesheet" href="css/common.css">
     <script src="js/display-settings.js"></script>
     <script src="js/dialog.js"></script>
@@ -111,10 +111,14 @@
                     </div>
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-2">パスワード</label>
-                        <input type="text" id="admin-password" placeholder="パスワード" class="w-full border p-2 rounded">
+                        <input type="password" id="admin-password" placeholder="パスワード" autocomplete="new-password" class="w-full border p-2 rounded">
                         <label class="inline-flex items-center mt-1">
                             <input type="checkbox" id="auto-generate-pass" class="form-checkbox h-4 w-4 text-blue-600" onchange="togglePasswordGen()">
                             <span class="ml-2 text-gray-600 text-sm">自動生成</span>
+                        </label>
+                        <label class="inline-flex items-center mt-1 ml-3">
+                            <input type="checkbox" class="form-checkbox h-4 w-4 text-blue-600" onchange="togglePasswordVisibility('admin-password', this)">
+                            <span class="ml-2 text-gray-600 text-sm">表示</span>
                         </label>
                     </div>
                     <div class="flex items-end">
@@ -143,10 +147,14 @@
                     </div>
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-2">パスワード</label>
-                        <input type="text" id="existing-admin-password" placeholder="パスワード" class="w-full border p-2 rounded">
+                        <input type="password" id="existing-admin-password" placeholder="パスワード" autocomplete="new-password" class="w-full border p-2 rounded">
                         <label class="inline-flex items-center mt-1">
                             <input type="checkbox" id="existing-auto-generate-pass" class="form-checkbox h-4 w-4 text-blue-600" onchange="toggleExistingPasswordGen()">
                             <span class="ml-2 text-gray-600 text-sm">自動生成</span>
+                        </label>
+                        <label class="inline-flex items-center mt-1 ml-3">
+                            <input type="checkbox" class="form-checkbox h-4 w-4 text-blue-600" onchange="togglePasswordVisibility('existing-admin-password', this)">
+                            <span class="ml-2 text-gray-600 text-sm">表示</span>
                         </label>
                     </div>
                     <div class="flex items-end">
@@ -390,6 +398,13 @@
             }
         });
         });
+
+        // パスワード欄は type=password が既定。「表示」チェック時のみ一時的に平文表示する
+        // (自動生成したパスワードを本人へ伝える必要があるため)。
+        function togglePasswordVisibility(inputId, checkbox) {
+            const input = document.getElementById(inputId);
+            if (input) input.type = checkbox.checked ? 'text' : 'password';
+        }
 
         function togglePasswordGen() {
             const checkbox = document.getElementById('auto-generate-pass');
@@ -1199,7 +1214,7 @@
                 div.className = "bg-gray-100 p-4 rounded flex flex-col items-center relative group";
                 const img = d.iconUrl || 'https://via.placeholder.com/64';
                 div.innerHTML = `
-                    <img src="${escapeHtml(img)}" class="w-16 h-16 rounded mb-2 object-cover">
+                    <img src="${sanitizeUrl(img)}" class="w-16 h-16 rounded mb-2 object-cover">
                     <span class="font-bold text-sm text-center truncate w-full">${escapeHtml(d.title || '')}</span>
                     <button onclick="deletePortalLink('${doc.id}')" class="absolute top-1 right-1 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition">×</button>
                 `;
@@ -1224,6 +1239,7 @@
                     isTenantWide: true,
                     // No schoolId or classId
                     title, url, iconUrl,
+                    createdBy: auth.currentUser.uid,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
                 document.getElementById('portal-title').value = '';
@@ -1274,6 +1290,7 @@
         // 状態列が無い CSV は全行 1 として従来どおり動作する。
         // テンプレート内の説明行 (1列目が '#' または '説明' で始まる行) は読み飛ばす。
         const TCSV_MAX_ROWS = 200;
+        const TCSV_MAX_FILE_BYTES = 5 * 1024 * 1024; // CSVインポートのファイルサイズ上限 (5MB)
         let tcsvRows = [];
         // row: {email, role, roleLabel, schoolName, schoolId, className, classId, state, stateLabel,
         //       action: 'invite'|'activate'|'suspend'|'delete'|'invite_delete'|null,
@@ -1326,6 +1343,11 @@
             tcsvRows = [];
             if (!file) return;
             document.getElementById('tcsv-filename').textContent = file.name;
+
+            if (file.size > TCSV_MAX_FILE_BYTES) {
+                showTenantCsvMessage(`ファイルが大きすぎます（${(file.size / 1024 / 1024).toFixed(1)}MB）。CSVファイルは5MBまでにしてください`, false);
+                return;
+            }
 
             if (!currentTenantId || !auth.currentUser) {
                 showTenantCsvMessage('テナント情報の読み込みが終わっていません。少し待ってから再度お試しください', false);

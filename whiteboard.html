@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ホワイトボード | GakuBoard</title>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
     <link rel="stylesheet" href="css/common.css">
     <script src="js/display-settings.js"></script>
     <script src="js/dialog.js"></script>
@@ -17,7 +17,7 @@
     <script src="js/escape.js"></script>
 
     <!-- PeerJS -->
-    <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+    <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js" integrity="sha384-QfGw0R4npwfR5dPhK7V7G0NNR+eDrkBOqtXT22mGx56CokD6Gx18KyAQMtDQbQne" crossorigin="anonymous"></script>
 
     <style>
         body, html { margin: 0; overflow: hidden; height: 100%; background: #eee; }
@@ -156,14 +156,8 @@
         const maxPages = 6;
         const pageData = new Array(maxPages).fill(null);
 
-        // Load page content after init if available
-        setTimeout(() => {
-             if(pageData[currentPage]) {
-                 const img = new Image();
-                 img.onload = () => ctx.drawImage(img, 0, 0);
-                 img.src = pageData[currentPage];
-             }
-        }, 500);
+        // M-7: ボード画像の復元は認証+所属確認後にのみ行う (下の onAuthStateChanged)。
+        // 認証前に IndexedDB の内容を表示しない。
 
         // AI Pen State
         let aiStrokePoints = [];
@@ -171,8 +165,23 @@
 
         // P2P State
         let peer;
-        let connections = []; // Teacher: list of student conns. Student: [teacherConn]
+        let connections = []; // Teacher: 認証済み生徒 conns のみ. Student: [teacherConn]
         let canDraw = false; // Granted only after the Firestore profile confirms 'teacher' (or studentCanDraw is on)
+        let myProfile = null; // users/{uid} プロフィール (M-2 で必須)
+        let myUid = null;
+        let profileRejected = false;
+        let boardClosed = false;
+        // H-2: 先生側で把握するボード設定 (allowedStudents / studentCanDraw の先生側判定用)
+        let boardState = { known: false, allowedStudents: undefined, studentCanDraw: false };
+        const pendingStudentConns = new Set(); // 認証待ちの生徒接続 (先生側)
+        const usedJoinCodes = new Set(); // 使用済み使い捨てコード (uid:code)
+        const MAX_STUDENT_CONNECTIONS = 60;
+        let teacherConn = null; // 生徒側: 現在の先生接続
+        let connectingHostId = null;
+        let lastHostId = null;
+        let teacherReconnectAttempts = 0;
+        const receivedSnapshotPages = new Set(); // 先生から受信済みのページ (M-7 復元で上書きしない)
+        let studentRestoreDone = false;
 
         // Persistence (IndexedDB)
         const dbName = 'GakuBoardDB';
@@ -221,7 +230,8 @@
                     const data = event.target.result;
                     if (data && Array.isArray(data)) {
                         for(let i=0; i<maxPages; i++) {
-                            if(data[i]) pageData[i] = data[i];
+                            // 先生から受信済みのページは上書きせず、画像 data URL 以外は復元しない
+                            if(data[i] && !receivedSnapshotPages.has(i) && isValidImageDataUrl(data[i], 16 * 1024 * 1024)) pageData[i] = data[i];
                         }
                     }
                     resolve();
@@ -254,10 +264,7 @@
         window.addEventListener('resize', resizeCanvas);
         resizeCanvas(); // Initial sizing
 
-        // Load initial data
-        restoreFromLocal().then(() => {
-            loadCurrentPageFromMemory();
-        });
+        // M-7: ここでは復元しない。認証+所属確認後に onAuthStateChanged 内で復元する。
 
         // ------------------
         // Auth & Init
@@ -265,21 +272,74 @@
         // Phase C: Firebase 初期化 (モジュール) の完了後に登録する
         window.__firebaseReady.then(() => {
         auth.onAuthStateChanged(async user => {
+            if (profileRejected) return;
             if (!user) {
                 window.location.href = 'login.html';
                 return;
             }
             if (!classId || !boardId) return await showDialog("Class/Board ID missing");
+            myUid = user.uid;
 
-            // SECURITY (A5): derive role from Firestore profile, never from the URL.
+            // M-2: プロフィール必須。無い/停止中/ロック中/保護者/不明ロールは
+            // 生徒扱いで入室させず、サインアウトしてログイン画面へ戻す。
+            let profile = null;
             try {
                 const profileDoc = await firebase.firestore().collection('users').doc(user.uid).get();
-                mode = (profileDoc.exists && profileDoc.data().role === 'teacher') ? 'teacher' : 'student';
+                profile = profileDoc.exists ? (profileDoc.data() || {}) : null;
             } catch (e) {
-                console.error('Failed to load user profile; falling back to student mode', e);
-                mode = 'student';
+                console.error('Failed to load user profile', e);
+                await rejectWhiteboardProfile('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。');
+                return;
             }
+            if (!profile) {
+                await rejectWhiteboardProfile('プロフィールが見つかりません。ログイン画面に戻ります。');
+                return;
+            }
+            if (profile.locked === true) {
+                await rejectWhiteboardProfile('このアカウントは緊急停止中です。学校の管理者にお問い合わせください。');
+                return;
+            }
+            if (profile.suspended === true) {
+                await rejectWhiteboardProfile('このアカウントは利用停止中です。学校の管理者に連絡してください。');
+                return;
+            }
+            if (profile.role === 'parent') {
+                await rejectWhiteboardProfile('保護者アカウントは終了しました。お子さんのアカウントからご覧ください。');
+                return;
+            }
+            if (!['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin'].includes(profile.role)) {
+                await rejectWhiteboardProfile('不明なロールです。管理者にお問い合わせください。');
+                return;
+            }
+            myProfile = profile;
+            mode = (profile.role === 'teacher') ? 'teacher' : 'student';
             canDraw = (mode === 'teacher');
+
+            // PeerJS 読み込み失敗時は案内して戻る (無言で止まらない)
+            if (typeof Peer === 'undefined') {
+                document.getElementById('statusDisplay').textContent = '接続できません';
+                await showDialog('ホワイトボードの接続プログラムを読み込めませんでした。通信環境を確認して、入り直してください。');
+                window.location.href = (mode === 'teacher') ? 'teacher-dashboard.html' : 'student-dashboard.html';
+                return;
+            }
+
+            // M-7: 所属確認が取れた場合のみ IndexedDB のボード画像を復元する
+            const affiliated = await verifyBoardAffiliation(profile);
+            if (!affiliated) {
+                await showDialog('このクラスのホワイトボードにアクセスできません。');
+                window.location.href = (mode === 'teacher') ? 'teacher-dashboard.html' : 'student-dashboard.html';
+                return;
+            }
+            // 先生は所属確認後に復元する。生徒は allowedStudents の確認後
+            // (initStudent のボード購読内) に復元する。
+            if (mode === 'teacher') {
+                try {
+                    await restoreFromLocal();
+                    loadCurrentPageFromMemory();
+                } catch (e) {
+                    console.warn('Board restore skipped:', e);
+                }
+            }
 
             document.getElementById('roleDisplay').textContent = mode === 'teacher' ? '先生モード' : '生徒モード';
             document.getElementById('boardNameDisplay').textContent = boardName;
@@ -293,26 +353,31 @@
 
                 // Load Webhook URL from Firestore (Class Config)
                 try {
-                    const classDoc = await db.collection('classes').doc(classId).get();
-                    if(classDoc.exists && classDoc.data().webhookUrl) {
-                        document.getElementById('webhook-url').value = classDoc.data().webhookUrl;
+                    // 新: classes/{id}/private_config/webhook 優先、旧 classes.webhookUrl へフォールバック (移行互換)
+                    let loadedWebhookUrl = '';
+                    try {
+                        const privDoc = await db.collection('classes').doc(classId).collection('private_config').doc('webhook').get();
+                        if (privDoc.exists && privDoc.data().webhookUrl) loadedWebhookUrl = privDoc.data().webhookUrl;
+                    } catch(e) { /* ルール未対応時は旧フィールドへ */ }
+                    if (!loadedWebhookUrl) {
+                        const classDoc = await db.collection('classes').doc(classId).get();
+                        if(classDoc.exists && classDoc.data().webhookUrl) loadedWebhookUrl = classDoc.data().webhookUrl;
                     }
+                    if (loadedWebhookUrl) document.getElementById('webhook-url').value = loadedWebhookUrl;
                 } catch(e) {
                     console.error("Failed to load class webhook config", e);
                 }
 
                 // Check AI Config
-                db.collection('users').doc(user.uid).get().then(doc => {
-                    const tenantId = doc.data().tenantId;
-                    AIService.getConfig(tenantId).then(config => {
-                        if(!config.enabled) {
-                            const btn = document.getElementById('aiPenBtn');
-                            if(btn) btn.style.display = 'none';
-                        }
-                    }).catch(e => {
+                const tenantId = profile.tenantId;
+                AIService.checkAvailability(tenantId).then(config => {
+                    if(!config.enabled) {
                         const btn = document.getElementById('aiPenBtn');
                         if(btn) btn.style.display = 'none';
-                    });
+                    }
+                }).catch(e => {
+                    const btn = document.getElementById('aiPenBtn');
+                    if(btn) btn.style.display = 'none';
                 });
 
                 // 再読み込み (beforeunload) ではボード文書を削除しない。
@@ -326,6 +391,56 @@
             }
         });
         });
+
+        // M-2: プロフィール不備時の共通拒否処理
+        async function rejectWhiteboardProfile(message) {
+            profileRejected = true;
+            document.getElementById('roleDisplay').textContent = '入室できません';
+            document.getElementById('statusDisplay').textContent = '入室できません';
+            await showDialog(message);
+            try { await auth.signOut(); } catch (e) { /* 遷移は続ける */ }
+            window.location.href = 'login.html';
+        }
+
+        function profileSchoolIds(profile) {
+            const ids = [];
+            if (profile && typeof profile.schoolId === 'string' && profile.schoolId) ids.push(profile.schoolId);
+            if (profile && Array.isArray(profile.affiliations)) {
+                profile.affiliations.forEach(a => {
+                    if (a && typeof a.schoolId === 'string' && a.schoolId && !ids.includes(a.schoolId)) ids.push(a.schoolId);
+                });
+            }
+            return ids;
+        }
+
+        function profileClassIds(profile) {
+            const ids = [];
+            if (profile && typeof profile.classId === 'string' && profile.classId) ids.push(profile.classId);
+            if (profile && Array.isArray(profile.affiliations)) {
+                profile.affiliations.forEach(a => {
+                    if (a && typeof a.classId === 'string' && a.classId && !ids.includes(a.classId)) ids.push(a.classId);
+                });
+            }
+            return ids;
+        }
+
+        // このクラスのボードへの所属確認: クラス所属、またはクラス所属校と
+        // 自分の所属校の一致 (先生は担当外クラスでも同校なら開ける既存挙動)。
+        // super_admin は常時可、tenant_admin は同テナントのクラスのみ。
+        async function verifyBoardAffiliation(profile) {
+            if (profileClassIds(profile).includes(classId)) return true;
+            if (profile.role === 'super_admin') return true;
+            try {
+                const classDoc = await db.collection('classes').doc(classId).get();
+                if (!classDoc.exists) return false;
+                const classData = classDoc.data() || {};
+                if (classData.schoolId && profileSchoolIds(profile).includes(classData.schoolId)) return true;
+                if (profile.role === 'tenant_admin' && profile.tenantId && classData.tenantId === profile.tenantId) return true;
+            } catch (e) {
+                console.warn('Board affiliation check failed:', e);
+            }
+            return false;
+        }
 
         function openSettings() {
             document.getElementById('settings-modal').style.display = 'block';
@@ -408,6 +523,14 @@
                 return; // モーダルは開いたままにして再試行できるようにする
             }
 
+            if (boardState.known) boardState.allowedStudents = allowed;
+            // 配信対象から外れた認証済み接続は切断する
+            if (Array.isArray(allowed)) {
+                connections.slice().forEach(conn => {
+                    if (!allowed.includes(conn._wbUid)) closeStudentConn(conn);
+                });
+            }
+
             document.getElementById('broadcast-modal').style.display = 'none';
             await showDialog("配信設定を更新しました" + (forceProject ? " (強制表示ON)" : ""));
         }
@@ -447,7 +570,12 @@
             }
 
             // 2. Webhook (Base64 - Send All Pages)
-            let webhookUrl = document.getElementById('webhook-url').value;
+            let webhookUrl = document.getElementById('webhook-url').value.trim();
+            // https 以外への送信は拒否 (内部ネットワーク到達・平文送信の防止)
+            try {
+                const parsedWebhook = new URL(webhookUrl);
+                if (parsedWebhook.protocol !== 'https:' || parsedWebhook.username || parsedWebhook.password) webhookUrl = '';
+            } catch(e) { webhookUrl = ''; }
 
             if(webhookUrl && imagesForWebhook.length > 0) {
                 document.getElementById('statusDisplay').textContent = "Sending Webhook...";
@@ -514,7 +642,7 @@
 
             ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-            if (pageData[currentPage]) {
+            if (pageData[currentPage] && isValidImageDataUrl(pageData[currentPage], 16 * 1024 * 1024)) {
                 const img = new Image();
                 img.onload = () => ctx.drawImage(img, 0, 0);
                 img.src = pageData[currentPage];
@@ -532,6 +660,11 @@
         // PeerJS Setup
         // ------------------
         function initTeacher(user) {
+            if (typeof Peer === 'undefined') {
+                document.getElementById('statusDisplay').textContent = '接続できません';
+                showDialog('ホワイトボードの接続プログラムを読み込めませんでした。通信環境を確認して、入り直してください。');
+                return;
+            }
             peer = new Peer({
                 host: '0.peerjs.com',
                 port: 443,
@@ -561,6 +694,14 @@
                 db.collection('classes').doc(classId).collection('active_boards').doc(boardId).onSnapshot(doc => {
                     const el = document.getElementById('studentCountDisplay');
                     if (el && doc.exists) el.textContent = `参加中: ${doc.data().studentCount || 0}名`;
+                    if (doc.exists) {
+                        // H-2: 生徒発データの受理判定に使う先生側の現在値
+                        boardState = {
+                            known: true,
+                            allowedStudents: doc.data().allowedStudents,
+                            studentCanDraw: doc.data().studentCanDraw === true
+                        };
+                    }
                     // 開き直し時も書き込み許可の表示を実状態に合わせる
                     if (doc.exists && doc.data().studentCanDraw !== undefined) {
                         document.getElementById('studentDrawStatus').textContent = doc.data().studentCanDraw ? 'ON' : 'OFF';
@@ -569,24 +710,147 @@
             });
 
             peer.on('connection', (conn) => {
-                connections.push(conn);
+                // H-2: 本人確認が終わるまで接続一覧 (配信先) に入れず、
+                // スナップショットも送らない。確認できない接続は切断する。
+                if (connections.length + pendingStudentConns.size >= MAX_STUDENT_CONNECTIONS) {
+                    try { conn.close(); } catch (e) {}
+                    return;
+                }
+                conn._wbVerified = false;
+                conn._wbUid = null;
+                conn._wbQueue = [];
+                pendingStudentConns.add(conn);
+                const authTimer = setTimeout(() => {
+                    if (!conn._wbVerified) closeStudentConn(conn);
+                }, 15000);
 
-                // 途中参加の生徒へ現在のページの描画を送る
-                conn.on('open', () => sendSnapshot(conn));
-
-                conn.on('data', (data) => {
-                    handleData(data);
-                    // Relay to others if teacher
-                    broadcast(data, conn.peer);
-                });
-
+                conn.on('data', (data) => handleStudentData(conn, data));
                 conn.on('close', () => {
+                    clearTimeout(authTimer);
+                    pendingStudentConns.delete(conn);
                     connections = connections.filter(c => c !== conn);
+                });
+                conn.on('error', () => closeStudentConn(conn));
+
+                verifyStudentConnection(conn).then(ok => {
+                    clearTimeout(authTimer);
+                    pendingStudentConns.delete(conn);
+                    if (!ok) {
+                        closeStudentConn(conn);
+                        return;
+                    }
+                    conn._wbVerified = true;
+                    connections.push(conn);
+                    // 認証中に届いた描画を、書き込み許可がある場合のみ反映する
+                    const queued = conn._wbQueue;
+                    conn._wbQueue = [];
+                    queued.forEach(data => handleStudentData(conn, data));
+                    // 途中参加の生徒へ現在のページの描画を送る
+                    if (conn.open) sendSnapshot(conn);
+                    else conn.on('open', () => sendSnapshot(conn));
+                }).catch(e => {
+                    console.warn('Student connection verification failed:', e);
+                    clearTimeout(authTimer);
+                    pendingStudentConns.delete(conn);
+                    closeStudentConn(conn);
                 });
             });
         }
 
+        function closeStudentConn(conn) {
+            pendingStudentConns.delete(conn);
+            connections = connections.filter(c => c !== conn);
+            try { conn.close(); } catch (e) {}
+        }
+
+        // H-2: 生徒接続の本人確認。
+        // 生徒は接続前に使い捨てコードを自分の users 文書 (wbJoinAuth) へ書き、
+        // 接続メタデータで uid+コードを送る。先生側は users 文書とボード文書を
+        // 照合する: コード一致・クラス/ボード/peerId 一致・期限内・未使用、
+        // ロール/停止状態、所属 (クラスまたは同校)、allowedStudents。
+        // コードは本人の users 文書にしか書けない (ルール) ため、uid 詐称では
+        // 他人のコードを用意できない。生徒発の描画形式 (draw) は従来どおり。
+        async function verifyStudentConnection(conn) {
+            const meta = (conn && conn.metadata) || {};
+            const uid = meta.uid;
+            const code = meta.code;
+            if (typeof uid !== 'string' || !uid || uid.length > 128) return false;
+            if (typeof code !== 'string' || !/^[0-9a-f]{32,64}$/.test(code)) return false;
+            if (usedJoinCodes.has(uid + ':' + code)) return false;
+            const boardRef = db.collection('classes').doc(classId).collection('active_boards').doc(boardId);
+            const results = await Promise.all([
+                db.collection('users').doc(uid).get(),
+                boardRef.get()
+            ]);
+            const profileDoc = results[0];
+            const boardDoc = results[1];
+            if (!profileDoc.exists || !boardDoc.exists) return false;
+            const profile = profileDoc.data() || {};
+            if (profile.locked === true || profile.suspended === true || profile.role === 'parent') return false;
+            if (!['student', 'school_admin', 'tenant_admin', 'super_admin'].includes(profile.role)) return false;
+            const join = profile.wbJoinAuth;
+            if (!join || typeof join !== 'object') return false;
+            const now = Date.now();
+            if (join.code !== code || join.classId !== classId || join.boardId !== boardId) return false;
+            if (join.peerId !== conn.peer) return false;
+            if (typeof join.expiresAt !== 'number' || join.expiresAt <= now || join.expiresAt > now + 10 * 60 * 1000) return false;
+            // 所属: クラス所属、同校、または管理者 (tenant_admin は同テナント)
+            const mySchools = profileSchoolIds(myProfile);
+            const affiliated = profileClassIds(profile).includes(classId)
+                || profileSchoolIds(profile).some(id => mySchools.includes(id))
+                || profile.role === 'super_admin'
+                || (profile.role === 'tenant_admin' && myProfile && profile.tenantId && profile.tenantId === myProfile.tenantId);
+            if (!affiliated) return false;
+            // allowedStudents の先生側判定
+            const boardData = boardDoc.data() || {};
+            const allowed = boardData.allowedStudents;
+            if (allowed !== undefined && allowed !== null && allowed !== 'all') {
+                if (!Array.isArray(allowed) || !allowed.includes(uid)) return false;
+            }
+            // 購読で得た最新値を古い取得結果で上書きしない
+            if (!boardState.known) {
+                boardState = {
+                    known: true,
+                    allowedStudents: allowed,
+                    studentCanDraw: boardData.studentCanDraw === true
+                };
+            }
+            usedJoinCodes.add(uid + ':' + code);
+            conn._wbUid = uid;
+            return true;
+        }
+
+        // H-2: 生徒発データは draw のみ受理する。clear / snapshot /
+        // change_page / shape / text / erase_area 等は先生発のみで、
+        // 生徒から来ても反映・中継しない。studentCanDraw も先生側で判定する。
+        function handleStudentData(conn, data) {
+            const draw = validateDrawData(data);
+            if (!draw) return;
+            if (!conn._wbVerified) {
+                if (conn._wbQueue.length < 200) conn._wbQueue.push(draw);
+                return;
+            }
+            if (!boardState.known || !boardState.studentCanDraw) return;
+            handleData(draw, false);
+            broadcast(draw, conn.peer);
+        }
+
+        function generateJoinCode() {
+            const bytes = new Uint8Array(16);
+            if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+                window.crypto.getRandomValues(bytes);
+            } else {
+                for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+            }
+            return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+
         function initStudent(user) {
+            if (typeof Peer === 'undefined') {
+                document.getElementById('statusDisplay').textContent = '接続できません';
+                showDialog('ホワイトボードの接続プログラムを読み込めませんでした。通信環境を確認して、入り直してください。');
+                return;
+            }
             // Increment Count
             const boardRef = db.collection('classes').doc(classId).collection('active_boards').doc(boardId);
             boardRef.update({
@@ -615,6 +879,7 @@
                 // Get Host PeerID from Firestore
                 boardRef.onSnapshot(async doc => {
                     if(!doc.exists) {
+                        boardClosed = true;
                         await showDialog("先生がボードを閉じました");
                         window.close();
                         window.location.href = 'student-dashboard.html';
@@ -623,14 +888,28 @@
 
                     const data = doc.data();
 
+                    boardState = {
+                        known: true,
+                        allowedStudents: data.allowedStudents,
+                        studentCanDraw: data.studentCanDraw === true
+                    };
                     // Access Control Check
                     if (data.allowedStudents && data.allowedStudents !== 'all') {
-                         if (!data.allowedStudents.includes(user.uid)) {
+                         if (!Array.isArray(data.allowedStudents) || !data.allowedStudents.includes(user.uid)) {
+                             boardClosed = true;
                              // Block access
                              document.body.innerHTML = '<div style="display:flex;height:100vh;justify-content:center;align-items:center;flex-direction:column"><h1>アクセス権がありません</h1><p>このホワイトボードは特定の生徒のみに公開されています。</p></div>';
                              if(peer) peer.destroy();
                              return;
                          }
+                    }
+
+                    // M-7: allowedStudents 確認後にのみローカル復元する
+                    if (!studentRestoreDone) {
+                        studentRestoreDone = true;
+                        restoreFromLocal().then(() => {
+                            if (!receivedSnapshotPages.has(currentPage)) loadCurrentPageFromMemory();
+                        }).catch(e => console.warn('Board restore skipped:', e));
                     }
 
                     const hostId = data.hostPeerId;
@@ -651,23 +930,81 @@
             });
         }
 
-        function connectToTeacher(hostId) {
+        // H-2: 接続前に使い捨てコードを自分の users 文書へ書き、接続
+        // メタデータで uid+コードを先生へ送る (描画データの形式は従来どおり)。
+        async function connectToTeacher(hostId) {
+            if (!peer || peer.destroyed || boardClosed || !hostId) return;
+            if (connectingHostId === hostId) return;
+            if (hostId !== lastHostId) teacherReconnectAttempts = 0;
+            if (teacherReconnectAttempts >= 5) return;
+            if (teacherConn && teacherConn.peer === hostId && teacherConn.open) return;
+            if (teacherConn && teacherConn.peer !== hostId) {
+                try { teacherConn.close(); } catch (e) {}
+                teacherConn = null;
+                connections = [];
+            }
+            connectingHostId = hostId;
+            lastHostId = hostId;
             document.getElementById('statusDisplay').textContent = 'Connecting to Teacher...';
-            const conn = peer.connect(hostId);
+            let metadata = { uid: myUid };
+            try {
+                if (!peer.id) throw new Error('Peer ID is not ready');
+                const code = generateJoinCode();
+                await db.collection('users').doc(myUid).update({
+                    wbJoinAuth: {
+                        code: code,
+                        classId: classId,
+                        boardId: boardId,
+                        peerId: peer.id,
+                        expiresAt: Date.now() + 120000
+                    }
+                });
+                metadata.code = code;
+            } catch (e) {
+                console.error('Failed to register join code:', e);
+                document.getElementById('statusDisplay').textContent = '接続認証に失敗しました';
+                if (connectingHostId === hostId) connectingHostId = null;
+                scheduleTeacherReconnect(hostId);
+                return;
+            }
+            if (connectingHostId !== hostId || boardClosed) return;
+            const conn = peer.connect(hostId, { metadata: metadata });
+            teacherConn = conn;
 
             conn.on('open', () => {
                 document.getElementById('statusDisplay').textContent = 'Connected';
                 connections = [conn];
+                if (connectingHostId === hostId) connectingHostId = null;
+                // 再接続回数は先生側認証後に届くデータ (スナップショット等) で
+                // 初めてリセットする (認証拒否で切断される場合の無限再接続防止)
             });
 
             conn.on('data', (data) => {
-                handleData(data);
+                if (conn !== teacherConn) return; // 現在の先生接続以外からは受け付けない
+                teacherReconnectAttempts = 0;
+                handleData(data, true);
             });
 
             conn.on('close', () => {
-                // 先生の再読み込み等で切れたら、hostPeerId 更新時の再接続に備えて空にする
                 if (connections[0] === conn) connections = [];
+                if (teacherConn === conn) teacherConn = null;
+                if (connectingHostId === hostId) connectingHostId = null;
+                scheduleTeacherReconnect(hostId);
             });
+            conn.on('error', (e) => {
+                console.warn('Teacher connection error:', e);
+            });
+        }
+
+        function scheduleTeacherReconnect(hostId) {
+            if (boardClosed || teacherReconnectAttempts >= 5) return;
+            teacherReconnectAttempts++;
+            const delay = 3000 * teacherReconnectAttempts;
+            setTimeout(() => {
+                if (!boardClosed && lastHostId === hostId && !connections.length) {
+                    connectToTeacher(hostId);
+                }
+            }, delay);
         }
 
         // --- スナップショット同期 (途中参加・ページ切替) ---
@@ -675,7 +1012,45 @@
         // 縮小 JPEG 化した上で一定サイズごとに分割して送る。
         const SNAPSHOT_CHUNK_SIZE = 120000; // 文字数 (約120KB)
         let snapshotSeq = 0;
-        const snapshotBuffers = {}; // 受信側: id -> {parts, received, total, pageIndex}
+        const snapshotBuffers = {}; // 受信側: id -> {parts, received, total, pageIndex, chars, timer}
+        // M-5: 受信検証の上限
+        const MAX_SNAPSHOT_CHARS = 2 * 1024 * 1024; // チャンク合計の上限 (約2MB)
+        const MAX_SNAPSHOT_CHUNKS = 32;
+        const MAX_SNAPSHOT_CHUNK_CHARS = 200000;
+        const MAX_SNAPSHOT_BUFFERS = 4;
+        const SNAPSHOT_BUFFER_TTL_MS = 60000; // 未完成バッファは60秒で破棄
+
+        function isValidPageIndex(value) {
+            return Number.isInteger(value) && value >= 0 && value < maxPages;
+        }
+
+        function isValidImageDataUrl(value, maxChars) {
+            return typeof value === 'string'
+                && value.length <= (maxChars || MAX_SNAPSHOT_CHARS)
+                && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value);
+        }
+
+        function isFiniteInRange(value, min, max) {
+            return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
+        }
+
+        function isValidDrawColor(value) {
+            return typeof value === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(value);
+        }
+
+        // draw データの検証と正規化 (不正なら null)。生徒発・先生発共通。
+        function validateDrawData(data) {
+            if (!data || typeof data !== 'object' || data.type !== 'draw') return null;
+            if (!isFiniteInRange(data.x0, -10000, 10000) || !isFiniteInRange(data.y0, -10000, 10000)
+                || !isFiniteInRange(data.x1, -10000, 10000) || !isFiniteInRange(data.y1, -10000, 10000)) return null;
+            if (!isValidDrawColor(data.color)) return null;
+            if (!isFiniteInRange(data.width, 0.1, 100)) return null;
+            return {
+                type: 'draw',
+                x0: data.x0, y0: data.y0, x1: data.x1, y1: data.y1,
+                color: data.color, width: data.width
+            };
+        }
 
         function makeSnapshotDataUrl() {
             // 現在ページの描画。未描画ページは null (受信側で白紙にする)
@@ -719,6 +1094,9 @@
         }
 
         function applySnapshot(pageIndex, dataUrl) {
+            if (!isValidPageIndex(pageIndex)) return;
+            if (dataUrl !== null && !isValidImageDataUrl(dataUrl)) return;
+            receivedSnapshotPages.add(pageIndex);
             pageData[pageIndex] = dataUrl;
             if (pageIndex !== currentPage) return;
             ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -728,46 +1106,85 @@
             img.src = dataUrl;
         }
 
-        function handleData(data) {
+        // M-5/H-2: 受信データの検証。draw 以外 (clear / snapshot /
+        // change_page 等) は先生発 (fromTeacher) のみ受理する。
+        function handleData(data, fromTeacher) {
+            if (!data || typeof data !== 'object' || typeof data.type !== 'string') return;
             if (data.type === 'draw') {
-                drawOnCanvas(data.x0, data.y0, data.x1, data.y1, data.color, data.width);
-            } else if (data.type === 'clear') {
+                const draw = validateDrawData(data);
+                if (draw) drawOnCanvas(draw.x0, draw.y0, draw.x1, draw.y1, draw.color, draw.width);
+                return;
+            }
+            if (!fromTeacher) return;
+            if (data.type === 'clear') {
                 ctx.clearRect(0, 0, canvas.width, canvas.height);
             } else if (data.type === 'erase_area') {
+                if (!isFiniteInRange(data.x, -10000, 10000) || !isFiniteInRange(data.y, -10000, 10000)
+                    || !isFiniteInRange(data.w, 0, 10000) || !isFiniteInRange(data.h, 0, 10000)) return;
                 ctx.fillStyle = 'white';
                 ctx.fillRect(data.x, data.y, data.w, data.h);
             } else if (data.type === 'shape') {
+                if (typeof data.shape !== 'string' || !['rectangle', 'square', 'circle', 'triangle', 'line'].includes(data.shape.toLowerCase())) return;
+                if (!isFiniteInRange(data.x, -10000, 10000) || !isFiniteInRange(data.y, -10000, 10000)
+                    || !isFiniteInRange(data.w, -10000, 10000) || !isFiniteInRange(data.h, -10000, 10000)) return;
+                if (!isValidDrawColor(data.color)) return;
                 drawShapeLocal(data);
             } else if (data.type === 'text') {
                 // AIペンの文字認識結果
-                drawTextLocal(data);
+                if (typeof data.text !== 'string' || data.text.length > 200) return;
+                if (!isFiniteInRange(data.x, -10000, 10000) || !isFiniteInRange(data.y, -10000, 10000)) return;
+                if (!isValidDrawColor(data.color)) return;
+                drawTextLocal({
+                    text: data.text,
+                    x: data.x,
+                    y: data.y,
+                    color: data.color,
+                    font: (typeof data.font === 'string' && /^\d{1,3}(\.\d+)?px sans-serif$/.test(data.font)) ? data.font : '20px sans-serif'
+                });
             } else if (data.type === 'snapshot') {
+                if (!isValidPageIndex(data.pageIndex)) return;
+                if (data.dataUrl !== null && data.dataUrl !== undefined && !isValidImageDataUrl(data.dataUrl)) return;
                 applySnapshot(data.pageIndex, data.dataUrl || null);
             } else if (data.type === 'snapshot_chunk') {
+                if (typeof data.id !== 'string' || !data.id || data.id.length > 100) return;
+                if (!Number.isInteger(data.total) || data.total < 1 || data.total > MAX_SNAPSHOT_CHUNKS) return;
+                if (!Number.isInteger(data.index) || data.index < 0 || data.index >= data.total) return;
+                if (!isValidPageIndex(data.pageIndex)) return;
+                if (typeof data.data !== 'string' || data.data.length > MAX_SNAPSHOT_CHUNK_CHARS) return;
                 let buf = snapshotBuffers[data.id];
                 if (!buf) {
+                    if (Object.keys(snapshotBuffers).length >= MAX_SNAPSHOT_BUFFERS) return;
                     buf = snapshotBuffers[data.id] = {
                         parts: new Array(data.total), received: 0,
-                        total: data.total, pageIndex: data.pageIndex
+                        total: data.total, pageIndex: data.pageIndex, chars: 0,
+                        timer: setTimeout(() => { delete snapshotBuffers[data.id]; }, SNAPSHOT_BUFFER_TTL_MS)
                     };
                 }
+                if (buf.total !== data.total || buf.pageIndex !== data.pageIndex) return;
                 if (buf.parts[data.index] === undefined) {
+                    if (buf.chars + data.data.length > MAX_SNAPSHOT_CHARS) {
+                        clearTimeout(buf.timer);
+                        delete snapshotBuffers[data.id];
+                        return;
+                    }
                     buf.parts[data.index] = data.data;
+                    buf.chars += data.data.length;
                     buf.received++;
                 }
                 if (buf.received >= buf.total) {
                     const dataUrl = buf.parts.join('');
+                    clearTimeout(buf.timer);
                     delete snapshotBuffers[data.id];
-                    applySnapshot(buf.pageIndex, dataUrl);
+                    if (isValidImageDataUrl(dataUrl)) applySnapshot(buf.pageIndex, dataUrl);
                 }
             } else if (data.type === 'change_page') {
+                if (!isValidPageIndex(data.pageIndex)) return;
                 // Sync Page
-                // Force save current locally just in case? No, viewer is passive.
                 pageData[currentPage] = canvas.toDataURL();
                 currentPage = data.pageIndex;
                 document.getElementById('pageDisplay').textContent = `${currentPage + 1} / ${maxPages}`;
                 ctx.clearRect(0, 0, canvas.width, canvas.height);
-                if (pageData[currentPage]) {
+                if (pageData[currentPage] && isValidImageDataUrl(pageData[currentPage], 16 * 1024 * 1024)) {
                     const img = new Image();
                     img.onload = () => ctx.drawImage(img, 0, 0);
                     img.src = pageData[currentPage];
@@ -963,7 +1380,7 @@
         }
 
         function drawShapeLocal(d) {
-             if (!d.shape) return;
+             if (!d || typeof d.shape !== 'string') return;
              ctx.beginPath();
              ctx.strokeStyle = d.color;
              ctx.lineWidth = 3;
@@ -1003,9 +1420,10 @@
         }
 
         function broadcast(data, excludePeerId = null) {
+            // connections には認証済み生徒接続 (先生側) / 先生接続 (生徒側) のみが入る
             connections.forEach(conn => {
-                if (conn.peer !== excludePeerId) {
-                    conn.send(data);
+                if (conn.peer !== excludePeerId && conn.open) {
+                    try { conn.send(data); } catch (e) { /* 切断済み接続は無視 */ }
                 }
             });
         }
@@ -1054,6 +1472,8 @@
                 await db.collection('classes').doc(classId).collection('active_boards').doc(boardId).update({
                     studentCanDraw: newState
                 });
+                boardState.studentCanDraw = newState;
+                boardState.known = true;
                 statusSpan.textContent = newState ? 'ON' : 'OFF';
             } catch (e) {
                 console.error(e);
@@ -1062,6 +1482,12 @@
         }
 
         function exitBoard() {
+            boardClosed = true;
+            connections.slice().forEach(conn => { try { conn.close(); } catch (e) {} });
+            connections = [];
+            pendingStudentConns.forEach(conn => { try { conn.close(); } catch (e) {} });
+            pendingStudentConns.clear();
+            if (peer) { try { peer.destroy(); } catch (e) {} }
             if (mode === 'teacher') {
                 // 明示退出時のみボード文書を削除する (生徒側に終了を通知)
                 db.collection('classes').doc(classId).collection('active_boards').doc(boardId).delete()

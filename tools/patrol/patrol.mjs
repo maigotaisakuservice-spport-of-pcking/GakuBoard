@@ -44,6 +44,15 @@ function log(message) {
   console.log(`[patrol ${new Date().toISOString()}] ${message}`);
 }
 
+// 公開リポジトリの Actions ログに実在メールを残さないようマスクする
+// (先頭1文字 + ドメインのみ。特定は uid で行う)。
+function maskEmail(email) {
+  if (!email) return '(no email)';
+  const at = email.indexOf('@');
+  if (at <= 0) return '***';
+  return `${email[0]}***@${email.slice(at + 1)}`;
+}
+
 // 異常終了時にも途中経過を報告できるよう、集計はモジュールスコープに置く。
 const progress = {
   totalUsers: 0,
@@ -122,7 +131,7 @@ async function main() {
 
   for (const { user, createdMs } of candidates) {
     log(
-      `candidate: uid=${user.uid} email=${user.email ?? '(no email)'} ` +
+      `candidate: uid=${user.uid} email=${maskEmail(user.email)} ` +
         `created=${new Date(createdMs).toISOString()}`,
     );
   }
@@ -141,13 +150,13 @@ async function main() {
         await auth.deleteUser(user.uid);
         progress.deleted += 1;
         log(
-          `deleted: uid=${user.uid} email=${user.email ?? '(no email)'} ` +
+          `deleted: uid=${user.uid} email=${maskEmail(user.email)} ` +
             `created=${new Date(createdMs).toISOString()}`,
         );
       } catch (err) {
         progress.deleteFailed += 1;
         console.error(
-          `[patrol] delete failed: uid=${user.uid} email=${user.email ?? '(no email)'} ` +
+          `[patrol] delete failed: uid=${user.uid} email=${maskEmail(user.email)} ` +
             `error=${err instanceof Error ? err.message : String(err)}`,
         );
       }

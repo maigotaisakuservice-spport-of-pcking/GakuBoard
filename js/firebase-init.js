@@ -33,6 +33,7 @@ import {
     createUserWithEmailAndPassword as modCreateUserWithEmailAndPassword,
     signOut as modSignOut,
     sendPasswordResetEmail as modSendPasswordResetEmail,
+    sendEmailVerification as modSendEmailVerification,
     signInWithPopup as modSignInWithPopup,
     updateProfile as modUpdateProfile,
     deleteUser as modDeleteUser,
@@ -293,6 +294,11 @@ function wrapUser(modUser) {
             // js/auth.js が user.delete() を使うため、ここで差し替える。
             if (prop === 'delete') {
                 return () => modDeleteUser(target);
+            }
+            // modular SDK では sendEmailVerification(user) 独立関数のため差し替える
+            // (招待登録のメール確認フロー、js/auth.js が user.sendEmailVerification() を使う)。
+            if (prop === 'sendEmailVerification') {
+                return (actionCodeSettings) => modSendEmailVerification(target, actionCodeSettings);
             }
             const value = Reflect.get(target, prop, target);
             return typeof value === 'function' ? value.bind(target) : value;

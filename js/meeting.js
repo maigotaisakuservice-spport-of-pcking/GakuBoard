@@ -9,9 +9,19 @@ let myStream = null;
 let myId = null;
 let userData = null;
 let currentUser = null;
-let isTeacher = false; // プロフィール読込後に確定する。読めなければ生徒扱い (最小権限)
+let isTeacher = false; // プロフィール読込後に確定する。読めなければ入室を拒否する (M-2)
 
 const peers = {}; // pid -> call
+const MAX_PEER_CONNECTIONS = 30; // 同時接続数の上限 (着信・発信共通)
+const pendingIncomingCalls = new Map(); // pid -> { call, timer } 参加者スナップショット反映待ちの着信
+let peerTornDown = false; // 退出・終了・退出処分で Peer/メディアを破棄済みか
+let profileRejected = false; // プロフィール不備で入室を拒否済みか (サインアウト時の二重処理防止)
+// M-4: 参加者の氏名・先生判定は自己申告の参加者文書ではなく users 文書で検証する。
+// uid -> { name, role, isTeacher, blocked } / null (取得不可)。取得不可の間は
+// 先生扱いせず、氏名も自己申告値を使わない。
+const verifiedProfiles = new Map();
+const verifiedProfileCheckedAt = new Map();
+const verifiedProfilePending = new Set();
 let isMicOn = true;
 let isCamOn = isTeacher;
 let isSharing = false;
@@ -83,6 +93,7 @@ const reactionPrevAt = new Map(); // key -> lastReaction.at (表示済み判定)
 // Phase C: Firebase 初期化 (モジュール) の完了後に登録する
 window.__firebaseReady.then(() => {
 auth.onAuthStateChanged(async user => {
+    if (profileRejected) return;
     if (user) {
         currentUser = user;
         let doc;
@@ -90,36 +101,57 @@ auth.onAuthStateChanged(async user => {
             doc = await db.collection('users').doc(user.uid).get();
         } catch (e) {
             console.error(e);
-            const roomEl = document.getElementById('room-name');
-            if (roomEl) roomEl.textContent = 'プロフィールの読み込みに失敗しました';
-            if (typeof showDialog === 'function') {
-                await showDialog('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
-            }
-            window.location.href = 'login.html';
+            await rejectMeetingProfile('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
             return;
         }
-        if (doc.exists) {
-            userData = doc.data();
-            if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
-            isTeacher = userData.role === 'teacher' || userData.role === 'school_admin' || userData.role === 'tenant_admin' || userData.role === 'super_admin';
-            isCamOn = isTeacher;
-            // 会議の全員終了はホスト/先生・管理者のみ (ルール上も meetings 文書の
-            // update は先生・学校管理者・テナント管理者・スーパー管理者に限られる)
-            if (isTeacher) {
-                const endBtn = document.getElementById('btn-end-meeting');
-                if (endBtn) endBtn.classList.remove('hidden');
-            }
-            init();
-        } else {
-            // プロフィールが読めない場合は生徒扱い (最小権限) で初期化する
-            userData = { name: '', role: 'student' };
-            isTeacher = false;
-            isCamOn = false;
-            init();
+        // M-2: プロフィール必須。無い/停止中/ロック中/保護者/不明ロールは
+        // 生徒扱いで入室させず、サインアウトしてログイン画面へ戻す。
+        if (!doc.exists) {
+            await rejectMeetingProfile('プロフィールが見つかりません。ログイン画面に戻ります。');
+            return;
         }
+        userData = doc.data() || {};
+        if (userData.locked === true) {
+            await rejectMeetingProfile('このアカウントは緊急停止中です。学校の管理者にお問い合わせください。');
+            return;
+        }
+        if (userData.suspended === true) {
+            await rejectMeetingProfile('このアカウントは利用停止中です。学校の管理者に連絡してください。');
+            return;
+        }
+        if (userData.role === 'parent') {
+            await rejectMeetingProfile('保護者アカウントは終了しました。お子さんのアカウントからご覧ください。');
+            return;
+        }
+        if (!['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin'].includes(userData.role)) {
+            await rejectMeetingProfile('不明なロールです。管理者にお問い合わせください。');
+            return;
+        }
+        if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
+        isTeacher = userData.role === 'teacher' || userData.role === 'school_admin' || userData.role === 'tenant_admin' || userData.role === 'super_admin';
+        isCamOn = isTeacher;
+        // 会議の全員終了はホスト/先生・管理者のみ (ルール上も meetings 文書の
+        // update は先生・学校管理者・テナント管理者・スーパー管理者に限られる)
+        if (isTeacher) {
+            const endBtn = document.getElementById('btn-end-meeting');
+            if (endBtn) endBtn.classList.remove('hidden');
+        }
+        init();
     } else { window.close(); }
 });
 });
+
+// M-2: プロフィール不備時の共通拒否処理 (案内 -> サインアウト -> ログイン画面)
+async function rejectMeetingProfile(message) {
+    profileRejected = true;
+    const roomEl = document.getElementById('room-name');
+    if (roomEl) roomEl.textContent = '入室できません';
+    if (typeof showDialog === 'function') {
+        await showDialog(message);
+    }
+    try { await auth.signOut(); } catch (e) { /* 遷移は続ける */ }
+    window.location.href = 'login.html';
+}
 
 async function init() {
     // D14: channelId が無い URL (ブックマーク等からの直接アクセス) では doc(null) で
@@ -128,6 +160,16 @@ async function init() {
         document.getElementById('room-name').textContent = '会議の指定が正しくありません';
         if (typeof showDialog === 'function') {
             await showDialog('会議の指定が正しくありません。ダッシュボードから入り直してください。');
+        }
+        window.location.href = isTeacher ? 'teacher-dashboard.html' : 'student-dashboard.html';
+        return;
+    }
+    // PeerJS の読み込み失敗時はカメラを点ける前に案内して戻る
+    // (カメラ・マイクを掴んだまま無言で止まらないようにする)。
+    if (typeof Peer === 'undefined') {
+        document.getElementById('room-name').textContent = '接続できません';
+        if (typeof showDialog === 'function') {
+            await showDialog('会議の接続プログラムを読み込めませんでした。通信環境を確認して、入り直してください。');
         }
         window.location.href = isTeacher ? 'teacher-dashboard.html' : 'student-dashboard.html';
         return;
@@ -181,11 +223,13 @@ async function init() {
         }
     });
     peer.on('disconnected', () => {
+        if (peerTornDown) return;
         // シグナリング切断: 同じ Peer ID のまま再接続を試みる
         showReconnectBanner(true);
         try { peer.reconnect(); } catch (e) { console.warn('Peer reconnect failed:', e); }
     });
     peer.on('close', () => {
+        if (peerTornDown) return;
         showReconnectBanner(true, '接続が切断されました。ページを再読み込みしてください。');
     });
     peer.on('error', err => {
@@ -194,8 +238,7 @@ async function init() {
         if (roomEl) roomEl.textContent = '接続エラーが発生しました';
     });
     peer.on('call', call => {
-        call.answer(myStream);
-        handleIncomingStream(call);
+        handleIncomingCall(call);
     });
 
     // ライブ字幕: Web Speech API に対応するブラウザでのみボタンを出す
@@ -255,6 +298,22 @@ function isPresenceFresh(data) {
     return (Date.now() - ms) <= PRESENCE_FRESH_MS;
 }
 
+// 公開プロフィール (氏名・role・schoolId のみ) の同期。
+// 会議画面は js/auth.js を読み込まないため、ここに同等の処理を持つ
+// (ログイン画面経由の同期は js/auth.js の syncPublicProfile)。
+function syncOwnPublicProfile(schoolIdOverride) {
+    try {
+        if (!currentUser || !userData || !userData.role) return;
+        const aff0 = (Array.isArray(userData.affiliations) && userData.affiliations[0]) || {};
+        db.collection('publicProfiles').doc(currentUser.uid).set({
+            name: userData.name || currentUser.displayName || '',
+            role: userData.role,
+            schoolId: schoolIdOverride || userData.schoolId || aff0.schoolId || null,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        }).catch(e => console.warn('Failed to sync public profile:', e));
+    } catch (e) { console.warn('Failed to sync public profile:', e); }
+}
+
 async function joinMeetingRoom() {
     const meetingRef = db.collection('meetings').doc(channelId);
     // ルールは参加者の読み取りを「親 meetings 文書の schoolId」で判定するため、親文書を必ず用意する。
@@ -296,6 +355,7 @@ async function joinMeetingRoom() {
         parentData.ended = false;
         parentData.startedAt = firebase.firestore.FieldValue.serverTimestamp();
         parentData.hostUid = currentUser.uid;
+        parentData.createdBy = currentUser.uid; // M-7: 作成者本人判定用 (hostUid と同値)
         parentData.hostName = userData.name || '';
         // 前回の会議のホスト機能の状態 (指名・ミュート依頼・退出リスト) は引き継がない
         parentData.spotlightUid = null;
@@ -318,6 +378,10 @@ async function joinMeetingRoom() {
     // 待機室: 現時点の会議文書から自分の入室状態を先に確定させる
     selfAdmitted = computeSelfAdmitted();
     if (!selfAdmitted) updateWaitingOverlay();
+
+    // 公開プロフィール (氏名・role・schoolId のみ) を同期する。生徒は他人の
+    // users 文書を読めないため、参加者表示の検証はこの文書で行う。
+    syncOwnPublicProfile(mySchoolId || undefined);
 
     // 自分の参加登録 (ホスト自身も参加者に含める)
     try {
@@ -355,16 +419,23 @@ async function joinMeetingRoom() {
         if (data.ended && !meetingEnded) {
             meetingEnded = true;
             if (presenceHeartbeat) { clearInterval(presenceHeartbeat); presenceHeartbeat = null; }
+            // H-1: 終了時は Peer を破棄し全トラックを止める (カメラ・マイクを解放)
+            teardownPeerAndMedia();
             const overlay = document.getElementById('meeting-ended-overlay');
             if (overlay) overlay.classList.remove('hidden');
         } else if (!data.ended && meetingEnded) {
-            // 終了後に会議が再開された場合 (開始者が入り直した等) は表示を戻す
-            meetingEnded = false;
-            const overlay = document.getElementById('meeting-ended-overlay');
-            if (overlay) overlay.classList.add('hidden');
-            if (!presenceHeartbeat) {
-                presenceHeartbeat = setInterval(sendPresenceHeartbeat, PRESENCE_HEARTBEAT_MS);
-                sendPresenceHeartbeat();
+            if (peerTornDown) {
+                // 終了時に接続を破棄済みのため、その場では再開できない。
+                // 終了表示のまま入り直しを案内する。
+                showToast('会議が再開されました。入り直してください');
+            } else {
+                meetingEnded = false;
+                const overlay = document.getElementById('meeting-ended-overlay');
+                if (overlay) overlay.classList.add('hidden');
+                if (!presenceHeartbeat) {
+                    presenceHeartbeat = setInterval(sendPresenceHeartbeat, PRESENCE_HEARTBEAT_MS);
+                    sendPresenceHeartbeat();
+                }
             }
         }
         // --- 会議強化 第2弾: ミュート依頼・退出・指名・待機室 ---
@@ -375,6 +446,7 @@ async function joinMeetingRoom() {
             selfAdmitted = admittedNow;
             updateWaitingOverlay();
             if (selfAdmitted) updatePresence({ waiting: false });
+            flushPendingIncomingCalls();
         }
         const sig = admissionSignature(data);
         if (admittedChanged || sig !== lastAdmissionSignature) {
@@ -451,35 +523,209 @@ function subscribeParticipants(meetingRef) {
 }
 
 function connectToNewUser(pid) {
-    if (peers[pid]) return;
+    if (!peer || peerTornDown || meetingEnded || removedHandled || !selfAdmitted) return;
+    if (!pid || pid === myId || peers[pid] || pendingIncomingCalls.has(pid)) return;
+    if (!participantsState.has(pid)) return; // 入室済み参加者にのみ発信する
+    if (Object.keys(peers).length >= MAX_PEER_CONNECTIONS) return;
     const call = peer.call(pid, myStream);
+    if (call) { call._gbOutgoing = true; handleIncomingStream(call); }
+}
+
+// H-1: 着信は入室済み参加者集合 (participantsState の peerId) に含まれる
+// 相手にのみ応答する。参加者スナップショットの反映遅れで正規参加者の着信を
+// 落とさないよう、未確認の着信は短時間だけ保留して集合に入れば応答し、
+// 入らなければ切断する。待機中と判明している相手・上限超過は即切断する。
+function isAdmittedPeer(pid) {
+    return !!pid && pid !== myId && selfAdmitted && !meetingEnded && !removedHandled
+        && !peerTornDown && participantsState.has(pid);
+}
+
+function handleIncomingCall(call) {
+    const pid = call && call.peer;
+    const reject = () => { try { call.close(); } catch (e) {} };
+    if (!pid || pid === myId || peerTornDown || meetingEnded || removedHandled) { reject(); return; }
+    if (pendingIncomingCalls.has(pid)) { reject(); return; }
+    if (peers[pid]) {
+        // 双方が同時に発信した競合 (glare): peerId の大小で残す側を決める。
+        // 自分が小さい側なら自分の発信を残して着信を切り、大きい側なら
+        // 自分の発信を切って着信に応答する (両方切れる事態を防ぐ)。
+        const existing = peers[pid];
+        if (!existing._gbOutgoing || (myId && myId < pid)) { reject(); return; }
+        delete peers[pid];
+        try { existing.close(); } catch (e) {}
+    }
+    if (Object.keys(peers).length + pendingIncomingCalls.size >= MAX_PEER_CONNECTIONS) { reject(); return; }
+    if (isAdmittedPeer(pid)) { answerIncomingCall(call); return; }
+    if (waitingState.has(pid)) { reject(); return; } // 待機室で未承認と判明している相手
+    const timer = setTimeout(() => {
+        pendingIncomingCalls.delete(pid);
+        reject();
+    }, 15000);
+    pendingIncomingCalls.set(pid, { call, timer });
+    call.on('close', () => {
+        const pending = pendingIncomingCalls.get(pid);
+        if (pending && pending.call === call) {
+            clearTimeout(pending.timer);
+            pendingIncomingCalls.delete(pid);
+        }
+    });
+}
+
+function answerIncomingCall(call) {
+    if (Object.keys(peers).length >= MAX_PEER_CONNECTIONS) {
+        try { call.close(); } catch (e) {}
+        return;
+    }
+    call.answer(myStream);
     handleIncomingStream(call);
 }
 
+// 参加者集合・入室状態が変わったときに保留中の着信を再判定する
+function flushPendingIncomingCalls() {
+    Array.from(pendingIncomingCalls.entries()).forEach(([pid, pending]) => {
+        if (isAdmittedPeer(pid)) {
+            clearTimeout(pending.timer);
+            pendingIncomingCalls.delete(pid);
+            answerIncomingCall(pending.call);
+        } else if (waitingState.has(pid) || meetingEnded || removedHandled || peerTornDown) {
+            clearTimeout(pending.timer);
+            pendingIncomingCalls.delete(pid);
+            try { pending.call.close(); } catch (e) {}
+        }
+    });
+}
+
+// H-1: 退出・終了・退出処分時の後始末。保留中/接続中の通話を全て閉じ、
+// Peer を破棄し、ローカルの全トラック (カメラ・マイク・画面共有) を止める。
+function teardownPeerAndMedia() {
+    if (peerTornDown) return;
+    peerTornDown = true;
+    pendingIncomingCalls.forEach(pending => {
+        clearTimeout(pending.timer);
+        try { pending.call.close(); } catch (e) {}
+    });
+    pendingIncomingCalls.clear();
+    Object.keys(peers).forEach(pid => {
+        try { peers[pid].close(); } catch (e) {}
+        delete peers[pid];
+    });
+    if (peer) {
+        try { peer.destroy(); } catch (e) {}
+    }
+    if (myStream) {
+        myStream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+    }
+    const videoEl = document.getElementById('local-video');
+    if (videoEl) videoEl.srcObject = null;
+}
+
 function handleIncomingStream(call) {
-    const pid = call.peer; peers[pid] = call;
+    const pid = call.peer;
+    if (peers[pid] && peers[pid] !== call) {
+        try { call.close(); } catch (e) {}
+        return;
+    }
+    if (!peers[pid] && Object.keys(peers).length >= MAX_PEER_CONNECTIONS) {
+        try { call.close(); } catch (e) {}
+        return;
+    }
+    peers[pid] = call;
     call.on('stream', userStream => { addVideoStream(pid, userStream); });
-    call.on('close', () => removeVideoStream(pid));
-    call.on('error', () => removeVideoStream(pid));
+    // 競合解消で差し替えた旧通話の close で新しい通話を消さない
+    call.on('close', () => { if (peers[pid] === call) removeVideoStream(pid); });
+    call.on('error', () => { if (peers[pid] === call) removeVideoStream(pid); });
+}
+
+// M-4: 参加者文書の name / isTeacher は自己申告のため信用しない。
+// users 文書で検証できた場合のみその氏名・先生判定を使い、検証できない
+// 間 (取得中・ルール上読めない等) は「参加者」表示で先生扱いしない。
+// 自分自身はログイン時に読んだ自分のプロフィールで判定する。
+function verifiedProfileFor(data) {
+    const uid = participantUid(data);
+    if (!uid || typeof uid !== 'string') return null;
+    if (currentUser && uid === currentUser.uid) {
+        return { name: (userData && userData.name) || '', role: userData && userData.role, isTeacher, blocked: false };
+    }
+    return verifiedProfiles.has(uid) ? verifiedProfiles.get(uid) : null;
+}
+
+function effectiveParticipantData(data) {
+    if (!data) return data;
+    const verified = verifiedProfileFor(data);
+    return Object.assign({}, data, {
+        name: (verified && verified.name) ? verified.name : '参加者',
+        isTeacher: !!(verified && verified.isTeacher && !verified.blocked)
+    });
+}
+
+// 参加者 uid ごとに公開プロフィール (無ければ users 文書) を1回だけ引いて
+// 検証結果をキャッシュする。取得不可 (公開プロフィール未同期等) は5分間
+// 再試行しない。検証が終わったら参加者スナップショットを再処理して
+// 表示・待機室判定・保留中の着信に反映する。
+function ensureVerifiedProfiles(docs) {
+    let budget = 100;
+    docs.forEach(doc => {
+        if (budget <= 0) return;
+        const uid = participantUid(doc.data());
+        if (!uid || typeof uid !== 'string') return;
+        if (currentUser && uid === currentUser.uid) return;
+        if (verifiedProfilePending.has(uid)) return;
+        if (verifiedProfiles.has(uid)) {
+            const cached = verifiedProfiles.get(uid);
+            if (cached) return;
+            if (Date.now() - (verifiedProfileCheckedAt.get(uid) || 0) < 5 * 60 * 1000) return;
+        }
+        budget--;
+        verifiedProfilePending.add(uid);
+        // まず公開プロフィール (氏名・role・schoolId のみ、同校所属者が読める) を
+        // 引き、無い場合のみ users 文書へフォールバックする (先生・管理者は読める)。
+        db.collection('publicProfiles').doc(uid).get()
+        .then(pubDoc => (pubDoc.exists ? pubDoc : db.collection('users').doc(uid).get()))
+        .then(profileDoc => {
+            if (!profileDoc.exists) {
+                verifiedProfiles.set(uid, null);
+                return;
+            }
+            const profile = profileDoc.data() || {};
+            const role = profile.role;
+            verifiedProfiles.set(uid, {
+                name: String(profile.name || profile.displayName || '').slice(0, 100),
+                role,
+                isTeacher: ['teacher', 'school_admin', 'tenant_admin', 'super_admin'].includes(role),
+                blocked: profile.suspended === true || profile.locked === true || role === 'parent'
+                    || !['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin'].includes(role)
+            });
+        }).catch(() => {
+            verifiedProfiles.set(uid, null);
+        }).finally(() => {
+            verifiedProfilePending.delete(uid);
+            verifiedProfileCheckedAt.set(uid, Date.now());
+            if (lastParticipantsSnap) processParticipantsSnapshot(lastParticipantsSnap);
+        });
+    });
 }
 
 // 参加者名の表示形式 (映像タイルの名前タグと揃える)
 function formatParticipantName(data) {
-    if (!data || !data.name) return '参加者';
-    return data.isTeacher ? `[先生] ${data.name}` : data.name;
+    if (!data) return '参加者';
+    const effective = effectiveParticipantData(data);
+    return effective.isTeacher ? `[先生] ${effective.name}` : effective.name;
 }
 
 // ストリーム未到達の参加者向けの、名前だけのプレースホルダタイル。
 // PeerJS の stream イベントが来ない参加者 (カメラ・マイクなし等) は映像タイルが
 // 生成されず、参加者数だけ増えて姿が見えない状態になっていたための対処。
 // 映像が届いたら addVideoStream がこのタイルを映像タイルに差し替える。
-function ensurePlaceholderTile(pid, data) {
+function ensurePlaceholderTile(pid, rawData) {
+    const data = effectiveParticipantData(rawData);
     const existing = document.getElementById(`video-wrapper-${pid}`);
     if (existing) {
         // 既存がプレースホルダなら名前表示だけ最新化する (映像タイルには触らない)
         if (existing.dataset.placeholder === '1') {
             const nameEl = document.getElementById(`placeholder-name-${pid}`);
-            if (nameEl) nameEl.textContent = formatParticipantName(data);
+            if (nameEl) nameEl.textContent = formatParticipantName(rawData);
+            existing.classList.toggle('border-2', !!(data && data.isTeacher));
+            existing.classList.toggle('border-yellow-400', !!(data && data.isTeacher));
         }
         return;
     }
@@ -546,13 +792,15 @@ function addVideoStream(pid, stream) {
 
 // 映像タイルの名前タグとカメラ表示を参加者データに合わせる
 // (参加者コレクションの購読から呼ばれる。プレースホルダには触らない)
-function updateTileStreamState(pid, data) {
-    if (!data) return;
+function updateTileStreamState(pid, rawData) {
+    if (!rawData) return;
+    const data = effectiveParticipantData(rawData);
     const wrapper = document.getElementById(`video-wrapper-${pid}`);
     if (!wrapper || wrapper.dataset.placeholder === '1') return;
     const nameTag = wrapper.querySelector('.name-tag');
     if (nameTag) nameTag.textContent = data.isTeacher ? `[先生] ${data.name}` : data.name;
-    if (data.isTeacher) wrapper.classList.add('border-2', 'border-yellow-400');
+    wrapper.classList.toggle('border-2', !!data.isTeacher);
+    wrapper.classList.toggle('border-yellow-400', !!data.isTeacher);
     const video = wrapper.querySelector('video');
     if (video) video.style.display = data.isCameraOn ? 'block' : 'none';
 }
@@ -701,7 +949,7 @@ function hangup() {
     if (myId && channelId) {
         db.collection('meetings').doc(channelId).collection('participants').doc(myId).delete().catch(() => {});
     }
-    if(myStream) myStream.getTracks().forEach(t => t.stop());
+    teardownPeerAndMedia();
     window.close();
     // スクリプトで開いていないタブ (同一タブ遷移で入室した場合) は close() が効かないため、ダッシュボードへ戻る
     setTimeout(() => {
@@ -815,7 +1063,7 @@ function renderParticipantPanel() {
     }
 
     const entries = [];
-    participantsState.forEach((data, pid) => entries.push({ pid, data: data || {}, isSelf: pid === myId }));
+    participantsState.forEach((data, pid) => entries.push({ pid, data: effectiveParticipantData(data || {}), isSelf: pid === myId }));
     // 挙手者はキューの順番どおり一番上。次いで先生、その中で名前順
     entries.sort((a, b) => {
         const qa = handQueueNumbers.get(a.pid) || 0;
@@ -934,6 +1182,8 @@ async function endMeeting() {
         // 効いていない場合に備えて直接も出す。
         if (!meetingEnded) {
             meetingEnded = true;
+            if (presenceHeartbeat) { clearInterval(presenceHeartbeat); presenceHeartbeat = null; }
+            teardownPeerAndMedia();
             const overlay = document.getElementById('meeting-ended-overlay');
             if (overlay) overlay.classList.remove('hidden');
         }
@@ -1014,6 +1264,7 @@ function processParticipantsSnapshot(snap) {
     // 現在参加中 (鮮度内) の集合。待機中・退出済みの参加者は含めない。
     // 人数表示とタイル表示はこの集合で一致させる。
     const freshDocs = snap.docs.filter(d => isPresenceFresh(d.data()));
+    ensureVerifiedProfiles(freshDocs);
     const activeDocs = freshDocs.filter(d => isParticipantActive(d.data()));
     const activeIds = activeDocs.map(d => d.id);
     waitingState.clear();
@@ -1091,6 +1342,7 @@ function processParticipantsSnapshot(snap) {
     cleanupMuteRequests();
 
     renderParticipantPanel();
+    flushPendingIncomingCalls();
 }
 
 // --- 待機室 (ロビー) と入室判定 ---
@@ -1109,12 +1361,18 @@ function computeSelfAdmitted() {
 }
 
 // 参加者文書が「入室済み (タイル・人数に含める)」かどうか
+// M-4: uid の無い文書は入室済みにしない。待機室の先生判定は自己申告の
+// isTeacher ではなく users 文書で検証済みの先生判定のみを使う
+// (検証前は待機扱いになり、検証完了後の再処理で入室済みになる)。
+// 検証済みプロフィールが停止/ロック/保護者/不明ロールなら入室済みにしない。
 function isParticipantActive(data) {
     const uid = participantUid(data);
-    if (uid && meetingDocData && Array.isArray(meetingDocData.removedUids) && meetingDocData.removedUids.includes(uid)) return false;
+    if (!uid || typeof uid !== 'string') return false;
+    if (meetingDocData && Array.isArray(meetingDocData.removedUids) && meetingDocData.removedUids.includes(uid)) return false;
+    const verified = verifiedProfileFor(data);
+    if (verified && verified.blocked) return false;
     if (!meetingLobbyEnabled()) return true;
-    if (!uid) return true; // uid を持たない旧データは従来どおり表示する
-    if (data && data.isTeacher) return true;
+    if (verified && verified.isTeacher) return true;
     if (meetingDocData && meetingDocData.hostUid === uid) return true;
     return admittedUidSet().has(uid);
 }
@@ -1201,6 +1459,7 @@ function handleMeetingDocFeatures(data) {
             }
             const wov = document.getElementById('meeting-waiting-overlay');
             if (wov) wov.classList.add('hidden');
+            teardownPeerAndMedia();
             const ov = document.getElementById('meeting-removed-overlay');
             if (ov) ov.classList.remove('hidden');
         }

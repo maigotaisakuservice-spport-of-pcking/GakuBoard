@@ -3,8 +3,10 @@
 // ============================================================
 // バッチA2（2026-12-03）での変更点
 // 1. 招待フロー（Firestore ルール v3 前提。whitelist 文書ID = メールアドレス）:
-//    - メール+パスワードの新規登録（handleRegister）を追加。アカウント作成「前」に
-//      whitelist/{email} を get して招待を確認し、無ければアカウントを作らない。
+//    - メール+パスワードの新規登録（handleRegister）を追加。アカウントを先に作成し、
+//      認証後に whitelist/{email} を get して招待を確認する。招待が無ければ
+//      作成直後のアカウント自体を削除する（未認証 get への依存を無くすため。
+//      削除に失敗した孤立アカウントは定期パトロールが掃除する）。
 //    - 招待があればプロフィール（users/{uid}）を招待と完全一致する内容で作成し、
 //      招待文書を削除（消費）してからロール別ダッシュボードへ遷移する。
 //    - Google / Microsoft ログインでプロフィールが無い場合は招待を確認し、
@@ -22,11 +24,24 @@
 //      ユーザー指示）。失敗回数は localStorage に保持し、成功でリセットする。
 //    - これはクライアント側の抑止であり、トークンのサーバ側検証は未実装（将来課題）。
 //      本格検証にはサーバ（Functions 等）が必要。
-// 4. ログアウト時（handleLogout）に Firestore のローカルキャッシュを消去する
-//    （共有端末対策: terminate() → clearPersistence() → signOut の順。
-//     消去に失敗してもログアウト自体は止めない）。
+// 4. ログアウト時（handleLogout）に端末内の利用者データを消去する
+//    （共有端末対策: signOut 成功後に Firestore キャッシュ・GAKU-Talk キャッシュ・
+//     下書き・ホワイトボード IndexedDB 等を消去してから遷移する。
+//     signOut に失敗した場合は遷移せずエラーを表示する）。
+//    強制サインアウト（利用停止・緊急ロックアウト・保護者・招待なし等）も
+//    同じ共通消去（forceSignOutWithCleanup）を通す。
 // 5. 既存ユーザーの通常ログインとロール別リダイレクト先は従来通り。
-// 6. 保護者アカウントの廃止（2026-12-09、ユーザー決定）: 第4波で追加した保護者
+// 6. 招待登録のメール確認（2026-12-13、ルール v3.18 H-4 対応）:
+//    メール+パスワード登録は「アカウント作成→招待確認→確認メール送信」で止め、
+//    プロフィール作成はメール確認後のログイン時（redirectBasedOnRole）に行う。
+//    未確認のままログインした場合は確認案内＋再送ボタンを表示し、プロフィール
+//    作成は試みない（既にプロフィールがある既存ユーザーは従来どおり入れる）。
+//    登録時に入力した名前は Auth の displayName に保存して確認後へ引き継ぐ。
+//    Google / Microsoft は従来どおり（プロバイダ側で確認済みのため）。
+// 7. 公開プロフィール（publicProfiles/{uid}）の同期: 会議参加者の氏名・先生
+//    判定を生徒にも表示できるよう、氏名・role・schoolId のみを同校所属者が
+//    読める文書へログイン時に同期する（users 文書全体は開かない）。
+// 8. 保護者アカウントの廃止（2026-12-09、ユーザー決定）: 第4波で追加した保護者
 //    (role 'parent') 対応を撤去した。保護者の招待が残っていてもプロフィールは
 //    作成せず、既存の保護者アカウントでログインした場合は終了の案内を表示して
 //    サインアウトする。保護者は生徒のアカウントから子どもの情報を見る運用に変更。
@@ -316,6 +331,20 @@ function checkCaptchaOrWarn() {
 // auth.js は body 末尾で読み込まれるため、この時点で要素は存在する。
 refreshCaptchaGate();
 
+// 強制サインアウト（共通消去つき）でログイン画面へ戻した直後の理由表示。
+// 消去で Firestore を terminate するため画面を読み直す必要があり、
+// 理由文は sessionStorage 経由で1回だけ引き継ぐ。
+(function () {
+    try {
+        if (!/login\.html$/.test(window.location.pathname)) return;
+        var flash = sessionStorage.getItem('gb-auth-flash');
+        if (flash) {
+            sessionStorage.removeItem('gb-auth-flash');
+            showAuthError(flash);
+        }
+    } catch (e) { /* 表示できなくてもログイン自体は続けられる */ }
+})();
+
 // ------------------------------------------------------------
 // 入力チェック
 // ------------------------------------------------------------
@@ -339,6 +368,20 @@ var LOCKED_MESSAGE = 'このアカウントは緊急停止中です。学校の�
 
 // 保護者アカウント廃止（2026-12-09）の案内文
 var PARENT_ACCOUNT_CLOSED_MESSAGE = '保護者アカウントは終了しました。お子さんのアカウントからご覧ください。';
+
+// プロフィール必須・利用停止・緊急ロックアウト・保護者・不明ロールの共通チェック。
+// 利用可なら null、不可なら利用者に見せる理由文を返す。
+// 各画面（ログイン後の振り分け・GAKU-Talk・プレビュー等）はこの判定を共用し、
+// 画面ごとに条件を書き分けないこと。
+var GB_ALLOWED_ROLES = ['super_admin', 'tenant_admin', 'school_admin', 'teacher', 'student'];
+function checkProfileAccess(profile) {
+    if (!profile) return 'プロフィールが見つかりませんでした。学校の管理者に連絡してください。';
+    if (profile.locked === true) return LOCKED_MESSAGE;
+    if (profile.suspended === true) return SUSPENDED_MESSAGE;
+    if (profile.role === 'parent') return PARENT_ACCOUNT_CLOSED_MESSAGE;
+    if (GB_ALLOWED_ROLES.indexOf(profile.role) === -1) return '不明なロールです。管理者にお問い合わせください。';
+    return null;
+}
 
 // 招待文書（whitelist/{email}）を取得する。無ければ null。
 async function fetchInvite(email) {
@@ -381,6 +424,65 @@ async function createProfileFromInvite(user, invite, name) {
     } catch (e) {
         // 招待の消費に失敗してもプロフィール作成自体は完了しているので進める
         console.warn('Failed to consume invite:', e);
+    }
+}
+
+// メール+パスワードのアカウントか（Google / Microsoft は対象外）
+function isPasswordProviderUser(user) {
+    return !!(user && Array.isArray(user.providerData)
+        && user.providerData.some(function (p) { return p && p.providerId === 'password'; }));
+}
+
+// メール確認案内＋再送ボタンを表示する（login.html の #verify-section）
+function showVerificationNotice() {
+    var section = document.getElementById('verify-section');
+    if (section) section.classList.remove('hidden');
+    showAuthInfo('確認メールを送りました。メール内のリンクを開いてからログインしてください。');
+}
+
+// 確認メールの再送（未確認でログインした状態で押す）
+async function handleResendVerification() {
+    var button = document.getElementById('verify-resend-btn');
+    hideAuthError();
+    hideAuthInfo();
+    var user = auth.currentUser;
+    if (!user) {
+        showAuthError('先にログインしてください。ログイン後に確認メールを再送できます。');
+        return;
+    }
+    try {
+        setAuthBusy(button, true);
+        if (typeof user.reload === 'function') { try { await user.reload(); } catch (e) { /* 再送は続ける */ } }
+        if (user.emailVerified) {
+            showAuthInfo('メールアドレスの確認は完了しています。もう一度ログインしてください。');
+            return;
+        }
+        await user.sendEmailVerification();
+        showAuthInfo('確認メールを再送しました。メール内のリンクを開いてからログインしてください。');
+    } catch (error) {
+        console.error('Resend verification failed:', error);
+        showAuthError('確認メールの再送に失敗しました: ' + authErrorMessageJa(error));
+    } finally {
+        setAuthBusy(button, false);
+    }
+}
+
+// 公開プロフィール（氏名・role・schoolId のみ）を同期する。
+// 会議で生徒が他参加者の氏名・先生判定を表示するための最小限の公開範囲で、
+// users 文書（メール等を含む）は同校生徒には開かない。失敗してもログインは止めない。
+async function syncPublicProfile(user, profile, schoolIdOverride) {
+    try {
+        if (!user || !profile || !profile.role) return;
+        var aff0 = (Array.isArray(profile.affiliations) && profile.affiliations[0]) || {};
+        var schoolId = schoolIdOverride || profile.schoolId || aff0.schoolId || null;
+        await db.collection('publicProfiles').doc(user.uid).set({
+            name: profile.name || user.displayName || '',
+            role: profile.role,
+            schoolId: schoolId,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+    } catch (e) {
+        console.warn('Failed to sync public profile:', e);
     }
 }
 
@@ -453,44 +555,60 @@ async function handleRegister() {
     if (!checkCaptchaOrWarn()) return;
 
     var createdUser = null;
-    var profileCreated = false;
+    var verificationSent = false;
     try {
         setAuthBusy(button, true);
 
-        // 1. アカウント作成「前」に招待を確認する（招待が無ければアカウントを作らない）
-        var invite = await fetchInvite(email);
-        if (!invite) {
+        // 1. アカウントを先に作成し、認証後に招待を確認する
+        //    （未認証で whitelist を読める前提に依存しないため）。
+        var credential = await auth.createUserWithEmailAndPassword(email, password);
+        createdUser = credential.user;
+
+        // 2. 認証済みの状態で招待を確認する。招待が無い・保護者の招待の場合は
+        //    作成直後のアカウント自体を削除し、孤立アカウントを残さない
+        //    （削除に失敗しても定期パトロールがプロフィール無しアカウントを掃除する）。
+        var invite = await fetchInvite(createdUser.email || email);
+        if (!invite || invite.role === 'parent') {
+            var rejectMessage = !invite ? NOT_INVITED_MESSAGE : PARENT_ACCOUNT_CLOSED_MESSAGE;
+            try { await createdUser.delete(); } catch (e) {
+                console.warn('Failed to delete uninvited account:', e);
+                try { await auth.signOut(); } catch (e2) { /* 無視 */ }
+            }
+            // ログイン画面に留まって再試行できるよう Firestore 消去だけ省く
+            await clearLocalUserData({ skipFirestore: true });
+            createdUser = null; // 削除済み（catch 側の孤立アカウント掃除を二重に走らせない）
             var captchaJustShown = recordAuthFailure();
-            showAuthError(NOT_INVITED_MESSAGE
+            showAuthError(rejectMessage
                 + (captchaJustShown ? ' ロボット認証が表示されました。完了してから再度お試しください。' : ''));
             resetCaptcha();
             return;
         }
-        // 保護者アカウントは廃止済み。保護者の招待が残っていても登録は受け付けない。
-        if (invite.role === 'parent') {
-            recordAuthFailure();
-            showAuthError(PARENT_ACCOUNT_CLOSED_MESSAGE);
-            resetCaptcha();
-            return;
+
+        // 3. 名前を Auth の displayName に保存し（確認後のログインでプロフィール
+        //    作成に使う）、確認メールを送る。プロフィールはここでは作らない
+        //    （ルール v3.18: 招待経由の本人作成は email_verified 必須）。
+        try { await createdUser.updateProfile({ displayName: name }); } catch (e) {
+            console.warn('Failed to save display name:', e);
         }
-
-        // 2. アカウント作成
-        var credential = await auth.createUserWithEmailAndPassword(email, password);
-        createdUser = credential.user;
-
-        // 3. プロフィールを招待と完全一致する内容で作成し、招待を消費する
-        await createProfileFromInvite(createdUser, invite, name);
-        profileCreated = true;
+        await createdUser.sendEmailVerification();
+        verificationSent = true;
         recordAuthSuccess();
 
-        // 4. ロール別ダッシュボードへ
-        await redirectBasedOnRole(false);
+        // 4. 確認リンクを開いてからログインしてもらうため、いったんサインアウトする
+        try { await auth.signOut(); } catch (e) { /* 案内表示は続ける */ }
+        await clearLocalUserData({ skipFirestore: true });
+        createdUser = null; // アカウントは残す（catch 側の削除を走らせない）
+        showVerificationNotice();
+        resetCaptcha();
     } catch (error) {
         console.error("Registration failed:", error);
-        // アカウントだけ作れてプロフィールが作れなかった場合は、孤立アカウントを残さないよう削除を試みる
-        if (createdUser && !profileCreated) {
+        // アカウントだけ作れて確認メールも送れなかった場合は、孤立アカウントを残さないよう削除を試みる
+        // （確認メール送信済みならアカウントは残し、再送・ログインで続きができる）
+        if (createdUser && !verificationSent) {
             try { await createdUser.delete(); } catch (e) { console.warn('Failed to delete orphan account:', e); }
             try { await auth.signOut(); } catch (e) { /* 無視 */ }
+            // ログイン画面に留まって再試行できるよう Firestore 消去だけ省く
+            await clearLocalUserData({ skipFirestore: true });
         }
         var captchaJustShownOnError = recordAuthFailure();
         showAuthError('登録に失敗しました: ' + authErrorMessageJa(error)
@@ -584,23 +702,32 @@ async function redirectBasedOnRole(deleteUninvited) {
         let userDoc = await db.collection('users').doc(user.uid).get();
 
         if (!userDoc.exists) {
+            // メール+パスワード登録で未確認の間はプロフィール作成を試みない
+            // （ルールでも拒否される）。確認案内＋再送ボタンを出して止める。
+            // 既にプロフィールがある既存ユーザーはこの分岐に入らないため影響なし。
+            if (isPasswordProviderUser(user)) {
+                if (typeof user.reload === 'function') { try { await user.reload(); } catch (e) { /* 判定は続ける */ } }
+                if (!user.emailVerified) {
+                    showVerificationNotice();
+                    return;
+                }
+            }
 
             // 招待は文書ID = メールアドレスで get する（ルール v3 前提）
             const invite = await fetchInvite(user.email);
 
             if (invite && invite.role === 'parent') {
                 // 保護者アカウントは廃止済み。招待が残っていてもプロフィールは作成しない。
+                var parentAccountDeleted = false;
                 if (deleteUninvited) {
                     try {
                         await user.delete();
+                        parentAccountDeleted = true;
                     } catch (e) {
                         console.warn('Failed to delete parent-invited account:', e);
-                        await auth.signOut();
                     }
-                } else {
-                    await auth.signOut();
                 }
-                showAuthError(PARENT_ACCOUNT_CLOSED_MESSAGE);
+                await forceSignOutWithCleanup(PARENT_ACCOUNT_CLOSED_MESSAGE, { alreadySignedOut: parentAccountDeleted });
                 return;
             }
 
@@ -610,38 +737,33 @@ async function redirectBasedOnRole(deleteUninvited) {
                 // Re-fetch to confirm
                 userDoc = await db.collection('users').doc(user.uid).get();
             } else {
+                var uninvitedAccountDeleted = false;
                 if (deleteUninvited) {
                     // 招待されていないアカウントは残さない（作成直後なので本人の操作として削除できる）
                     try {
                         await user.delete();
+                        uninvitedAccountDeleted = true;
                     } catch (e) {
                         console.warn('Failed to delete uninvited account:', e);
-                        await auth.signOut();
                     }
-                } else {
-                    await auth.signOut();
                 }
-                showAuthError(NOT_INVITED_MESSAGE);
+                await forceSignOutWithCleanup(NOT_INVITED_MESSAGE, { alreadySignedOut: uninvitedAccountDeleted });
                 return;
             }
         }
 
         const userData = userDoc.data();
 
-        // 緊急ロックアウト中のアカウントは、役割を問わずここで止める
-        // (アカウント無効化が間に合っていない場合の保険)
-        if (userData.locked === true) {
-            try { await auth.signOut(); } catch (e) { /* メッセージ表示は続ける */ }
-            showAuthError(LOCKED_MESSAGE);
+        // 緊急ロックアウト・利用停止・保護者・不明ロールは、役割を問わずここで止める
+        // (アカウント無効化が間に合っていない場合の保険。判定は共通チェックに集約)
+        const accessBlockReason = checkProfileAccess(userData);
+        if (accessBlockReason) {
+            await forceSignOutWithCleanup(accessBlockReason);
             return;
         }
 
-        // 利用停止中のアカウントは、役割を問わずここで止める
-        if (userData.suspended === true) {
-            try { await auth.signOut(); } catch (e) { /* メッセージ表示は続ける */ }
-            showAuthError(SUSPENDED_MESSAGE);
-            return;
-        }
+        // 公開プロフィール（氏名・role・schoolId のみ）を同期する
+        await syncPublicProfile(user, userData);
 
         const role = userData.role;
 
@@ -661,15 +783,10 @@ async function redirectBasedOnRole(deleteUninvited) {
             case 'student':
                 window.location.href = 'student-dashboard.html';
                 break;
-            case 'parent':
-                // 保護者アカウントは 2026-12-09 に廃止した。保護者ホームへは遷移せず、
-                // 終了の案内を表示してサインアウトする。
-                await auth.signOut();
-                showAuthError(PARENT_ACCOUNT_CLOSED_MESSAGE);
-                break;
             default:
+                // parent・不明ロールは上の共通チェックで弾かれるため通常ここには来ない
                 console.error("Unknown role:", role);
-                showAuthError('不明なロールです。管理者にお問い合わせください。');
+                await forceSignOutWithCleanup('不明なロールです。管理者にお問い合わせください。');
         }
 
     } catch (error) {
@@ -679,80 +796,152 @@ async function redirectBasedOnRole(deleteUninvited) {
 }
 
 // ------------------------------------------------------------
-// Logout function (to be used in dashboards)
-// 共有端末対策: Firestore のローカルキャッシュ（オフライン永続化）を消してからサインアウトする。
-// 消去に失敗してもログアウト自体は止めない。
+// 端末内の利用者データの共通消去（共有端末対策）
+// ログアウト・強制サインアウトのどちらもここを通す。
+// 消すもの:
+//   - Firestore のローカルキャッシュ（terminate → clearPersistence）
+//   - GAKU-Talk キャッシュ・よく使う絵文字 (gakutalk:*)
+//   - GAKU-Talk の下書き (gtdraft:*、未送信文が残るため)
+//   - SOS の再送待ち記録 (gb-sos-last-sent:*)
+//   - ホワイトボードの IndexedDB (GakuBoardDB、ボードのスナップショット)
+// 消さないもの: 文字サイズ・会議の音声設定などの端末設定、
+//   hCaptcha の失敗回数（消すと Bot 抑止がリセットされてしまうため）。
+// 消去に失敗しても呼び出し側のサインアウト自体は止めない。
 // ------------------------------------------------------------
-async function handleLogout() {
-    // GAKU-Talk のキャッシュ (gakutalk:<種別>:<uid>) も消す。先読み・本体の
-    // キャッシュは localStorage にも保存されるため、両ストレージ分を消去する。
-    // キーは uid 付きのため他ユーザーのデータは混ざらないが、共有端末対策として明示的に消去する。
-    // なお 'gakutalk:recentEmojis' (よく使う絵文字) はキャッシュではないため消さない。
-    const gtCacheKinds = ['profile', 'groups', 'unread'];
-    const isGtCacheKey = k => gtCacheKinds.some(kind => k.indexOf('gakutalk:' + kind + ':') === 0);
+function deleteIndexedDbByName(name) {
+    return new Promise(function (resolve) {
+        var settled = false;
+        var done = function () { if (!settled) { settled = true; resolve(); } };
+        try {
+            if (typeof indexedDB === 'undefined') { done(); return; }
+            var request = indexedDB.deleteDatabase(name);
+            request.onsuccess = done;
+            request.onerror = done;
+            // 別タブ（ホワイトボード等）が開いていると blocked になる。
+            // 削除は接続が閉じれば進むため、ここでは長く待たずに進める。
+            request.onblocked = function () { setTimeout(done, 2000); };
+            setTimeout(done, 3000);
+        } catch (e) { done(); }
+    });
+}
+
+// options.skipFirestore: ログイン画面に留まったまま再試行させる経路用。
+// Firestore を terminate すると読み直すまで使えなくなるため、その場合だけ省く
+// （キー・IndexedDB の消去は行う）。
+async function clearLocalUserData(options) {
+    var opts = options || {};
+    var userDataKeyPrefixes = ['gakutalk:', 'gtdraft:', 'gb-sos-last-sent:'];
+    var isUserDataKey = function (k) {
+        return !!k && userDataKeyPrefixes.some(function (p) { return k.indexOf(p) === 0; });
+    };
+    [window.sessionStorage, window.localStorage].forEach(function (storage) {
+        try {
+            Object.keys(storage).forEach(function (k) { if (isUserDataKey(k)) storage.removeItem(k); });
+        } catch (e) { /* 使えない環境では無視 */ }
+    });
+
+    // ホワイトボードのスナップショット (whiteboard.html の GakuBoardDB)。
+    // 将来 DB 名が増えても拾えるよう、列挙できる環境では名前で絞って消す。
+    var idbNames = ['GakuBoardDB'];
     try {
-        Object.keys(sessionStorage).forEach(k => { if (isGtCacheKey(k)) sessionStorage.removeItem(k); });
-    } catch (e) { /* 無視 */ }
-    try {
-        Object.keys(localStorage).forEach(k => { if (isGtCacheKey(k)) localStorage.removeItem(k); });
-    } catch (e) { /* 無視 */ }
+        if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
+            var dbs = await indexedDB.databases();
+            (dbs || []).forEach(function (d) {
+                if (d && d.name && /gaku|whiteboard/i.test(d.name) && idbNames.indexOf(d.name) === -1) {
+                    idbNames.push(d.name);
+                }
+            });
+        }
+    } catch (e) { /* 列挙できない環境では既知の名前だけ消す */ }
+    await Promise.all(idbNames.map(deleteIndexedDbByName));
 
     try {
-        if (window.db) {
-            try {
-                await db.terminate();
-                if (typeof db.clearPersistence === 'function') {
-                    await db.clearPersistence();
-                } else if (typeof firebase !== 'undefined' && firebase.firestore && typeof firebase.firestore().clearPersistence === 'function') {
-                    await firebase.firestore().clearPersistence();
-                }
-            } catch (e) {
-                console.warn('Failed to clear Firestore local cache on logout:', e);
+        if (!opts.skipFirestore && window.db) {
+            await db.terminate();
+            if (typeof db.clearPersistence === 'function') {
+                await db.clearPersistence();
+            } else if (typeof firebase !== 'undefined' && firebase.firestore && typeof firebase.firestore().clearPersistence === 'function') {
+                await firebase.firestore().clearPersistence();
             }
         }
     } catch (e) {
-        console.warn('Logout cache-clear step failed:', e);
+        console.warn('Failed to clear Firestore local cache:', e);
     }
+}
 
+// 強制サインアウト（利用停止・緊急ロックアウト・保護者・招待なし・不明ロール）。
+// signOut → 共通消去 → ログイン画面へ戻し、理由を1回だけ表示する。
+// signOut に失敗した場合は遷移せずエラーを表示する（消去もしない。
+// セッションが残っている状態でキャッシュだけ消すと画面が壊れるため）。
+// options.alreadySignedOut: アカウント削除済み等で既にサインアウト状態の場合 true。
+async function forceSignOutWithCleanup(message, options) {
+    var opts = options || {};
+    if (!opts.alreadySignedOut) {
+        try {
+            await auth.signOut();
+        } catch (error) {
+            console.error('Forced sign-out failed:', error);
+            showAuthError((message ? message + '\n' : '')
+                + 'サインアウトに失敗しました。通信環境を確認して、ページを再読み込みしてください。');
+            return false;
+        }
+    }
+    await clearLocalUserData();
+    try {
+        if (message) sessionStorage.setItem('gb-auth-flash', message);
+    } catch (e) { /* 理由表示は補助。遷移は続ける */ }
+    window.location.href = 'login.html';
+    return true;
+}
+
+// ------------------------------------------------------------
+// Logout function (to be used in dashboards)
+// signOut が成功してから共通消去を行い、ログイン画面へ遷移する。
+// signOut に失敗した場合は遷移せずエラーを表示する（セッションは残るため
+// そのまま再試行できる）。
+// ------------------------------------------------------------
+var _logoutInProgress = false;
+async function handleLogout() {
+    if (_logoutInProgress) return;
+    _logoutInProgress = true;
     try {
         await auth.signOut();
     } catch (error) {
-        console.error("Logout failed:", error);
+        console.error('Logout failed:', error);
+        _logoutInProgress = false;
+        showAuthError('ログアウトに失敗しました。通信環境を確認して、もう一度お試しください。');
+        return;
     }
+    await clearLocalUserData();
     window.location.href = 'login.html';
 }
 
 // ------------------------------------------------------------
-// 利用停止 (suspended)・緊急ロックアウト (locked) の共通ブロック（全画面）
-// auth.js を読み込む全画面で、サインイン中のプロフィールに
-// suspended / locked === true が付いていたら、メッセージを表示してサインアウトし
-// ログイン画面へ戻す。判定はこの 1 か所に集約する（各ダッシュボード側の
-// 個別チェックは不要）。ログイン画面自体は redirectBasedOnRole 側で判定する
-// ため、ここでは対象外にする。
+// プロフィール必須・利用停止・緊急ロックアウト・保護者・不明ロールの
+// 共通ブロック（auth.js を読み込む全画面）
+// サインイン中のプロフィールが共通チェックに引っかかったら、共通消去つきで
+// 強制サインアウトしログイン画面へ戻す（理由はログイン画面で表示）。
+// ログイン画面自体は redirectBasedOnRole 側で判定するため対象外。
+// 描画前に自前で同じ共通チェックを行う画面（GAKU-Talk）は、読み込み前に
+// window.__gbOwnAccessCheck = true を立てて二重実行を避けること。
 // ------------------------------------------------------------
 (function () {
     if (typeof window === 'undefined' || !window.__firebaseReady || typeof window.__firebaseReady.then !== 'function') return;
     if (/login\.html$/.test(window.location.pathname)) return;
+    if (window.__gbOwnAccessCheck) return;
     window.__firebaseReady.then(function () {
         if (typeof auth === 'undefined' || typeof db === 'undefined') return;
         auth.onAuthStateChanged(async function (user) {
             if (!user) return;
             try {
                 var doc = await db.collection('users').doc(user.uid).get();
-                if (doc.exists && doc.data().locked === true) {
-                    alert(LOCKED_MESSAGE);
-                    try { await auth.signOut(); } catch (e) { /* 遷移は続ける */ }
-                    window.location.href = 'login.html';
-                    return;
-                }
-                if (doc.exists && doc.data().suspended === true) {
-                    alert(SUSPENDED_MESSAGE);
-                    try { await auth.signOut(); } catch (e) { /* 遷移は続ける */ }
-                    window.location.href = 'login.html';
+                var blockReason = checkProfileAccess(doc.exists ? doc.data() : null);
+                if (blockReason) {
+                    await forceSignOutWithCleanup(blockReason);
                 }
             } catch (e) {
                 // 判定に失敗しても画面は止めない（通信復旧後の再読み込みで再判定される）
-                console.warn('suspended check failed:', e);
+                console.warn('profile access check failed:', e);
             }
         });
     }).catch(function () { /* 初期化失敗時の表示は firebase-ready 側に任せる */ });

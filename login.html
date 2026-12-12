@@ -21,8 +21,8 @@
     <meta charset="UTF-8">
     <title>ログイン | GakuBoard</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
     <link rel="stylesheet" href="css/common.css">
     <script src="js/display-settings.js"></script>
     <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
@@ -87,7 +87,7 @@
 
         <!-- ===== 新規登録（招待必須） ===== -->
         <div id="register-section" class="space-y-4 hidden">
-            <p class="text-sm text-gray-600">管理者からの招待を受けた方のみ登録できます。招待されたメールアドレスで登録してください。</p>
+            <p class="text-sm text-gray-600">管理者からの招待を受けた方のみ登録できます。招待されたメールアドレスで登録してください。登録後、確認メールが届きます。メール内のリンクを開いてからログインしてください。</p>
             <div>
                 <label for="reg-name" class="block text-gray-700 text-sm font-bold mb-2">名前 <span class="text-red-500">*</span></label>
                 <input type="text" id="reg-name" required placeholder="例: 山田 太郎" autocomplete="name" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
@@ -109,6 +109,14 @@
                 既にアカウントをお持ちの方は
                 <a href="#" onclick="toggleAuthMode(event, false)" class="text-blue-600 hover:underline font-bold">ログインはこちら</a>
             </div>
+        </div>
+
+        <!-- ===== メール確認案内（未確認でログインした場合に js/auth.js が表示） ===== -->
+        <div id="verify-section" class="hidden space-y-4 mt-6 border-t pt-4">
+            <p class="text-sm text-gray-600">メールアドレスの確認が終わっていません。確認メール内のリンクを開いてから、もう一度ログインしてください。メールが届いていない場合は再送できます。</p>
+            <button id="verify-resend-btn" onclick="handleResendVerification()" class="w-full bg-blue-600 text-white font-bold py-2 px-4 rounded hover:bg-blue-700 transition disabled:opacity-50">
+                確認メールを再送する
+            </button>
         </div>
 
         <!-- ===== hCaptcha（ログイン/登録 共通） =====

@@ -1,10 +1,20 @@
 // escape.js 未読込ページでも安全側に倒すためのフォールバック (通常は js/escape.js が先に読まれる)
 if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
     window.escapeHtml = function (v) { if (v === null || v === undefined) return ''; return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\//g, '&#x2F;'); };
-    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).trim(); return /^(https?:\/\/|\/|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
+    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).trim(); if (/^[\/\\]{2}/.test(u)) return '#'; return /^(https?:\/\/|\/|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
 }
 // js/profile-setup.js
 // Handles the "Tell me about yourself" initial setup flow
+//
+// セキュリティ方針 (H-3):
+// - 所属クラス・出席番号は招待／管理者が決めるもので、本人が自己申告で
+//   付け替えられないよう読み取り専用表示にする。保存時も affiliations /
+//   classId / attendanceNumber は一切書き込まない (管理者の変更を上書きしない)。
+// - 氏名も、既に登録されている場合は読み取り専用。未登録 (空・仮名) の
+//   初回だけ入力できる。
+// - 本人が編集できるのはふりがな (と初回氏名) のみ。
+// - 所属が未設定のまま招待された場合 (クラスなし招待) は、その旨と
+//   管理者への連絡を案内する。自己申告で所属を付ける経路は残さない。
 
 async function checkAndShowProfileSetup(user, db, force = false) {
     if (!user) return;
@@ -17,9 +27,6 @@ async function checkAndShowProfileSetup(user, db, force = false) {
 
         const data = doc.data();
 
-        // Check if profile is complete
-        // Criteria: Has Name, Kana, and at least one Affiliation (if student/teacher)
-        // We use a flag 'isProfileComplete' for efficiency, but fallback to checking fields.
         if (!force && data.isProfileComplete === true) {
             return;
         }
@@ -33,9 +40,18 @@ async function checkAndShowProfileSetup(user, db, force = false) {
 }
 
 function showProfileModal(userDocRef, userData, db) {
-    // 1. Create Modal HTML
     const modalId = 'profile-setup-modal';
     if (document.getElementById(modalId)) return; // Already showing
+
+    // 氏名が未登録 (空、または OAuth 初回登録時の仮名) の場合だけ初回入力を許す
+    const existingName = (userData.name || '').trim();
+    const nameEditable = !existingName || existingName === 'No Name';
+
+    // 表示する所属 (読み取り専用)。affiliations が無く旧 classId だけある場合はそれを表示する。
+    let affiliations = (userData.affiliations || []).filter(a => a && typeof a.classId === 'string' && a.classId);
+    if (affiliations.length === 0 && userData.classId) {
+        affiliations = [{ classId: userData.classId, yearType: 'current', attendanceNumber: userData.attendanceNumber }];
+    }
 
     const modal = document.createElement('div');
     modal.id = modalId;
@@ -50,7 +66,10 @@ function showProfileModal(userDocRef, userData, db) {
                 <div class="grid grid-cols-2 gap-4">
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-1">名前 (姓・名)</label>
-                        <input type="text" id="setup-name" value="${escapeHtml(userData.name || '')}" class="w-full border p-2 rounded bg-gray-50">
+                        <input type="text" id="setup-name" value="${nameEditable ? '' : escapeHtml(existingName)}" ${nameEditable ? '' : 'readonly'} class="w-full border p-2 rounded ${nameEditable ? '' : 'bg-gray-100 text-gray-600'}">
+                        <p class="text-xs text-gray-500 mt-1">${nameEditable
+                            ? '※ 氏名は初回だけ入力できます。保存後の変更は学校の管理者に連絡してください。'
+                            : '※ 氏名の変更は学校の管理者に連絡してください。'}</p>
                     </div>
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-1">名前 (ふりがな)</label>
@@ -58,19 +77,12 @@ function showProfileModal(userDocRef, userData, db) {
                     </div>
                 </div>
 
-                <!-- Affiliations Section -->
+                <!-- Affiliations Section (読み取り専用) -->
                 <div>
-                    <div class="flex justify-between items-center mb-2">
-                        <label class="block text-gray-700 text-sm font-bold">クラスと出席番号</label>
-                        <button type="button" id="add-affiliation-btn" class="text-blue-600 text-sm hover:underline">+ 所属を追加</button>
-                    </div>
-
-                    <div id="affiliations-list" class="space-y-3">
-                        <!-- Dynamic Rows will go here -->
-                    </div>
+                    <label class="block text-gray-700 text-sm font-bold mb-2">クラスと出席番号</label>
+                    <div id="affiliations-list" class="space-y-3"></div>
                     <p class="text-xs text-gray-500 mt-2">
-                        ※「年度」は「現在の年度」か「無期限」から選択します。<br>
-                        ※ 部活動などは「無期限」を選択してください。
+                        ※ 所属クラスと出席番号は学校が登録するものです。間違っている場合は学校の管理者に連絡してください。
                     </p>
                 </div>
 
@@ -115,185 +127,73 @@ function showProfileModal(userDocRef, userData, db) {
         renderFsBtns();
     }
 
-    // 2. Load Class Options
-    // We need to fetch all classes in the school to populate the dropdowns
-    // Optimally, we filter this somewhat, but for now fetch all school classes.
-    let schoolClasses = [];
-    const schoolId = userData.schoolId;
-
-    if (schoolId) {
-        db.collection('classes').where('schoolId', '==', schoolId).get().then(snap => {
-            snap.forEach(d => schoolClasses.push({ id: d.id, ...d.data() }));
-
-            // Add initial row based on existing classId if any
-            if (userData.classId) {
-                // If user has old 'classId', map it to first row
-                const cls = schoolClasses.find(c => c.id === userData.classId);
-                const yearType = cls && cls.termType === 'indefinite' ? 'indefinite' : 'current'; // termType 未設定の既存クラスは年度制として扱う
-                addAffiliationRow(userData.classId, yearType, userData.attendanceNumber || '');
-            } else if (userData.affiliations && userData.affiliations.length > 0) {
-                // If user already has array (re-editing)
-                userData.affiliations.forEach(aff => {
-                    addAffiliationRow(aff.classId, aff.yearType || 'current', aff.attendanceNumber);
-                });
-            } else {
-                // Default empty row
-                addAffiliationRow();
+    // 所属を読み取り専用で表示する。クラス名は所属分だけ取得する
+    // (学校の全クラス一覧は取得しない)。
+    const listEl = document.getElementById('affiliations-list');
+    if (affiliations.length === 0) {
+        const notice = document.createElement('div');
+        notice.className = 'bg-yellow-50 border border-yellow-200 text-yellow-800 text-sm rounded p-3';
+        notice.textContent = '所属クラスが未設定です。所属が必要な場合は、学校の管理者に連絡して登録してもらってください。';
+        listEl.appendChild(notice);
+    } else {
+        affiliations.forEach(aff => {
+            const row = document.createElement('div');
+            row.className = 'flex gap-2 items-center bg-gray-100 p-3 rounded border text-sm text-gray-700';
+            const classNameEl = document.createElement('span');
+            classNameEl.className = 'flex-grow font-bold';
+            classNameEl.textContent = '読み込み中...';
+            row.appendChild(classNameEl);
+            if (aff.yearType) {
+                const yearEl = document.createElement('span');
+                yearEl.className = 'text-xs text-gray-500';
+                yearEl.textContent = aff.yearType === 'indefinite' ? '無期限' : '現在の年度';
+                row.appendChild(yearEl);
             }
+            const numEl = document.createElement('span');
+            numEl.className = 'text-gray-600';
+            numEl.textContent = (aff.attendanceNumber !== undefined && aff.attendanceNumber !== null && aff.attendanceNumber !== '')
+                ? '出席番号: ' + aff.attendanceNumber
+                : '出席番号: 未設定';
+            row.appendChild(numEl);
+            listEl.appendChild(row);
+
+            db.collection('classes').doc(aff.classId).get().then(clsDoc => {
+                classNameEl.textContent = clsDoc.exists
+                    ? (clsDoc.data().name || 'クラス名未設定')
+                    : 'クラスが見つかりません（学校の管理者に連絡してください）';
+            }).catch(() => {
+                classNameEl.textContent = 'クラス名を取得できませんでした';
+            });
         });
     }
-
-    // 3. Helper to add row
-    function addAffiliationRow(selectedClassId = '', selectedYearType = 'current', attendanceNum = '') {
-        const container = document.getElementById('affiliations-list');
-        const rowId = 'aff-row-' + new Date().getTime() + Math.random();
-
-        const div = document.createElement('div');
-        div.className = "flex gap-2 items-start bg-gray-50 p-3 rounded border relative group";
-        div.id = rowId;
-
-        // Year Type Select
-        const yearSelect = `
-            <select class="border p-2 rounded text-sm w-32 year-type-select" onchange="filterClasses('${rowId}')">
-                <option value="current" ${selectedYearType === 'current' ? 'selected' : ''}>現在の年度</option>
-                <option value="indefinite" ${selectedYearType === 'indefinite' ? 'selected' : ''}>無期限</option>
-            </select>
-        `;
-
-        // Class Select
-        const classSelect = `
-            <select class="border p-2 rounded text-sm flex-grow class-select">
-                <option value="">クラスを選択</option>
-                <!-- Options populated by JS -->
-            </select>
-        `;
-
-        // Attendance Number
-        const numberInput = `
-            <input type="text" placeholder="出席番号" value="${escapeHtml(attendanceNum)}" class="border p-2 rounded text-sm w-20 attendance-input">
-        `;
-
-        // Delete Button
-        const deleteBtn = `
-            <button onclick="document.getElementById('${rowId}').remove()" class="text-red-400 hover:text-red-600 text-lg px-2 ml-2">&times;</button>
-        `;
-
-        div.innerHTML = yearSelect + classSelect + numberInput + deleteBtn;
-        container.appendChild(div);
-
-        // Populate Options immediately
-        const selectEl = div.querySelector('.class-select');
-        populateClassOptions(selectEl, selectedYearType, selectedClassId);
-    }
-
-    // Make global for inline onclick
-    window.filterClasses = function(rowId) {
-        const row = document.getElementById(rowId);
-        const yearType = row.querySelector('.year-type-select').value;
-        const classSelect = row.querySelector('.class-select');
-        populateClassOptions(classSelect, yearType, '');
-    };
-
-    function populateClassOptions(selectEl, yearType, selectedId) {
-        selectEl.innerHTML = '<option value="">クラスを選択</option>';
-
-        // Filter logic
-        const filtered = schoolClasses.filter(c => {
-            if (yearType === 'indefinite') {
-                // Match explicit indefinite OR type=club
-                return c.termType === 'indefinite' || c.type === 'club';
-            } else {
-                // 'current'
-                return c.termType !== 'indefinite' && c.type !== 'club';
-            }
-        });
-
-        // Always add "No Affiliation" option if indefinite? Or just allow empty?
-        if (yearType === 'indefinite') {
-            const opt = document.createElement('option');
-            opt.value = "none";
-            opt.textContent = "無所属";
-            selectEl.appendChild(opt);
-        }
-
-        filtered.forEach(c => {
-            const opt = document.createElement('option');
-            opt.value = c.id;
-            opt.textContent = c.name;
-            if (c.id === selectedId) opt.selected = true;
-            selectEl.appendChild(opt);
-        });
-    }
-
-    // 4. Bind Events
-    document.getElementById('add-affiliation-btn').onclick = () => addAffiliationRow();
 
     document.getElementById('save-profile-btn').onclick = async () => {
-        const name = document.getElementById('setup-name').value.trim();
         const kana = document.getElementById('setup-kana').value.trim();
+        const name = document.getElementById('setup-name').value.trim();
 
-        if (!name || !kana) {
-            document.getElementById('setup-error').textContent = "名前とふりがなは必須です";
+        if (!kana || (nameEditable && !name)) {
+            document.getElementById('setup-error').textContent = nameEditable ? "名前とふりがなは必須です" : "ふりがなは必須です";
             document.getElementById('setup-error').classList.remove('hidden');
             return;
-        }
-
-        // Collect Affiliations
-        const rows = document.querySelectorAll('#affiliations-list > div');
-        const affiliations = [];
-
-        // Validation for Affiliations
-        let validAff = true;
-
-        rows.forEach(row => {
-            const classId = row.querySelector('.class-select').value;
-            const yearType = row.querySelector('.year-type-select').value;
-            const attNumRaw = row.querySelector('.attendance-input').value.trim();
-            // 出席番号は数値 or null に統一する (空欄・不正値で文字列や NaN を保存しない)
-            const attNumParsed = attNumRaw === '' ? null : parseInt(attNumRaw, 10);
-            const attNum = (attNumParsed === null || isNaN(attNumParsed)) ? null : attNumParsed;
-
-            if (classId && classId !== 'none') {
-                // schoolId と role も含める (auth.js の buildProfileData と同じ形)。
-                // schoolId が無いと、トップレベル schoolId が null のユーザーで
-                // gakutalk.js の affiliations フォールバックが効かなくなる。
-                const cls = schoolClasses.find(c => c.id === classId);
-                affiliations.push({
-                    schoolId: (cls && cls.schoolId) || userData.schoolId || null,
-                    classId: classId,
-                    role: userData.role || null,
-                    yearType: yearType,
-                    attendanceNumber: attNum
-                });
-            }
-        });
-
-        // Requirement: At least one affiliation?
-        // User didn't strictly say so, but usually yes.
-        // If "No Affiliation" is selected, the array might be empty.
-        if (affiliations.length === 0) {
-            if(!(await showConfirm("クラスが登録されていませんがよろしいですか？"))) return;
         }
 
         const saveBtn = document.getElementById('save-profile-btn');
         if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中...'; }
         try {
-            await userDocRef.update({
-                name: name,
+            // 本人が書き換えられるのはふりがなと初回氏名だけ。
+            // 所属・出席番号・登録済み氏名はここでは一切書き込まない。
+            const update = {
                 kana: kana,
-                affiliations: affiliations,
                 isProfileComplete: true,
-                updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-
-                // BACKWARD COMPATIBILITY: Set primary classId to the first 'current' affiliation
-                classId: affiliations.find(a => a.yearType === 'current')?.classId || null,
-                attendanceNumber: affiliations.find(a => a.yearType === 'current')?.attendanceNumber || null
-            });
+                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+            };
+            if (nameEditable) update.name = name;
+            await userDocRef.update(update);
 
             await showDialog("プロフィールを保存しました");
             modal.remove();
 
-            // Reload page to reflect changes (e.g. dashboards need to reload data based on new class)
+            // Reload page to reflect changes
             window.location.reload();
 
         } catch (e) {

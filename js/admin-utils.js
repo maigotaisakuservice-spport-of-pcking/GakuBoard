@@ -300,9 +300,19 @@ window.gbAudit = gbAudit;
 
 // --- CSV ダウンロード (第3波-b) ---
 // rows: 2次元配列 (1行目が見出し)。UTF-8 BOM 付きで Excel でも文字化けしない。
+// 数式インジェクション対策込みの共通実装は js/escape.js の gbCsvCell。
+// このファイルの関数宣言が window.gbCsvCell を上書きするため、
+// 共通実装への参照は宣言前に捕捉しておく (全ページで escape.js が先に読まれる)。
+const __gbCsvCellShared = (typeof window !== 'undefined' && typeof window.gbCsvCell === 'function')
+    ? window.gbCsvCell : null;
 function gbCsvCell(v) {
-    const s = (v === null || v === undefined) ? '' : String(v);
-    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    if (__gbCsvCellShared) return __gbCsvCellShared(v);
+    // escape.js が読まれていない場合のフォールバック (共通実装と同じ判定)
+    let s = (v === null || v === undefined) ? '' : String(v);
+    const dangerous = /^[=+\-@\t\r|%]/.test(s) || /^ +[=+\-@|%]/.test(s);
+    const pureNumber = /^[+-]?(\d+\.?\d*|\.\d+)$/.test(s.trim());
+    if (dangerous && !pureNumber) s = "'" + s;
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 
 function gbDownloadCsv(filename, rows) {

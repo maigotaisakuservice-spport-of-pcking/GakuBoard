@@ -1,7 +1,7 @@
 // escape.js 未読込ページでも安全側に倒すためのフォールバック (通常は js/escape.js が先に読まれる)
 if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
     window.escapeHtml = function (v) { if (v === null || v === undefined) return ''; return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\//g, '&#x2F;'); };
-    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).trim(); return /^(https?:\/\/|\/|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
+    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).trim(); if (/^[\/\\]{2}/.test(u)) return '#'; return /^(https?:\/\/|\/|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
 }
 // js/teacher-dashboard.js
 
@@ -645,7 +645,7 @@ auth.onAuthStateChanged(async user => {
             // AI が使えない場合もボタンは隠さず、無効化して理由を表示する
             // （隠すと「ボタンが無い」ように見えて原因が分からないため）。
             try {
-                const aiConfig = await AIService.getConfig(data.tenantId);
+                const aiConfig = await AIService.checkAvailability(data.tenantId);
                 setAiDraftAvailability(aiConfig);
             } catch(e) {
                 setAiDraftAvailability({ enabled: false, message: 'AIの設定を確認できませんでした。通信環境を確認してください。' });
@@ -838,7 +838,9 @@ function loadWhiteboards() {
         snap.forEach(doc => {
             const data = doc.data();
             const div = document.createElement('div'); div.className = "flex justify-between items-center bg-indigo-50 p-2 rounded-lg border border-indigo-100";
-            div.innerHTML = `<span class="text-sm font-bold text-indigo-800 truncate flex-grow mr-2">${escapeHtml(data.name)}</span><button onclick="joinWhiteboard('${doc.id}')" class="text-xs bg-white border border-indigo-300 px-2 py-1 rounded text-indigo-600 hover:bg-indigo-100 transition">開く</button>`;
+            div.innerHTML = `<span class="text-sm font-bold text-indigo-800 truncate flex-grow mr-2">${escapeHtml(data.name)}</span><button class="text-xs bg-white border border-indigo-300 px-2 py-1 rounded text-indigo-600 hover:bg-indigo-100 transition">開く</button>`;
+            const boardId = doc.id;
+            div.querySelector('button').addEventListener('click', () => joinWhiteboard(boardId));
             list.appendChild(div);
         });
     }, err => {
@@ -873,7 +875,7 @@ async function addMaterial() {
     const title = document.getElementById('mat-title').value; const url = document.getElementById('mat-url').value;
     if(!title || !url) return showDialog("入力してください");
     const ok = await withBusy(document.getElementById('btn-add-material'), '追加中...', async () => {
-        await db.collection('materials').add({ classId: currentClassId, ...affiliationFields(), title, url, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        await db.collection('materials').add({ classId: currentClassId, ...affiliationFields(), title, url, createdBy: currentUser.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
     if (!ok) return;
     document.getElementById('mat-title').value = ''; document.getElementById('mat-url').value = ''; loadMaterials();
@@ -921,7 +923,7 @@ async function addPortalLink() {
     const title = document.getElementById('link-title').value; const url = document.getElementById('link-url').value; const iconUrl = document.getElementById('link-icon').value;
     if (!title || !url) return showDialog('必須項目を入力してください');
     const ok = await withBusy(document.getElementById('btn-add-portal'), '追加中...', async () => {
-        await db.collection('portal_links').add({ classId: currentClassId, ...affiliationFields(), title, url, iconUrl, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        await db.collection('portal_links').add({ classId: currentClassId, ...affiliationFields(), title, url, iconUrl, createdBy: currentUser.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
     if (!ok) return;
     document.getElementById('link-title').value = ''; document.getElementById('link-url').value = ''; document.getElementById('link-icon').value = ''; loadPortalLinks();
@@ -992,7 +994,7 @@ async function createAssignment() {
     }
     if(!title) return showDialog("タイトルは必須です");
     const ok = await withBusy(document.getElementById('btn-create-assignment'), '作成中...', async () => {
-        await db.collection('assignments').add({ classId: currentClassId, ...affiliationFields(), title, description, dueDate, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        await db.collection('assignments').add({ classId: currentClassId, ...affiliationFields(), title, description, dueDate, createdBy: currentUser.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
     if (!ok) return;
     closeModals(); loadAssignments();
@@ -1054,7 +1056,7 @@ async function createSurvey() {
     const options = Array.from(document.querySelectorAll('.survey-opt-input')).map(i => i.value).filter(v => v);
     if(!title || options.length < 2) return showDialog("タイトルと2つ以上の選択肢が必要です");
     const ok = await withBusy(document.getElementById('btn-create-survey'), '作成中...', async () => {
-        await db.collection('surveys').add({ classId: currentClassId, ...affiliationFields(), title, description, options, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        await db.collection('surveys').add({ classId: currentClassId, ...affiliationFields(), title, description, options, createdBy: currentUser.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
     if (!ok) return;
     closeModals(); loadSurveys();
@@ -1234,7 +1236,7 @@ async function postAnnouncement() {
     const urgentEl = document.getElementById('announce-urgent');
     const urgent = !!(urgentEl && urgentEl.checked);
     const ok = await withBusy(document.getElementById('btn-post-announce'), '送信中...', async () => {
-        const payload = { classId: currentClassId, ...affiliationFields(), title, body, createdAt: firebase.firestore.FieldValue.serverTimestamp() };
+        const payload = { classId: currentClassId, ...affiliationFields(), title, body, createdBy: currentUser.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() };
         if (urgent) payload.urgent = true; // 緊急連絡: 相手のダッシュボードに確認するまで大きく表示される
         await db.collection('announcements').add(payload);
     });
