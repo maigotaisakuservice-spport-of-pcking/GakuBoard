@@ -32,6 +32,7 @@ body {
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
 }
 .gb-header a { color: #fff; text-decoration: none; }
+.gb-header .name-menu a { color: #374151; }
 .gb-header .gb-logo { font-weight: bold; font-size: 1.125rem; letter-spacing: 0.02em; }
 .gb-header nav { display: flex; align-items: center; gap: 1rem; }
 
