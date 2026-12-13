@@ -1357,8 +1357,8 @@ async function loadStudentList() {
     // D9: 欠席数の取得失敗は無言で 0 にしない。失敗時は一覧の下部に注意を表示する。
     let absenceCountFailed = false;
     try {
-        const attendSnap = await db.collection('attendance').where('schoolId', '==', schoolId).where('type', 'in', ['absent', 'suspend']).where('createdAt', '>=', oneYearAgo).get();
-        attendSnap.forEach(doc => { const sid = doc.data().studentId; absentCounts[sid] = (absentCounts[sid] || 0) + 1; });
+        const attendSnap = await db.collection('attendance').where('schoolId', '==', schoolId).where('createdAt', '>=', oneYearAgo).get();
+        attendSnap.forEach(doc => { const d = doc.data(); if (d.type !== 'absent' && d.type !== 'suspend') return; absentCounts[d.studentId] = (absentCounts[d.studentId] || 0) + 1; });
     } catch(e) { console.warn('Absence count query failed (counts may show 0):', e); absenceCountFailed = true; }
     const snap = await db.collection('users').where('schoolId', '==', schoolId).where('tenantId', '==', userDoc.data().tenantId).where('role', '==', 'student').get();
     const clubSnap = await db.collection('classes').where('schoolId', '==', schoolId).where('type', '==', 'club').get();

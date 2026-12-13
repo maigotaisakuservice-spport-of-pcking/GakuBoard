@@ -1668,6 +1668,7 @@
                 .where('type', '==', 'club')
                 .get();
 
+            if (snap.empty) { list.innerHTML = '<li class="p-3 text-sm text-gray-500">部活動はまだありません</li>'; }
             snap.forEach(doc => {
                 const data = doc.data();
                 // List
