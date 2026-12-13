@@ -53,20 +53,31 @@
         #stage-area { position: relative; }
         #stage-area:fullscreen { height: 100%; background: #111827; }
         .speaking { box-shadow: 0 0 0 2px rgba(16,185,129,.35); }
+        /* UI整理: 日常ボタンはアイコン+文字ラベル、「…」/退室メニューは上向きポップアップ */
+        .ctl-btn { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 5rem; padding: 0.55rem 0.25rem; border-radius: 1rem; }
+        .ctl-label { font-size: 11px; line-height: 1.1; font-weight: 600; white-space: nowrap; }
+        .ctl-menu { position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); z-index: 60; width: 17rem; max-width: 90vw; background: #1f2937; border: 1px solid #4b5563; border-radius: 0.75rem; padding: 0.5rem; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+        .ctl-menu button { width: 100%; display: flex; align-items: center; gap: 0.75rem; text-align: left; padding: 0.6rem 0.75rem; border-radius: 0.5rem; }
+        .ctl-menu button.hidden { display: none; }
+        .ctl-menu .menu-sub { display: block; font-size: 11px; color: #9ca3af; font-weight: 400; }
     </style>
 </head>
 <body class="bg-gray-900 text-white h-screen flex flex-col overflow-hidden">
 
-    <header class="gb-header">
-        <div class="flex items-center gap-3">
+    <header class="gb-header flex-wrap">
+        <div class="flex items-center gap-3 min-w-0">
             <span class="bg-green-600 px-2 py-1 rounded text-xs font-bold animate-pulse">LIVE</span>
-            <h1 id="room-name" class="font-bold">会議中...</h1>
+            <h1 id="room-name" class="font-bold truncate">会議中...</h1>
         </div>
-        <div class="flex items-center gap-4">
-            <span class="text-sm text-gray-400 font-medium" title="経過時間"><i class="fa-regular fa-clock"></i> <span id="elapsed-time">00:00</span></span>
+        <!-- 状態表示 (操作ボタンとは分ける) -->
+        <div class="flex items-center gap-4" aria-label="会議の状態">
+            <span class="text-sm text-gray-300 font-medium" title="経過時間"><i class="fa-regular fa-clock"></i> <span id="elapsed-time">00:00</span></span>
             <span id="recording-indicator" class="hidden text-sm text-red-400 font-bold" title="録画中"><i class="fa-solid fa-circle animate-pulse"></i> 録画中 <span id="recording-time">00:00</span></span>
-            <span class="text-sm text-gray-400 font-medium" title="手を挙げている人数"><i class="fa-solid fa-hand text-yellow-400"></i> <span id="hand-count">0</span></span>
-            <div id="participant-count" class="text-sm text-gray-400 font-medium">参加者: 取得中...</div>
+            <span class="text-sm text-gray-300 font-medium" title="手を挙げている人数"><i class="fa-solid fa-hand text-yellow-400"></i> 挙手 <span id="hand-count">0</span></span>
+            <div id="participant-count" class="text-sm text-gray-300 font-medium">参加者: 取得中...</div>
+        </div>
+        <!-- 操作は右端に固める -->
+        <div class="flex items-center gap-2">
             <button onclick="copyMeetingLink()" class="text-sm bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded transition" title="会議リンクをコピー"><i class="fa-solid fa-link"></i> リンクをコピー</button>
             <button onclick="toggleChatPanel()" id="btn-chat" class="relative text-sm bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded transition" title="チャット"><i class="fa-solid fa-comments"></i> チャット <span id="chat-unread" class="hidden absolute -top-2 -right-2 bg-red-600 text-white text-xs font-bold rounded-full px-1.5 py-0.5">0</span></button>
             <button onclick="togglePanel()" id="btn-panel" class="text-sm bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded transition" title="参加者一覧"><i class="fa-solid fa-users"></i> 参加者</button>
@@ -96,9 +107,15 @@
                 <span class="font-bold text-sm">参加者</span>
                 <button onclick="togglePanel()" class="text-gray-400 hover:text-white" title="閉じる"><i class="fa-solid fa-xmark"></i></button>
             </div>
-            <div id="panel-host-bar" class="hidden px-3 py-2 border-b border-gray-700 flex gap-2">
-                <button onclick="requestMuteAll()" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded transition">全員にミュート依頼</button>
-                <button id="btn-clear-spotlight" onclick="clearSpotlight()" class="hidden text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded transition">指名を解除</button>
+            <!-- ホスト操作の集約 (表示制御は meeting.js: 先生かつ参加者2名以上で表示) -->
+            <div id="panel-host-bar" class="hidden px-3 py-2 border-b border-gray-700">
+                <div class="text-xs font-bold text-gray-300 mb-2"><i class="fa-solid fa-crown text-yellow-400"></i> ホスト操作</div>
+                <div class="flex flex-wrap gap-2">
+                    <button onclick="requestMuteAll()" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded transition">全員にミュート依頼</button>
+                    <button id="btn-clear-spotlight" onclick="clearSpotlight()" class="hidden text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded transition">指名を解除</button>
+                    <button onclick="toggleSettings(true)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded transition" title="待機室を使うかどうかは設定で変更できます">待機室の設定</button>
+                </div>
+                <p class="text-xs text-gray-400 mt-2">入室許可待ちの承認は下の一覧から。指名・ミュート依頼・退出は各参加者の行から行えます。</p>
             </div>
             <ul id="participant-list" class="flex-grow overflow-y-auto p-2"></ul>
         </aside>
@@ -174,41 +191,133 @@
         </div>
     </div>
 
-    <footer class="min-h-[6rem] py-2 bg-gray-800 border-t border-gray-700 flex flex-wrap justify-center items-center gap-4 sm:gap-6 px-4">
-        <button onclick="toggleMic()" id="btn-mic" class="p-4 bg-gray-700 rounded-full hover:bg-gray-600 transition shadow-lg">
+    <!-- 日常操作は5つだけ前面に。その他は「…」メニュー、全員終了は退室メニュー内 -->
+    <footer class="relative py-2 bg-gray-800 border-t border-gray-700 flex flex-wrap justify-center items-center gap-2 sm:gap-4 px-4">
+        <button onclick="toggleMic()" id="btn-mic" class="ctl-btn bg-gray-700 hover:bg-gray-600 transition shadow-lg" title="マイクのオン／オフ">
             <span id="icon-mic" class="text-xl"><i class="fa-solid fa-microphone"></i></span>
+            <span class="ctl-label">マイク</span>
         </button>
-        <button onclick="toggleCam()" id="btn-cam" class="p-4 bg-gray-700 rounded-full hover:bg-gray-600 transition shadow-lg">
+        <button onclick="toggleCam()" id="btn-cam" class="ctl-btn bg-gray-700 hover:bg-gray-600 transition shadow-lg" title="カメラのオン／オフ">
             <span id="icon-cam" class="text-xl"><i class="fa-solid fa-video"></i></span>
+            <span class="ctl-label">カメラ</span>
         </button>
-        <button onclick="toggleShare()" id="btn-share" class="p-4 bg-gray-700 rounded-full hover:bg-gray-600 transition shadow-lg">
+        <button onclick="toggleShare()" id="btn-share" class="ctl-btn bg-gray-700 hover:bg-gray-600 transition shadow-lg" title="自分の画面をみんなに見せる">
             <span id="icon-share" class="text-xl"><i class="fa-solid fa-display"></i></span>
+            <span class="ctl-label">画面共有</span>
         </button>
-        <button onclick="toggleHand()" id="btn-hand" class="p-4 bg-gray-700 rounded-full hover:bg-gray-600 transition shadow-lg" title="手を挙げる／おろす">
+        <button onclick="toggleHand()" id="btn-hand" class="ctl-btn bg-gray-700 hover:bg-gray-600 transition shadow-lg" title="手を挙げる／おろす">
             <span id="icon-hand" class="text-xl"><i class="fa-solid fa-hand"></i></span>
+            <span class="ctl-label">挙手</span>
         </button>
-        <button onclick="toggleCaptions()" id="btn-caption" class="hidden p-4 bg-gray-700 rounded-full hover:bg-gray-600 transition shadow-lg" title="ライブ字幕 (実験的)">
-            <span id="icon-caption" class="text-xl"><i class="fa-solid fa-closed-captioning"></i></span>
-        </button>
-        <button onclick="toggleReactionPopover()" id="btn-reaction" class="p-4 bg-gray-700 rounded-full hover:bg-gray-600 transition shadow-lg" title="リアクション">
-            <span class="text-xl"><i class="fa-solid fa-face-smile"></i></span>
-        </button>
-        <button onclick="toggleRecording()" id="btn-record" class="p-4 bg-gray-700 rounded-full hover:bg-gray-600 transition shadow-lg" title="録画 (この端末にのみ保存されます)">
-            <span id="icon-record" class="text-xl"><i class="fa-solid fa-circle"></i></span>
-        </button>
-        <button onclick="toggleSettings(true)" id="btn-settings" class="p-4 bg-gray-700 rounded-full hover:bg-gray-600 transition shadow-lg" title="設定">
-            <span class="text-xl"><i class="fa-solid fa-gear"></i></span>
-        </button>
-        <button onclick="endMeeting()" id="btn-end-meeting" class="hidden p-4 bg-red-900 rounded-full hover:bg-red-800 transition shadow-lg px-6" title="会議を全員終了する">
-            <span class="font-bold text-sm">全員終了</span>
-        </button>
-        <button onclick="hangup()" class="p-4 bg-red-600 rounded-full hover:bg-red-700 transition shadow-lg px-8">
-            <span class="font-bold">退室</span>
-        </button>
+
+        <div class="relative">
+            <button onclick="toggleMoreMenu(event)" id="btn-more" class="ctl-btn bg-gray-700 hover:bg-gray-600 transition shadow-lg" title="その他の操作" aria-haspopup="true" aria-expanded="false">
+                <span class="text-xl"><i class="fa-solid fa-ellipsis"></i></span>
+                <span class="ctl-label">その他</span>
+            </button>
+            <div id="more-menu" class="ctl-menu hidden" role="menu">
+                <!-- 字幕: meeting.js が対応ブラウザでのみ hidden を外す -->
+                <button onclick="toggleCaptions()" id="btn-caption" class="hidden bg-gray-700 hover:bg-gray-600 transition" title="ライブ字幕 (実験的)">
+                    <span id="icon-caption" class="text-lg"><i class="fa-solid fa-closed-captioning"></i></span>
+                    <span class="font-bold text-sm">字幕<span class="menu-sub">話した言葉を文字で表示（実験的）</span></span>
+                </button>
+                <button onclick="toggleReactionPopover()" id="btn-reaction" class="bg-gray-700 hover:bg-gray-600 transition" title="リアクション">
+                    <span class="text-lg"><i class="fa-solid fa-face-smile"></i></span>
+                    <span class="font-bold text-sm">リアクション<span class="menu-sub">絵文字で気持ちを伝える</span></span>
+                </button>
+                <!-- 録画: 初期非表示。下のインラインscriptが先生判定 (全員終了ボタンの表示) を見て表示する -->
+                <button onclick="toggleRecording()" id="btn-record" class="hidden bg-gray-700 hover:bg-gray-600 transition" title="録画 (この端末にのみ保存されます)">
+                    <span id="icon-record" class="text-lg text-red-400"><i class="fa-solid fa-circle"></i></span>
+                    <span class="font-bold text-sm">録画<span class="menu-sub">先生のみ・この端末にのみ保存</span></span>
+                </button>
+                <button onclick="toggleSettings(true)" id="btn-settings" class="bg-gray-700 hover:bg-gray-600 transition" title="設定">
+                    <span class="text-lg"><i class="fa-solid fa-gear"></i></span>
+                    <span class="font-bold text-sm">設定<span class="menu-sub">音声・待機室など</span></span>
+                </button>
+            </div>
+        </div>
+
+        <div class="relative flex items-stretch">
+            <button onclick="hangup()" id="btn-hangup" class="ctl-btn bg-red-600 hover:bg-red-700 transition shadow-lg" title="自分だけ会議から出る">
+                <span class="text-xl"><i class="fa-solid fa-phone-slash"></i></span>
+                <span class="ctl-label">退室</span>
+            </button>
+            <!-- 退室メニュー開閉 (先生のみ表示。下のインラインscriptが制御) -->
+            <button onclick="toggleLeaveMenu(event)" id="btn-leave-menu" class="hidden bg-red-600 hover:bg-red-700 transition shadow-lg px-2 rounded-r-2xl border-l border-red-400" title="退室のその他の操作" aria-haspopup="true" aria-expanded="false">
+                <i class="fa-solid fa-chevron-up"></i>
+            </button>
+            <div id="leave-menu" class="ctl-menu hidden" role="menu">
+                <button onclick="hangup()" class="bg-gray-700 hover:bg-gray-600 transition" title="自分だけ会議から出る">
+                    <span class="text-lg"><i class="fa-solid fa-right-from-bracket"></i></span>
+                    <span class="font-bold text-sm">自分だけ退室<span class="menu-sub">会議はそのまま続きます</span></span>
+                </button>
+                <!-- 全員終了: meeting.js が先生・管理者のみ hidden を外す。確認ダイアログは endMeeting 内の既存処理 -->
+                <button onclick="endMeeting()" id="btn-end-meeting" class="hidden bg-red-900 hover:bg-red-800 transition" title="会議を全員終了する">
+                    <span class="text-lg"><i class="fa-solid fa-ban"></i></span>
+                    <span class="font-bold text-sm">全員終了<span class="menu-sub">全参加者の会議を終了します（確認あり）</span></span>
+                </button>
+            </div>
+        </div>
     </footer>
 
     <script src="js/dialog.js"></script>
     <script src="js/escape.js"></script>
     <script src="js/meeting.js"></script>
+    <script>
+        // UI整理用 (meeting.js は変更しない): 「…」/退室メニューの開閉と、
+        // 録画・退室メニューの先生のみ表示。先生判定は meeting.js が
+        // 先生・管理者のときだけ #btn-end-meeting の hidden を外す既存動作に連動する。
+        function closeCtlMenus() {
+            document.getElementById('more-menu').classList.add('hidden');
+            document.getElementById('leave-menu').classList.add('hidden');
+            document.getElementById('btn-more').setAttribute('aria-expanded', 'false');
+            var lm = document.getElementById('btn-leave-menu');
+            if (lm) lm.setAttribute('aria-expanded', 'false');
+        }
+        function toggleMoreMenu(event) {
+            if (event) event.stopPropagation();
+            var menu = document.getElementById('more-menu');
+            var willOpen = menu.classList.contains('hidden');
+            closeCtlMenus();
+            if (willOpen) {
+                menu.classList.remove('hidden');
+                document.getElementById('btn-more').setAttribute('aria-expanded', 'true');
+            }
+        }
+        function toggleLeaveMenu(event) {
+            if (event) event.stopPropagation();
+            var menu = document.getElementById('leave-menu');
+            var willOpen = menu.classList.contains('hidden');
+            closeCtlMenus();
+            if (willOpen) {
+                menu.classList.remove('hidden');
+                document.getElementById('btn-leave-menu').setAttribute('aria-expanded', 'true');
+            }
+        }
+        document.addEventListener('click', function (e) {
+            if (!e.target.closest('#more-menu, #leave-menu, #btn-more, #btn-leave-menu')) closeCtlMenus();
+        });
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') closeCtlMenus();
+        });
+        // メニュー内の操作を選んだらメニューを閉じる (各ボタンの既存ハンドラはそのまま動く)
+        ['more-menu', 'leave-menu'].forEach(function (id) {
+            document.getElementById(id).addEventListener('click', function (e) {
+                if (e.target.closest('button')) closeCtlMenus();
+            });
+        });
+        // 録画と退室メニューは先生・管理者のみ表示 (生徒には出さない)
+        (function watchTeacherControls() {
+            var endBtn = document.getElementById('btn-end-meeting');
+            if (endBtn && !endBtn.classList.contains('hidden')) {
+                var rec = document.getElementById('btn-record');
+                if (rec) rec.classList.remove('hidden');
+                var leaveMenuBtn = document.getElementById('btn-leave-menu');
+                if (leaveMenuBtn) leaveMenuBtn.classList.remove('hidden');
+                return;
+            }
+            setTimeout(watchTeacherControls, 400);
+        })();
+    </script>
 </body>
 </html>

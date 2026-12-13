@@ -170,7 +170,7 @@ function renderTodayCard() {
         rowsEl.appendChild(buildTodayRow('fa-clock', {
             text: (st.schedule.overridden ? '今日の時間割 (変更あり): ' : '今日の時間割: ') + text,
             subText: st.schedule.overridden && st.schedule.note ? 'メモ: ' + st.schedule.note : '',
-            onClick: () => window.open('timetable.html', '_blank')
+            onClick: () => window.location.href='timetable.html'
         }));
         shown++;
     }
@@ -189,7 +189,7 @@ function renderTodayCard() {
     // GAKU-Talk 未読 (キャッシュで分かる範囲のみ)
     if (st.talk && !st.talk.skip) {
         if (st.talk.count > 0) {
-            rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk に未読が ' + st.talk.count + ' 件あります', onClick: () => window.open('gakutalk.html', '_blank') }));
+            rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk に未読が ' + st.talk.count + ' 件あります', onClick: () => window.location.href='gakutalk.html' }));
         } else {
             rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk の未読はありません' }));
         }
@@ -211,7 +211,7 @@ function renderTodayCard() {
         const text = st.events.items.map(it => (it.date === gbLocalDateStr() ? '今日' : it.date.slice(5).replace('-', '/')) + ' ' + it.title).join(' ・ ');
         rowsEl.appendChild(buildTodayRow('fa-calendar-check', {
             text: '学校行事: ' + text,
-            onClick: () => window.open('events.html', '_blank')
+            onClick: () => window.location.href='events.html'
         }));
         shown++;
     }
@@ -539,6 +539,7 @@ async function initDashboard(data) {
     userData = data;
     const navNameEl = document.getElementById('nav-student-name');
     if(navNameEl) navNameEl.textContent = userData.name || currentUser.email;
+    document.querySelectorAll('.header-student-name').forEach(el => el.textContent = userData.name || currentUser.email);
 
     if (isPreview && previewClassId) {
         currentAffiliations = [{ classId: previewClassId, yearType: 'current' }];
@@ -568,7 +569,7 @@ async function initDashboard(data) {
 
     if (isPreview) {
         document.querySelectorAll('button, input, select').forEach(el => {
-            if(el.id === 'student-context-select' || el.classList.contains('nav-item')) return;
+            if(el.id === 'student-context-select' || el.classList.contains('nav-item') || el.classList.contains('subtab-btn')) return;
             el.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); showDialog("プレビューモードでは操作できません"); }, true);
         });
     }
@@ -638,17 +639,57 @@ window.editProfile = function() {
     checkAndShowProfileSetup(currentUser, db, true);
 };
 
+// 右上の名前メニュー (アカウント設定 / Q&A / ログアウト)
+window.toggleNameMenu = function(btn) {
+    const menu = btn.parentElement.querySelector('.name-menu');
+    const wasHidden = menu.classList.contains('hidden');
+    document.querySelectorAll('.name-menu').forEach(m => m.classList.add('hidden'));
+    if (wasHidden) menu.classList.remove('hidden');
+};
+document.addEventListener('click', (e) => {
+    if (!e.target.closest('.name-menu') && !e.target.closest('[onclick^="toggleNameMenu"]')) {
+        document.querySelectorAll('.name-menu').forEach(m => m.classList.add('hidden'));
+    }
+});
+
+// 学習タブ内のサブ切替 (教材・アプリ / 課題・提出物)
+window.switchLearnTab = function(tab) {
+    document.getElementById('sec-apps').classList.toggle('hidden', tab !== 'apps');
+    document.getElementById('sec-assignments').classList.toggle('hidden', tab !== 'assignments');
+    ['apps', 'assignments'].forEach(t => {
+        const b = document.getElementById('learn-tab-' + t);
+        if (b) { b.classList.toggle('border-blue-500', t === tab); b.classList.toggle('text-blue-600', t === tab); b.classList.toggle('border-transparent', t !== tab); b.classList.toggle('text-gray-400', t !== tab); }
+    });
+    loadStudentSectionData(tab);
+};
+
+// お知らせタブ内のサブ切替 (お知らせ / アンケート)
+window.switchAnnounceTab = function(tab) {
+    document.getElementById('panel-announce').classList.toggle('hidden', tab !== 'announce');
+    document.getElementById('sec-surveys').classList.toggle('hidden', tab !== 'surveys');
+    ['announce', 'surveys'].forEach(t => {
+        const b = document.getElementById('announce-tab-' + t);
+        if (b) { b.classList.toggle('border-blue-500', t === tab); b.classList.toggle('text-blue-600', t === tab); b.classList.toggle('border-transparent', t !== tab); b.classList.toggle('text-gray-400', t !== tab); }
+    });
+    loadStudentSectionData(tab);
+};
+
 window.showStudentSection = function(id) {
     const sb = document.getElementById('dashboard-sidebar');
     if (sb) sb.classList.remove('gb-sidebar-open'); // モバイルでは遷移後に閉じる
-    document.querySelectorAll('section').forEach(s => s.classList.add('hidden'));
+    document.querySelectorAll('.name-menu').forEach(m => m.classList.add('hidden'));
+    // 旧セクションIDは統合先へ振り替える
+    const sub = { apps: 'apps', assignments: 'assignments', surveys: 'surveys' }[id];
+    const top = (id === 'apps' || id === 'assignments') ? 'learn' : (id === 'surveys' ? 'announce' : id);
+    document.querySelectorAll('main section').forEach(s => s.classList.add('hidden'));
     document.querySelectorAll('.nav-item').forEach(btn => btn.classList.remove('nav-active', 'bg-blue-50', 'text-blue-700', 'font-bold'));
 
-    document.getElementById(`sec-${id}`).classList.remove('hidden');
-    const navBtn = document.getElementById(`nav-${id}`);
+    document.getElementById(`sec-${top}`).classList.remove('hidden');
+    const navBtn = document.getElementById(`nav-${top}`);
     if(navBtn) navBtn.classList.add('nav-active', 'bg-blue-50', 'text-blue-700', 'font-bold');
-
-    loadStudentSectionData(id);
+    if (top === 'learn') switchLearnTab(sub || 'apps');
+    else if (top === 'announce') switchAnnounceTab(sub || 'announce');
+    else loadStudentSectionData(top);
 }
 
 function loadStudentSectionData(id) {
@@ -1064,6 +1105,9 @@ let boardsServerConfirmed = false; // サーバー確認済みスナップショ
 function renderBoardsLoadError() {
     const list = document.getElementById('wb-list');
     if (!list) return;
+    const wbCard = document.getElementById('wb-card');
+    if (wbCard) wbCard.classList.remove('hidden');
+    updateLiveToolsVisibility();
     list.innerHTML = '';
     const p = document.createElement('p');
     p.className = 'text-red-500 text-sm text-center py-4';
@@ -1123,6 +1167,9 @@ function loadUnifiedActivities() {
         list.innerHTML = '';
         // 永続キャッシュからの初回スナップショットが空でも、サーバー未確認の
         // 段階で「ありません」と断定しない。サーバー確認済みの空だけ表示する。
+        const wbCard = document.getElementById('wb-card');
+        if (wbCard) wbCard.classList.toggle('hidden', snap.empty && !(snap.metadata && snap.metadata.fromCache));
+        updateLiveToolsVisibility();
         if (snap.empty) {
             if (snap.metadata && snap.metadata.fromCache) {
                 list.innerHTML = '<p class="text-gray-400 text-sm text-center py-4">読み込み中...</p>';
@@ -1149,10 +1196,21 @@ function loadUnifiedActivities() {
     });
 }
 
+function updateLiveToolsVisibility() {
+    const wrap = document.getElementById('live-tools');
+    if (!wrap) return;
+    const ss = document.getElementById('ss-card');
+    const wb = document.getElementById('wb-card');
+    const any = (ss && !ss.classList.contains('hidden')) || (wb && !wb.classList.contains('hidden'));
+    wrap.classList.toggle('hidden', !any);
+}
+
 function updateScreenShareUI(isPresenting, cid) {
     const card = document.getElementById('ss-card');
     const btn = document.getElementById('btn-join-ss');
     const txt = document.getElementById('ss-status-text');
+    card.classList.toggle('hidden', !isPresenting);
+    updateLiveToolsVisibility();
     if(isPresenting) {
         card.classList.remove('opacity-50', 'border-gray-300'); card.classList.add('border-green-400', 'shadow-lg');
         btn.disabled = false; btn.classList.replace('bg-gray-400', 'bg-green-500'); btn.classList.remove('cursor-not-allowed');
@@ -1173,8 +1231,9 @@ function joinActivity(type, boardId, cid) {
 
 async function checkDailySubmission() {
     try {
-    // SOS (sos: true) は毎日の記録の提出ではないため、提出済み判定から外す。
-    // 直近の数件を見て、SOS でない最新の記録で判定する (クエリは1回だけ)。
+    // 旧SOS記録 (sos: true、機能廃止前の既存データ) は毎日の記録の提出では
+    // ないため、提出済み判定から外す。直近の数件を見て、旧SOSでない最新の
+    // 記録で判定する (クエリは1回だけ)。
     const snap = await db.collection('daily_records').where('studentId', '==', currentUser.uid).orderBy('createdAt', 'desc').limit(10).get();
     const dailyDoc = snap.docs.find(doc => !doc.data().sos);
     if(dailyDoc) {
@@ -1212,63 +1271,6 @@ async function submitDaily() {
     document.getElementById('daily-form').classList.add('hidden');
     document.getElementById('daily-done').classList.remove('hidden');
 }
-
-// --- SOS (こまったとき先生に知らせる) ---
-// 記録は毎日の記録 (daily_records) と同じ保存先に、sos: true + mood: 'bad' で入れる。
-// 先生側の「要対応」判定 (mood === 'bad') と対応フロー (status / 担当者 / メモ /
-// 管理者通知) がそのまま効くため、新しい保存先や先生側の新しい一覧は作らない。
-// 体温は測っていないので temperature: null。ひとことは comment に【SOS】を付けて入れ、
-// 先生・学校管理者の一覧のコメント欄でそのまま読めるようにする。
-// 連打・いたずら防止として、送信後5分間は再送できない (端末内の記録のみ。
-// ルールでは回数を数えられないため、これは画面側の抑止にすぎない)。
-const SOS_RESEND_WAIT_MS = 5 * 60 * 1000;
-let sosSending = false;
-
-function sosLastSentKey() {
-    return 'gb-sos-last-sent:' + (currentUser ? currentUser.uid : '');
-}
-
-window.openSosModal = function() {
-    if (isPreview) return showDialog("プレビューモードでは操作できません");
-    const last = Number(localStorage.getItem(sosLastSentKey()) || 0);
-    const waitMs = SOS_RESEND_WAIT_MS - (Date.now() - last);
-    if (last && waitMs > 0) {
-        const min = Math.ceil(waitMs / 60000);
-        return showDialog("SOSはもう先生に送ってあります。先生が確認しますので、少し待ってね。\n（次に送れるのは約" + min + "分後です。急ぐときは近くの大人に声をかけてください）");
-    }
-    document.getElementById('sos-message').value = '';
-    document.getElementById('sos-modal').classList.remove('hidden');
-};
-
-window.closeSosModal = function() {
-    document.getElementById('sos-modal').classList.add('hidden');
-};
-
-window.sendSos = async function() {
-    if (previewWriteBlocked()) return;
-    if (sosSending) return;
-    if (!currentUser || !userData) return showDialog("ログイン情報を読み込めていません。ページを開き直してください。");
-    const message = document.getElementById('sos-message').value.trim().slice(0, 500);
-    sosSending = true;
-    const ok = await withBusy(document.getElementById('btn-send-sos'), '送信中...', async () => {
-        await db.collection('daily_records').add({
-            studentId: currentUser.uid, studentName: userData.name || userData.displayName || '',
-            // クラス未所属でも送れるよう、classId が無い場合は付けない
-            // (学校管理者の要確認は schoolId で拾うため届く)
-            ...(primaryClassId ? { classId: primaryClassId } : {}),
-            schoolId: userData.schoolId,
-            tenantId: userData.tenantId,
-            sos: true, mood: 'bad', temperature: null,
-            comment: message ? '【SOS】' + message : '【SOS】先生、助けてください',
-            createdAt: firebase.firestore.FieldValue.serverTimestamp()
-        });
-    });
-    sosSending = false;
-    if (!ok) return; // 失敗時はモーダルを開いたままにして再送できるようにする
-    try { localStorage.setItem(sosLastSentKey(), String(Date.now())); } catch (e) { /* 保存できなくても送信自体は完了している */ }
-    closeSosModal();
-    await showDialog("先生に知らせました。\n先生が確認します。つらいときは、近くの大人にも声をかけてね。");
-};
 
 window.switchAttendTab = function(tab) {
     document.getElementById('panel-daily').classList.toggle('hidden', tab!=='daily');

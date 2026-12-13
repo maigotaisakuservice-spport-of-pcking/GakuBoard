@@ -22,7 +22,9 @@
         <span class="font-bold text-lg">GakuBoard</span>
         <h1 class="text-xl font-bold">GakuBoard スーパー管理</h1>
         <div class="flex items-center gap-3">
-            <a href="audit-log.html" target="_blank" class="text-sm underline hover:text-gray-200">監査ログ</a>
+            <details class="gb-other"><summary class="text-sm underline hover:text-gray-200">その他</summary><div class="gb-other-body">
+            <a href="audit-log.html" target="_blank">監査ログ</a>
+            </div></details>
             <a href="qa.html?q=%E3%83%86%E3%83%8A%E3%83%B3%E3%83%88" target="_blank" class="text-sm underline hover:text-gray-200">Q&A・ヘルプ</a>
             <button onclick="openDisplaySettings()" class="text-sm underline hover:text-gray-200">表示設定</button>
             <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
@@ -172,7 +174,7 @@
 
             <div class="mb-4 border-t pt-4">
                 <h4 class="font-bold text-gray-700 mb-2">AI利用の付与</h4>
-                <p class="text-xs text-gray-500 mb-2">付与されたユーザーのみが、このテナントで AI（SOS分析・AI下書き・図形認識）を使えます。</p>
+                <p class="text-xs text-gray-500 mb-2">付与されたユーザーのみが、このテナントで AI（健康観察のリスク分析・AI下書き・図形認識）を使えます。</p>
                 <div id="ai-grant-list" class="text-sm text-gray-500">読み込み中...</div>
             </div>
 
@@ -958,5 +960,125 @@
     </script>
 <footer class="text-center text-gray-500 text-sm py-6">© <span class="gb-year"></span> GakuBoard</footer>
     <script>document.querySelectorAll('.gb-year').forEach(function(el){ el.textContent = new Date().getFullYear(); });</script>
+
+<style>
+.gb-badge{display:inline-block;min-width:1.25rem;text-align:center;background:#dc2626;color:#fff;border-radius:9999px;font-size:.7rem;font-weight:700;padding:.05rem .35rem;margin-left:.35rem;vertical-align:middle}
+.gb-badge:empty{display:none}
+details.gb-rowmenu{position:relative;display:inline-block;margin-left:.35rem}
+details.gb-rowmenu>summary{list-style:none;cursor:pointer;border:1px solid #d1d5db;border-radius:.375rem;padding:.1rem .5rem;background:#fff;color:#374151;font-weight:700}
+details.gb-rowmenu>summary::-webkit-details-marker{display:none}
+details.gb-rowmenu .gb-menu-body{position:absolute;right:0;z-index:40;background:#fff;border:1px solid #e5e7eb;border-radius:.5rem;box-shadow:0 10px 25px rgba(0,0,0,.18);padding:.4rem;min-width:11rem;display:flex;flex-direction:column;gap:.3rem}
+details.gb-rowmenu .gb-menu-body button{width:100%;text-align:left}
+.gb-menu-sep{border-top:1px solid #e5e7eb;margin:.15rem 0}
+details.gb-collapse>summary{cursor:pointer;font-weight:700;color:#374151;padding:.35rem 0}
+.gb-main-tab{px-6:0}
+.gb-other{position:relative}
+.gb-other>summary{list-style:none;cursor:pointer}
+.gb-other>summary::-webkit-details-marker{display:none}
+.gb-other .gb-other-body{position:absolute;right:0;top:2rem;z-index:50;background:#fff;color:#1f2937;border-radius:.5rem;box-shadow:0 10px 25px rgba(0,0,0,.25);padding:.6rem;min-width:13rem;display:flex;flex-direction:column;gap:.45rem}
+.gb-other .gb-other-body a,.gb-other .gb-other-body button{text-align:left;text-decoration:underline}
+.gb-modal{position:fixed;inset:0;background:rgba(17,24,39,.6);z-index:60;display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:1rem}
+.gb-modal.hidden{display:none}
+.gb-modal-box{background:#fff;border-radius:.75rem;max-width:44rem;width:100%;padding:1.25rem;margin-top:2rem}
+</style>
+
+<script>
+// UI整理 (2026-12-13): 既存ID・関数を維持したままDOMを再配置する
+(function(){
+function el(tag,cls,html){var e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e;}
+function cardByHeading(text){var hs=document.querySelectorAll('h2,h3');for(var i=0;i<hs.length;i++){if(hs[i].textContent.indexOf(text)>=0){var c=hs[i].closest('div.bg-white');if(c)return c;}}return null;}
+function collapseCard(card,label){if(!card||card.dataset.gbCollapsed)return null;card.dataset.gbCollapsed='1';
+ var d=el('details','gb-collapse');var s=el('summary','',label);d.appendChild(s);
+ var kids=Array.prototype.slice.call(card.childNodes);
+ kids.forEach(function(k){if(k.nodeType===1&&/^H[23]$/.test(k.tagName))return;d.appendChild(k);});
+ card.appendChild(d);return d;}
+function collapseEl(node,label){if(!node||node.dataset.gbCollapsed)return null;node.dataset.gbCollapsed='1';
+ var d=el('details','gb-collapse mb-4');d.appendChild(el('summary','',label));
+ node.parentNode.insertBefore(d,node);d.appendChild(node);return d;}
+function menuify(containerId,keepTexts){
+ var c=document.getElementById(containerId);if(!c)return;
+ function process(){
+  c.querySelectorAll('tr,li').forEach(function(row){
+   if(row.dataset.gbMenu)return;
+   var btns=Array.prototype.slice.call(row.querySelectorAll('button')).filter(function(b){return !b.closest('details.gb-rowmenu');});
+   if(btns.length<2)return;
+   var keep=null;
+   for(var i=0;i<keepTexts.length&&!keep;i++){keep=btns.find(function(b){return b.textContent.indexOf(keepTexts[i])>=0||(b.title&&b.title.indexOf(keepTexts[i])>=0);});}
+   var rest=btns.filter(function(b){return b!==keep;});
+   if(!rest.length)return;
+   row.dataset.gbMenu='1';
+   var d=el('details','gb-rowmenu');d.appendChild(el('summary','','…'));
+   var body=el('div','gb-menu-body');
+   var danger=rest.filter(function(b){return /削除|緊急停止/.test(b.textContent);});
+   var normal=rest.filter(function(b){return danger.indexOf(b)<0;});
+   normal.forEach(function(b){body.appendChild(b);});
+   if(danger.length){if(normal.length)body.appendChild(el('div','gb-menu-sep'));danger.forEach(function(b){b.style.color='#dc2626';body.appendChild(b);});}
+   d.appendChild(body);
+   (keep?keep.parentNode:rest[0].parentNode||row).appendChild(d);
+   d.addEventListener('click',function(e){if(e.target.tagName==='BUTTON')setTimeout(function(){d.open=false;},0);});
+  });
+ }
+ process();
+ new MutationObserver(function(){process();}).observe(c,{childList:true,subtree:true});
+}
+window.__gbUi={el:el,cardByHeading:cardByHeading,collapseCard:collapseCard,collapseEl:collapseEl,menuify:menuify};
+})();
+</script>
+
+<script>
+(function(){
+var U=window.__gbUi, el=U.el;
+var container=document.querySelector('.container');
+var tabBar=el('div','flex flex-wrap border-b border-gray-300 mb-6');
+container.insertBefore(tabBar,container.firstChild);
+var mains=[['attention','要対応'],['tenants','テナント'],['admins','管理者']];
+mains.forEach(function(m){
+ var b=el('button','px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white',m[1]+(m[0]==='attention'?'<span id="gb-attention-badge" class="gb-badge"></span>':''));
+ b.id='tab-'+m[0];b.onclick=function(){switchSuperTab(m[0]);};tabBar.appendChild(b);
+});
+var panels={};mains.forEach(function(m){var p=el('div','hidden');p.id='content-'+m[0];container.appendChild(p);panels[m[0]]=p;});
+var createTenant=U.cardByHeading('新規テナント作成');
+var addAdmin=U.cardByHeading('既存テナントへの管理者追加');
+var tenantList=U.cardByHeading('テナント一覧');
+var adminList=U.cardByHeading('テナント管理者一覧');
+var incidents=U.cardByHeading('要確認（緊急ロックアウト）');
+var tickets=U.cardByHeading('サポートチケット');
+// 要対応（初期表示）: サポート + ロックアウト
+if(tickets)panels.attention.appendChild(tickets);
+if(incidents)panels.attention.appendChild(incidents);
+// テナント: 一覧最上部 + 追加モーダル
+var head=el('div','flex flex-wrap gap-2 mb-4');
+var b1=el('button','px-4 py-2 rounded bg-green-600 text-white font-bold','＋ テナントを追加');
+head.appendChild(b1);panels.tenants.appendChild(head);
+if(tenantList)panels.tenants.appendChild(tenantList);
+// 管理者: 一覧 + 追加モーダル
+var head2=el('div','flex flex-wrap gap-2 mb-4');
+var b2=el('button','px-4 py-2 rounded bg-blue-600 text-white font-bold','＋ 管理者を追加');
+head2.appendChild(b2);panels.admins.appendChild(head2);
+if(adminList)panels.admins.appendChild(adminList);
+var modal=el('div','gb-modal hidden');modal.id='gb-super-modal';
+modal.innerHTML='<div class="gb-modal-box"><div class="flex justify-between items-center mb-4"><h2 class="text-xl font-bold" id="gb-super-modal-title"></h2><button class="text-2xl" onclick="document.getElementById(\'gb-super-modal\').classList.add(\'hidden\')">&times;</button></div><div id="gb-super-modal-body"></div></div>';
+document.body.appendChild(modal);
+function openModal(card,title){modal.querySelector('#gb-super-modal-title').textContent=title;var body=modal.querySelector('#gb-super-modal-body');body.innerHTML='';if(card)body.appendChild(card);modal.classList.remove('hidden');}
+b1.onclick=function(){openModal(createTenant,'テナントを追加（管理者も同時作成）');};
+b2.onclick=function(){openModal(addAdmin,'既存テナントへ管理者を追加');};
+U.menuify('tenant-list',['AI設定']);
+U.menuify('admin-list',[]);
+// 未対応バッジ
+function num(id){var e=document.getElementById(id);if(!e)return 0;var m=e.textContent.match(/\d+/);return m?parseInt(m[0],10):0;}
+function updateBadge(){var n=num('incident-open-count')+num('support-ticket-open-count');var b=document.getElementById('gb-attention-badge');if(b)b.textContent=n?n:'';}
+['incident-open-count','support-ticket-open-count'].forEach(function(id){var e=document.getElementById(id);if(e)new MutationObserver(updateBadge).observe(e,{childList:true,characterData:true,subtree:true});});
+updateBadge();
+window.switchSuperTab=function(tabId){
+ mains.forEach(function(m){
+  panels[m[0]].classList.toggle('hidden',m[0]!==tabId);
+  var b=document.getElementById('tab-'+m[0]);
+  b.className='px-6 py-2 hover:bg-white '+(m[0]===tabId?'bg-white border-t border-l border-r rounded-t text-blue-700 font-bold':'bg-gray-200 text-gray-600');
+ });
+};
+switchSuperTab('attention');
+})();
+</script>
+
 </body>
 </html>

@@ -43,25 +43,11 @@
 
         <nav class="flex-grow p-4 space-y-1 overflow-y-auto">
             <button onclick="showStudentSection('home')" id="nav-home" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition"><span><i class="fa-solid fa-house"></i></span> ホーム</button>
-
-            <div class="pt-4 pb-1 text-xs font-bold text-gray-400 uppercase tracking-widest px-3">教材・学習</div>
-            <button onclick="showStudentSection('apps')" id="nav-apps" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-book"></i></span> 教材・アプリ</button>
-            <button onclick="showStudentSection('assignments')" id="nav-assignments" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-pen-to-square"></i></span> 課題・提出物</button>
-            <a href="quiz.html" target="_blank" class="w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-list-check"></i></span> 小テスト</a>
-
-            <div class="pt-4 pb-1 text-xs font-bold text-gray-400 uppercase tracking-widest px-3">コミュニケーション</div>
+            <button onclick="showStudentSection('learn')" id="nav-learn" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-book"></i></span> 学習</button>
             <button onclick="showStudentSection('announce')" id="nav-announce" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-bullhorn"></i></span> お知らせ</button>
-            <button onclick="showStudentSection('surveys')" id="nav-surveys" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-chart-column"></i></span> アンケート</button>
-            <a href="gakutalk.html" target="_blank" id="nav-gakutalk" class="w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-comments"></i></span> GAKU-Talk</a>
-            <a href="timetable.html" target="_blank" class="w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-calendar-days"></i></span> 時間割</a>
-            <a href="events.html" target="_blank" class="w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-calendar-check"></i></span> 学校行事</a>
-
-            <div class="pt-4 pb-1 text-xs font-bold text-gray-400 uppercase tracking-widest px-3">記録・設定</div>
-            <button onclick="showStudentSection('attendance')" id="nav-attendance" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-temperature-half"></i></span> 出欠・健康観察</button>
-            <button onclick="openSosModal()" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-red-600 hover:bg-red-50 font-bold"><span><i class="fa-solid fa-hand-holding-heart"></i></span> こまったとき（SOS）</button>
-            <button onclick="editProfile()" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-gear"></i></span> アカウント設定</button>
-            <button onclick="openDisplaySettings()" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-text-height"></i></span> 表示設定</button>
-            <a href="qa.html" target="_blank" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-circle-question"></i></span> Q&A・ヘルプ</a>
+            <a href="gakutalk.html" id="nav-gakutalk" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-comments"></i></span> GAKU-Talk</a>
+            <button onclick="showStudentSection('schedule')" id="nav-schedule" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-calendar-days"></i></span> 時間割・行事</button>
+            <button onclick="showStudentSection('attendance')" id="nav-attendance" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-temperature-half"></i></span> 記録</button>
         </nav>
     </aside>
 
@@ -69,12 +55,26 @@
     <main class="flex-grow flex flex-col h-full overflow-hidden relative">
         <div class="hidden md:block flex-shrink-0"><header class="gb-header">
             <span class="gb-logo">GakuBoard</span>
-            <nav><button onclick="handleLogout()" class="gb-btn gb-btn-ghost text-xs">ログアウト</button></nav>
+            <nav><div class="relative">
+                <button onclick="toggleNameMenu(this)" class="gb-btn gb-btn-ghost text-xs" aria-haspopup="true"><span class="header-student-name">メニュー</span> <i class="fa-solid fa-chevron-down"></i></button>
+                <div class="name-menu hidden absolute right-0 mt-1 bg-white text-gray-800 rounded-xl shadow-xl border py-1 w-48 z-50">
+                    <button onclick="editProfile()" class="w-full text-left px-4 py-2 text-sm hover:bg-gray-50"><i class="fa-solid fa-gear"></i> アカウント設定</button>
+                    <a href="qa.html" class="block px-4 py-2 text-sm hover:bg-gray-50"><i class="fa-solid fa-circle-question"></i> Q&A・ヘルプ</a>
+                    <button onclick="handleLogout()" class="w-full text-left px-4 py-2 text-sm hover:bg-gray-50"><i class="fa-solid fa-right-from-bracket"></i> ログアウト</button>
+                </div>
+            </div></nav>
         </header></div>
         <div class="md:hidden flex-shrink-0"><header class="gb-header">
             <button onclick="toggleSidebar()" class="text-xs bg-white text-blue-600 px-2 py-1 rounded" aria-label="メニュー"><i class="fa-solid fa-bars"></i></button>
             <span class="gb-logo">GakuBoard</span>
-            <button onclick="handleLogout()" class="text-xs bg-white text-blue-600 px-2 py-1 rounded">ログアウト</button>
+            <div class="relative">
+                <button onclick="toggleNameMenu(this)" class="gb-btn gb-btn-ghost text-xs" aria-haspopup="true"><span class="header-student-name">メニュー</span> <i class="fa-solid fa-chevron-down"></i></button>
+                <div class="name-menu hidden absolute right-0 mt-1 bg-white text-gray-800 rounded-xl shadow-xl border py-1 w-48 z-50">
+                    <button onclick="editProfile()" class="w-full text-left px-4 py-2 text-sm hover:bg-gray-50"><i class="fa-solid fa-gear"></i> アカウント設定</button>
+                    <a href="qa.html" class="block px-4 py-2 text-sm hover:bg-gray-50"><i class="fa-solid fa-circle-question"></i> Q&A・ヘルプ</a>
+                    <button onclick="handleLogout()" class="w-full text-left px-4 py-2 text-sm hover:bg-gray-50"><i class="fa-solid fa-right-from-bracket"></i> ログアウト</button>
+                </div>
+            </div>
         </header></div>
 
         <div class="flex-grow overflow-y-auto p-4 md:p-8 space-y-6" id="main-scroll">
@@ -90,8 +90,8 @@
                     <div id="today-rows" class="text-sm"></div>
                 </div>
 
-                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    <div id="ss-card" class="bg-white p-6 rounded-2xl shadow-sm border-l-8 border-gray-300 transition opacity-50">
+                <div id="live-tools" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div id="ss-card" class="hidden bg-white p-6 rounded-2xl shadow-sm border-l-8 border-gray-300 transition opacity-50">
                          <div class="flex justify-between items-center mb-4">
                             <h3 class="font-bold text-gray-700 flex items-center gap-2"><span class="text-2xl"><i class="fa-solid fa-display"></i></span> 先生の画面共有</h3>
                             <span id="ss-status-text" class="text-xs bg-gray-200 px-2 py-1 rounded-full text-gray-600 font-bold">共有されていません</span>
@@ -99,18 +99,12 @@
                          <button id="btn-join-ss" disabled onclick="joinActivity('screenshare')" class="w-full bg-gray-400 text-white py-3 rounded-xl font-bold cursor-not-allowed transition shadow-md">参加する</button>
                     </div>
 
-                    <div class="bg-white p-6 rounded-2xl shadow-sm border-l-8 border-blue-500">
+                    <div id="wb-card" class="hidden bg-white p-6 rounded-2xl shadow-sm border-l-8 border-blue-500">
                         <h3 class="font-bold text-gray-700 mb-4 flex items-center gap-2"><span class="text-2xl"><i class="fa-solid fa-palette"></i></span> ホワイトボード</h3>
                         <div id="wb-list" class="space-y-2 max-h-40 overflow-y-auto pr-2">
                             <p class="text-gray-400 text-sm text-center py-4">読み込み中...</p>
                         </div>
                     </div>
-                </div>
-
-                <!-- SOS 入口: つらいとき・こまったときに先生へ知らせる (js/student-dashboard.js の openSosModal) -->
-                <div class="bg-white p-4 rounded-2xl shadow-sm border border-red-100 flex flex-wrap items-center gap-3">
-                    <p class="text-sm text-gray-600 flex-grow"><span class="font-bold text-red-600">つらいとき・こまったとき</span>は、先生に知らせることができます。</p>
-                    <button onclick="openSosModal()" class="bg-red-50 text-red-700 border border-red-200 px-4 py-2 rounded-xl font-bold text-sm hover:bg-red-100 transition"><i class="fa-solid fa-hand-holding-heart"></i> 先生に知らせる（SOS）</button>
                 </div>
 
                 <div class="bg-white p-6 rounded-2xl shadow-sm border border-blue-100">
@@ -121,10 +115,16 @@
                 </div>
             </section>
 
-            <!-- APPS & MATERIALS Section -->
-            <section id="sec-apps" class="hidden space-y-8 max-w-5xl mx-auto w-full">
+            <!-- LEARN Section (教材・アプリ / 課題・提出物 / 小テスト) -->
+            <section id="sec-learn" class="hidden space-y-6 max-w-5xl mx-auto w-full">
+                <div class="flex border-b bg-white rounded-t-xl overflow-hidden shadow-sm">
+                    <button onclick="switchLearnTab('apps')" id="learn-tab-apps" class="subtab-btn flex-1 py-3 border-b-4 border-blue-500 text-blue-600 font-bold">教材・アプリ</button>
+                    <button onclick="switchLearnTab('assignments')" id="learn-tab-assignments" class="subtab-btn flex-1 py-3 border-b-4 border-transparent text-gray-400 font-bold transition">課題・提出物</button>
+                    <a href="quiz.html" class="flex-1 py-3 text-center border-b-4 border-transparent text-gray-400 font-bold transition">小テスト</a>
+                </div>
+            <div id="sec-apps" class="space-y-8 w-full">
                 <div>
-                    <h2 class="text-2xl font-bold text-gray-800 mb-6">教材・ライブラリ<a href="qa.html?q=%E6%95%99%E6%9D%90" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
+                    <h2 class="text-2xl font-bold text-gray-800 mb-6">教材・ライブラリ<a href="qa.html?q=%E6%95%99%E6%9D%90" class="gb-help-link" aria-label="ヘルプ" title="ヘルプ">？</a></h2>
                     <div id="material-list" class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <!-- Materials -->
                     </div>
@@ -145,31 +145,50 @@
                         </div>
                     </div>
                 </div>
-            </section>
 
-            <!-- ASSIGNMENTS Section -->
-            <section id="sec-assignments" class="hidden space-y-6 max-w-4xl mx-auto w-full">
-                <h2 class="text-2xl font-bold text-gray-800">課題・提出物<a href="qa.html?q=%E8%AA%B2%E9%A1%8C" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
+            </div>
+            <div id="sec-assignments" class="hidden space-y-6 w-full">
+                <h2 class="text-2xl font-bold text-gray-800">課題・提出物<a href="qa.html?q=%E8%AA%B2%E9%A1%8C" class="gb-help-link" aria-label="ヘルプ" title="ヘルプ">？</a></h2>
                 <div id="assignment-list" class="space-y-4">
                     <!-- Assignment Cards -->
                 </div>
+            </div>
             </section>
 
             <!-- ANNOUNCEMENTS Section -->
             <section id="sec-announce" class="hidden space-y-6 max-w-4xl mx-auto w-full">
-                <h2 class="text-2xl font-bold text-gray-800">お知らせ一覧<a href="qa.html?q=%E3%81%8A%E7%9F%A5%E3%82%89%E3%81%9B" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
+                <div class="flex border-b bg-white rounded-t-xl overflow-hidden shadow-sm">
+                    <button onclick="switchAnnounceTab('announce')" id="announce-tab-announce" class="subtab-btn flex-1 py-3 border-b-4 border-blue-500 text-blue-600 font-bold">お知らせ</button>
+                    <button onclick="switchAnnounceTab('surveys')" id="announce-tab-surveys" class="subtab-btn flex-1 py-3 border-b-4 border-transparent text-gray-400 font-bold transition">アンケート</button>
+                </div>
+                <div id="panel-announce" class="space-y-6">
+                <h2 class="text-2xl font-bold text-gray-800">お知らせ一覧<a href="qa.html?q=%E3%81%8A%E7%9F%A5%E3%82%89%E3%81%9B" class="gb-help-link" aria-label="ヘルプ" title="ヘルプ">？</a></h2>
                 <div id="announce-list-full" class="space-y-4"></div>
+                </div>
+            <div id="sec-surveys" class="hidden space-y-6 w-full">
+                <h2 class="text-2xl font-bold text-gray-800">アンケート<a href="qa.html?q=%E3%82%A2%E3%83%B3%E3%82%B1%E3%83%BC%E3%83%88" class="gb-help-link" aria-label="ヘルプ" title="ヘルプ">？</a></h2>
+                <div id="survey-list" class="space-y-4"></div>
+            </div>
             </section>
 
-            <!-- SURVEYS Section -->
-            <section id="sec-surveys" class="hidden space-y-6 max-w-4xl mx-auto w-full">
-                <h2 class="text-2xl font-bold text-gray-800">アンケート<a href="qa.html?q=%E3%82%A2%E3%83%B3%E3%82%B1%E3%83%BC%E3%83%88" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
-                <div id="survey-list" class="space-y-4"></div>
+            <!-- SCHEDULE Section -->
+            <section id="sec-schedule" class="hidden space-y-6 max-w-4xl mx-auto w-full">
+                <h2 class="text-2xl font-bold text-gray-800">時間割・行事</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <a href="timetable.html" class="bg-white p-6 rounded-2xl shadow-sm border-l-8 border-blue-500 block hover:shadow-md transition">
+                        <h3 class="font-bold text-gray-700 flex items-center gap-2"><span class="text-2xl"><i class="fa-solid fa-calendar-days"></i></span> 時間割</h3>
+                        <p class="text-sm text-gray-500 mt-2">今日と今週の時間割を見る</p>
+                    </a>
+                    <a href="events.html" class="bg-white p-6 rounded-2xl shadow-sm border-l-8 border-green-500 block hover:shadow-md transition">
+                        <h3 class="font-bold text-gray-700 flex items-center gap-2"><span class="text-2xl"><i class="fa-solid fa-calendar-check"></i></span> 学校行事</h3>
+                        <p class="text-sm text-gray-500 mt-2">学校の行事予定を見る</p>
+                    </a>
+                </div>
             </section>
 
             <!-- ATTENDANCE & DAILY Section -->
             <section id="sec-attendance" class="hidden space-y-6 max-w-2xl mx-auto w-full">
-                <h2 class="text-2xl font-bold text-gray-800">出欠・健康観察<a href="qa.html?q=%E5%81%A5%E5%BA%B7%E8%A6%B3%E5%AF%9F" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
+                <h2 class="text-2xl font-bold text-gray-800">出欠・健康観察<a href="qa.html?q=%E5%81%A5%E5%BA%B7%E8%A6%B3%E5%AF%9F" class="gb-help-link" aria-label="ヘルプ" title="ヘルプ">？</a></h2>
                 <div class="flex border-b mb-4 bg-white rounded-t-xl overflow-hidden shadow-sm">
                     <button onclick="switchAttendTab('daily')" id="tab-daily" class="flex-1 py-4 border-b-4 border-blue-500 text-blue-600 font-bold">毎日の記録</button>
                     <button onclick="switchAttendTab('absent')" id="tab-absent" class="flex-1 py-4 border-b-4 border-transparent text-gray-400 font-bold transition">欠席・遅刻連絡</button>
@@ -192,10 +211,10 @@
                                     <label class="block font-bold text-gray-500 mb-2 text-xs uppercase">体温 (℃)</label>
                                     <input type="number" id="temp" step="0.1" placeholder="例: 36.5" class="w-full border-2 border-gray-100 p-4 rounded-xl text-3xl text-center font-mono focus:border-blue-400 outline-none transition placeholder-gray-300">
                                 </div>
-                                <div>
-                                    <label class="block font-bold text-gray-500 mb-2 text-xs uppercase">コメント</label>
-                                    <input type="text" id="daily-comment" placeholder="先生にひとこと" class="w-full border-2 border-gray-100 p-4 rounded-xl h-full focus:border-blue-400 outline-none transition">
-                                </div>
+                                <details>
+                                    <summary class="font-bold text-gray-500 mb-2 text-xs uppercase cursor-pointer">コメント（任意）</summary>
+                                    <input type="text" id="daily-comment" placeholder="先生にひとこと" class="w-full border-2 border-gray-100 p-4 rounded-xl focus:border-blue-400 outline-none transition">
+                                </details>
                             </div>
                             <button onclick="submitDaily()" id="btn-submit-daily" class="w-full bg-yellow-400 text-yellow-900 font-bold py-4 rounded-xl hover:bg-yellow-500 shadow-xl transition transform active:scale-95">送信する</button>
                         </div>
@@ -247,21 +266,6 @@
 
         </div>
     </main>
-
-    <!-- Modal for SOS -->
-    <div id="sos-modal" class="fixed inset-0 bg-black bg-opacity-50 hidden flex items-center justify-center z-50 p-4">
-        <div class="bg-white p-6 rounded-2xl shadow-2xl w-full max-w-md">
-            <h3 class="font-bold text-xl mb-2 text-red-600"><i class="fa-solid fa-hand-holding-heart"></i> 先生に知らせる（SOS）</h3>
-            <p class="text-sm text-gray-600 mb-4">体がつらいとき、気持ちがつらいとき、こまったことがあるときに使ってね。送ると、先生と学校の管理の先生に知らせが届きます。</p>
-            <label class="block text-xs font-bold text-gray-400 mb-1">先生へのひとこと（書かなくても送れます）</label>
-            <textarea id="sos-message" maxlength="500" rows="3" placeholder="例: 頭が痛いです／相談したいことがあります" class="w-full border-2 p-3 rounded-xl outline-none focus:border-red-400"></textarea>
-            <p class="text-xs text-gray-400 mt-2">命にかかわるような緊急のときは、このボタンだけに頼らず、近くの大人にすぐ声をかけてください。</p>
-            <div class="flex justify-end gap-2 pt-4">
-                <button onclick="closeSosModal()" class="text-gray-500 px-4 py-2 font-bold">やめる</button>
-                <button onclick="sendSos()" id="btn-send-sos" class="bg-red-600 text-white px-8 py-2 rounded-xl font-bold shadow-lg hover:bg-red-700">先生に送る</button>
-            </div>
-        </div>
-    </div>
 
     <!-- Modal for Submission -->
     <div id="submit-modal" class="fixed inset-0 bg-black bg-opacity-50 hidden flex items-center justify-center z-50 p-4">

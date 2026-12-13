@@ -226,22 +226,91 @@ function qzRenderList() {
         detailBtn.addEventListener('click', () => qzOpenDetail(quiz.id));
         card.appendChild(detailBtn);
 
-        const toggleBtn = document.createElement('button');
-        toggleBtn.type = 'button';
-        toggleBtn.className = 'gb-btn gb-btn-sm';
-        toggleBtn.textContent = quiz.status === 'open' ? '締め切る' : '受付を再開';
-        toggleBtn.addEventListener('click', () => qzToggleStatus(quiz));
-        card.appendChild(toggleBtn);
-
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'text-sm text-red-500 hover:text-red-700 px-2';
-        delBtn.textContent = '削除';
-        delBtn.addEventListener('click', () => qzDeleteQuiz(quiz));
-        card.appendChild(delBtn);
+        // 主操作（回答状況・結果）以外は「…」メニューへまとめる
+        card.appendChild(qzRowMenu(quiz));
 
         wrap.appendChild(card);
     });
+}
+
+// 一覧行の「…」メニュー（結果公開・受付の締め切り/再開・削除）
+function qzCloseRowMenus(except) {
+    document.querySelectorAll('.qz-row-menu-list').forEach(list => {
+        if (list === except) return;
+        list.classList.add('hidden');
+        const btn = list.parentElement && list.parentElement.querySelector('.qz-row-menu-btn');
+        if (btn) btn.setAttribute('aria-expanded', 'false');
+    });
+}
+
+document.addEventListener('click', e => {
+    if (!e.target.closest('.qz-row-menu')) qzCloseRowMenus(null);
+});
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') qzCloseRowMenus(null);
+});
+
+function qzRowMenu(quiz) {
+    const wrap = document.createElement('span');
+    wrap.className = 'qz-row-menu relative inline-block';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'qz-row-menu-btn gb-btn gb-btn-sm';
+    btn.textContent = '…';
+    btn.setAttribute('aria-label', 'その他の操作');
+    btn.setAttribute('aria-haspopup', 'menu');
+    btn.setAttribute('aria-expanded', 'false');
+    wrap.appendChild(btn);
+
+    const list = document.createElement('span');
+    list.className = 'qz-row-menu-list hidden absolute right-0 top-full z-20 mt-1 block min-w-max bg-white border border-gray-200 rounded-lg shadow-lg py-1';
+    list.setAttribute('role', 'menu');
+    wrap.appendChild(list);
+
+    const addItem = (label, handler, danger, disabled) => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'block w-full text-left px-4 py-2 text-sm ' +
+            (disabled ? 'text-gray-300 cursor-not-allowed' : danger ? 'text-red-500 hover:bg-red-50' : 'text-gray-700 hover:bg-gray-100');
+        item.textContent = label;
+        item.setAttribute('role', 'menuitem');
+        item.disabled = !!disabled;
+        item.addEventListener('click', () => { qzCloseRowMenus(null); handler(); });
+        list.appendChild(item);
+        return item;
+    };
+
+    addItem(quiz.resultsPublished ? '結果公開済み' : '結果を公開する',
+        () => qzPublishFromList(quiz), false, !!quiz.resultsPublished);
+    addItem(quiz.status === 'open' ? '締め切る' : '受付を再開',
+        () => qzToggleStatus(quiz), false, false);
+    addItem('削除', () => qzDeleteQuiz(quiz), true, false);
+
+    btn.addEventListener('click', () => {
+        const opening = list.classList.contains('hidden');
+        qzCloseRowMenus(opening ? list : null);
+        list.classList.toggle('hidden', !opening);
+        btn.setAttribute('aria-expanded', opening ? 'true' : 'false');
+    });
+    return wrap;
+}
+
+// 一覧の「…」メニューから結果を公開する。詳細画面と同じ条件
+// （正解データあり・採点済みが1件以上）を満たす場合だけ公開する。
+async function qzPublishFromList(quiz) {
+    if (quiz.resultsPublished) return;
+    const keyAnswers = await qzFetchKeyAnswers(quiz.id);
+    if (!keyAnswers) { await showDialog('正解データが無いため公開できません'); return; }
+    try {
+        const graded = await db.collection('quizzes').doc(quiz.id).collection('scores').limit(1).get();
+        if (graded.empty) { await showDialog('まだ採点されていません。「回答状況・結果」から採点してから公開してください。'); return; }
+    } catch (e) {
+        console.error(e);
+        await showDialog('採点状況の確認に失敗しました: ' + (e && e.message ? e.message : e));
+        return;
+    }
+    await qzDoPublish(quiz, keyAnswers);
 }
 
 // quizAnswers の読み取りルール (先生・学校管理者分岐) は schoolId 一致が条件のため、
@@ -726,6 +795,10 @@ async function qzPublish() {
     if (!qzDetail) return;
     const { quiz, keyAnswers } = qzDetail;
     if (!keyAnswers) { await showDialog('正解データが無いため公開できません'); return; }
+    await qzDoPublish(quiz, keyAnswers);
+}
+
+async function qzDoPublish(quiz, keyAnswers) {
     if (!await showConfirm('結果を公開しますか？生徒が自分の点数と正解を見られるようになります。')) return;
     try {
         await db.collection('quizzes').doc(quiz.id).update({
@@ -735,7 +808,7 @@ async function qzPublish() {
         quiz.resultsPublished = true;
         quiz.publishedAnswers = keyAnswers;
         qzRenderList();
-        qzRenderDetail();
+        if (qzDetail && qzDetail.quiz.id === quiz.id) qzRenderDetail();
         await showDialog('結果を公開しました');
     } catch (e) {
         console.error(e);

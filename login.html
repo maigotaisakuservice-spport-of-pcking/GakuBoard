@@ -42,7 +42,8 @@
     </header>
 
     <div class="bg-white p-8 rounded shadow-lg w-full max-w-md">
-        <h1 class="text-3xl font-bold mb-6 text-center text-blue-600">GakuBoard</h1>
+        <h1 class="text-3xl font-bold mb-1 text-center text-blue-600">GakuBoard</h1>
+        <p class="text-sm text-gray-500 text-center mb-6">メールアドレスとパスワードでログイン</p>
 
         <div id="error-message" class="bg-red-100 text-red-700 p-3 rounded mb-4 hidden" role="alert"></div>
         <div id="info-message" class="bg-green-100 text-green-700 p-3 rounded mb-4 hidden" role="status"></div>
@@ -51,14 +52,14 @@
         <div id="login-section" class="space-y-4">
             <div>
                 <label for="email" class="block text-gray-700 text-sm font-bold mb-2">メールアドレス</label>
-                <input type="email" id="email" required placeholder="例: taro@example.jp" autocomplete="email" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
+                <input type="email" id="email" required placeholder="例: taro@example.jp" autocomplete="email" class="w-full border p-3 text-base rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
             </div>
             <div>
                 <label for="password" class="block text-gray-700 text-sm font-bold mb-2">パスワード</label>
-                <input type="password" id="password" required placeholder="パスワード" autocomplete="current-password" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
+                <input type="password" id="password" required placeholder="パスワード" autocomplete="current-password" class="w-full border p-3 text-base rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
             </div>
 
-            <button id="login-btn" data-captcha-gate disabled onclick="handleLogin()" class="w-full bg-blue-600 text-white font-bold py-2 px-4 rounded hover:bg-blue-700 transition disabled:opacity-50">
+            <button id="login-btn" data-captcha-gate disabled onclick="handleLogin()" class="w-full bg-blue-600 text-white font-bold text-lg py-3 px-4 rounded hover:bg-blue-700 transition disabled:opacity-50">
                 ログイン
             </button>
 
@@ -66,18 +67,21 @@
                 <a href="#" onclick="toggleResetForm(event)" class="text-sm text-blue-600 hover:underline">パスワードをお忘れですか</a>
             </div>
 
-            <div class="relative flex py-2 items-center">
-                <div class="flex-grow border-t border-gray-300"></div>
-                <span class="flex-shrink-0 mx-4 text-gray-400">または</span>
-                <div class="flex-grow border-t border-gray-300"></div>
+            <!-- その他のログイン方法（初期は折りたたみ。ボタンは DOM 上に残し、
+                 js/auth.js の data-captcha-gate 制御がそのまま効く） -->
+            <div class="border-t border-gray-200 pt-3">
+                <button type="button" id="other-methods-toggle" aria-expanded="false" aria-controls="other-methods" onclick="toggleOtherMethods(event)" class="w-full text-sm text-gray-500 hover:text-blue-600 hover:underline py-1">
+                    その他の方法でログイン <i id="other-methods-icon" class="fa-solid fa-chevron-down text-xs"></i>
+                </button>
+                <div id="other-methods" class="hidden space-y-2 pt-2">
+                    <button id="google-btn" data-captcha-gate disabled onclick="handleGoogleLogin()" class="w-full bg-white border border-gray-300 text-gray-700 text-sm font-bold py-2 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center disabled:opacity-50">
+                        Googleでログイン
+                    </button>
+                    <button id="microsoft-btn" data-captcha-gate disabled onclick="handleMicrosoftLogin()" class="w-full bg-white border border-gray-300 text-gray-700 text-sm font-bold py-2 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center disabled:opacity-50">
+                        Microsoftでログイン
+                    </button>
+                </div>
             </div>
-
-            <button id="google-btn" data-captcha-gate disabled onclick="handleGoogleLogin()" class="w-full bg-red-500 text-white font-bold py-2 px-4 rounded hover:bg-red-600 transition flex justify-center items-center disabled:opacity-50">
-                Googleでログイン
-            </button>
-            <button id="microsoft-btn" data-captcha-gate disabled onclick="handleMicrosoftLogin()" class="w-full bg-gray-800 text-white font-bold py-2 px-4 rounded hover:bg-gray-900 transition flex justify-center items-center disabled:opacity-50">
-                Microsoftでログイン
-            </button>
 
             <div class="text-center text-sm text-gray-600 pt-2">
                 招待を受けた方は
@@ -87,7 +91,7 @@
 
         <!-- ===== 新規登録（招待必須） ===== -->
         <div id="register-section" class="space-y-4 hidden">
-            <p class="text-sm text-gray-600">管理者からの招待を受けた方のみ登録できます。招待されたメールアドレスで登録してください。登録後、確認メールが届きます。メール内のリンクを開いてからログインしてください。</p>
+            <p class="text-sm text-gray-600">招待されたメールアドレスでのみ登録できます。登録後は確認メールのリンクを開いてからログインしてください。<a href="qa.html" class="text-blue-600 hover:underline">詳しくはQ&amp;Aへ</a></p>
             <div>
                 <label for="reg-name" class="block text-gray-700 text-sm font-bold mb-2">名前 <span class="text-red-500">*</span></label>
                 <input type="text" id="reg-name" required placeholder="例: 山田 太郎" autocomplete="name" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
@@ -113,7 +117,7 @@
 
         <!-- ===== メール確認案内（未確認でログインした場合に js/auth.js が表示） ===== -->
         <div id="verify-section" class="hidden space-y-4 mt-6 border-t pt-4">
-            <p class="text-sm text-gray-600">メールアドレスの確認が終わっていません。確認メール内のリンクを開いてから、もう一度ログインしてください。メールが届いていない場合は再送できます。</p>
+            <p class="text-sm text-gray-600">確認メールのリンクを開いてから、もう一度ログインしてください。届いていない場合は再送できます。</p>
             <button id="verify-resend-btn" onclick="handleResendVerification()" class="w-full bg-blue-600 text-white font-bold py-2 px-4 rounded hover:bg-blue-700 transition disabled:opacity-50">
                 確認メールを再送する
             </button>
@@ -124,7 +128,7 @@
              js/auth.js が表示し、以降は完了が必須になる。 -->
         <div id="captcha-section" class="hidden flex-col items-center mt-6">
             <div class="h-captcha" data-sitekey="d34aa11a-565c-48f4-aa7e-98dc9720cf46" data-callback="onCaptchaVerified" data-expired-callback="onCaptchaExpired" data-error-callback="onCaptchaExpired"></div>
-            <p class="text-xs text-gray-400 mt-2">ログインに続けて失敗したため、ロボット認証を完了してください。完了するとボタンが押せるようになります。</p>
+            <p class="text-xs text-gray-400 mt-2">ロボット認証を完了するとボタンが押せるようになります。</p>
             <!-- hCaptcha 読み込み失敗時の案内（計画 A-4, 2026-12-05）。通常は hidden で、下部スクリプトが表示を切り替える -->
             <div id="captcha-load-error" class="hidden w-full mt-3 bg-yellow-100 text-yellow-800 text-sm p-3 rounded" role="alert">
                 ロボット認証を読み込めませんでした。通信環境を確認して、ページを再読み込みしてください。
@@ -133,7 +137,7 @@
 
         <!-- ===== パスワード再設定 ===== -->
         <div id="reset-section" class="space-y-4 hidden mt-6 border-t pt-4">
-            <p class="text-sm text-gray-600">登録しているメールアドレスに、パスワード再設定用のメールを送信します。</p>
+            <p class="text-sm text-gray-600">再設定用のメールを送信します。</p>
             <div>
                 <label for="reset-email" class="block text-gray-700 text-sm font-bold mb-2">メールアドレス</label>
                 <input type="email" id="reset-email" placeholder="例: taro@example.jp" autocomplete="email" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
@@ -144,7 +148,7 @@
         </div>
 
         <!-- ===== Q&A・ヘルプへの導線 ===== -->
-        <div class="text-center text-sm mt-6 border-t pt-4">
+        <div class="text-center text-xs mt-6 border-t pt-4">
             <a href="qa.html" class="text-blue-600 hover:underline"><i class="fa-solid fa-circle-question mr-1"></i>困ったときは Q&amp;A・ヘルプ</a>
             <span class="text-gray-300 mx-2">|</span>
             <a href="https://stats.uptimerobot.com/tslrXdYFLN" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline"><i class="fa-solid fa-signal mr-1"></i>稼働状況</a>
@@ -160,6 +164,22 @@
             document.getElementById('register-section').classList.toggle('hidden', !showRegister);
             if (typeof hideAuthError === 'function') hideAuthError();
             if (typeof hideAuthInfo === 'function') hideAuthInfo();
+        }
+
+        // その他のログイン方法（Google / Microsoft）の開閉（UI のみ。
+        // ボタン自体は常に DOM 上にあり、js/auth.js の表示・disabled 制御とは競合しない）
+        function toggleOtherMethods(event) {
+            if (event) event.preventDefault();
+            var panel = document.getElementById('other-methods');
+            var toggle = document.getElementById('other-methods-toggle');
+            var icon = document.getElementById('other-methods-icon');
+            var willOpen = panel.classList.contains('hidden');
+            panel.classList.toggle('hidden', !willOpen);
+            toggle.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+            if (icon) {
+                icon.classList.toggle('fa-chevron-down', !willOpen);
+                icon.classList.toggle('fa-chevron-up', willOpen);
+            }
         }
 
         // パスワード再設定フォームの表示切り替え

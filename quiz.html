@@ -20,7 +20,7 @@
     <header class="gb-header">
         <span class="gb-logo">GakuBoard</span>
         <nav>
-            <a id="qz-back-link" href="teacher-dashboard.html" class="text-sm">ダッシュボードに戻る</a>
+            <a id="qz-back-link" href="teacher-dashboard.html" class="text-sm">ホームへ戻る</a>
             <button onclick="handleLogout()" class="gb-btn gb-btn-ghost text-sm">ログアウト</button>
         </nav>
     </header>
@@ -56,11 +56,12 @@
                         <div class="text-sm text-gray-500">対象クラス: <span id="qz-editor-class" class="font-bold text-gray-700"></span></div>
                         <div id="qz-questions" class="space-y-4"></div>
                         <button type="button" onclick="qzAddQuestion()" class="text-sm text-blue-600 hover:text-blue-800">＋ 問題を追加</button>
+                        <p class="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">注意：作成するとすぐに受付が開始され、生徒が回答できるようになります。下書きとして保存することはできません。</p>
                         <div class="flex gap-2 pt-2">
                             <button type="button" onclick="qzSaveQuiz()" class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">作成する（受付を開始）</button>
-                            <button type="button" onclick="qzCloseEditor()" class="bg-gray-300 px-4 py-2 rounded text-sm">キャンセル</button>
+                            <button type="button" onclick="qzCloseEditor()" class="bg-gray-300 px-4 py-2 rounded text-sm">テスト一覧へ戻る</button>
                         </div>
-                        <p class="text-xs text-gray-400">正解は生徒からは見えない場所に別々に保存されます。作成するとすぐに受付中になります。</p>
+                        <p class="text-xs text-gray-400">正解は生徒からは見えない場所に別々に保存されます。</p>
                     </div>
                 </section>
 
@@ -69,7 +70,7 @@
                     <div class="flex flex-wrap items-center gap-2 mb-4">
                         <h3 id="qz-detail-title" class="font-bold text-lg text-gray-700"></h3>
                         <span class="flex-grow"></span>
-                        <button type="button" onclick="qzCloseDetail()" class="gb-btn gb-btn-sm">一覧に戻る</button>
+                        <button type="button" onclick="qzCloseDetail()" class="gb-btn gb-btn-sm">テスト一覧へ戻る</button>
                     </div>
                     <div id="qz-detail-body"></div>
                 </section>
@@ -88,7 +89,7 @@
                     <div id="qz-take-body" class="space-y-6 max-w-3xl"></div>
                     <div class="flex gap-2 mt-6">
                         <button type="button" onclick="qzSubmitAnswers()" class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">回答を送信する</button>
-                        <button type="button" onclick="qzCloseTake()" class="bg-gray-300 px-4 py-2 rounded text-sm">やめる</button>
+                        <button type="button" onclick="qzCloseTake()" class="bg-gray-300 px-4 py-2 rounded text-sm">テスト一覧へ戻る</button>
                     </div>
                     <p class="text-xs text-gray-400 mt-3">送信は1回だけです。送信したあとは変更できません。</p>
                 </section>
@@ -98,7 +99,7 @@
                     <div class="flex flex-wrap items-center gap-2 mb-4">
                         <h3 id="qz-review-title" class="font-bold text-lg text-gray-700"></h3>
                         <span class="flex-grow"></span>
-                        <button type="button" onclick="qzCloseReview()" class="gb-btn gb-btn-sm">一覧に戻る</button>
+                        <button type="button" onclick="qzCloseReview()" class="gb-btn gb-btn-sm">テスト一覧へ戻る</button>
                     </div>
                     <div id="qz-review-body" class="space-y-6 max-w-3xl"></div>
                 </section>

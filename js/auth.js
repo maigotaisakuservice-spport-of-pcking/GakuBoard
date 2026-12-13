@@ -802,7 +802,7 @@ async function redirectBasedOnRole(deleteUninvited) {
 //   - Firestore のローカルキャッシュ（terminate → clearPersistence）
 //   - GAKU-Talk キャッシュ・よく使う絵文字 (gakutalk:*)
 //   - GAKU-Talk の下書き (gtdraft:*、未送信文が残るため)
-//   - SOS の再送待ち記録 (gb-sos-last-sent:*)
+//   - 旧SOS機能の再送待ち記録 (gb-sos-last-sent:*、廃止前の残存分)
 //   - ホワイトボードの IndexedDB (GakuBoardDB、ボードのスナップショット)
 // 消さないもの: 文字サイズ・会議の音声設定などの端末設定、
 //   hCaptcha の失敗回数（消すと Bot 抑止がリセットされてしまうため）。

@@ -32,15 +32,22 @@
         .toolbar {
             position: absolute; top: 0; left: 0; width: 100%; height: 50px;
             background: #2c3e50; color: white; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; box-sizing: border-box;
-            z-index: 10;
+            z-index: 10; gap: 14px; overflow-x: auto; overflow-y: hidden; white-space: nowrap;
         }
-        .tool-group { display: flex; gap: 10px; }
+        .tool-group { display: flex; gap: 6px; align-items: center; flex: none; }
+        /* 運営操作と描画ツールの視覚分離: 描画グループだけ背景を付け、区切り線を入れる */
+        .tool-group.draw-tools { background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.25); border-radius: 6px; padding: 3px 8px; }
+        .tool-group-label { font-size: 11px; color: #bdc3c7; font-weight: bold; }
+        .tool-separator { width: 1px; height: 26px; background: rgba(255,255,255,0.35); margin: 0 4px; flex: none; }
         .btn-tool {
             background: #34495e; color: white; border: 1px solid #7f8c8d;
-            padding: 5px 10px; border-radius: 3px; cursor: pointer;
+            padding: 5px 10px; border-radius: 3px; cursor: pointer; white-space: nowrap; font-size: 13px;
         }
         .btn-tool.active { background: #2ecc71; border-color: #27ae60; }
         .btn-tool.ai-active { background: #8e44ad; border-color: #9b59b6; }
+        .btn-tool.btn-send { background: #27ae60; border-color: #2ecc71; font-weight: bold; }
+        .btn-tool.btn-clear { background: #7b241c; border-color: #c0392b; margin-left: 14px; }
+        #wbViewingNotice { font-size: 13px; color: #f9e79f; font-weight: bold; }
 
         #statusDisplay { font-size: 0.8em; color: #bbb; }
         .color-picker { width: 30px; height: 30px; padding: 0; border: none; }
@@ -49,55 +56,50 @@
 <body>
 
     <div class="toolbar gb-header">
-        <div class="tool-group">
+        <!-- 運営: 退出・ボード名 -->
+        <div class="tool-group" aria-label="ボードの運営">
             <span style="font-weight:bold;">GakuBoard</span>
-            <button onclick="exitBoard()" class="btn-tool"><i class="fas fa-arrow-left"></i> 退出</button>
+            <button onclick="exitBoard()" class="btn-tool" title="ホワイトボードを退出する"><i class="fas fa-arrow-left"></i> 退出</button>
             <a href="qa.html?q=%E3%83%9B%E3%83%AF%E3%82%A4%E3%83%88%E3%83%9C%E3%83%BC%E3%83%89" target="_blank" rel="noopener" class="btn-tool" title="ヘルプ (Q&A)" style="text-decoration:none;"><i class="fas fa-circle-question"></i> ヘルプ</a>
-            <span id="roleDisplay" style="font-weight:bold; margin-top:5px;">Loading...</span>
-            <span id="boardNameDisplay" class="ml-2 text-sm text-gray-300"></span>
+            <span id="roleDisplay" style="font-weight:bold;">読み込み中…</span>
+            <span id="boardNameDisplay" class="text-sm text-gray-300"></span>
         </div>
 
-        <div class="tool-group">
-            <button onclick="changePage(-1)" class="btn-tool"><i class="fas fa-chevron-left"></i></button>
-            <span id="pageDisplay" class="text-white font-bold mt-1">1 / 6</span>
-            <button onclick="changePage(1)" class="btn-tool"><i class="fas fa-chevron-right"></i></button>
+        <!-- 運営: ページ送り -->
+        <div class="tool-group" aria-label="ページ">
+            <span class="tool-group-label">ページ</span>
+            <button onclick="changePage(-1)" class="btn-tool" title="前のページ"><i class="fas fa-chevron-left"></i> 前へ</button>
+            <span id="pageDisplay" class="text-white font-bold">1 / 6</span>
+            <button onclick="changePage(1)" class="btn-tool" title="次のページ">次へ <i class="fas fa-chevron-right"></i></button>
         </div>
 
-        <div class="tool-group">
-            <button class="btn-tool active" id="penBtn" onclick="setTool('pen')"><i class="fas fa-pen"></i></button>
-            <button class="btn-tool" id="aiPenBtn" onclick="setTool('ai_pen')" title="AI Magic Pen"><i class="fas fa-magic"></i></button>
-            <button class="btn-tool" id="eraserBtn" onclick="setTool('eraser')"><i class="fas fa-eraser"></i></button>
-            <input type="color" id="colorPicker" class="color-picker" value="#000000" onchange="setColor(this.value)">
-            <button class="btn-tool" id="clearBtn" onclick="clearBoard()"><i class="fas fa-trash"></i></button>
+        <!-- 描画ツール (生徒は書き込み許可時のみ表示。初期は非表示で、判定後に表示する) -->
+        <div class="tool-group draw-tools" id="drawTools" style="display:none;" aria-label="描画ツール">
+            <span class="tool-group-label">描画</span>
+            <button class="btn-tool active" id="penBtn" onclick="setTool('pen')" title="ペンで書く"><i class="fas fa-pen"></i> ペン</button>
+            <button class="btn-tool" id="aiPenBtn" onclick="setTool('ai_pen')" title="AIペン（書いた形をAIが整えます）"><i class="fas fa-magic"></i> AIペン</button>
+            <button class="btn-tool" id="eraserBtn" onclick="setTool('eraser')" title="消しゴムで消す"><i class="fas fa-eraser"></i> 消しゴム</button>
+            <label class="tool-group-label" for="colorPicker">色</label>
+            <input type="color" id="colorPicker" class="color-picker" value="#000000" onchange="setColor(this.value)" title="ペンの色">
+            <span class="tool-separator" aria-hidden="true"></span>
+            <button class="btn-tool btn-clear" id="clearBtn" onclick="clearBoard()" title="このページを全部消す（確認あり）"><i class="fas fa-trash"></i> 全消去</button>
         </div>
+        <span id="wbViewingNotice">読み込み中…</span>
 
-        <div class="tool-group">
-            <span id="statusDisplay">Connecting...</span>
-            <span id="studentCountDisplay" class="ml-2 text-sm text-gray-300"></span>
-            <!-- NEW: Settings and Webhook -->
-            <button id="wbBroadcastBtn" class="btn-tool" style="display:none;" onclick="openBroadcastSettings()" title="Broadcast Target"><i class="fas fa-users"></i></button>
-            <button id="wbSettingsBtn" class="btn-tool" style="display:none;" onclick="openSettings()" title="Settings"><i class="fas fa-cog"></i></button>
-            <button id="wbSendBtn" class="btn-tool" style="display:none;" onclick="finishAndSend()" title="Finish & Send"><i class="fas fa-paper-plane"></i></button>
-
-            <button id="studentDrawToggle" class="btn-tool" style="display:none;" onclick="toggleStudentDraw()">
+        <!-- 運営: 状態・配信先・設定・生徒書き込み・送信 -->
+        <div class="tool-group" aria-label="配信と送信">
+            <span id="statusDisplay">接続中…</span>
+            <span id="studentCountDisplay" class="text-sm text-gray-300"></span>
+            <button id="wbBroadcastBtn" class="btn-tool" style="display:none;" onclick="openBroadcastSettings()" title="配信先（このボードを見せる生徒）"><i class="fas fa-users"></i> 配信先</button>
+            <button id="wbSettingsBtn" class="btn-tool" style="display:none;" onclick="openSettings()" title="設定（配信先と送信先）"><i class="fas fa-cog"></i> 設定</button>
+            <button id="studentDrawToggle" class="btn-tool" style="display:none;" onclick="toggleStudentDraw()" title="生徒がこのボードに書き込めるかどうか">
                 <i class="fas fa-pencil-alt"></i> 生徒書き込み: <span id="studentDrawStatus">OFF</span>
             </button>
+            <button id="wbSendBtn" class="btn-tool btn-send" style="display:none;" onclick="finishAndSend()" title="終了してボード画像を保存・送信する"><i class="fas fa-paper-plane"></i> 送信</button>
         </div>
     </div>
 
-    <!-- Webhook Settings Modal -->
-    <div id="settings-modal" style="display:none; position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); background:white; padding:20px; border-radius:8px; box-shadow:0 0 10px rgba(0,0,0,0.5); z-index:20;">
-        <h3 style="margin-top:0;">設定</h3>
-        <label style="display:block; margin-bottom:5px;">Webhook URL (Teams/Google):</label>
-        <input type="text" id="webhook-url" readonly style="width:100%; padding:5px; margin-bottom:5px; background:#f3f4f6; color:#374151;" placeholder="https://hooks.slack.com/...">
-        <p style="font-size:12px; color:#6b7280; margin:0 0 10px;">Webhook URL の変更は、学校管理画面（学校管理 &gt; クラス設定）から行ってください。この画面では表示のみです（ボード画像の送信先として使用されます）。</p>
-        <div style="text-align:right;">
-            <button onclick="saveSettings()" style="background:#2ecc71; color:white; border:none; padding:5px 10px; border-radius:3px;">閉じる</button>
-            <button onclick="document.getElementById('settings-modal').style.display='none'" style="background:#95a5a6; color:white; border:none; padding:5px 10px; border-radius:3px;">キャンセル</button>
-        </div>
-    </div>
-
-    <!-- Broadcast Target Modal -->
+    <!-- 配信先設定モーダル (旧・設定モーダルの送信先表示もここに統合) -->
     <div id="broadcast-modal" style="display:none; position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); background:white; padding:20px; border-radius:8px; box-shadow:0 0 10px rgba(0,0,0,0.5); z-index:20; max-height:80vh; overflow-y:auto; min-width:300px;">
         <h3 style="margin-top:0;">配信先設定</h3>
         <div style="margin-bottom:10px;">
@@ -118,11 +120,18 @@
             <p style="font-size:0.8em; color:#666;">※ 生徒がダッシュボードを開いている場合、自動的にこのボードに遷移します。</p>
         </div>
 
+        <!-- 旧・設定モーダルから統合: 送信先 (Webhook URL) は表示のみ。
+             #webhook-url は読み込み時と「送信」時に参照されるため id を維持する -->
+        <div style="margin-top:10px; border-top:1px solid #eee; padding-top:10px;">
+            <label style="display:block; margin-bottom:5px; font-weight:bold;">送信先（Webhook URL・表示のみ）:</label>
+            <input type="text" id="webhook-url" readonly style="width:100%; padding:5px; margin-bottom:5px; background:#f3f4f6; color:#374151; box-sizing:border-box;" placeholder="未設定">
+            <p style="font-size:12px; color:#6b7280; margin:0;">「送信」でボード画像を送る先です。変更は学校管理画面（学校管理 &gt; クラス設定）から行ってください。</p>
+        </div>
+
         <div style="text-align:right; margin-top:10px;">
             <button onclick="saveBroadcastSettings()" style="background:#3498db; color:white; border:none; padding:5px 10px; border-radius:3px;">適用</button>
             <button onclick="document.getElementById('broadcast-modal').style.display='none'" style="background:#95a5a6; color:white; border:none; padding:5px 10px; border-radius:3px;">閉じる</button>
         </div>
-    </div>
     </div>
 
     <div id="canvas-container">
@@ -134,7 +143,7 @@
         const params = new URLSearchParams(window.location.search);
         const classId = params.get('classId');
         const boardId = params.get('boardId');
-        const boardName = params.get('name') || 'Whiteboard'; // URLSearchParams.get はデコード済み。再度 decodeURIComponent すると '%' を含む名前で例外になる
+        const boardName = params.get('name') || 'ホワイトボード'; // URLSearchParams.get はデコード済み。再度 decodeURIComponent すると '%' を含む名前で例外になる
         // SECURITY (A5): ?mode=teacher is NOT trusted. Role is derived from the
         // signed-in user's Firestore profile (users/{uid}.role) inside
         // onAuthStateChanged below. Until/unless that profile says 'teacher',
@@ -342,6 +351,7 @@
             }
 
             document.getElementById('roleDisplay').textContent = mode === 'teacher' ? '先生モード' : '生徒モード';
+            updateDrawToolVisibility();
             document.getElementById('boardNameDisplay').textContent = boardName;
 
             if (mode === 'teacher') {
@@ -397,6 +407,8 @@
             profileRejected = true;
             document.getElementById('roleDisplay').textContent = '入室できません';
             document.getElementById('statusDisplay').textContent = '入室できません';
+            var notice = document.getElementById('wbViewingNotice');
+            if (notice) notice.style.display = 'none';
             await showDialog(message);
             try { await auth.signOut(); } catch (e) { /* 遷移は続ける */ }
             window.location.href = 'login.html';
@@ -442,15 +454,30 @@
             return false;
         }
 
+        // 描画ツールの表示: 先生は常時、生徒は書き込み許可 (studentCanDraw) 時のみ。
+        // 許可がない生徒には代わりに閲覧中であることを表示する。
+        function updateDrawToolVisibility() {
+            var tools = document.getElementById('drawTools');
+            var notice = document.getElementById('wbViewingNotice');
+            var showTools = (mode === 'teacher') || canDraw;
+            if (tools) tools.style.display = showTools ? 'flex' : 'none';
+            if (notice) {
+                notice.style.display = showTools ? 'none' : '';
+                if (!showTools) notice.textContent = '先生の板書を見ています';
+            }
+        }
+
+        // 設定モーダルは廃止し、配信先設定に統合した (送信先の注記もその中)。
+        // 「設定」ボタンは配信先設定を開く。
         function openSettings() {
-            document.getElementById('settings-modal').style.display = 'block';
+            openBroadcastSettings();
         }
 
         async function saveSettings() {
             // ルール v3 では先生は classes.webhookUrl を変更できない (学校管理者のみ)。
             // 以前はここから classes 文書へ書き込んでいたため、先生は常に「保存に失敗しました」になっていた。
             // この画面では表示のみとし、書き込みは行わない (送信フローは入力欄の値を読み取って使う)。
-            document.getElementById('settings-modal').style.display = 'none';
+            document.getElementById('broadcast-modal').style.display = 'none';
             await showDialog("Webhook URL の変更は、学校管理画面（学校管理 > クラス設定）から行ってください。");
         }
 
@@ -538,7 +565,7 @@
         async function finishAndSend() {
             if(!await showConfirm("ホワイトボードを終了し、画像を保存・送信しますか？(全ページ)")) return;
 
-            document.getElementById('statusDisplay').textContent = "Saving...";
+            document.getElementById('statusDisplay').textContent = "保存中…";
 
             // Save current page first
             pageData[currentPage] = canvas.toDataURL('image/png');
@@ -578,7 +605,7 @@
             } catch(e) { webhookUrl = ''; }
 
             if(webhookUrl && imagesForWebhook.length > 0) {
-                document.getElementById('statusDisplay').textContent = "Sending Webhook...";
+                document.getElementById('statusDisplay').textContent = "送信中…";
                 try {
                     // Adaptive Card with ALL Images
                     const payload = {
@@ -625,7 +652,7 @@
                 }
             }
 
-            document.getElementById('statusDisplay').textContent = "Finished";
+            document.getElementById('statusDisplay').textContent = "送信が終わりました";
         }
 
         // --- Pagination Logic ---
@@ -672,7 +699,7 @@
             });
 
             peer.on('open', (id) => {
-                document.getElementById('statusDisplay').textContent = 'Online (Waiting for students)';
+                document.getElementById('statusDisplay').textContent = '接続中（生徒の参加を待っています）';
 
                 // Register Board (merge: 開き直しで allowedStudents / forceProject /
                 // studentCanDraw / studentCount 等の既存設定を初期化しない)
@@ -918,6 +945,7 @@
                         canDraw = data.studentCanDraw;
                         document.getElementById('statusDisplay').textContent =
                             canDraw ? '書き込み可能' : '閲覧のみ';
+                        updateDrawToolVisibility();
                     }
 
                     if (hostId && (!connections.length || connections[0].peer !== hostId)) {
@@ -945,7 +973,7 @@
             }
             connectingHostId = hostId;
             lastHostId = hostId;
-            document.getElementById('statusDisplay').textContent = 'Connecting to Teacher...';
+            document.getElementById('statusDisplay').textContent = '先生に接続中…';
             let metadata = { uid: myUid };
             try {
                 if (!peer.id) throw new Error('Peer ID is not ready');
@@ -972,7 +1000,7 @@
             teacherConn = conn;
 
             conn.on('open', () => {
-                document.getElementById('statusDisplay').textContent = 'Connected';
+                document.getElementById('statusDisplay').textContent = '接続しました';
                 connections = [conn];
                 if (connectingHostId === hostId) connectingHostId = null;
                 // 再接続回数は先生側認証後に届くデータ (スナップショット等) で
@@ -1275,7 +1303,7 @@
         async function processAIShape() {
             if(aiProcessing) return;
             aiProcessing = true;
-            document.getElementById('statusDisplay').textContent = "AI Processing...";
+            document.getElementById('statusDisplay').textContent = "AIで認識中…";
 
             // 1. Capture Bounding Box of Stroke
             let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -1375,7 +1403,7 @@
                 await showDialog('AI認識に失敗しました。通信環境を確認して、もう一度お試しください。');
             } finally {
                 aiProcessing = false;
-                document.getElementById('statusDisplay').textContent = "Online";
+                document.getElementById('statusDisplay').textContent = "接続中";
             }
         }
 
@@ -1454,6 +1482,7 @@
 
         async function clearBoard() {
             if (mode !== 'teacher') return;
+            if (!await showConfirm('このページの内容を全部消しますか？\n消した内容は元に戻せません。')) return;
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             broadcast({ type: 'clear' });
 

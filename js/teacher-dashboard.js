@@ -63,7 +63,7 @@ function showListError(list, msg, retryFn) {
 // (null=未取得 / {skip:true}=表示なし / {error:true}=失敗 / それ以外=表示データ)、
 // 取得が終わるたびに renderTodayCard() で描き直す (段階的表示)。
 // 失敗した項目だけ「読み込めませんでした」+再試行を出し、カード全体は落とさない。
-const todayState = { schedule: null, assign: null, talk: null, announce: null, events: null, sos: null };
+const todayState = { schedule: null, assign: null, talk: null, announce: null, events: null, health: null };
 let todayAssignClassId = null;    // 課題サマリを取得済みのクラス (二重取得防止)
 let todayAnnounceClassId = null;  // お知らせサマリを取得済みのクラス (二重取得防止)
 
@@ -161,7 +161,7 @@ function renderTodayCard() {
         rowsEl.appendChild(buildTodayRow('fa-clock', {
             text: (st.schedule.overridden ? '今日の時間割 (変更あり): ' : '今日の時間割: ') + text,
             subText: st.schedule.overridden && st.schedule.note ? 'メモ: ' + st.schedule.note : '',
-            onClick: () => window.open('timetable.html', '_blank')
+            onClick: () => { window.location.href = 'timetable.html'; }
         }));
         shown++;
     }
@@ -181,7 +181,7 @@ function renderTodayCard() {
     // GAKU-Talk 未読 (キャッシュで分かる範囲のみ)
     if (st.talk && !st.talk.skip) {
         if (st.talk.count > 0) {
-            rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk に未読が ' + st.talk.count + ' 件あります', onClick: () => window.open('gakutalk.html', '_blank') }));
+            rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk に未読が ' + st.talk.count + ' 件あります', onClick: () => { window.location.href = 'gakutalk.html'; } }));
         } else {
             rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk の未読はありません' }));
         }
@@ -204,15 +204,15 @@ function renderTodayCard() {
             const text = st.events.items.map(it => (it.date === localDateStr() ? '今日' : it.date.slice(5).replace('-', '/')) + ' ' + it.title).join(' ・ ');
             rowsEl.appendChild(buildTodayRow('fa-calendar-check', {
                 text: '学校行事: ' + text,
-                onClick: () => window.open('events.html', '_blank')
+                onClick: () => { window.location.href = 'events.html'; }
             }));
             shown++;
         }
     }
-    // SOS 未対応 (要対応の健康記録が未対応のまま残っている時だけ)
-    if (st.sos && !st.sos.skip && st.sos.count > 0) {
+    // 要対応の健康観察が未対応のまま残っている時だけ
+    if (st.health && !st.health.skip && st.health.count > 0) {
         rowsEl.appendChild(buildTodayRow('fa-triangle-exclamation', {
-            text: '未対応の要対応記録 (健康・SOS) が ' + st.sos.count + ' 件あります',
+            text: '未対応の要対応記録 (健康観察) が ' + st.health.count + ' 件あります',
             onClick: () => showSection('daily')
         }));
         shown++;
@@ -606,6 +606,7 @@ auth.onAuthStateChanged(async user => {
             const data = doc.data();
             if (!data.name && data.displayName) data.name = data.displayName; // 管理者作成アカウントは displayName のみの場合がある
             currentProfile = data;
+            document.querySelectorAll('.teacher-name-label').forEach(el => { el.textContent = data.name || data.displayName || '先生'; });
             if (data.role !== 'teacher') {
                 await showDialog('権限がありません');
                 window.location.href = 'login.html';
@@ -631,8 +632,9 @@ auth.onAuthStateChanged(async user => {
                 const schoolId = data.schoolId;
                 const schoolDoc = await db.collection('schools').doc(schoolId).get();
                 if(schoolDoc.exists && schoolDoc.data().features && schoolDoc.data().features.dailyRecord === false) {
-                    const navBtn = document.querySelector('button[onclick="showSection(\'daily\')"]');
-                    if(navBtn) navBtn.style.display = 'none';
+                    document.querySelectorAll('[data-daily-nav]').forEach(el => { el.style.display = 'none'; });
+                    const recordsBtn = document.getElementById('nav-records');
+                    if(recordsBtn) recordsBtn.setAttribute('onclick', "showSection('students')");
                     const widget = document.getElementById('home-stats');
                     if(widget && widget.parentElement) widget.parentElement.style.display = 'none';
                 }
@@ -663,7 +665,8 @@ auth.onAuthStateChanged(async user => {
             // Run Cleanup
             cleanOldLogs(db).catch(e => console.error("Cleanup error", e));
 
-            showSection('home');
+            const hashSection = (location.hash || '').replace('#', '');
+            showSection(['home','materials','assignments','announce','surveys','daily','students','schedule'].includes(hashSection) ? hashSection : 'home');
         } else {
             await showDialog('プロフィールが見つかりませんでした。ログイン画面に戻ります。');
             window.location.href = 'login.html';
@@ -746,16 +749,37 @@ function toggleSidebar() {
     if (sb) sb.classList.toggle('gb-sidebar-open');
 }
 
+// UI整理 (2026-12-13): サイドバー6項目のグループ対応。配下画面はサブタブで切り替える。
+const NAV_GROUPS = { home: 'home', materials: 'learning', assignments: 'learning', announce: 'announce', surveys: 'announce', schedule: 'schedule', daily: 'records', students: 'records' };
 function showSection(id) {
     const sb = document.getElementById('dashboard-sidebar');
     if (sb) sb.classList.remove('gb-sidebar-open'); // モバイルでは遷移後に閉じる
     document.querySelectorAll('section').forEach(el => el.classList.add('hidden'));
     document.getElementById(`section-${id}`).classList.remove('hidden');
     document.querySelectorAll('.nav-item').forEach(btn => {
-        if (btn.getAttribute('onclick') === `showSection('${id}')`) btn.classList.add('bg-indigo-800', 'font-bold');
+        if (btn.dataset.navGroup && btn.dataset.navGroup === NAV_GROUPS[id]) btn.classList.add('bg-indigo-800', 'font-bold');
         else btn.classList.remove('bg-indigo-800', 'font-bold');
     });
     loadSectionData(id);
+}
+
+// 右上の名前メニュー (表示設定・Q&A・ログアウト) の開閉
+function toggleNameMenu(btn) {
+    const list = btn.parentElement.querySelector('.gb-name-menu-list');
+    const willOpen = list.classList.contains('hidden');
+    document.querySelectorAll('.gb-name-menu-list').forEach(el => el.classList.add('hidden'));
+    if (willOpen) list.classList.remove('hidden');
+}
+document.addEventListener('click', (e) => {
+    if (!e.target.closest('.gb-name-menu')) {
+        document.querySelectorAll('.gb-name-menu-list').forEach(el => el.classList.add('hidden'));
+    }
+});
+
+// ホーム「授業を始める」メニューの開閉
+function toggleLessonMenu() {
+    const menu = document.getElementById('lesson-menu');
+    if (menu) menu.classList.toggle('hidden');
 }
 
 function loadSectionData(id) {
@@ -780,20 +804,22 @@ async function loadHomeStats() {
         .where('classId', '==', currentClassId)
         .where('schoolId', '==', userDoc.data().schoolId)
         .where('createdAt', '>=', today).get();
-    // SOS 未対応件数も同じ取得結果から数える (「今日やること」用。追加クエリなし)
-    // 生徒の SOS (sos: true) も mood: 'bad' としてここに数えられる。
-    // 健康観察の提出人数には SOS を含めない。
-    let sosCount = 0;
+    // 要対応の未対応件数も同じ取得結果から数える (「今日やること」用。追加クエリなし)
+    // 旧SOS記録 (sos: true) も mood: 'bad' としてここに数えられる。
+    // 健康観察の提出人数には旧SOS記録を含めない。
+    let healthCount = 0;
     let submittedCount = 0;
     recordsSnap.forEach(doc => {
         const d = doc.data();
         if (!d.sos) submittedCount++;
         const isAbnormal = (d.temperature > 37.5) || (d.mood === 'bad');
-        if (isAbnormal && (d.status || 'unhandled') === 'unhandled') sosCount++;
+        if (isAbnormal && (d.status || 'unhandled') === 'unhandled') healthCount++;
     });
-    todayState.sos = sosCount > 0 ? { count: sosCount } : { skip: true };
+    todayState.health = healthCount > 0 ? { count: healthCount } : { skip: true };
     renderTodayCard();
-    const html = `<div class="text-4xl font-bold text-center text-indigo-600">${submittedCount} <span class="text-lg text-gray-400 font-normal">人</span></div><p class="text-center text-sm text-gray-500 mt-2">本日の健康観察提出済み</p>`;
+    // UI整理: 本日の状況は要対応件数を主役に圧縮表示する
+    const html = `<p class="text-sm text-gray-600">健康観察提出 <span class="font-bold text-indigo-600">${submittedCount}人</span> ／ 要対応（未対応） <span class="font-bold ${healthCount > 0 ? 'text-red-600' : 'text-gray-400'}">${healthCount}件</span></p>` +
+        (healthCount > 0 ? `<button type="button" onclick="showSection('daily')" class="mt-2 text-sm font-bold text-red-600 hover:underline">記録で対応する →</button>` : '');
     if (statsEl) statsEl.innerHTML = html;
     } catch (e) { console.error(e); if (statsEl) showListError(statsEl, undefined, loadHomeStats); }
 }
@@ -1089,7 +1115,7 @@ function setAiDraftAvailability(aiConfig) {
     }
 }
 
-// --- DAILY RECORDS (Health SOS) ---
+// --- DAILY RECORDS (健康観察) ---
 async function loadDailyRecords() {
     if (!currentClassId) return;
     const list = document.getElementById('daily-list'); list.innerHTML = '<tr><td colspan="5" class="p-4 text-center">読み込み中...</td></tr>';
@@ -1121,20 +1147,23 @@ async function loadDailyRecords() {
             const handlerText = d.handledByName ? `<span class="text-xs text-gray-600">担当: ${escapeHtml(d.handledByName)}</span>` : '';
             const noteText = d.handlingNote ? `<span class="text-xs text-gray-600">メモ: ${escapeHtml(d.handlingNote)}</span>` : '';
             const btnCls = 'bg-white border border-gray-300 text-gray-700 text-xs px-2 py-1 rounded hover:bg-gray-100';
-            let handlingBtns = '';
-            if (st.key === 'unhandled') handlingBtns += `<button onclick="setRecordHandling('${doc.id}','in_progress')" class="${btnCls}">対応中にする</button>`;
-            if (st.key !== 'resolved') handlingBtns += `<button onclick="setRecordHandling('${doc.id}','resolved')" class="bg-green-600 text-white text-xs px-2 py-1 rounded hover:bg-green-700">対応済みにする</button>`;
-            if (st.key === 'resolved') handlingBtns += `<button onclick="setRecordHandling('${doc.id}','unhandled')" class="${btnCls}">未対応に戻す</button>`;
-            if (d.handledBy !== currentUser.uid) handlingBtns += `<button onclick="assignRecordHandler('${doc.id}')" class="${btnCls}">担当者になる</button>`;
-            handlingBtns += `<button onclick="editRecordNote('${doc.id}')" class="${btnCls}">メモ</button>`;
+            // UI整理: 主操作1つ＋「対応」メニューに残りを集約する
+            let primaryBtn = '';
+            let menuBtns = '';
+            if (st.key !== 'resolved') primaryBtn = `<button onclick="setRecordHandling('${doc.id}','resolved')" class="bg-green-600 text-white text-xs px-2 py-1 rounded hover:bg-green-700">対応済みにする</button>`;
+            else primaryBtn = `<button onclick="setRecordHandling('${doc.id}','unhandled')" class="${btnCls}">未対応に戻す</button>`;
+            if (st.key === 'unhandled') menuBtns += `<button onclick="setRecordHandling('${doc.id}','in_progress')" class="${btnCls}">対応中にする</button>`;
+            if (d.handledBy !== currentUser.uid) menuBtns += `<button onclick="assignRecordHandler('${doc.id}')" class="${btnCls}">担当者になる</button>`;
+            menuBtns += `<button onclick="editRecordNote('${doc.id}')" class="${btnCls}">メモ</button>`;
+            if (notifyBtn) menuBtns += notifyBtn;
+            const handlingBtns = primaryBtn + `<details class="inline-block"><summary class="${btnCls} cursor-pointer list-none">対応 ▾</summary><span class="inline-flex flex-wrap gap-2 ml-2 align-middle">${menuBtns}</span></details>`;
             // 操作要素は tr 直下に div では置けない (ブラウザが表の外へ移動させてしまい表示されない) ため、
             // colspan の td を持つ専用の行として、ホバーに依存せず常時表示する。
-            const alertText = d.sos ? '⚠️ SOS: 生徒から助けを求める連絡です' : '⚠️ 要対応: 保健室へ誘導してください';
-            actionRowHtml = `<td colspan="5" class="px-3 pb-3 pt-0"><div class="flex flex-wrap items-center gap-2"><span class="font-bold text-red-600">${alertText}</span>${notifyBtn}${notifiedText}${handlerText}${noteText}${handlingBtns}</div></td>`;
+            const alertText = '⚠️ 要対応: 保健室へ誘導してください';
+            actionRowHtml = `<td colspan="5" class="px-3 pb-3 pt-0"><div class="flex flex-wrap items-center gap-2"><span class="font-bold text-red-600">${alertText}</span>${notifiedText}${handlerText}${noteText}${handlingBtns}</div></td>`;
         }
-        const sosBadge = d.sos ? '<span class="text-xs px-2 py-0.5 rounded-full font-bold ml-2 bg-red-600 text-white">SOS</span>' : '';
         const tempText = (typeof d.temperature === 'number') ? escapeHtml(d.temperature) + '℃' : '—';
-        tr.innerHTML = `<td class="p-3 font-bold">${escapeHtml(d.studentName || '不明')}${sosBadge}${statusBadge}</td><td class="p-3 text-2xl">${d.mood === 'good' ? '😊' : d.mood === 'bad' ? '😫' : '😐'}</td><td class="p-3 ${d.temperature > 37.5 ? 'text-red-600 font-bold' : ''}">${tempText}</td><td class="p-3 text-gray-600 truncate max-w-xs">${escapeHtml(d.comment || '')}</td><td class="p-3 text-xs text-gray-400">${escapeHtml(time)}</td>`;
+        tr.innerHTML = `<td class="p-3 font-bold">${escapeHtml(d.studentName || '不明')}${statusBadge}</td><td class="p-3 text-2xl">${d.mood === 'good' ? '😊' : d.mood === 'bad' ? '😫' : '😐'}</td><td class="p-3 ${d.temperature > 37.5 ? 'text-red-600 font-bold' : ''}">${tempText}</td><td class="p-3 text-gray-600 truncate max-w-xs">${escapeHtml(d.comment || '')}</td><td class="p-3 text-xs text-gray-400">${escapeHtml(time)}</td>`;
         list.appendChild(tr);
         if (actionRowHtml) {
             const actionTr = document.createElement('tr'); actionTr.className = "bg-red-50 border-l-4 border-red-500";
@@ -1144,7 +1173,7 @@ async function loadDailyRecords() {
     });
     // 今日分を見ている時は「今日やること」の未対応件数も合わせて更新する (追加クエリなし)
     if ((dateVal || localDateStr()) === localDateStr()) {
-        todayState.sos = todayUnhandled > 0 ? { count: todayUnhandled } : { skip: true };
+        todayState.health = todayUnhandled > 0 ? { count: todayUnhandled } : { skip: true };
         renderTodayCard();
     }
     } catch (e) { console.error(e); list.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-red-500">読み込みに失敗しました <button onclick="loadDailyRecords()" class="gb-btn gb-btn-sm" style="margin-left:0.5rem">再試行</button></td></tr>'; }
@@ -1155,7 +1184,7 @@ async function notifyAdmin(recordId) {
     catch(e) { await showDialog("通知に失敗しました"); }
 }
 
-// --- SOS 対応フロー (第3波-a) ---
+// --- 要対応記録の対応フロー (第3波-a) ---
 // 対応状況は daily_records 文書自身に持つ: status ('unhandled'|'in_progress'|'resolved'。
 // 未設定 = 'unhandled') / handledBy / handledByName / handlingNote / handledAt。
 // 既存の通知フロー (adminNotified) とは独立に更新し、通知済みでも対応状況は追える。

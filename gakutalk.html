@@ -40,6 +40,24 @@
         body.gt-panel-open main { margin-right:22rem; }
         @media (max-width: 640px) { body.gt-panel-open main { margin-right:0; } }
         mark { background:#fde68a; border-radius:0.15rem; padding:0 0.1rem; }
+        /* UI整理: 「…」「＋」メニューと一覧タブ (既存ID・ハンドラはそのまま) */
+        .gt-menu-wrap { position:relative; flex-shrink:0; }
+        .gt-menu { position:absolute; right:0; top:calc(100% + 0.25rem); z-index:50; min-width:12rem; background:#fff; border:1px solid #e5e7eb; border-radius:0.75rem; box-shadow:0 10px 24px rgba(0,0,0,.14); padding:0.25rem; }
+        .gt-menu-up { top:auto; bottom:calc(100% + 0.25rem); left:0; right:auto; }
+        .gt-menu.hidden { display:none; }
+        .gt-menu > button { display:flex; align-items:center; gap:0.5rem; width:100%; text-align:left; font-size:0.875rem; color:#374151; background:transparent; border:0; border-radius:0.5rem; padding:0.5rem 0.75rem; cursor:pointer; }
+        .gt-menu > button:hover:not(:disabled) { background:#eef2ff; color:#4338ca; }
+        .gt-menu > button:disabled { opacity:.45; cursor:not-allowed; }
+        /* JS側が hidden クラスで表示制御する項目 (既読状況/メンバー/会議開始) を確実に隠す */
+        .gt-menu > button.hidden { display:none !important; }
+        /* お知らせのみ ON 表示 (js/gakutalk.js が付ける bg-amber-100) を残す */
+        .gt-menu > button.bg-amber-100 { background:#fef3c7; }
+        .gt-menu > button.gt-menu-danger { color:#dc2626; }
+        .gt-menu > button.gt-menu-danger:hover { background:#fef2f2; color:#b91c1c; }
+        .gt-tab { padding:0.5rem 1rem; border-radius:9999px; font-size:0.875rem; font-weight:700; color:#4b5563; background:#fff; border:1px solid #e5e7eb; cursor:pointer; display:inline-flex; align-items:center; gap:0.4rem; }
+        .gt-tab:hover { border-color:#c7d2fe; color:#4338ca; }
+        .gt-tab[aria-selected="true"] { background:#4f46e5; border-color:#4f46e5; color:#fff; }
+        .gt-chan-menu { min-width:11rem; }
     </style>
 </head>
 <body class="bg-gray-100 h-screen flex flex-col overflow-hidden">
@@ -47,7 +65,7 @@
     <!-- Navbar -->
     <nav class="gb-header z-10">
         <div class="flex items-center gap-4">
-            <button onclick="goBack()" class="hover:bg-indigo-600 p-2 rounded-full transition">
+            <button onclick="goBack()" class="hover:bg-indigo-600 p-2 rounded-full transition" aria-label="前の画面に戻る" title="前の画面に戻る">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="10 19l-7-7m0 0l7-7m-7 7h18" />
                 </svg>
@@ -64,14 +82,22 @@
     <main class="flex-grow flex overflow-hidden">
         <!-- Group List (Main Screen) -->
         <div id="group-list-screen" class="w-full overflow-y-auto p-8">
+            <div class="flex flex-wrap items-center gap-2 mb-6" role="tablist" aria-label="一覧の切り替え">
+                <button type="button" class="gt-tab" role="tab" id="gt-tab-class" data-gt-tab="class" aria-selected="true" aria-controls="gt-panel-class">クラス<span id="gt-tab-badge-class" class="gt-badge hidden"></span></button>
+                <button type="button" class="gt-tab" role="tab" id="gt-tab-dm" data-gt-tab="dm" aria-selected="false" aria-controls="gt-panel-dm">DM<span id="gt-tab-badge-dm" class="gt-badge hidden"></span></button>
+                <button type="button" class="gt-tab" role="tab" id="gt-tab-invited" data-gt-tab="invited" aria-selected="false" aria-controls="gt-panel-invited">招待<span id="gt-tab-badge-invited" class="gt-badge hidden"></span></button>
+            </div>
+            <section id="gt-panel-class" role="tabpanel" aria-labelledby="gt-tab-class">
             <h2 class="text-2xl font-bold mb-6 text-gray-800">所属グループ一覧</h2>
             <div id="groups-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 <!-- Cards injected here -->
                 <p class="text-gray-500">読み込み中...</p>
             </div>
+            </section>
 
             <!-- DM Section -->
-            <div class="flex items-center justify-between mt-10 mb-4">
+            <section id="gt-panel-dm" role="tabpanel" aria-labelledby="gt-tab-dm" class="hidden">
+            <div class="flex items-center justify-between mb-4">
                 <h2 class="text-xl font-bold text-gray-800">ダイレクトメッセージ</h2>
                 <button id="btn-new-dm" class="bg-indigo-600 text-white text-sm px-4 py-2 rounded-lg font-bold hover:bg-indigo-700 shadow-sm transition">DMを始める</button>
             </div>
@@ -81,22 +107,27 @@
             <div id="dm-picker" class="hidden mt-4 bg-white rounded-2xl shadow-sm border border-gray-100 p-4">
                 <div class="flex justify-between items-center mb-2">
                     <h3 class="font-bold text-gray-800">相手を選んでください（同じ学校のメンバー）</h3>
-                    <button id="btn-close-dm-picker" class="text-gray-400 hover:text-gray-600 text-lg leading-none">×</button>
+                    <button id="btn-close-dm-picker" class="text-gray-400 hover:text-gray-600 text-lg leading-none" aria-label="相手の選択を閉じる" title="閉じる">×</button>
                 </div>
                 <div id="dm-candidates" class="max-h-64 overflow-y-auto divide-y divide-gray-100">
                     <p class="text-gray-400 text-sm py-2">読み込み中...</p>
                 </div>
             </div>
 
+            </section>
+
             <!-- Invited Channels Section (v3.10: クラスをまたぐチャネル招待) -->
+            <section id="gt-panel-invited" role="tabpanel" aria-labelledby="gt-tab-invited" class="hidden">
+            <p id="gt-invited-empty" class="text-gray-400 text-sm">招待されたチャネルはありません。</p>
             <div id="invited-section" class="hidden">
-                <div class="flex items-center justify-between mt-10 mb-4">
+                <div class="flex items-center justify-between mb-4">
                     <h2 class="text-xl font-bold text-gray-800">招待されたチャネル</h2>
                 </div>
                 <div id="invited-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     <p class="text-gray-400 text-sm">読み込み中...</p>
                 </div>
             </div>
+            </section>
         </div>
 
         <!-- Group Detailed View (Hidden initially) -->
@@ -109,7 +140,7 @@
                 <div class="p-4 flex-grow overflow-y-auto space-y-2">
                     <div class="flex justify-between items-center mb-2">
                         <span class="text-xs font-bold text-gray-400 uppercase tracking-wider">チャネル</span>
-                        <button id="btn-add-channel" onclick="createNewChannel()" class="text-indigo-600 hover:text-indigo-800 text-xl font-bold hidden">+</button>
+                        <button id="btn-add-channel" onclick="createNewChannel()" class="text-indigo-600 hover:text-indigo-800 text-xl font-bold hidden" aria-label="チャンネルを追加" title="チャンネルを追加">＋</button>
                     </div>
                     <div id="channel-list" class="space-y-1">
                         <!-- Channels injected here -->
@@ -129,18 +160,24 @@
             <div class="flex-grow flex flex-col bg-white min-w-0">
                 <header class="p-4 border-b shadow-sm">
                     <div class="flex justify-between items-start gap-2">
-                        <div class="min-w-0">
-                            <h2 id="current-channel-name" class="font-bold text-lg text-gray-800"># 一般</h2>
-                            <p id="channel-topic" class="text-xs text-gray-500 truncate" title="チャンネルの説明"></p>
+                        <div class="flex items-start gap-2 min-w-0">
+                            <button type="button" onclick="exitGroup()" class="text-sm border rounded-lg px-3 py-2 text-gray-600 hover:bg-gray-50 flex-shrink-0" aria-label="一覧に戻る" title="一覧に戻る">← 戻る</button>
+                            <div class="min-w-0">
+                                <h2 id="current-channel-name" class="font-bold text-lg text-gray-800"># 一般</h2>
+                                <p id="channel-topic" class="text-xs text-gray-500 truncate" title="チャンネルの説明"></p>
+                            </div>
                         </div>
-                        <div class="flex items-center gap-2 flex-shrink-0 flex-wrap justify-end">
-                            <button id="btn-toggle-search" class="text-sm border rounded-lg px-3 py-2 text-gray-600 hover:bg-gray-50" title="チャンネル内を検索">検索</button>
-                            <button id="btn-announce-only" class="text-sm border rounded-lg px-3 py-2 text-gray-600 hover:bg-gray-50" title="お知らせだけを表示">お知らせのみ</button>
-                            <button id="btn-read-receipts" class="text-sm border rounded-lg px-3 py-2 text-gray-600 hover:bg-gray-50 hidden" title="メンバーの既読状況">既読状況</button>
-                            <button id="btn-invite-member" class="text-sm border rounded-lg px-3 py-2 text-gray-600 hover:bg-gray-50 hidden" title="同じテナントの別クラスのメンバーを招待・管理">メンバー</button>
-                            <button id="btn-start-meeting" onclick="startMeeting()" class="bg-green-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-green-700 flex items-center gap-2 shadow-sm transition">
-                                <span><i class="fa-solid fa-video"></i></span> 会議を開始
-                            </button>
+                        <div class="flex items-center gap-2 flex-shrink-0">
+                            <button id="btn-toggle-search" class="text-sm border rounded-lg px-3 py-2 text-gray-600 hover:bg-gray-50" title="チャンネル内を検索" aria-label="チャンネル内を検索">検索</button>
+                            <div class="gt-menu-wrap">
+                                <button type="button" id="btn-chat-menu" data-gt-menu-btn="chat-menu" class="text-sm border rounded-lg px-3 py-2 text-gray-600 hover:bg-gray-50 font-bold" aria-haspopup="menu" aria-expanded="false" aria-label="その他の操作" title="その他の操作">…</button>
+                                <div id="chat-menu" class="gt-menu hidden" role="menu" aria-label="その他の操作">
+                                    <button id="btn-announce-only" role="menuitem" title="お知らせだけを表示">お知らせのみ</button>
+                                    <button id="btn-read-receipts" class="hidden" role="menuitem" title="メンバーの既読状況">既読状況</button>
+                                    <button id="btn-invite-member" class="hidden" role="menuitem" title="同じテナントの別クラスのメンバーを招待・管理">メンバー</button>
+                                    <button id="btn-start-meeting" onclick="startMeeting()" role="menuitem" title="会議を開始"><span><i class="fa-solid fa-video"></i></span> 会議を開始</button>
+                                </div>
+                            </div>
                         </div>
                     </div>
                     <!-- Search bar -->
@@ -172,7 +209,7 @@
                             <p class="text-xs font-bold text-indigo-600" id="reply-banner-name"></p>
                             <p class="text-xs text-gray-600 truncate" id="reply-banner-text"></p>
                         </div>
-                        <button id="btn-cancel-reply" class="text-gray-400 hover:text-gray-600 leading-none">×</button>
+                        <button id="btn-cancel-reply" class="text-gray-400 hover:text-gray-600 leading-none" aria-label="返信を取り消す" title="返信を取り消す">×</button>
                     </div>
 
                     <div id="dm-send-blocked-notice" class="hidden mb-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-sm text-amber-800" role="status">学校の設定で、この会話への送信は停止中です</div>
@@ -206,12 +243,21 @@
                     <div id="mention-popup" class="hidden absolute bottom-full left-4 mb-1 bg-white border rounded-xl shadow-lg z-30 min-w-[12rem] max-h-56 overflow-y-auto"></div>
 
                     <div class="flex gap-2 items-end">
-                        <button id="btn-emoji" class="border rounded-xl px-3 py-2 text-lg hover:bg-gray-50" title="絵文字">😀</button>
-                        <button id="btn-record" class="border rounded-xl px-3 py-2 hover:bg-gray-50" title="音声メッセージを録音（最大30秒）"><i class="fa-solid fa-microphone text-gray-600"></i></button>
-                        <button id="btn-poll" class="border rounded-xl px-3 py-2 hover:bg-gray-50" title="投票を作成"><i class="fa-solid fa-chart-bar text-gray-600"></i></button>
+                        <div class="gt-menu-wrap">
+                            <button type="button" id="btn-composer-plus" data-gt-menu-btn="composer-menu" class="border rounded-xl px-3 py-2 text-lg leading-none hover:bg-gray-50" aria-haspopup="menu" aria-expanded="false" aria-label="絵文字・音声録音・投票などの操作" title="その他の操作">＋</button>
+                            <div id="composer-menu" class="gt-menu gt-menu-up hidden" role="menu" aria-label="その他の操作">
+                                <button id="btn-emoji" role="menuitem" title="絵文字を入れる" aria-label="絵文字を入れる"><span aria-hidden="true">😀</span> 絵文字</button>
+                                <button id="btn-record" role="menuitem" title="音声メッセージを録音（最大30秒）" aria-label="音声メッセージを録音"><i class="fa-solid fa-microphone text-gray-600" aria-hidden="true"></i> 音声録音</button>
+                                <button id="btn-poll" role="menuitem" title="投票を作成" aria-label="投票を作成"><i class="fa-solid fa-chart-bar text-gray-600" aria-hidden="true"></i> 投票作成</button>
+                            </div>
+                        </div>
                         <input type="text" id="msg-input" placeholder="メッセージを入力..." class="flex-grow border rounded-xl px-4 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-inner">
                         <button onclick="sendMessage()" id="btn-send-message" class="bg-indigo-600 text-white px-6 py-2 rounded-xl font-bold hover:bg-indigo-700 shadow-md transition">送信</button>
                     </div>
+                    <!-- お知らせ送信は先生・管理者のみ: 初期非表示で、js/gakutalk.js の
+                         selectChannel が gtIsStaffRole(teacher/school_admin) または
+                         super_admin かつ DM でないときだけ表示し、送信時も再判定する。
+                         生徒には表示されない。 -->
                     <label id="announce-wrap" class="hidden mt-2 items-center gap-2 text-xs text-gray-600 cursor-pointer">
                         <input type="checkbox" id="announce-toggle" class="rounded">
                         お知らせとして送信する（目立つ表示になります）
@@ -225,7 +271,7 @@
     <div id="side-panel" class="gt-side-panel hidden">
         <div class="p-4 border-b flex justify-between items-center bg-gray-50">
             <h3 id="side-panel-title" class="font-bold text-gray-800 truncate min-w-0">一覧</h3>
-            <button id="btn-close-side-panel" class="flex-shrink-0 ml-3 px-2 py-1 text-gray-400 hover:text-gray-600 text-xl leading-none" aria-label="パネルを閉じる">×</button>
+            <button id="btn-close-side-panel" class="flex-shrink-0 ml-3 px-2 py-1 text-gray-400 hover:text-gray-600 text-xl leading-none" aria-label="パネルを閉じる" title="閉じる">×</button>
         </div>
         <div id="side-panel-body" class="flex-grow overflow-y-auto p-4 space-y-3"></div>
     </div>
@@ -252,6 +298,167 @@
                 else window.location.href = 'login.html';
             }).catch(() => { window.location.href = 'login.html'; });
         }
+    </script>
+    <script>
+        // UI整理用 (gakutalk.html 内のみ)。既存要素のID・イベントハンドラは
+        // js/gakutalk.js 側のまま使い、ここでは開閉・タブ・行メニュー化だけ行う。
+        (function () {
+            function closeMenus(except) {
+                document.querySelectorAll('.gt-menu').forEach(function (m) {
+                    if (m !== except) m.classList.add('hidden');
+                });
+                document.querySelectorAll('[data-gt-menu-btn], .gt-chan-menu-btn').forEach(function (b) {
+                    var menu = document.getElementById(b.getAttribute('data-gt-menu-btn') || '');
+                    if (!menu || menu !== except) b.setAttribute('aria-expanded', 'false');
+                });
+            }
+            // 「…」(チャットヘッダー) と「＋」(入力欄) の開閉
+            document.querySelectorAll('[data-gt-menu-btn]').forEach(function (btn) {
+                var menu = document.getElementById(btn.getAttribute('data-gt-menu-btn'));
+                if (!menu) return;
+                btn.addEventListener('click', function (e) {
+                    e.stopPropagation();
+                    var willOpen = menu.classList.contains('hidden');
+                    closeMenus(null);
+                    if (willOpen) {
+                        menu.classList.remove('hidden');
+                        btn.setAttribute('aria-expanded', 'true');
+                    }
+                });
+                // 項目を選んだら閉じる (元の onclick / addEventListener はそのまま動く)
+                menu.addEventListener('click', function () { closeMenus(null); });
+            });
+            document.addEventListener('click', function (e) {
+                if (!e.target.closest || !e.target.closest('.gt-menu-wrap')) closeMenus(null);
+            });
+            document.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape') closeMenus(null);
+            });
+
+            // 一覧タブ (クラス / DM / 招待)。ブックマークは上部バーのボタンのまま。
+            var tabs = Array.prototype.slice.call(document.querySelectorAll('[data-gt-tab]'));
+            function selectTab(name) {
+                tabs.forEach(function (t) {
+                    var active = t.getAttribute('data-gt-tab') === name;
+                    t.setAttribute('aria-selected', active ? 'true' : 'false');
+                    var panel = document.getElementById('gt-panel-' + t.getAttribute('data-gt-tab'));
+                    if (panel) panel.classList.toggle('hidden', !active);
+                });
+            }
+            tabs.forEach(function (t) {
+                t.addEventListener('click', function () { selectTab(t.getAttribute('data-gt-tab')); });
+            });
+            // 招待が無いときの案内 (invited-section の表示制御は js/gakutalk.js のまま)
+            var invitedSection = document.getElementById('invited-section');
+            var invitedEmpty = document.getElementById('gt-invited-empty');
+            function syncInvitedEmpty() {
+                if (invitedSection && invitedEmpty) {
+                    invitedEmpty.classList.toggle('hidden', !invitedSection.classList.contains('hidden'));
+                }
+            }
+            if (invitedSection && window.MutationObserver) {
+                new MutationObserver(syncInvitedEmpty).observe(invitedSection, { attributes: true, attributeFilter: ['class'] });
+            }
+            syncInvitedEmpty();
+            // タブを閉じている間の未読が見えるよう、各一覧の未読バッジ合計をタブに出す
+            // (バッジ要素自体は js/gakutalk.js が描くものを数えるだけで壊さない)
+            [['class', 'groups-grid'], ['dm', 'dm-list'], ['invited', 'invited-list']].forEach(function (pair) {
+                var badge = document.getElementById('gt-tab-badge-' + pair[0]);
+                var list = document.getElementById(pair[1]);
+                if (!badge || !list) return;
+                var sync = function () {
+                    var total = 0;
+                    list.querySelectorAll('.gt-badge').forEach(function (b) {
+                        var n = parseInt(b.textContent, 10);
+                        if (!isNaN(n)) total += n;
+                    });
+                    badge.textContent = total > 99 ? '99+' : String(total);
+                    badge.classList.toggle('hidden', total === 0);
+                };
+                if (window.MutationObserver) {
+                    new MutationObserver(sync).observe(list, { childList: true, subtree: true, characterData: true });
+                }
+                sync();
+            });
+
+            // チャネル行の編集・削除・ミュートを「…」へ。
+            // 行は js/gakutalk.js が生成するため、生成された既存ボタン
+            // (onclick 付き) をそのままメニューへ移動する。削除の確認
+            // (deleteChannel 内の showConfirm) もそのまま残る。
+            var chanList = document.getElementById('channel-list');
+            function transformChannelRows() {
+                if (!chanList) return;
+                chanList.querySelectorAll('[data-chan-id]').forEach(function (row) {
+                    if (row.dataset.gtMenuDone) return;
+                    var extras = Array.prototype.slice.call(row.children).filter(function (el) {
+                        return el.tagName === 'BUTTON' && ['🔔', '🔕', '✎', '×'].indexOf(el.textContent.trim()) !== -1;
+                    });
+                    row.dataset.gtMenuDone = '1';
+                    if (extras.length === 0) return;
+                    var wrap = document.createElement('span');
+                    wrap.className = 'gt-menu-wrap';
+                    var btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'gt-chan-menu-btn text-gray-400 hover:text-indigo-600 px-2 py-1 text-sm font-bold';
+                    btn.textContent = '…';
+                    btn.setAttribute('aria-haspopup', 'menu');
+                    btn.setAttribute('aria-expanded', 'false');
+                    btn.setAttribute('aria-label', 'チャンネルの操作');
+                    btn.title = 'チャンネルの操作';
+                    var menu = document.createElement('div');
+                    menu.className = 'gt-menu gt-chan-menu hidden';
+                    menu.setAttribute('role', 'menu');
+                    menu.setAttribute('aria-label', 'チャンネルの操作');
+                    extras.forEach(function (b) {
+                        var icon = b.textContent.trim();
+                        b.className = '';
+                        b.setAttribute('role', 'menuitem');
+                        if (icon === '🔔' || icon === '🔕') {
+                            var label = b.title || (icon === '🔕' ? 'ミュートを解除' : 'このチャンネルをミュート');
+                            b.textContent = icon + ' ' + label;
+                            b.setAttribute('aria-label', label);
+                            b.title = label;
+                        } else if (icon === '✎') {
+                            b.textContent = '✎ チャンネル名を変更';
+                            b.setAttribute('aria-label', 'チャンネル名を変更');
+                            b.title = 'チャンネル名を変更';
+                        } else {
+                            b.textContent = '× チャンネルを削除';
+                            b.className = 'gt-menu-danger';
+                            b.setAttribute('aria-label', 'チャンネルを削除');
+                            b.title = 'チャンネルを削除';
+                        }
+                        menu.appendChild(b);
+                    });
+                    btn.addEventListener('click', function (e) {
+                        e.stopPropagation();
+                        var willOpen = menu.classList.contains('hidden');
+                        closeMenus(null);
+                        if (!willOpen) return;
+                        menu.classList.remove('hidden');
+                        btn.setAttribute('aria-expanded', 'true');
+                        // サイドバーのスクロール領域で切れないよう固定配置する
+                        var r = btn.getBoundingClientRect();
+                        menu.style.position = 'fixed';
+                        menu.style.left = Math.max(8, r.right - menu.offsetWidth) + 'px';
+                        var top = r.bottom + 4;
+                        if (top + menu.offsetHeight > window.innerHeight - 8) {
+                            top = Math.max(8, r.top - menu.offsetHeight - 4);
+                        }
+                        menu.style.top = top + 'px';
+                    });
+                    menu.addEventListener('click', function () { closeMenus(null); });
+                    wrap.appendChild(btn);
+                    wrap.appendChild(menu);
+                    row.appendChild(wrap);
+                });
+            }
+            if (chanList && window.MutationObserver) {
+                new MutationObserver(transformChannelRows).observe(chanList, { childList: true, subtree: true });
+                chanList.addEventListener('scroll', function () { closeMenus(null); });
+            }
+            transformChannelRows();
+        })();
     </script>
 </body>
 </html>

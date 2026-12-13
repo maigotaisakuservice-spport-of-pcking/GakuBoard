@@ -43,12 +43,14 @@
         <span class="font-bold text-lg">GakuBoard</span>
         <h1 class="text-xl font-bold">学校管理 (クラス・ユーザー)</h1>
         <div class="flex items-center gap-3">
-            <a href="stats.html" target="_blank" class="text-sm underline hover:text-gray-200">出欠・健康の集計</a>
-            <a href="events.html" target="_blank" class="text-sm underline hover:text-gray-200">学校行事</a>
-            <a href="rollover.html" target="_blank" class="text-sm underline hover:text-gray-200">年度更新</a>
-            <a href="audit-log.html" target="_blank" class="text-sm underline hover:text-gray-200">監査ログ</a>
+            <details class="gb-other"><summary class="text-sm underline hover:text-gray-200">その他</summary><div class="gb-other-body">
+            <a href="stats.html" target="_blank">出欠・健康の集計</a>
+            <a href="events.html" target="_blank">学校行事</a>
+            <a href="rollover.html" target="_blank">年度更新</a>
+            <a href="audit-log.html" target="_blank">監査ログ</a>
+            <button onclick="openSupportTicketDialog()">サポートへ問い合わせ</button>
+            </div></details>
             <a href="qa.html?q=%E5%AD%A6%E6%A0%A1%E7%AE%A1%E7%90%86" target="_blank" class="text-sm underline hover:text-gray-200">Q&A・ヘルプ</a>
-            <button onclick="openSupportTicketDialog()" class="text-sm underline hover:text-gray-200">サポートへ問い合わせ</button>
             <button onclick="openDisplaySettings()" class="text-sm underline hover:text-gray-200">表示設定</button>
             <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
         </div>
@@ -335,12 +337,12 @@
                 <div class="flex justify-between items-center mb-4">
                     <h2 class="text-2xl font-bold text-red-700">要確認・体調不良者リスト</h2>
                     <button onclick="analyzeRiskWithAI()" id="btn-ai-analyze" class="bg-indigo-600 text-white px-4 py-2 rounded shadow hover:bg-indigo-700 flex items-center gap-2 disabled:opacity-50">
-                        <span><i class="fas fa-brain"></i></span> AIリスク分析 (SOS検知)
+                        <span><i class="fas fa-brain"></i></span> AIリスク分析
                     </button>
                 </div>
                 <p id="ai-analyze-note" class="text-xs text-gray-500 mb-4 hidden"></p>
                 <p class="mb-2 text-sm text-gray-600">このタブは、体調不良の報告や先生からの通知など、学校管理者が確認・対応すべき生徒を確認する場所です。対応が終わったら各行の「対応済みにする」を押してください。</p>
-                <p class="mb-4 text-sm text-gray-600">体温が37.5℃を超えた生徒、気分が優れない生徒、SOSを送った生徒、および先生から通知された生徒が表示されます。(直近24時間)</p>
+                <p class="mb-4 text-sm text-gray-600">体温が37.5℃を超えた生徒、気分が優れない生徒、および先生から通知された生徒が表示されます。(直近24時間)</p>
 
                 <div class="overflow-x-auto">
                 <table class="w-full min-w-[900px] text-sm">
@@ -521,7 +523,7 @@
         let currentTenantId = null;
         let currentAllowStudentDm = false; // schools.allowStudentDm。未設定・読込失敗時は禁止
         let studentDmSettingLoaded = false;
-        let currentAdminProfile = null; // 自分のプロフィール (SOS対応フローの担当者名に使う)
+        let currentAdminProfile = null; // 自分のプロフィール (要対応記録の対応フローの担当者名に使う)
         const schoolUsersCache = {}; // uid → {name, email} (所属ユーザー一覧の削除確認の表示用)
 
         // Tab Switching
@@ -1488,13 +1490,11 @@
 
                         // Highlight
                         const rowClass = isNotified ? "bg-red-100" : "bg-white";
-                        const statusBadge = d.sos
-                            ? '<span class="bg-red-600 text-white px-2 py-1 rounded text-xs font-bold">SOS</span>'
-                            : isNotified
+                        const statusBadge = isNotified
                             ? '<span class="bg-red-600 text-white px-2 py-1 rounded text-xs">通知あり</span>'
                             : '<span class="bg-yellow-500 text-white px-2 py-1 rounded text-xs">要注意</span>';
 
-                        // SOS 対応フロー (第3波-a): 対応状況バッジ+担当+メモ+操作ボタン
+                        // 要対応記録の対応フロー (第3波-a): 対応状況バッジ+担当+メモ+操作ボタン
                         alertRecordMap[doc.id] = d;
                         const hInfo = alertStatusInfo(d);
                         const hBadge = `<span class="text-xs px-2 py-0.5 rounded-full font-bold ${hInfo.cls}">${hInfo.label}</span>`;
@@ -1538,7 +1538,7 @@
             }
         }
 
-        // --- SOS 対応フロー (第3波-a) ---
+        // --- 要対応記録の対応フロー (第3波-a) ---
         // 対応状況は daily_records 文書自身に持つ: status ('unhandled'|'in_progress'|'resolved'。
         // 未設定 = 'unhandled') / handledBy / handledByName / handlingNote / handledAt。
         // 先生側 (teacher-dashboard) と同じフィールド・同じ意味で更新する。
@@ -1579,7 +1579,7 @@
             catch (e) { console.error(e); await showDialog('メモの保存に失敗しました'); }
         }
 
-        // SOS分析ボタンの有効・無効を切り替える（無効時は理由を表示する。隠さない）。
+        // AIリスク分析ボタンの有効・無効を切り替える（無効時は理由を表示する。隠さない）。
         function setAiAnalyzeAvailability(aiConfig) {
             const btn = document.getElementById('btn-ai-analyze');
             const note = document.getElementById('ai-analyze-note');
@@ -1639,7 +1639,7 @@
                     });
                 }
 
-                if(message === "AI分析結果:\n\n") message += "緊急性の高いSOSは検出されませんでした。";
+                if(message === "AI分析結果:\n\n") message += "緊急性の高い兆候は検出されませんでした。";
                 await showDialog(message);
 
             } catch(e) {
@@ -1650,7 +1650,7 @@
                 await showDialog(msg);
             } finally {
                 btn.disabled = false;
-                btn.innerHTML = '<i class="fas fa-brain"></i> AIリスク分析 (SOS検知)';
+                btn.innerHTML = '<i class="fas fa-brain"></i> AIリスク分析';
             }
         }
 
@@ -2434,5 +2434,190 @@
     </script>
 <footer class="text-center text-gray-500 text-sm py-6">© <span class="gb-year"></span> GakuBoard</footer>
     <script>document.querySelectorAll('.gb-year').forEach(function(el){ el.textContent = new Date().getFullYear(); });</script>
+
+<style>
+.gb-badge{display:inline-block;min-width:1.25rem;text-align:center;background:#dc2626;color:#fff;border-radius:9999px;font-size:.7rem;font-weight:700;padding:.05rem .35rem;margin-left:.35rem;vertical-align:middle}
+.gb-badge:empty{display:none}
+details.gb-rowmenu{position:relative;display:inline-block;margin-left:.35rem}
+details.gb-rowmenu>summary{list-style:none;cursor:pointer;border:1px solid #d1d5db;border-radius:.375rem;padding:.1rem .5rem;background:#fff;color:#374151;font-weight:700}
+details.gb-rowmenu>summary::-webkit-details-marker{display:none}
+details.gb-rowmenu .gb-menu-body{position:absolute;right:0;z-index:40;background:#fff;border:1px solid #e5e7eb;border-radius:.5rem;box-shadow:0 10px 25px rgba(0,0,0,.18);padding:.4rem;min-width:11rem;display:flex;flex-direction:column;gap:.3rem}
+details.gb-rowmenu .gb-menu-body button{width:100%;text-align:left}
+.gb-menu-sep{border-top:1px solid #e5e7eb;margin:.15rem 0}
+details.gb-collapse>summary{cursor:pointer;font-weight:700;color:#374151;padding:.35rem 0}
+.gb-main-tab{px-6:0}
+.gb-other{position:relative}
+.gb-other>summary{list-style:none;cursor:pointer}
+.gb-other>summary::-webkit-details-marker{display:none}
+.gb-other .gb-other-body{position:absolute;right:0;top:2rem;z-index:50;background:#fff;color:#1f2937;border-radius:.5rem;box-shadow:0 10px 25px rgba(0,0,0,.25);padding:.6rem;min-width:13rem;display:flex;flex-direction:column;gap:.45rem}
+.gb-other .gb-other-body a,.gb-other .gb-other-body button{text-align:left;text-decoration:underline}
+.gb-modal{position:fixed;inset:0;background:rgba(17,24,39,.6);z-index:60;display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:1rem}
+.gb-modal.hidden{display:none}
+.gb-modal-box{background:#fff;border-radius:.75rem;max-width:44rem;width:100%;padding:1.25rem;margin-top:2rem}
+</style>
+
+<script>
+// UI整理 (2026-12-13): 既存ID・関数を維持したままDOMを再配置する
+(function(){
+function el(tag,cls,html){var e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e;}
+function cardByHeading(text){var hs=document.querySelectorAll('h2,h3');for(var i=0;i<hs.length;i++){if(hs[i].textContent.indexOf(text)>=0){var c=hs[i].closest('div.bg-white');if(c)return c;}}return null;}
+function collapseCard(card,label){if(!card||card.dataset.gbCollapsed)return null;card.dataset.gbCollapsed='1';
+ var d=el('details','gb-collapse');var s=el('summary','',label);d.appendChild(s);
+ var kids=Array.prototype.slice.call(card.childNodes);
+ kids.forEach(function(k){if(k.nodeType===1&&/^H[23]$/.test(k.tagName))return;d.appendChild(k);});
+ card.appendChild(d);return d;}
+function collapseEl(node,label){if(!node||node.dataset.gbCollapsed)return null;node.dataset.gbCollapsed='1';
+ var d=el('details','gb-collapse mb-4');d.appendChild(el('summary','',label));
+ node.parentNode.insertBefore(d,node);d.appendChild(node);return d;}
+function menuify(containerId,keepTexts){
+ var c=document.getElementById(containerId);if(!c)return;
+ function process(){
+  c.querySelectorAll('tr,li').forEach(function(row){
+   if(row.dataset.gbMenu)return;
+   var btns=Array.prototype.slice.call(row.querySelectorAll('button')).filter(function(b){return !b.closest('details.gb-rowmenu');});
+   if(btns.length<2)return;
+   var keep=null;
+   for(var i=0;i<keepTexts.length&&!keep;i++){keep=btns.find(function(b){return b.textContent.indexOf(keepTexts[i])>=0||(b.title&&b.title.indexOf(keepTexts[i])>=0);});}
+   var rest=btns.filter(function(b){return b!==keep;});
+   if(!rest.length)return;
+   row.dataset.gbMenu='1';
+   var d=el('details','gb-rowmenu');d.appendChild(el('summary','','…'));
+   var body=el('div','gb-menu-body');
+   var danger=rest.filter(function(b){return /削除|緊急停止/.test(b.textContent);});
+   var normal=rest.filter(function(b){return danger.indexOf(b)<0;});
+   normal.forEach(function(b){body.appendChild(b);});
+   if(danger.length){if(normal.length)body.appendChild(el('div','gb-menu-sep'));danger.forEach(function(b){b.style.color='#dc2626';body.appendChild(b);});}
+   d.appendChild(body);
+   (keep?keep.parentNode:rest[0].parentNode||row).appendChild(d);
+   d.addEventListener('click',function(e){if(e.target.tagName==='BUTTON')setTimeout(function(){d.open=false;},0);});
+  });
+ }
+ process();
+ new MutationObserver(function(){process();}).observe(c,{childList:true,subtree:true});
+}
+window.__gbUi={el:el,cardByHeading:cardByHeading,collapseCard:collapseCard,collapseEl:collapseEl,menuify:menuify};
+})();
+</script>
+
+<script>
+(function(){
+var U=window.__gbUi, el=U.el;
+var container=document.querySelector('.container');
+var tabBar=container.querySelector('div.flex.border-b');
+tabBar.innerHTML='';
+tabBar.classList.add('flex-wrap');
+var mains=[['home','ホーム'],['members','クラス・ユーザー'],['contact','連絡・チャット'],['settings','設定']];
+mains.forEach(function(m){
+ var b=el('button','px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white',m[1]+(m[0]==='home'?'<span id="gb-alert-badge" class="gb-badge"></span>':''));
+ b.id='tab-'+m[0]; b.onclick=function(){switchTab(m[0]);}; tabBar.appendChild(b);
+});
+var panels={};
+mains.forEach(function(m){var p=el('div','hidden');p.id='content-'+m[0];container.appendChild(p);panels[m[0]]=p;});
+function move(id,panel){var n=document.getElementById(id);if(n)panel.appendChild(n);return n;}
+// ホーム: 概要 + 要確認
+var summary=el('div','bg-white p-6 rounded shadow mb-8',
+ '<h2 class="text-xl font-bold mb-3">今日やること</h2>'+
+ '<p class="text-sm text-gray-600 mb-4">要確認 <span id="gb-home-alert-count" class="font-bold text-red-600">-</span> 件。緊急連絡の送信・確認状況は「連絡・チャット」から行えます。</p>'+
+ '<div class="flex flex-wrap gap-2">'+
+ '<button class="bg-red-600 text-white px-4 py-2 rounded font-bold" onclick="switchTab(\'emergency\')">緊急連絡を送る</button>'+
+ '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="stats.html" target="_blank">今日の集計（出欠・健康）</a>'+
+ '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="events.html" target="_blank">学校行事</a></div>');
+panels.home.appendChild(summary);
+move('content-alerts',panels.home);
+// クラス・ユーザー: サブタブ + ユーザー追加モーダル
+var subBar=el('div','flex flex-wrap gap-2 mb-4');
+[['manage','クラス・ユーザー一覧'],['invite','招待・CSV'],['clubs','部活動']].forEach(function(m){
+ var b=el('button','px-4 py-2 rounded bg-gray-200 text-gray-700 font-bold',m[1]);
+ b.id='subtab-'+m[0]; b.onclick=function(){switchTab(m[0]);}; subBar.appendChild(b);
+});
+var addBtn=el('button','px-4 py-2 rounded bg-green-600 text-white font-bold ml-auto','＋ ユーザーを追加');
+addBtn.onclick=function(){document.getElementById('gb-user-add-modal').classList.remove('hidden');};
+subBar.appendChild(addBtn);
+panels.members.appendChild(subBar);
+move('content-manage',panels.members);move('content-invite',panels.members);move('content-clubs',panels.members);
+var modal=el('div','gb-modal hidden');
+modal.id='gb-user-add-modal';
+modal.innerHTML='<div class="gb-modal-box"><div class="flex justify-between items-center mb-4"><h2 class="text-xl font-bold">ユーザーを追加</h2><button class="text-2xl" onclick="document.getElementById(\'gb-user-add-modal\').classList.add(\'hidden\')">&times;</button></div>'+
+ '<div class="space-y-3">'+
+ '<button class="w-full text-left border-2 border-green-600 rounded p-4 hover:bg-green-50" data-gb-add="invite"><span class="font-bold">招待する（推奨）</span><br><span class="text-sm text-gray-600">メールアドレスで招待し、本人が登録します。</span></button>'+
+ '<button class="w-full text-left border rounded p-4 hover:bg-gray-50" data-gb-add="csv"><span class="font-bold">CSVで一括</span><br><span class="text-sm text-gray-600">たくさんの人をまとめて招待・停止・削除します。</span></button>'+
+ '<details class="border rounded p-4"><summary class="font-bold cursor-pointer">直接作成（上級者向け）</summary><p class="text-sm text-gray-600 my-2">管理者がパスワードを決めてアカウントを作ります。通常は招待を使ってください。</p><button class="bg-blue-600 text-white px-4 py-2 rounded" data-gb-add="direct">直接作成フォームを開く</button></details>'+
+ '</div></div>';
+document.body.appendChild(modal);
+modal.addEventListener('click',function(e){
+ var t=e.target.closest('[data-gb-add]');if(!t)return;
+ modal.classList.add('hidden');
+ var kind=t.getAttribute('data-gb-add');
+ if(kind==='direct'){switchTab('manage');var d=document.getElementById('gb-direct-details');if(d){d.open=true;d.scrollIntoView({behavior:'smooth'});}}
+ else{switchTab('invite');var card=U.cardByHeading(kind==='csv'?'CSVでまとめて':'招待作成');if(card){var det=card.querySelector('details.gb-collapse');if(det)det.open=true;card.scrollIntoView({behavior:'smooth'});}}
+});
+// 連絡・チャット
+move('content-emergency',panels.contact);move('content-gakutalk',panels.contact);
+// 設定: リンク + DM設定 + ポータル
+var links=el('div','bg-white p-6 rounded shadow mb-8',
+ '<h2 class="text-xl font-bold mb-4">設定・その他</h2><div class="flex flex-wrap gap-2">'+
+ '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="rollover.html" target="_blank">年度更新</a>'+
+ '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="audit-log.html" target="_blank">監査ログ</a>'+
+ '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="stats.html" target="_blank">出欠・健康の集計</a>'+
+ '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="events.html" target="_blank">学校行事</a>'+
+ '<button class="bg-gray-100 px-4 py-2 rounded font-bold" onclick="openSupportTicketDialog()">サポートへ問い合わせ</button></div>');
+panels.settings.appendChild(links);
+var dm=document.querySelector('#school-info > div');
+if(dm){var dmCard=el('div','bg-white p-6 rounded shadow mb-8','<h3 class="text-lg font-bold mb-2">生徒同士のDM設定</h3>');dm.classList.remove('mt-4','pt-4','border-t');dmCard.appendChild(dm);panels.settings.appendChild(dmCard);}
+move('content-portal',panels.settings);
+// 作成フォーム折りたたみ（一覧先行）
+var classCard=U.cardByHeading('クラス管理');
+if(classCard){var row=classCard.querySelector('div.flex.gap-2');U.collapseEl(row,'＋ クラスを作成');}
+var direct=U.collapseCard(U.cardByHeading('ユーザー作成'),'＋ 直接作成フォームを開く（上級者向け）');
+if(direct)direct.id='gb-direct-details';
+U.collapseCard(U.cardByHeading('招待作成'),'＋ 招待を作成');
+U.collapseCard(U.cardByHeading('CSVでまとめて'),'CSVでまとめて処理を開く');
+var clubCard=U.cardByHeading('部活動管理');
+if(clubCard)U.collapseEl(clubCard.querySelector('div.flex.gap-2'),'＋ 部活動を作成');
+var portalCard=U.cardByHeading('学習ポータル設定');
+if(portalCard)U.collapseEl(portalCard.querySelector('div.grid'),'＋ リンクを追加');
+// 行メニュー
+U.menuify('class-list',['設定']);
+U.menuify('users-list',['クラス変更']);
+U.menuify('invite-list',[]);
+U.menuify('club-list',[]);
+U.menuify('alert-list',['対応済みにする','未対応に戻す']);
+// バッジ
+function updateBadge(){
+ var rows=document.querySelectorAll('#alert-list tr');
+ var n=0;rows.forEach(function(r){if(/未対応|対応中/.test(r.textContent))n++;});
+ var b=document.getElementById('gb-alert-badge');if(b)b.textContent=n?n:'';
+ var c=document.getElementById('gb-home-alert-count');if(c)c.textContent=n;
+}
+new MutationObserver(updateBadge).observe(document.getElementById('alert-list'),{childList:true,subtree:true});
+// タブ切替（旧名も受ける）
+var subOf={manage:'members',invite:'members',clubs:'members',alerts:'home',emergency:'contact',gakutalk:'contact',portal:'settings'};
+var currentSub='manage';
+window.switchTab=function(tabId){
+ var main=subOf[tabId]||tabId;
+ if(subOf[tabId])currentSub=tabId;
+ mains.forEach(function(m){
+  panels[m[0]].classList.toggle('hidden',m[0]!==main);
+  var b=document.getElementById('tab-'+m[0]);
+  b.className='px-6 py-2 hover:bg-white '+(m[0]===main?'bg-white border-t border-l border-r rounded-t text-green-700 font-bold':'bg-gray-200 text-gray-600');
+ });
+ ['manage','invite','clubs'].forEach(function(t){
+  document.getElementById('content-'+t).classList.toggle('hidden',t!==currentSub);
+  var b=document.getElementById('subtab-'+t);
+  if(b)b.className='px-4 py-2 rounded font-bold '+(t===currentSub?'bg-green-700 text-white':'bg-gray-200 text-gray-700');
+ });
+ ['alerts','emergency','gakutalk','portal'].forEach(function(t){document.getElementById('content-'+t).classList.remove('hidden');});
+ if(main==='home'&&typeof currentSchoolId!=='undefined'&&currentSchoolId)loadAlerts();
+ if(tabId==='invite'){loadInviteClasses();loadInvites();}
+ if(main==='settings')loadSchoolPortalLinks();
+ if(tabId==='emergency'||main==='contact')loadEmergencyTab();
+ if(main==='contact')loadGakuTalkGroups();
+ if(tabId==='clubs'){loadClubs();loadClassesForClub();}
+};
+switchTab('home');
+var tries=0;var iv=setInterval(function(){tries++;if(typeof currentSchoolId!=='undefined'&&currentSchoolId){loadAlerts();clearInterval(iv);}else if(tries>60)clearInterval(iv);},1000);
+})();
+</script>
+
 </body>
 </html>

@@ -32,7 +32,7 @@
         </div>
         <div class="flex items-center gap-2">
             <a href="qa.html?q=%E7%94%BB%E9%9D%A2%E5%85%B1%E6%9C%89" target="_blank" rel="noopener" class="text-sm underline hover:text-gray-200" title="ヘルプ (Q&A)">ヘルプ</a>
-            <div id="controls" class="flex gap-2">
+            <div id="controls" class="flex gap-2 items-start">
                 <!-- Buttons injected by JS -->
             </div>
         </div>
@@ -354,6 +354,18 @@
                             btn.disabled = true;
                         }
                     }
+                    const note = document.getElementById('student-share-note');
+                    if (note) note.textContent = data.studentCanShare
+                        ? '先生が許可しています。自分の画面を映せます'
+                        : '先生が許可すると、自分の画面を映せるようになります';
+                }
+                // 先生側トグルの表示も実際の許可状態に合わせる (開き直したときの食い違い防止)
+                if (mode === 'teacher') {
+                    const permBtn = document.getElementById('btn-perm');
+                    if (permBtn) {
+                        permBtn.textContent = `生徒の画面共有を許可: ${data.studentCanShare ? 'ON' : 'OFF'}`;
+                        permBtn.className = data.studentCanShare ? "bg-green-600 px-4 py-2 rounded text-sm" : "bg-gray-600 px-4 py-2 rounded text-sm";
+                    }
                 }
 
                 // Connect to Presenter if it's not me
@@ -431,12 +443,18 @@
             const controls = document.getElementById('controls');
             if (mode === 'teacher') {
                 controls.innerHTML = `
-                    <button onclick="toggleShare()" id="btn-share" class="bg-blue-600 px-4 py-2 rounded font-bold">画面共有を開始</button>
-                    <button onclick="togglePermission()" id="btn-perm" class="bg-gray-600 px-4 py-2 rounded text-sm">生徒の共有を許可: OFF</button>
+                    <button onclick="toggleShare()" id="btn-share" class="bg-blue-600 px-4 py-2 rounded font-bold">自分の画面を共有する</button>
+                    <div class="flex flex-col gap-1">
+                        <button onclick="togglePermission()" id="btn-perm" class="bg-gray-600 px-4 py-2 rounded text-sm" title="生徒が自分の画面をみんなに映せるようにするかどうか">生徒の画面共有を許可: OFF</button>
+                        <span class="text-xs text-gray-300">オンにすると、生徒が自分の画面を映せるようになります</span>
+                    </div>
                 `;
             } else {
                 controls.innerHTML = `
-                    <button onclick="toggleShare()" id="btn-student-share" disabled class="bg-green-600 px-4 py-2 rounded font-bold opacity-50 cursor-not-allowed">画面共有する</button>
+                    <div class="flex flex-col gap-1">
+                        <button onclick="toggleShare()" id="btn-student-share" disabled class="bg-green-600 px-4 py-2 rounded font-bold opacity-50 cursor-not-allowed">自分の画面を共有する</button>
+                        <span id="student-share-note" class="text-xs text-gray-300">先生が許可すると、自分の画面を映せるようになります</span>
+                    </div>
                 `;
 
                 // Student listener for session end
@@ -540,7 +558,7 @@
                 isSharing = false;
                 const btn = document.getElementById(mode === 'teacher' ? 'btn-share' : 'btn-student-share');
                 if (btn) {
-                    btn.textContent = mode === 'teacher' ? "画面共有を開始" : "画面共有する";
+                    btn.textContent = "自分の画面を共有する";
                     btn.classList.replace('bg-red-600', mode === 'teacher' ? 'bg-blue-600' : 'bg-green-600');
                 }
                 await showDialog("共有に失敗しました");
@@ -560,7 +578,7 @@
 
             const btn = document.getElementById(mode === 'teacher' ? 'btn-share' : 'btn-student-share');
             if (btn) {
-                btn.textContent = mode === 'teacher' ? "画面共有を開始" : "画面共有する";
+                btn.textContent = "自分の画面を共有する";
                 btn.classList.replace('bg-red-600', mode === 'teacher' ? 'bg-blue-600' : 'bg-green-600');
             }
 
@@ -584,7 +602,7 @@
                 studentCanShare: newState
             }), { merge: true });
 
-            btn.textContent = `生徒の共有を許可: ${newState ? 'ON' : 'OFF'}`;
+            btn.textContent = `生徒の画面共有を許可: ${newState ? 'ON' : 'OFF'}`;
             btn.className = newState ? "bg-green-600 px-4 py-2 rounded text-sm" : "bg-gray-600 px-4 py-2 rounded text-sm";
         }
 
