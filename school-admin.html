@@ -599,7 +599,7 @@
                     const date = d.createdAt ? d.createdAt.toDate().toLocaleString('ja-JP') : '';
                     const card = document.createElement('div');
                     card.className = 'border p-4 rounded-xl bg-white shadow-sm';
-                    card.innerHTML = `<div class="flex justify-between items-start mb-2"><span class="font-bold text-lg">${escapeHtml(d.title || '')}<span class="bg-red-600 text-white text-xs px-2 py-0.5 rounded-full font-bold ml-2 align-middle">緊急</span></span><span class="flex-none"><button onclick="showEmergencyConfirmations('${doc.id}')" class="text-xs bg-red-50 text-red-700 border border-red-200 px-2 py-1 rounded hover:bg-red-100 mr-2">確認状況</button><span class="text-xs text-gray-500">${escapeHtml(date)}</span></span></div><p class="text-xs text-gray-500 mb-1">宛先: ${escapeHtml(emergencyTargetLabel(d.classId || null))}</p><p class="text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(d.body || '')}</p>`;
+                    card.innerHTML = `<div class="flex justify-between items-start mb-2"><span class="font-bold text-lg">${escapeHtml(d.title || '')}<span class="bg-red-600 text-white text-xs px-2 py-0.5 rounded-full font-bold ml-2 align-middle">緊急</span></span><span class="flex-none"><button data-gb-action="showEmergencyConfirmations" data-gb-arg="${escapeHtml(doc.id)}" class="text-xs bg-red-50 text-red-700 border border-red-200 px-2 py-1 rounded hover:bg-red-100 mr-2">確認状況</button><span class="text-xs text-gray-500">${escapeHtml(date)}</span></span></div><p class="text-xs text-gray-500 mb-1">宛先: ${escapeHtml(emergencyTargetLabel(d.classId || null))}</p><p class="text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(d.body || '')}</p>`;
                     list.appendChild(card);
                 });
             } catch (e) {
@@ -870,8 +870,8 @@
                         <span class="ml-2 text-xs text-gray-400 border border-gray-300 rounded px-1">${termLabel}</span>
                     </div>
                     <div class="flex gap-2">
-                        <button onclick="openClassSettings('${doc.id}')" class="text-gray-500 hover:text-gray-700" title="設定"><i class="fas fa-cog"></i></button>
-                        <button onclick="deleteClassFull('${doc.id}')" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded hover:bg-red-50">削除 (全データ)</button>
+                        <button data-gb-action="openClassSettings" data-gb-arg="${escapeHtml(doc.id)}" class="text-gray-500 hover:text-gray-700" title="設定"><i class="fas fa-cog"></i></button>
+                        <button data-gb-action="deleteClassFull" data-gb-arg="${escapeHtml(doc.id)}" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded hover:bg-red-50">削除 (全データ)</button>
                     </div>
                 `;
                 list.appendChild(li);
@@ -1204,7 +1204,7 @@
                     const createdAtText = data.createdAt ? data.createdAt.toDate().toLocaleString('ja-JP') : '-';
                     // クラス変更は生徒・先生のみ (ルール上も school_admin が更新できるのはこの2ロール)
                     const classChangeBtn = (data.role === 'student' || data.role === 'teacher')
-                        ? `<button onclick="openUserClassChange('${doc.id}')" class="text-blue-600 text-xs border border-blue-500 px-2 py-1 rounded hover:bg-blue-50 mr-1">クラス変更</button>`
+                        ? `<button data-gb-action="openUserClassChange" data-gb-arg="${escapeHtml(doc.id)}" class="text-blue-600 text-xs border border-blue-500 px-2 py-1 rounded hover:bg-blue-50 mr-1">クラス変更</button>`
                         : '';
                     const tr = document.createElement('tr');
                     tr.className = "border-b hover:bg-gray-50";
@@ -1215,7 +1215,7 @@
                         <td class="p-2 text-sm">${escapeHtml(className)}</td>
                         <td class="p-2 text-sm text-gray-500">${escapeHtml(createdAtText)}</td>
                         <td class="p-2">
-                            ${classChangeBtn}<button onclick="deleteUserFull('${doc.id}')" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded hover:bg-red-50">削除</button>
+                            ${classChangeBtn}<button data-gb-action="deleteUserFull" data-gb-arg="${escapeHtml(doc.id)}" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded hover:bg-red-50">削除</button>
                         </td>
                     `;
                     tbody.appendChild(tr);
@@ -1378,7 +1378,7 @@
                 div.innerHTML = `
                     <img src="${sanitizeUrl(img)}" class="w-16 h-16 rounded mb-2 object-cover">
                     <span class="font-bold text-sm text-center truncate w-full">${escapeHtml(d.title)}</span>
-                    <button onclick="deletePortalLink('${doc.id}')" class="absolute top-1 right-1 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition">×</button>
+                    <button data-gb-action="deletePortalLink" data-gb-arg="${escapeHtml(doc.id)}" class="absolute top-1 right-1 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition">×</button>
                 `;
                 container.appendChild(div);
             });
@@ -1502,11 +1502,11 @@
                         const hNote = d.handlingNote ? `<div class="text-xs text-gray-500 mt-1">メモ: ${escapeHtml(d.handlingNote)}</div>` : '';
                         const hBtnCls = 'bg-white border border-gray-300 text-gray-700 text-xs px-2 py-0.5 rounded hover:bg-gray-100';
                         let hBtns = '<div class="flex flex-wrap gap-1 mt-1">';
-                        if (hInfo.key === 'unhandled') hBtns += `<button onclick="setAlertHandling('${doc.id}','in_progress')" class="${hBtnCls}">対応中にする</button>`;
-                        if (hInfo.key !== 'resolved') hBtns += `<button onclick="setAlertHandling('${doc.id}','resolved')" class="bg-green-600 text-white text-xs px-2 py-0.5 rounded hover:bg-green-700">対応済みにする</button>`;
-                        if (hInfo.key === 'resolved') hBtns += `<button onclick="setAlertHandling('${doc.id}','unhandled')" class="${hBtnCls}">未対応に戻す</button>`;
-                        if (!auth.currentUser || d.handledBy !== auth.currentUser.uid) hBtns += `<button onclick="assignAlertHandler('${doc.id}')" class="${hBtnCls}">担当者になる</button>`;
-                        hBtns += `<button onclick="editAlertNote('${doc.id}')" class="${hBtnCls}">メモ</button></div>`;
+                        if (hInfo.key === 'unhandled') hBtns += `<button data-gb-action="setAlertHandling" data-gb-arg="${escapeHtml(doc.id)}" data-gb-arg2="in_progress" class="${hBtnCls}">対応中にする</button>`;
+                        if (hInfo.key !== 'resolved') hBtns += `<button data-gb-action="setAlertHandling" data-gb-arg="${escapeHtml(doc.id)}" data-gb-arg2="resolved" class="bg-green-600 text-white text-xs px-2 py-0.5 rounded hover:bg-green-700">対応済みにする</button>`;
+                        if (hInfo.key === 'resolved') hBtns += `<button data-gb-action="setAlertHandling" data-gb-arg="${escapeHtml(doc.id)}" data-gb-arg2="unhandled" class="${hBtnCls}">未対応に戻す</button>`;
+                        if (!auth.currentUser || d.handledBy !== auth.currentUser.uid) hBtns += `<button data-gb-action="assignAlertHandler" data-gb-arg="${escapeHtml(doc.id)}" class="${hBtnCls}">担当者になる</button>`;
+                        hBtns += `<button data-gb-action="editAlertNote" data-gb-arg="${escapeHtml(doc.id)}" class="${hBtnCls}">メモ</button></div>`;
 
                         const tr = document.createElement('tr');
                         tr.className = `border-b ${rowClass}`;
@@ -1676,7 +1676,7 @@
                 li.className = 'p-3 flex justify-between items-center';
                 li.innerHTML = `
                     <span class="font-bold text-gray-700">${escapeHtml(data.name)}</span>
-                    <button onclick="deleteClassFull('${doc.id}')" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded">削除</button>
+                    <button data-gb-action="deleteClassFull" data-gb-arg="${escapeHtml(doc.id)}" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded">削除</button>
                 `;
                 list.appendChild(li);
 
@@ -1872,6 +1872,22 @@
             });
         }
 
+        // 招待上書き防止: whitelist doc(email).set() は既存文書があると無言で
+        // 上書き (役割・クラスの付け替え) になるため、作成前に既存招待を確認する。
+        // ルール上、招待文書の単独 get は招待先本人のメール一致のみ許可されるため
+        // 管理者は doc(email).get() では確認できない。自校分は list クエリ
+        // (schoolId + email) で確認する。他校・他テナントの既存招待はこのクエリでは
+        // 見えないが、その場合 set() は update としてルール (既存文書が自校である
+        // こと) で拒否されるため上書きは起きない。拒否時はその旨を表示する。
+        async function hasOwnSchoolInvite(email) {
+            const snap = await db.collection('whitelist')
+                .where('schoolId', '==', currentSchoolId)
+                .where('email', '==', email)
+                .limit(1)
+                .get();
+            return !snap.empty;
+        }
+
         async function createInvite() {
             const emailInput = document.getElementById('invite-email');
             // メールアドレスは小文字に正規化する (Firebase Auth のメールアドレス照合に合わせる)
@@ -1897,6 +1913,12 @@
             }
 
             try {
+                // 既存招待がある場合は上書きせずエラーにする (内容変更は削除→再作成)
+                if (await hasOwnSchoolInvite(email)) {
+                    showInviteMessage(`既にこの学校への招待があります: ${email}（内容を変える場合は、一覧から削除してから作成し直してください）`, false);
+                    loadInvites();
+                    return;
+                }
                 await db.collection('whitelist').doc(email).set(inviteData);
                 await gbAudit('invite_create', 'invite', email, email, `役割: ${role === 'teacher' ? '先生' : '生徒'}`);
                 showInviteMessage(`招待を作成しました: ${email}`, true);
@@ -1904,7 +1926,11 @@
                 loadInvites();
             } catch (e) {
                 console.error(e);
-                showInviteMessage('招待の作成に失敗しました: ' + e.message, false);
+                if (e && e.code === 'permission-denied') {
+                    showInviteMessage('招待を作成できませんでした。このメールアドレスには、他の学校・組織の招待が既に存在する可能性があります', false);
+                } else {
+                    showInviteMessage('招待の作成に失敗しました: ' + e.message, false);
+                }
             }
         }
 
@@ -2377,7 +2403,18 @@
                                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
                             };
                             if (row.classId) inviteData.classId = row.classId;
-                            await db.collection('whitelist').doc(row.email).set(inviteData);
+                            // プレビュー後に招待が作られていた場合も上書きしない
+                            if (await hasOwnSchoolInvite(row.email)) {
+                                throw new Error('既にこの学校への招待があるため上書きしませんでした');
+                            }
+                            try {
+                                await db.collection('whitelist').doc(row.email).set(inviteData);
+                            } catch (e) {
+                                if (e && e.code === 'permission-denied') {
+                                    throw new Error('他の学校・組織の招待が既に存在する可能性があるため作成できませんでした');
+                                }
+                                throw e;
+                            }
                             row.message = '招待を作成しました';
                             invited++;
                         } else if (row.action === 'activate') {

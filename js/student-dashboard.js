@@ -753,8 +753,25 @@ function loadStudentSectionData(id) {
     if (id === 'home') { loadHomeAnnouncements(); computeTodayTalk(); loadTodayAssignments(); refreshTodaySchedule(); loadTodayEvents(); }
 }
 
+// 本人の所属クラスID集合 (classId + affiliations)。表示モード切替・参加先の照合用。
+function ownClassIdSet() {
+    const ids = new Set();
+    (currentAffiliations || []).forEach(a => { if (a && typeof a.classId === 'string' && a.classId) ids.add(a.classId); });
+    if (userData && typeof userData.classId === 'string' && userData.classId) ids.add(userData.classId);
+    if (isPreview && previewClassId) ids.add(previewClassId);
+    return ids;
+}
+
 window.switchStudentContext = function(classId) {
     if (isPreview && classId !== previewClassId) return;
+    // 所属外クラスへの切替は拒否する (select の改変やコンソールからの呼び出し対策。
+    // 最終的な可否は Firestore ルール側でも担保される前提で、表示・送信先を所属内に限る)。
+    if (!classId || !ownClassIdSet().has(classId)) {
+        const sel = document.getElementById('student-context-select');
+        if (sel && primaryClassId) sel.value = primaryClassId;
+        showDialog('所属していないクラスには切り替えられません');
+        return;
+    }
     const prevClassId = primaryClassId;
     primaryClassId = classId;
     if (prevClassId && prevClassId !== classId) {
@@ -856,7 +873,7 @@ async function loadAssignments() {
                 `<div class="bg-green-50 p-3 rounded-lg text-sm text-green-800">
                     <strong>先生からのコメント:</strong> ${escapeHtml(feedback || 'まだありません')}
                 </div>` :
-                `<button onclick="openSubmitModal('${doc.id}')" class="w-full bg-blue-600 text-white py-2 rounded-xl font-bold shadow-lg hover:bg-blue-700 transition">提出する</button>`
+                `<button data-gb-action="openSubmitModal" data-gb-arg="${escapeHtml(doc.id)}" class="w-full bg-blue-600 text-white py-2 rounded-xl font-bold shadow-lg hover:bg-blue-700 transition">提出する</button>`
             }
         `;
         list.appendChild(div);
@@ -881,6 +898,7 @@ async function performSubmitAssignment() {
     if (previewWriteBlocked()) return;
     const url = document.getElementById('submit-url').value;
     if(!url) return showDialog("URLを入力してください");
+    if (url.length > 2048) return showDialog("URLが長すぎます（2048文字以内）");
     const ok = await withBusy(document.getElementById('btn-submit-assignment'), '提出中...', async () => {
         await db.collection('assignments').doc(activeAssignId).collection('submissions').add({
             studentId: currentUser.uid,
@@ -936,7 +954,7 @@ async function loadSurveys() {
                 <span class="text-xs px-2 py-1 rounded font-bold ${isAnswered ? 'bg-gray-100 text-gray-500' : 'bg-blue-100 text-blue-600'}">${isAnswered ? '回答済み' : '未回答'}</span>
             </div>
             <p class="text-sm text-gray-500 mb-4">${escapeHtml(d.description || '')}</p>
-            ${!isAnswered ? `<button onclick="openSurveyModal('${doc.id}')" class="w-full bg-blue-50 text-blue-700 py-2 rounded-xl font-bold hover:bg-blue-100 transition">回答する</button>` : ''}
+            ${!isAnswered ? `<button data-gb-action="openSurveyModal" data-gb-arg="${escapeHtml(doc.id)}" class="w-full bg-blue-50 text-blue-700 py-2 rounded-xl font-bold hover:bg-blue-100 transition">回答する</button>` : ''}
         `;
         list.appendChild(div);
     }
@@ -1321,6 +1339,9 @@ function updateScreenShareUI(isPresenting, cid) {
 
 function joinActivity(type, boardId, cid) {
     if(isPreview) return;
+    const targetClassId = cid || primaryClassId;
+    if (!targetClassId || !ownClassIdSet().has(targetClassId)) return showDialog('所属していないクラスには参加できません');
+    cid = targetClassId;
     if(type==='screenshare') window.location.href=`screenshare.html?classId=${encodeURIComponent(cid)}`;
     else window.location.href=`whiteboard.html?classId=${encodeURIComponent(cid)}&boardId=${encodeURIComponent(boardId)}`;
 }
@@ -1338,7 +1359,16 @@ async function checkDailyRecordFeature() {
         console.warn('Daily record feature check failed:', e);
         dailyRecordEnabled = true;
     }
-    if (!dailyRecordEnabled) todayState.health = { skip: true };
+    if (!dailyRecordEnabled) {
+        todayState.health = { skip: true };
+        // フラグOFFの学校では「今日やること」だけでなく記録フォーム自体も出さない
+        // (先生側が記録一覧を隠すのと判定を揃える。欠席・遅刻連絡はそのまま使える)。
+        const tab = document.getElementById('tab-daily');
+        const panel = document.getElementById('panel-daily');
+        if (tab) tab.classList.add('hidden');
+        if (panel) panel.classList.add('hidden');
+        if (typeof switchAttendTab === 'function') switchAttendTab('absent');
+    }
     renderTodayCard();
     return dailyRecordEnabled;
 }
@@ -1380,14 +1410,20 @@ async function checkDailySubmission() {
 
 async function submitDaily() {
     if (previewWriteBlocked()) return;
+    if (dailyRecordEnabled === false) return showDialog("この学校では健康観察は行っていません");
     if(!selectedMood) return showDialog("気分を選択してね");
-    const temp = document.getElementById('temp').value;
-    if(!temp) return showDialog("体温を入力してね");
+    const tempRaw = document.getElementById('temp').value;
+    if(!tempRaw) return showDialog("体温を入力してね");
+    const temp = Number(tempRaw);
+    // 現実的な範囲外 (入力ミス・改変) は送信しない
+    if (!Number.isFinite(temp) || temp < 30 || temp > 45) return showDialog("体温は30.0〜45.0℃の範囲で入力してね");
+    const comment = document.getElementById('daily-comment').value;
+    if (comment.length > 500) return showDialog("コメントは500文字以内で入力してね");
     const ok = await withBusy(document.getElementById('btn-submit-daily'), '送信中...', async () => {
         await db.collection('daily_records').add({
         studentId: currentUser.uid, studentName: userData.name, classId: primaryClassId, schoolId: userData.schoolId,
         tenantId: userData.tenantId,
-        mood: selectedMood, temperature: parseFloat(temp), comment: document.getElementById('daily-comment').value,
+        mood: selectedMood, temperature: temp, comment: comment,
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
     });
@@ -1428,6 +1464,7 @@ window.submitAttendance = async function() {
     const date = document.getElementById('attend-date').value;
     const type = document.querySelector('input[name="attend-type"]:checked').value;
     if(!date) return showDialog("日付を選択してね");
+    if (document.getElementById('attend-reason').value.length > 1000) return showDialog("理由は1000文字以内で入力してね");
     const ok = await withBusy(document.getElementById('btn-submit-attendance'), '送信中...', async () => {
         await db.collection('attendance').add({
         studentId: currentUser.uid, studentName: userData.name, classId: primaryClassId, schoolId: userData.schoolId,

@@ -66,14 +66,14 @@ function showProfileModal(userDocRef, userData, db) {
                 <div class="grid grid-cols-2 gap-4">
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-1">名前 (姓・名)</label>
-                        <input type="text" id="setup-name" value="${nameEditable ? '' : escapeHtml(existingName)}" ${nameEditable ? '' : 'readonly'} class="w-full border p-2 rounded ${nameEditable ? '' : 'bg-gray-100 text-gray-600'}">
+                        <input type="text" maxlength="100" id="setup-name" value="${nameEditable ? '' : escapeHtml(existingName)}" ${nameEditable ? '' : 'readonly'} class="w-full border p-2 rounded ${nameEditable ? '' : 'bg-gray-100 text-gray-600'}">
                         <p class="text-xs text-gray-500 mt-1">${nameEditable
                             ? '※ 氏名は初回だけ入力できます。保存後の変更は学校の管理者に連絡してください。'
                             : '※ 氏名の変更は学校の管理者に連絡してください。'}</p>
                     </div>
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-1">名前 (ふりがな)</label>
-                        <input type="text" id="setup-kana" value="${escapeHtml(userData.kana || '')}" placeholder="やまだ たろう" class="w-full border p-2 rounded">
+                        <input type="text" maxlength="100" id="setup-kana" value="${escapeHtml(userData.kana || '')}" placeholder="やまだ たろう" class="w-full border p-2 rounded">
                     </div>
                 </div>
 
@@ -171,6 +171,11 @@ function showProfileModal(userDocRef, userData, db) {
         const kana = document.getElementById('setup-kana').value.trim();
         const name = document.getElementById('setup-name').value.trim();
 
+        if (kana.length > 100 || (nameEditable && name.length > 100)) {
+            document.getElementById('setup-error').textContent = "名前・ふりがなは100文字以内で入力してください";
+            document.getElementById('setup-error').classList.remove('hidden');
+            return;
+        }
         if (!kana || (nameEditable && !name)) {
             document.getElementById('setup-error').textContent = nameEditable ? "名前とふりがなは必須です" : "ふりがなは必須です";
             document.getElementById('setup-error').classList.remove('hidden');

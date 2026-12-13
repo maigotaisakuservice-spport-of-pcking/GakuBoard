@@ -655,6 +655,10 @@ async function handleRegisterInner() {
         showAuthError('名前を入力してください。');
         return;
     }
+    if (name.length > 100) {
+        showAuthError('名前は100文字以内で入力してください。');
+        return;
+    }
     if (!isValidEmail(email)) {
         showAuthError('メールアドレスの形式が正しくありません。');
         return;

@@ -150,6 +150,13 @@ async function escrowStore(incidentId, key) {
   }
 }
 
+async function escrowDelete(incidentId) {
+  const data = await gasEscrow({ action: 'escrow-delete', incidentId });
+  if (!data || data.ok !== true) {
+    throw new Error(`GAS escrow-delete failed: ${data?.reason ?? 'unknown'}`);
+  }
+}
+
 async function escrowFetch(incidentId) {
   const data = await gasEscrow({ action: 'escrow-fetch', incidentId });
   if (!data || data.ok !== true || !data.keyBase64) {
@@ -250,16 +257,20 @@ async function opLock(db, auth) {
 
   try {
     // 対象ユーザー抽出 (super_admin は絶対に対象にしない)
-    const usersQuery =
-      SCOPE === 'tenant'
-        ? db.collection('users').where('tenantId', '==', TENANT_ID)
-        : db.collection('users').where('schoolId', '==', SCHOOL_ID);
-    const usersSnap = await usersQuery.get();
+    // 学校範囲では所属が affiliations[] のみに書かれたユーザーも対象にするため、
+    // テナント内ユーザーを取得してトップレベル schoolId / affiliations の両方で判定する。
+    const usersSnap = await db.collection('users').where('tenantId', '==', TENANT_ID).get();
     const targets = [];
     let skippedSuperAdmin = 0;
     let skippedAlreadyLocked = 0;
     for (const doc of usersSnap.docs) {
       const data = doc.data();
+      if (SCOPE === 'school') {
+        const inSchool = data.schoolId === SCHOOL_ID ||
+          (Array.isArray(data.affiliations) &&
+            data.affiliations.some((a) => a && a.schoolId === SCHOOL_ID));
+        if (!inSchool) continue;
+      }
       if (data.role === 'super_admin') {
         skippedSuperAdmin += 1;
         continue;
@@ -467,6 +478,19 @@ async function opUnlock(db, auth) {
     `unlock done: incident=${INCIDENT_ID} cleared=${cleared} ` +
       `invitesRestored=${restoredInvites} authFailed=${authFailed}`,
   );
+  // 案件終了後は復号鍵を GAS に残さない (復元・解除完了後の鍵削除)。
+  // 削除失敗で解除自体を失敗扱いにはしないが、履歴に残して手動削除を促す。
+  try {
+    await escrowDelete(INCIDENT_ID);
+    await appendHistory(db, INCIDENT_ID, 'escrow-key-deleted', '復号鍵を GAS から削除');
+    log(`escrow key deleted: incident=${INCIDENT_ID}`);
+  } catch (err) {
+    await appendHistory(
+      db, INCIDENT_ID, 'escrow-key-delete-failed',
+      `復号鍵の削除に失敗。GAS の Script Properties から手動削除が必要: ${err.message}`,
+    ).catch(() => {});
+    console.error(`[lockout] escrow key delete failed: ${err.message}`);
+  }
   return authFailed > 0 ? 1 : 0;
 }
 
@@ -484,7 +508,7 @@ const ENCRYPT_TARGETS = [
   {
     collection: 'users',
     via: 'lockedUsers', // この案件で遮断したユーザーだけを対象にする
-    fields: ['name', 'email'],
+    fields: ['name', 'email', 'furigana', 'displayName', 'affiliations', 'attendanceNumber'],
     subcollections: [
       { name: 'dmIndex', fields: ['partnerName'] },
       { name: 'channelIndex', fields: ['channelName'] },
@@ -492,18 +516,18 @@ const ENCRYPT_TARGETS = [
   },
   { collection: 'daily_records', fields: ['studentName', 'mood', 'temperature', 'comment', 'handlingNote'] },
   { collection: 'attendance', fields: ['studentName', 'date', 'type', 'reason', 'suspendUntil'] },
-  { collection: 'announcements', fields: ['title', 'body'] },
+  { collection: 'announcements', fields: ['title', 'body', 'attachments'] },
   {
     collection: 'assignments',
     fields: ['title', 'description'],
-    subcollections: [{ name: 'submissions', fields: ['studentName', 'url', 'feedback'] }],
+    subcollections: [{ name: 'submissions', fields: ['studentName', 'url', 'feedback', 'comment', 'body'] }],
   },
-  { collection: 'materials', fields: ['title', 'url'] },
+  { collection: 'materials', fields: ['title', 'url', 'description'] },
   { collection: 'portal_links', fields: ['title', 'url', 'iconUrl'] },
   {
     collection: 'surveys',
-    fields: ['title', 'description', 'options'],
-    subcollections: [{ name: 'responses', fields: ['choice'] }],
+    fields: ['title', 'description', 'options', 'question'],
+    subcollections: [{ name: 'responses', fields: ['choice', 'studentName', 'comment'] }],
   },
   {
     collection: 'quizzes',
@@ -516,11 +540,11 @@ const ENCRYPT_TARGETS = [
   { collection: 'quizAnswers', fields: ['studentName', 'answers'] },
   {
     collection: 'channels',
-    fields: ['name', 'topic', 'memberNames'],
+    fields: ['name', 'topic', 'memberNames', 'memberRoles'],
     subcollections: [
       {
         name: 'messages',
-        fields: ['senderName', 'text', 'audioData', 'replyTo', 'mentionNames', 'pollOptions'],
+        fields: ['senderName', 'text', 'audioData', 'replyTo', 'mentionNames', 'pollOptions', 'reactions', 'pollVotes', 'attachments'],
       },
     ],
   },
@@ -529,9 +553,9 @@ const ENCRYPT_TARGETS = [
   { collection: 'supportTickets', fields: ['email', 'subject', 'body'] },
   {
     collection: 'classes',
-    fields: ['name'],
+    fields: ['name', 'webhookUrl'],
     subcollections: [
-      { name: 'active_boards', fields: ['name', 'hostPeerId'] },
+      { name: 'active_boards', fields: ['name', 'hostPeerId', 'allowedStudents'] },
       { name: 'scheduleOverrides', fields: ['periods', 'note'] },
     ],
   },
@@ -674,6 +698,22 @@ async function runTransform(db, incident, key, mode) {
     await saveProgress(); // コレクション単位で進捗を確定 (途中失敗時の再開用)
   }
 
+  // 招待退避コピー (メール等を含む) と案件記録の申請者情報も暗号化対象にする。
+  // originalInviteDocId は解除時の復元キーなので暗号化しない。
+  const inviteSnap = await db.collection(`incidents/${incident.id}/invitesSnapshot`).get();
+  const inviteChanged = await transformCollection(
+    db, inviteSnap.docs, ['email', 'name', 'furigana'], key, mode, progress, 'incidents/invitesSnapshot',
+  );
+  log(`${mode} incidents/invitesSnapshot: scanned=${inviteSnap.size} changed=${inviteChanged}`);
+  const incidentSnap = await db.doc(`incidents/${incident.id}`).get();
+  if (incidentSnap.exists) {
+    const incChanged = await transformCollection(
+      db, [incidentSnap], ['applicantEmail', 'reason'], key, mode, progress, 'incidents',
+    );
+    log(`${mode} incidents: scanned=1 changed=${incChanged}`);
+  }
+  await saveProgress();
+
   // 会議: meetings/{channelId} と participants。チャネル経由で範囲を決める。
   const channels = await listScopedDocs(db, 'channels', incident, schoolIds);
   const meetingDocs = [];
@@ -682,7 +722,7 @@ async function runTransform(db, incident, key, mode) {
     for (const s of snaps) if (s.exists) meetingDocs.push(s);
   }
   const meetingChanged = await transformCollection(
-    db, meetingDocs, ['endedByName', 'title', 'name'], key, mode, progress, 'meetings',
+    db, meetingDocs, ['endedByName', 'title', 'name', 'hostName'], key, mode, progress, 'meetings',
   );
   log(`${mode} meetings: scanned=${meetingDocs.length} changed=${meetingChanged}`);
   let pScanned = 0;
@@ -691,7 +731,7 @@ async function runTransform(db, incident, key, mode) {
     const subSnap = await doc.ref.collection('participants').get();
     pScanned += subSnap.size;
     pChanged += await transformCollection(
-      db, subSnap.docs, ['name'], key, mode, progress, 'meetings/participants',
+      db, subSnap.docs, ['name', 'displayName'], key, mode, progress, 'meetings/participants',
     );
   }
   log(`${mode} meetings/participants: scanned=${pScanned} changed=${pChanged}`);

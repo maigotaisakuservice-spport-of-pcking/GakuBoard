@@ -38,7 +38,7 @@
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div class="col-span-2">
                     <label class="block text-gray-700 text-sm font-bold mb-2">テナント名</label>
-                    <input type="text" id="new-tenant-name" placeholder="例: 東京都教育委員会" class="w-full border p-2 rounded">
+                    <input type="text" maxlength="100" id="new-tenant-name" placeholder="例: 東京都教育委員会" class="w-full border p-2 rounded">
                 </div>
 
                 <div class="col-span-2 border-t pt-4 mt-2">
@@ -47,15 +47,15 @@
 
                 <div>
                     <label class="block text-gray-700 text-sm font-bold mb-2">管理者名</label>
-                    <input type="text" id="admin-name" placeholder="管理者 太郎" class="w-full border p-2 rounded">
+                    <input type="text" maxlength="100" id="admin-name" placeholder="管理者 太郎" class="w-full border p-2 rounded">
                 </div>
                 <div>
                     <label class="block text-gray-700 text-sm font-bold mb-2">メールアドレス</label>
-                    <input type="email" id="admin-email" placeholder="admin@example.com" class="w-full border p-2 rounded">
+                    <input type="email" maxlength="254" id="admin-email" placeholder="admin@example.com" class="w-full border p-2 rounded">
                 </div>
                 <div>
                     <label class="block text-gray-700 text-sm font-bold mb-2">パスワード</label>
-                    <input type="text" id="admin-password" placeholder="パスワード" class="w-full border p-2 rounded">
+                    <input type="password" maxlength="128" autocomplete="new-password" id="admin-password" placeholder="パスワード" class="w-full border p-2 rounded">
                     <label class="inline-flex items-center mt-1">
                         <input type="checkbox" id="auto-generate-pass" class="form-checkbox h-4 w-4 text-blue-600" onchange="togglePasswordGen()">
                         <span class="ml-2 text-gray-600 text-sm">自動生成</span>
@@ -74,10 +74,10 @@
                 <select id="tenant-select" class="border p-2 rounded">
                     <option value="">テナントを選択</option>
                 </select>
-                <input type="text" id="direct-admin-name" placeholder="名前" class="border p-2 rounded">
-                <input type="email" id="direct-admin-email" placeholder="メールアドレス" class="border p-2 rounded">
+                <input type="text" maxlength="100" id="direct-admin-name" placeholder="名前" class="border p-2 rounded">
+                <input type="email" maxlength="254" id="direct-admin-email" placeholder="メールアドレス" class="border p-2 rounded">
                 <div class="flex gap-2">
-                    <input type="text" id="direct-admin-password" placeholder="パスワード" class="border p-2 rounded flex-grow">
+                    <input type="password" maxlength="128" autocomplete="new-password" id="direct-admin-password" placeholder="パスワード" class="border p-2 rounded flex-grow">
                     <button onclick="document.getElementById('direct-admin-password').value = generatePassword()" class="bg-gray-200 px-2 rounded text-sm">生成</button>
                 </div>
                 <button onclick="addTenantAdminDirectly()" class="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700">管理者作成</button>
@@ -167,7 +167,7 @@
 
             <div class="mb-4">
                 <label class="block text-gray-700 text-sm font-bold mb-2">Google Gemini API Key</label>
-                <input type="password" id="ai-api-key" placeholder="AIzaSy..." class="w-full border p-2 rounded bg-gray-50 font-mono text-sm">
+                <input type="password" maxlength="512" autocomplete="off" id="ai-api-key" placeholder="AIzaSy..." class="w-full border p-2 rounded bg-gray-50 font-mono text-sm">
                 <p class="text-xs text-gray-400 mt-1">※ キーはテナントの管理用文書に保存されます。読めるのはスーパー管理者と、付与されたユーザーだけです（Firestore ルールで制限）。空欄のまま保存すると現在のキーを維持します。</p>
                 <p id="ai-key-status" class="text-xs text-gray-600 mt-1"></p>
             </div>
@@ -183,15 +183,15 @@
 
                 <div>
                     <label class="block text-xs font-bold mb-1">毎日の記録 (分析)</label>
-                    <input type="text" id="model-daily" value="gemini-3-pro-preview" class="w-full border p-2 rounded text-sm">
+                    <input type="text" maxlength="100" id="model-daily" value="gemini-3-pro-preview" class="w-full border p-2 rounded text-sm">
                 </div>
                 <div>
                     <label class="block text-xs font-bold mb-1">ホワイトボード (補助)</label>
-                    <input type="text" id="model-whiteboard" value="gemini-3.5-flash-lite" class="w-full border p-2 rounded text-sm">
+                    <input type="text" maxlength="100" id="model-whiteboard" value="gemini-3.5-flash-lite" class="w-full border p-2 rounded text-sm">
                 </div>
                 <div>
                     <label class="block text-xs font-bold mb-1">お知らせ (作成)</label>
-                    <input type="text" id="model-announce" value="gemini-3.5-flash-lite" class="w-full border p-2 rounded text-sm">
+                    <input type="text" maxlength="100" id="model-announce" value="gemini-3.5-flash-lite" class="w-full border p-2 rounded text-sm">
                 </div>
             </div>
 
@@ -282,9 +282,9 @@
                         <p class="text-sm text-gray-500">ID: ${escapeHtml(doc.id)}</p>
                     </div>
                     <div class="flex gap-2">
-                        <button onclick="openAIConfig('${doc.id}')" class="text-blue-600 border border-blue-600 px-3 py-1 rounded text-sm hover:bg-blue-50">AI設定</button>
-                        <button onclick="renameTenant('${doc.id}')" class="text-gray-600 border border-gray-400 px-3 py-1 rounded text-sm hover:bg-gray-50">名前変更</button>
-                        <button onclick="deleteTenantFull('${doc.id}')" class="text-red-500 border border-red-500 px-3 py-1 rounded text-sm hover:bg-red-50">削除 (全データ)</button>
+                        <button data-gb-action="openAIConfig" data-gb-arg="${escapeHtml(doc.id)}" class="text-blue-600 border border-blue-600 px-3 py-1 rounded text-sm hover:bg-blue-50">AI設定</button>
+                        <button data-gb-action="renameTenant" data-gb-arg="${escapeHtml(doc.id)}" class="text-gray-600 border border-gray-400 px-3 py-1 rounded text-sm hover:bg-gray-50">名前変更</button>
+                        <button data-gb-action="deleteTenantFull" data-gb-arg="${escapeHtml(doc.id)}" class="text-red-500 border border-red-500 px-3 py-1 rounded text-sm hover:bg-red-50">削除 (全データ)</button>
                         <button data-lockout-tenant-id="${escapeHtml(doc.id)}" ${LOCKOUT_GAS_URL ? '' : 'disabled title="緊急ロックアウト用 GAS が未設定です"'} class="lockout-direct-btn text-red-700 border border-red-700 px-3 py-1 rounded text-sm hover:bg-red-50 ${LOCKOUT_GAS_URL ? '' : 'opacity-40 cursor-not-allowed'}">緊急停止</button>
                     </div>
                 `;
@@ -304,13 +304,16 @@
         }
 
         async function createTenantWithAdmin() {
-            const tenantName = document.getElementById('new-tenant-name').value;
-            const adminName = document.getElementById('admin-name').value;
-            const adminEmail = document.getElementById('admin-email').value;
+            const tenantName = document.getElementById('new-tenant-name').value.trim();
+            const adminName = document.getElementById('admin-name').value.trim();
+            const adminEmail = document.getElementById('admin-email').value.trim();
             const adminPass = document.getElementById('admin-password').value;
 
             if (!tenantName || !adminName || !adminEmail || !adminPass) {
                 return await showDialog('全ての項目を入力してください');
+            }
+            if (tenantName.length > 100 || adminName.length > 100 || adminEmail.length > 254 || adminPass.length > 128) {
+                return await showDialog('テナント名・管理者名は100文字以内、メールアドレスは254文字以内、パスワードは128文字以内で入力してください');
             }
 
             if(!await showConfirm(`テナント: ${tenantName}\n管理者: ${adminEmail}\n\n作成しますか？`)) return;
@@ -357,10 +360,11 @@
             if (!currentName) {
                 try { const d = await db.collection('tenants').doc(id).get(); if (d.exists) currentName = d.data().name || ''; } catch (e) { /* 取得失敗時は空のまま続行 */ }
             }
-            const name = await showInputDialog('新しいテナント名を入力してください', { title: 'テナント名の変更', defaultValue: currentName || '', placeholder: '例: ○○市教育委員会' });
+            const name = await showInputDialog('新しいテナント名を入力してください', { title: 'テナント名の変更', defaultValue: currentName || '', placeholder: '例: ○○市教育委員会', maxLength: 100 });
             if (name === null) return;
             const trimmed = (name || '').trim();
             if (!trimmed) return await showDialog('名前を入力してください');
+            if (trimmed.length > 100) return await showDialog('テナント名は100文字以内で入力してください');
             if (trimmed === currentName) return;
             try {
                 await db.collection('tenants').doc(id).update({ name: trimmed });
@@ -390,11 +394,12 @@
 
         async function addTenantAdminDirectly() {
             const tenantId = document.getElementById('tenant-select').value;
-            const name = document.getElementById('direct-admin-name').value;
-            const email = document.getElementById('direct-admin-email').value;
+            const name = document.getElementById('direct-admin-name').value.trim();
+            const email = document.getElementById('direct-admin-email').value.trim();
             const pass = document.getElementById('direct-admin-password').value;
 
             if (!tenantId || !name || !email || !pass) return await showDialog('全ての項目を入力してください');
+            if (name.length > 100 || email.length > 254 || pass.length > 128) return await showDialog('名前は100文字以内、メールアドレスは254文字以内、パスワードは128文字以内で入力してください');
 
             try {
                 await createAccountDirectly(
@@ -456,7 +461,7 @@
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm text-gray-500 font-mono text-xs">${escapeHtml(data.tenantId)}</td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm text-gray-500">${escapeHtml(createdAtText)}</td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
-                             <button onclick="deleteUserFull('${doc.id}')" class="text-red-500 hover:underline">削除</button>
+                             <button data-gb-action="deleteUserFull" data-gb-arg="${escapeHtml(doc.id)}" class="text-red-500 hover:underline">削除</button>
                         </td>
                     `;
                     list.appendChild(tr);
@@ -576,8 +581,8 @@
                     const name = escapeHtml(u.name || u.displayName || u.email || docSnap.id);
                     const roleLabel = { teacher: '先生', school_admin: '学校管理者', tenant_admin: 'テナント管理者' }[u.role] || u.role;
                     const btn = isGranted
-                        ? `<button onclick="revokeAIUser('${docSnap.id}')" class="text-red-600 border border-red-600 px-2 py-1 rounded text-xs hover:bg-red-50">取り消し</button>`
-                        : `<button onclick="grantAIUser('${docSnap.id}')" class="text-blue-600 border border-blue-600 px-2 py-1 rounded text-xs hover:bg-blue-50">付与</button>`;
+                        ? `<button data-gb-action="revokeAIUser" data-gb-arg="${escapeHtml(docSnap.id)}" class="text-red-600 border border-red-600 px-2 py-1 rounded text-xs hover:bg-red-50">取り消し</button>`
+                        : `<button data-gb-action="grantAIUser" data-gb-arg="${escapeHtml(docSnap.id)}" class="text-blue-600 border border-blue-600 px-2 py-1 rounded text-xs hover:bg-blue-50">付与</button>`;
                     rows.push(`<div class="flex items-center justify-between border-b py-2 gap-2"><div><span class="font-bold">${name}</span> <span class="text-gray-500 text-xs">${roleLabel} / ${isGranted ? '付与済み' : '未付与'}</span></div>${btn}</div>`);
                 });
                 box.innerHTML = rows.length ? rows.join('') : '<p>対象ユーザーがいません。</p>';

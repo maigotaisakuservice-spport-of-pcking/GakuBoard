@@ -2108,6 +2108,7 @@ async function sendMessage() {
     const input = document.getElementById('msg-input');
     const text = input.value.trim();
     if (!text || !currentChannelId) return;
+    if (text.length > 4000) { await showDialog('メッセージは4000文字以内で入力してください'); return; }
     if (gtUpdateDmComposerState()) return;
 
     const chanId = currentChannelId;
@@ -2160,6 +2161,7 @@ async function gtSendPoll() {
         .map(i => i.value.trim()).filter(t => t.length > 0);
     if (!question) { await showDialog('質問を入力してください'); return; }
     if (options.length < 2) { await showDialog('選択肢を2つ以上入力してください'); return; }
+    if (question.length > 200 || options.some(o => o.length > 100)) { await showDialog('質問は200文字以内、選択肢は100文字以内で入力してください'); return; }
     try {
         await db.collection('channels').doc(currentChannelId).collection('messages').add({
             senderId: currentUser.uid,
@@ -2196,6 +2198,7 @@ function gtAddPollOption() {
     input.type = 'text';
     input.className = 'poll-opt-input w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
     input.placeholder = '選択肢';
+    input.maxLength = 100;
     box.appendChild(input);
 }
 

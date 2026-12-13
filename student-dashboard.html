@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
     <link rel="stylesheet" href="css/common.css?v=20261213">
     <script src="js/display-settings.js"></script>
+    <script src="js/escape.js"></script>
     <script src="js/firebase-ready.js"></script>
     <script src="js/firebase-config.js"></script>
     <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
@@ -209,11 +210,11 @@
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
                                 <div>
                                     <label class="block font-bold text-gray-500 mb-2 text-xs uppercase">体温 (℃)</label>
-                                    <input type="number" id="temp" step="0.1" placeholder="例: 36.5" class="w-full border-2 border-gray-100 p-4 rounded-xl text-3xl text-center font-mono focus:border-blue-400 outline-none transition placeholder-gray-300">
+                                    <input type="number" id="temp" step="0.1" min="30" max="45" inputmode="decimal" placeholder="例: 36.5" class="w-full border-2 border-gray-100 p-4 rounded-xl text-3xl text-center font-mono focus:border-blue-400 outline-none transition placeholder-gray-300">
                                 </div>
                                 <details>
                                     <summary class="font-bold text-gray-500 mb-2 text-xs uppercase cursor-pointer">コメント（任意）</summary>
-                                    <input type="text" id="daily-comment" placeholder="先生にひとこと" class="w-full border-2 border-gray-100 p-4 rounded-xl focus:border-blue-400 outline-none transition">
+                                    <input type="text" maxlength="500" id="daily-comment" placeholder="先生にひとこと" class="w-full border-2 border-gray-100 p-4 rounded-xl focus:border-blue-400 outline-none transition">
                                 </details>
                             </div>
                             <button onclick="submitDaily()" id="btn-submit-daily" class="w-full bg-yellow-400 text-yellow-900 font-bold py-4 rounded-xl hover:bg-yellow-500 shadow-xl transition transform active:scale-95">送信する</button>
@@ -256,7 +257,7 @@
                             </div>
                             <div>
                                 <label class="block font-bold text-gray-500 mb-2 text-xs uppercase">理由</label>
-                                <textarea id="attend-reason" class="w-full border-2 border-gray-100 p-3 rounded-xl h-32 outline-none focus:border-red-400 transition" placeholder="体調不良のため、等"></textarea>
+                                <textarea maxlength="1000" id="attend-reason" class="w-full border-2 border-gray-100 p-3 rounded-xl h-32 outline-none focus:border-red-400 transition" placeholder="体調不良のため、等"></textarea>
                             </div>
                             <button onclick="submitAttendance()" id="btn-submit-attendance" class="w-full bg-red-500 text-white font-bold py-4 rounded-xl hover:bg-red-600 shadow-xl transition transform active:scale-95">連絡を送信</button>
                         </div>
@@ -275,7 +276,7 @@
             <div class="space-y-4">
                 <div>
                     <label class="block text-xs font-bold text-gray-400 mb-1">提出URL (Googleドライブのリンク等)</label>
-                    <input type="url" id="submit-url" placeholder="https://..." class="w-full border-2 p-3 rounded-xl outline-none focus:border-blue-500">
+                    <input type="url" maxlength="2048" id="submit-url" placeholder="https://..." class="w-full border-2 p-3 rounded-xl outline-none focus:border-blue-500">
                 </div>
                 <div class="flex justify-end gap-2 pt-4">
                     <button onclick="closeSubmitModal()" class="text-gray-500 px-4 py-2 font-bold">キャンセル</button>

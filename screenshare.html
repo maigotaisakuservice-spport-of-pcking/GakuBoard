@@ -292,21 +292,36 @@
             });
         }
 
-        // M-3: request_stream 要求者の資格確認。
+        // M-3: request_stream 要求者の資格確認 (fail-closed)。
         // 要求者は接続前に使い捨てコードを自分の users 文書 (ssJoinAuth) へ書き、
-        // uid+コードを送る。先生が発表者の場合は users 文書と照合する
-        // (コード一致・クラス/peerId 一致・期限内・未使用・ロール/停止状態・所属)。
-        // 生徒が発表者の場合はルール上他人の users 文書を読めないため照合できず、
-        // uid の提示と conn.peer 固定のみで受け付ける (限界として報告)。
+        // uid+コードを送る。発表者の mode によらず、uid・コード形式・未使用を必須とし、
+        // 照合できない要求は受け付けない (旧: mode!=='teacher' は無条件に許可していた)。
+        // - users 文書を読める発表者 (先生・school_admin は同校、tenant_admin は
+        //   同テナント、super_admin は全件。管理者は mode='student' でもこちらで
+        //   完全照合される): コード一致・クラス/peerId 一致・期限内・未使用・
+        //   ロール/停止状態・所属を照合する。
+        // - users 文書を読めない発表者 (生徒発表時。ルール上、生徒は他人の users
+        //   文書を読めない): publicProfiles で「実在し、有効なロールで、発表者と
+        //   同校」であることを確認できた場合のみ受け付ける。コード本体は照合
+        //   できないため同校 uid の詐称までは防げないが、他校・不存在の uid や
+        //   コード無しの要求は拒否する。確認材料が無い場合は拒否する。
         async function verifyStreamRequest(conn, data) {
             const uid = data.uid;
             if (typeof uid !== 'string' || !uid || uid.length > 128) return false;
-            if (mode !== 'teacher') return true;
             const code = data.code;
             if (typeof code !== 'string' || !/^[0-9a-f]{32,64}$/.test(code)) return false;
             if (usedJoinCodes.has(uid + ':' + code)) return false;
+            let profileDoc;
             try {
-                const profileDoc = await db.collection('users').doc(uid).get();
+                profileDoc = await db.collection('users').doc(uid).get();
+            } catch (e) {
+                // 読取権限が無い場合のみ公開プロフィール照合へ落とす。それ以外の
+                // エラー (通信障害等) は照合不能として拒否する。
+                if (e && e.code === 'permission-denied') return verifyStreamRequestViaPublicProfile(uid, code);
+                console.warn('Stream request verification failed:', e);
+                return false;
+            }
+            try {
                 if (!profileDoc.exists) return false;
                 const profile = profileDoc.data() || {};
                 if (profile.locked === true || profile.suspended === true || profile.role === 'parent') return false;
@@ -317,15 +332,41 @@
                 if (join.code !== code || join.classId !== classId || join.peerId !== conn.peer) return false;
                 if (typeof join.expiresAt !== 'number' || join.expiresAt <= now || join.expiresAt > now + 10 * 60 * 1000) return false;
                 const mySchools = profileSchoolIds(userProfile);
+                // 発表者が管理者の場合も正規の視聴者を弾かない: super_admin 発表時は
+                // 所属を問わず、tenant_admin 発表時は同テナントの要求者を受け付ける
+                // (school_admin 発表時は同校判定でカバーされる)。
                 const affiliated = profileClassIds(profile).includes(classId)
                     || profileSchoolIds(profile).some(id => mySchools.includes(id))
                     || profile.role === 'super_admin'
-                    || (profile.role === 'tenant_admin' && userProfile && profile.tenantId && profile.tenantId === userProfile.tenantId);
+                    || (profile.role === 'tenant_admin' && userProfile && profile.tenantId && profile.tenantId === userProfile.tenantId)
+                    || (userProfile && userProfile.role === 'super_admin')
+                    || (userProfile && userProfile.role === 'tenant_admin' && profile.tenantId && profile.tenantId === userProfile.tenantId);
                 if (!affiliated) return false;
                 usedJoinCodes.add(uid + ':' + code);
                 return true;
             } catch (e) {
                 console.warn('Stream request verification failed:', e);
+                return false;
+            }
+        }
+
+        // 生徒発表時の代替照合: users 文書は読めないため、公開プロフィール
+        // (publicProfiles/{uid}: name / role / schoolId のみ、本人書き込みで
+        // role・schoolId はルールにより users 文書と一致が強制される) で、
+        // 要求者 uid が実在し有効なロールで発表者と同校であることを確認する。
+        // 確認できない (文書なし・他校・読取拒否・通信障害) 場合は拒否する。
+        async function verifyStreamRequestViaPublicProfile(uid, code) {
+            try {
+                const pubDoc = await db.collection('publicProfiles').doc(uid).get();
+                if (!pubDoc.exists) return false;
+                const pub = pubDoc.data() || {};
+                if (!['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin'].includes(pub.role)) return false;
+                const mySchools = profileSchoolIds(userProfile);
+                if (typeof pub.schoolId !== 'string' || !mySchools.includes(pub.schoolId)) return false;
+                usedJoinCodes.add(uid + ':' + code);
+                return true;
+            } catch (e) {
+                console.warn('Stream request public-profile verification failed:', e);
                 return false;
             }
         }

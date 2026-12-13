@@ -32,6 +32,22 @@ const DELETE_ENABLED = MODE === 'delete'; // 'delete' 以外は絶対に削除�
 const MAX_DELETE = parsePositiveInt(process.env.PATROL_MAX_DELETE, 25);
 
 const GRACE_MS = 24 * 60 * 60 * 1000; // 削除対象になるまでの猶予: 24時間
+// メール未確認アカウントは確認リンクを開くまでプロフィールが作られないため、
+// 猶予を長くする (招待ユーザーが確認遅れで消えるのを防ぐ)。
+const GRACE_UNVERIFIED_MS = 72 * 60 * 60 * 1000;
+// プロフィール文書が無いのが正常なアカウント (スーパー管理者等) の除外リスト。
+// 環境変数でカンマ区切り指定: PATROL_EXCLUDE_UIDS / PATROL_EXCLUDE_EMAILS
+const EXCLUDE_UIDS = new Set(
+  (process.env.PATROL_EXCLUDE_UIDS ?? '').split(',').map((v) => v.trim()).filter(Boolean),
+);
+const EXCLUDE_EMAILS = new Set(
+  (process.env.PATROL_EXCLUDE_EMAILS ?? '')
+    .split(',').map((v) => v.trim().toLowerCase()).filter(Boolean),
+);
+function isExcluded(user) {
+  return EXCLUDE_UIDS.has(user.uid) ||
+    (user.email && EXCLUDE_EMAILS.has(user.email.toLowerCase()));
+}
 const LIST_PAGE_SIZE = 1000; // Auth listUsers の最大ページサイズ
 const FIRESTORE_CHUNK = 100; // users 文書の存在確認をまとめて行う単位
 
@@ -59,6 +75,8 @@ const progress = {
   withProfile: 0,
   tooYoung: 0, // プロフィール無しだが24時間未満のため見送った件数
   candidates: 0,
+  excluded: 0,
+  skippedRecheck: 0, // 削除直前再確認で見送った件数
   deleted: 0,
   deleteFailed: 0,
 };
@@ -66,7 +84,8 @@ const progress = {
 function printSummary() {
   log(
     `summary: totalUsers=${progress.totalUsers} withProfile=${progress.withProfile} ` +
-      `skippedTooYoung=${progress.tooYoung} candidates=${progress.candidates} ` +
+      `skippedTooYoung=${progress.tooYoung} excluded=${progress.excluded} ` +
+      `skippedRecheck=${progress.skippedRecheck} candidates=${progress.candidates} ` +
       `deleted=${progress.deleted} deleteFailed=${progress.deleteFailed} mode=${MODE}`,
   );
 }
@@ -120,8 +139,13 @@ async function main() {
   const candidates = [];
   for (const user of users) {
     if (profileUids.has(user.uid)) continue;
+    if (isExcluded(user)) {
+      progress.excluded += 1;
+      continue;
+    }
     const createdMs = new Date(user.metadata.creationTime).getTime();
-    if (Number.isFinite(createdMs) && now - createdMs >= GRACE_MS) {
+    const graceMs = user.emailVerified ? GRACE_MS : GRACE_UNVERIFIED_MS;
+    if (Number.isFinite(createdMs) && now - createdMs >= graceMs) {
       candidates.push({ user, createdMs });
     } else {
       progress.tooYoung += 1;
@@ -147,6 +171,23 @@ async function main() {
     }
     for (const { user, createdMs } of targets) {
       try {
+        // 削除直前再確認: 候補抽出後にプロフィールが作られていたら消さない。
+        const [profileSnap, freshUser] = await Promise.all([
+          db.doc(`users/${user.uid}`).get(),
+          auth.getUser(user.uid).catch(() => null),
+        ]);
+        if (profileSnap.exists || !freshUser || isExcluded(freshUser)) {
+          progress.skippedRecheck += 1;
+          log(`skip (recheck): uid=${user.uid} email=${maskEmail(user.email)}`);
+          continue;
+        }
+        const freshCreatedMs = new Date(freshUser.metadata.creationTime).getTime();
+        const graceMs = freshUser.emailVerified ? GRACE_MS : GRACE_UNVERIFIED_MS;
+        if (!Number.isFinite(freshCreatedMs) || Date.now() - freshCreatedMs < graceMs) {
+          progress.skippedRecheck += 1;
+          log(`skip (recheck grace): uid=${user.uid} email=${maskEmail(user.email)}`);
+          continue;
+        }
         await auth.deleteUser(user.uid);
         progress.deleted += 1;
         log(

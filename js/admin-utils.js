@@ -167,26 +167,12 @@ async function deleteUserAndData(db, userId) {
 }
 
 async function cleanOldLogs(db, schoolId) {
-    if (!schoolId) return;
-    const oneYearAgo = new Date();
-    oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
-
-
-    // 1. Daily Records
-    // Note: Use simple query to avoid composite index requirements if possible, but rules require schoolId.
-    // If 'createdAt' index is missing combined with 'schoolId', this might fail.
-    // We assume the user has created necessary indexes or we catch the error gracefully.
-    try {
-        await deleteCollectionByQuery(db, 'daily_records', ref =>
-            ref.where('schoolId', '==', schoolId).where('createdAt', '<', oneYearAgo)
-        );
-
-        await deleteCollectionByQuery(db, 'attendance', ref =>
-            ref.where('schoolId', '==', schoolId).where('createdAt', '<', oneYearAgo)
-        );
-    } catch(e) {
-        console.warn("Log cleanup failed (likely missing index):", e);
-    }
+    // 自動削除は無効化 (no-op)。削除基準日を端末時計 (new Date()) で計算していたため、
+    // 端末の時計が進んでいる/誤設定の管理者が開くだけで、保持期間内の健康観察
+    // (daily_records)・出欠 (attendance) まで消えてしまう。サーバ側 (サーバ時刻基準の
+    // 定期処理) へ移行するまではクライアントから一切削除しない。
+    // 呼び出し側はそのまま残し、移行時にここを差し替える。
+    return;
 }
 
 async function deleteClassAndData(db, classId) {

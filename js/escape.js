@@ -1,6 +1,10 @@
 // js/escape.js
 // 共通エスケープ補助: ユーザー由来の文字列を innerHTML 等へ埋め込む前に必ず通すこと。
 // 使い方: escapeHtml(value) / sanitizeUrl(value) / gbCsvCell(value)
+// 一覧ボタン等で文書ID等の可変値を渡す場合は onclick 属性へ文字列埋め込みせず、
+// data-gb-action="関数名" data-gb-arg="${escapeHtml(id)}" の形で書くこと
+// (下部のイベント委譲ハンドラが呼び出す。第2引数は data-gb-arg2、
+//  boolean の場合は data-gb-arg2-type="boolean" を併記する)。
 (function () {
     'use strict';
 
@@ -40,4 +44,47 @@
         if (dangerous && !pureNumber) s = "'" + s;
         return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     };
+
+    // data-gb-action ボタンのイベント委譲 (XSS対策)。
+    // 文書ID・uid 等の可変値を onclick 属性内へ JS 文字列として
+    // 埋め込むと、値に引用符が含まれた場合に属性・JS文字列を
+    // 突破して任意コード実行につながる。そのため可変値は escapeHtml() を
+    // 通して data-gb-arg / data-gb-arg2 属性に入れ、ここで読み取って
+    // 許可リスト内のグローバル関数だけを呼び出す。属性値の実体参照は
+    // ブラウザが復号するので、関数は元の値をそのまま受け取る。
+    var GB_ACTIONS = {
+        openSubmitModal: true, openSurveyModal: true,
+        deleteMaterial: true, deletePortalLink: true, viewSubmissions: true,
+        deleteAssignment: true, saveFeedback: true, viewSurveyResults: true,
+        deleteSurvey: true, notifyAdmin: true, setRecordHandling: true,
+        assignRecordHandler: true, editRecordNote: true,
+        showAnnouncementConfirmations: true, editStudent: true,
+        showEmergencyConfirmations: true, openClassSettings: true,
+        deleteClassFull: true, openUserClassChange: true, deleteUserFull: true,
+        setAlertHandling: true, assignAlertHandler: true, editAlertNote: true,
+        openAIConfig: true, renameTenant: true, deleteTenantFull: true,
+        revokeAIUser: true, grantAIUser: true,
+        toggleStudentDmSetting: true, viewSchoolAdmins: true,
+        renameSchool: true, toggleDailyRecord: true, deleteSchoolFull: true,
+        sendPasswordResetForUser: true, deleteUser: true
+    };
+    if (typeof document !== 'undefined' && !window.__gbActionDelegationInstalled) {
+        window.__gbActionDelegationInstalled = true;
+        document.addEventListener('click', function (e) {
+            var el = (e.target && e.target.closest)
+                ? e.target.closest('[data-gb-action]') : null;
+            if (!el || el.disabled) return;
+            var action = el.getAttribute('data-gb-action');
+            if (!Object.prototype.hasOwnProperty.call(GB_ACTIONS, action)) return;
+            var fn = window[action];
+            if (typeof fn !== 'function') return;
+            var args = [el.getAttribute('data-gb-arg')];
+            if (el.hasAttribute('data-gb-arg2')) {
+                var arg2 = el.getAttribute('data-gb-arg2');
+                args.push(el.getAttribute('data-gb-arg2-type') === 'boolean'
+                    ? arg2 === 'true' : arg2);
+            }
+            fn.apply(null, args);
+        });
+    }
 })();

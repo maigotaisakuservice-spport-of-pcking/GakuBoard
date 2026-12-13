@@ -25,6 +25,7 @@
         details.gb-fold > summary { cursor:pointer; font-weight:bold; color:#4f46e5; font-size:0.875rem; padding:0.5rem 0; }
     </style>
     <script src="js/display-settings.js"></script>
+    <script src="js/escape.js"></script>
     <script src="js/firebase-ready.js"></script>
     <script src="js/firebase-config.js"></script>
     <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
@@ -127,7 +128,7 @@
                                      <p class="text-xs text-gray-400">読み込み中...</p>
                                  </div>
                                  <div class="flex gap-2">
-                                     <input type="text" id="new-wb-name" placeholder="ボード名 (例: A班)" class="border p-2 rounded-lg flex-grow text-sm shadow-inner">
+                                     <input type="text" maxlength="100" id="new-wb-name" placeholder="ボード名 (例: A班)" class="border p-2 rounded-lg flex-grow text-sm shadow-inner">
                                      <button onclick="createWhiteboard()" id="btn-create-wb" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-700 transition">作成</button>
                                  </div>
                             </div>
@@ -171,8 +172,8 @@
                         <details class="gb-fold mt-4">
                             <summary>＋ 教材を追加</summary>
                             <div class="space-y-4 bg-gray-50 p-4 rounded-lg">
-                                <input type="text" id="mat-title" placeholder="タイトル (例: 数学プリント1)" class="w-full border p-2 rounded">
-                                <input type="url" id="mat-url" placeholder="資料のURL (Googleドライブ等)" class="w-full border p-2 rounded">
+                                <input type="text" maxlength="200" id="mat-title" placeholder="タイトル (例: 数学プリント1)" class="w-full border p-2 rounded">
+                                <input type="url" maxlength="2048" id="mat-url" placeholder="資料のURL (Googleドライブ等)" class="w-full border p-2 rounded">
                                 <button onclick="addMaterial()" id="btn-add-material" class="w-full bg-indigo-600 text-white py-2 rounded font-bold hover:bg-indigo-700 transition">教材を追加</button>
                             </div>
                         </details>
@@ -190,9 +191,9 @@
                         <details class="gb-fold mt-4">
                             <summary>＋ リンクを追加</summary>
                             <div class="space-y-4 bg-gray-50 p-4 rounded-lg">
-                                <input type="text" id="link-title" placeholder="アプリ名" class="w-full border p-2 rounded">
-                                <input type="url" id="link-url" placeholder="URL" class="w-full border p-2 rounded">
-                                <input type="url" id="link-icon" placeholder="アイコンURL (任意)" class="w-full border p-2 rounded">
+                                <input type="text" maxlength="100" id="link-title" placeholder="アプリ名" class="w-full border p-2 rounded">
+                                <input type="url" maxlength="2048" id="link-url" placeholder="URL" class="w-full border p-2 rounded">
+                                <input type="url" maxlength="2048" id="link-icon" placeholder="アイコンURL (任意)" class="w-full border p-2 rounded">
                                 <button onclick="addPortalLink()" id="btn-add-portal" class="w-full bg-blue-600 text-white py-2 rounded font-bold hover:bg-blue-700 transition">リンクを追加</button>
                             </div>
                         </details>
@@ -330,9 +331,9 @@
                 <details class="gb-fold bg-white rounded-xl shadow border px-6 py-2">
                     <summary>＋ お知らせを作成</summary>
                     <div class="pb-4">
-                    <input type="text" id="announce-title" placeholder="件名" class="w-full border p-2 rounded mb-2 font-bold">
+                    <input type="text" maxlength="200" id="announce-title" placeholder="件名" class="w-full border p-2 rounded mb-2 font-bold">
                     <div class="relative">
-                        <textarea id="announce-body" placeholder="本文" class="w-full border p-2 rounded mb-2 h-32"></textarea>
+                        <textarea maxlength="10000" id="announce-body" placeholder="本文" class="w-full border p-2 rounded mb-2 h-32"></textarea>
                         <button onclick="draftAnnouncementWithAI()" id="btn-ai-draft" class="absolute bottom-4 right-2 bg-indigo-500 text-white text-xs px-2 py-1 rounded hover:bg-indigo-600 opacity-90 shadow disabled:opacity-50"><i class="fa-solid fa-robot"></i> AI下書き</button>
                     </div>
                     <p id="ai-draft-note" class="text-xs text-gray-500 mt-1 hidden"></p>
@@ -368,14 +369,14 @@
         <div id="assign-modal" class="bg-white p-6 rounded-xl shadow-xl w-full max-w-md hidden">
             <h3 class="font-bold text-xl mb-4">新規課題の作成</h3>
             <div class="space-y-4">
-                <input type="text" id="new-assign-title" placeholder="課題名" class="w-full border p-2 rounded">
-                <textarea id="new-assign-desc" placeholder="説明・指示" class="w-full border p-2 rounded h-24"></textarea>
+                <input type="text" maxlength="200" id="new-assign-title" placeholder="課題名" class="w-full border p-2 rounded">
+                <textarea maxlength="5000" id="new-assign-desc" placeholder="説明・指示" class="w-full border p-2 rounded h-24"></textarea>
                 <div>
                     <label class="block text-xs font-bold text-gray-400 mb-1">提出期限</label>
                     <input type="datetime-local" id="new-assign-due" class="w-full border p-2 rounded">
                     <details class="gb-fold mt-2">
                         <summary>キーボードで入力する</summary>
-                        <input type="text" id="new-assign-due-text" placeholder="例: 2026/12/15 23:59" class="w-full border p-2 rounded">
+                        <input type="text" maxlength="32" id="new-assign-due-text" placeholder="例: 2026/12/15 23:59" class="w-full border p-2 rounded">
                         <p class="text-xs text-gray-400 mt-1">日時まで書くとその時刻、日にちだけの場合は 23:59 が期限になります。両方入力した場合はこちらが優先されます。</p>
                     </details>
                 </div>
@@ -390,12 +391,12 @@
         <div id="survey-modal" class="bg-white p-6 rounded-xl shadow-xl w-full max-w-md hidden">
             <h3 class="font-bold text-xl mb-4">新規アンケートの作成</h3>
             <div class="space-y-4">
-                <input type="text" id="new-survey-title" placeholder="アンケートタイトル" class="w-full border p-2 rounded">
-                <textarea id="new-survey-desc" placeholder="説明" class="w-full border p-2 rounded h-20"></textarea>
+                <input type="text" maxlength="200" id="new-survey-title" placeholder="アンケートタイトル" class="w-full border p-2 rounded">
+                <textarea maxlength="2000" id="new-survey-desc" placeholder="説明" class="w-full border p-2 rounded h-20"></textarea>
                 <div id="survey-options" class="space-y-2">
                     <label class="block text-xs font-bold text-gray-400">選択肢</label>
-                    <input type="text" placeholder="選択肢1" class="survey-opt-input w-full border p-2 rounded">
-                    <input type="text" placeholder="選択肢2" class="survey-opt-input w-full border p-2 rounded">
+                    <input type="text" maxlength="200" placeholder="選択肢1" class="survey-opt-input w-full border p-2 rounded">
+                    <input type="text" maxlength="200" placeholder="選択肢2" class="survey-opt-input w-full border p-2 rounded">
                 </div>
                 <button onclick="addSurveyOptionInput()" class="text-indigo-600 text-xs font-bold">+ 選択肢を追加</button>
                 <div class="flex justify-end gap-2 pt-4">
@@ -449,6 +450,7 @@
             input.type = 'text';
             input.placeholder = `選択肢${container.querySelectorAll('input').length + 1}`;
             input.className = 'survey-opt-input w-full border p-2 rounded mt-2';
+            input.maxLength = 200;
             container.appendChild(input);
         }
     </script>

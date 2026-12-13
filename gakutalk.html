@@ -183,7 +183,7 @@
                     <!-- Search bar -->
                     <div id="search-bar" class="hidden mt-3">
                         <div class="flex gap-2">
-                            <input type="text" id="search-input" placeholder="このチャンネルのメッセージを検索..." class="flex-grow border rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                            <input type="text" maxlength="100" id="search-input" placeholder="このチャンネルのメッセージを検索..." class="flex-grow border rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                             <button id="btn-do-search" class="bg-indigo-600 text-white text-sm px-4 py-1.5 rounded-lg font-bold hover:bg-indigo-700">検索</button>
                             <button id="btn-clear-search" class="text-sm border rounded-lg px-3 py-1.5 text-gray-500 hover:bg-gray-50">閉じる</button>
                         </div>
@@ -224,7 +224,7 @@
                     <!-- Poll panel -->
                     <div id="poll-panel" class="hidden mb-3 border rounded-xl p-3 bg-gray-50">
                         <p class="text-sm font-bold text-gray-700 mb-2">投票を作成</p>
-                        <input type="text" id="poll-question" placeholder="質問を入力..." class="w-full border rounded-lg px-3 py-2 text-sm mb-2 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                        <input type="text" maxlength="200" id="poll-question" placeholder="質問を入力..." class="w-full border rounded-lg px-3 py-2 text-sm mb-2 focus:outline-none focus:ring-2 focus:ring-indigo-500">
                         <div id="poll-options" class="space-y-2"></div>
                         <div class="flex gap-2 mt-2">
                             <button id="btn-add-poll-option" class="text-xs border rounded-lg px-3 py-1.5 text-gray-600 hover:bg-white">選択肢を追加</button>
@@ -258,7 +258,7 @@
                                 <button id="btn-poll" role="menuitem" title="投票を作成" aria-label="投票を作成"><i class="fa-solid fa-chart-bar text-gray-600" aria-hidden="true"></i> 投票作成</button>
                             </div>
                         </div>
-                        <input type="text" id="msg-input" placeholder="メッセージを入力..." class="flex-grow border rounded-xl px-4 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-inner">
+                        <input type="text" maxlength="4000" id="msg-input" placeholder="メッセージを入力..." class="flex-grow border rounded-xl px-4 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-inner">
                         <button onclick="sendMessage()" id="btn-send-message" class="bg-indigo-600 text-white px-6 py-2 rounded-xl font-bold hover:bg-indigo-700 shadow-md transition">送信</button>
                     </div>
                     <!-- お知らせ送信は先生・管理者のみ: 初期非表示で、js/gakutalk.js の

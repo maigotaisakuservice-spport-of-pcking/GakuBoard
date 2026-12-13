@@ -604,15 +604,15 @@
                     </td>
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                         <p>${studentDmStatusText}</p>
-                        <button onclick="toggleStudentDmSetting('${doc.id}', ${!isStudentDmAllowed})" class="${studentDmToggleColor} text-white px-3 py-1 rounded text-xs hover:opacity-80 mt-2">${studentDmToggleText}</button>
+                        <button data-gb-action="toggleStudentDmSetting" data-gb-arg="${escapeHtml(doc.id)}" data-gb-arg2="${!isStudentDmAllowed}" data-gb-arg2-type="boolean" class="${studentDmToggleColor} text-white px-3 py-1 rounded text-xs hover:opacity-80 mt-2">${studentDmToggleText}</button>
                     </td>
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
-                        <button onclick="viewSchoolAdmins('${doc.id}')" class="bg-blue-500 text-white px-3 py-1 rounded text-xs hover:bg-blue-600">確認</button>
+                        <button data-gb-action="viewSchoolAdmins" data-gb-arg="${escapeHtml(doc.id)}" class="bg-blue-500 text-white px-3 py-1 rounded text-xs hover:bg-blue-600">確認</button>
                     </td>
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm flex gap-2">
-                        <button onclick="renameSchool('${doc.id}')" class="bg-gray-500 text-white px-3 py-1 rounded text-xs hover:opacity-80">名前変更</button>
-                        <button onclick="toggleDailyRecord('${doc.id}', ${!isDailyRecordEnabled})" class="${toggleBtnColor} text-white px-3 py-1 rounded text-xs hover:opacity-80">${toggleBtnText}</button>
-                        <button onclick="deleteSchoolFull('${doc.id}')" class="bg-red-500 text-white px-3 py-1 rounded text-xs hover:bg-red-600">削除</button>
+                        <button data-gb-action="renameSchool" data-gb-arg="${escapeHtml(doc.id)}" class="bg-gray-500 text-white px-3 py-1 rounded text-xs hover:opacity-80">名前変更</button>
+                        <button data-gb-action="toggleDailyRecord" data-gb-arg="${escapeHtml(doc.id)}" data-gb-arg2="${!isDailyRecordEnabled}" data-gb-arg2-type="boolean" class="${toggleBtnColor} text-white px-3 py-1 rounded text-xs hover:opacity-80">${toggleBtnText}</button>
+                        <button data-gb-action="deleteSchoolFull" data-gb-arg="${escapeHtml(doc.id)}" class="bg-red-500 text-white px-3 py-1 rounded text-xs hover:bg-red-600">削除</button>
                     </td>
                 `;
                 list.appendChild(tr);
@@ -627,8 +627,8 @@
         }
 
         // --- NEW: Tenant Users List & Password Reset (Batch A3) ---
-        // uid をキーにメールアドレス等を保持し、ボタンの onclick から参照する
-        // (メールアドレスを onclick の文字列に埋め込むと引用符で壊れる場合があるため)。
+        // uid をキーにメールアドレス等を保持し、ボタン (data-gb-action) から参照する
+        // (メールアドレスを属性の文字列に埋め込むと引用符で壊れる場合があるため)。
         const tenantUsersCache = {};
 
         function roleLabelJa(role) {
@@ -712,8 +712,8 @@
                             <p class="text-gray-600 whitespace-no-wrap">${escapeHtml(createdAtText)}</p>
                         </td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
-                            <button onclick="sendPasswordResetForUser('${id}')" class="bg-blue-500 text-white px-3 py-1 rounded text-xs hover:bg-blue-600">パスワードリセット</button>
-                            <button onclick="deleteUser('${id}')" class="bg-red-500 text-white px-3 py-1 rounded text-xs hover:bg-red-600 ml-2">削除</button>
+                            <button data-gb-action="sendPasswordResetForUser" data-gb-arg="${escapeHtml(id)}" class="bg-blue-500 text-white px-3 py-1 rounded text-xs hover:bg-blue-600">パスワードリセット</button>
+                            <button data-gb-action="deleteUser" data-gb-arg="${escapeHtml(id)}" class="bg-red-500 text-white px-3 py-1 rounded text-xs hover:bg-red-600 ml-2">削除</button>
                         </td>
                     `;
                     tbody.appendChild(tr);
@@ -856,7 +856,7 @@
                     li.innerHTML = `
                         <div class="flex justify-between items-center">
                             <span>${escapeHtml(d.name || d.displayName || '')} (${escapeHtml(d.email || '')})</span>
-                            <button onclick="deleteUser('${doc.id}')" class="text-red-500 text-xs hover:underline ml-2">削除</button>
+                            <button data-gb-action="deleteUser" data-gb-arg="${escapeHtml(doc.id)}" class="text-red-500 text-xs hover:underline ml-2">削除</button>
                         </div>
                     `;
                     ul.appendChild(li);
@@ -1231,7 +1231,7 @@
                 div.innerHTML = `
                     <img src="${sanitizeUrl(img)}" class="w-16 h-16 rounded mb-2 object-cover">
                     <span class="font-bold text-sm text-center truncate w-full">${escapeHtml(d.title || '')}</span>
-                    <button onclick="deletePortalLink('${doc.id}')" class="absolute top-1 right-1 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition">×</button>
+                    <button data-gb-action="deletePortalLink" data-gb-arg="${escapeHtml(doc.id)}" class="absolute top-1 right-1 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition">×</button>
                 `;
                 container.appendChild(div);
             });
@@ -1635,6 +1635,23 @@
             };
         }
 
+        // 招待上書き防止: whitelist doc(email).set() は既存文書があると無言で
+        // 上書き (役割・学校・クラスの付け替え) になるため、作成前に既存招待を
+        // 確認する。ルール上、招待文書の単独 get は招待先本人のメール一致のみ
+        // 許可されるため管理者は doc(email).get() では確認できない。自テナント分は
+        // list クエリ (tenantId + email) で確認する。他テナントの既存招待はこの
+        // クエリでは見えないが、その場合 set() は update としてルール (既存文書が
+        // 自テナントであること) で拒否されるため上書きは起きない。拒否時は
+        // その旨を表示する。
+        async function hasOwnTenantInvite(email) {
+            const snap = await db.collection('whitelist')
+                .where('tenantId', '==', currentTenantId)
+                .where('email', '==', email)
+                .limit(1)
+                .get();
+            return !snap.empty;
+        }
+
         async function executeTenantCsvRows() {
             const targets = tcsvRows.filter(r => r.status === 'ok');
             if (targets.length === 0) return;
@@ -1667,7 +1684,18 @@
                                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
                             };
                             if (row.classId) inviteData.classId = row.classId;
-                            await db.collection('whitelist').doc(row.email).set(inviteData);
+                            // プレビュー後に招待が作られていた場合も上書きしない
+                            if (await hasOwnTenantInvite(row.email)) {
+                                throw new Error('既にこの組織への招待があるため上書きしませんでした');
+                            }
+                            try {
+                                await db.collection('whitelist').doc(row.email).set(inviteData);
+                            } catch (e) {
+                                if (e && e.code === 'permission-denied') {
+                                    throw new Error('他の組織の招待が既に存在する可能性があるため作成できませんでした');
+                                }
+                                throw e;
+                            }
                             row.message = '招待を作成しました';
                             invited++;
                         } else if (row.action === 'activate') {

@@ -726,6 +726,14 @@ async function loadAffiliatedClasses(userData) {
 }
 
 function switchClassContext(classId) {
+    // 所属外クラスへの切替は拒否する (availableClasses は classId/affiliations 由来。
+    // select の改変やコンソールからの呼び出しで他クラスの表示・送信先にしない)。
+    if (!classId || !availableClasses.some(c => c.id === classId)) {
+        const sel = document.getElementById('ctx-class-select');
+        if (sel && currentClassId) sel.value = currentClassId;
+        if (currentClassId) showDialog('所属していないクラスには切り替えられません');
+        return;
+    }
     const prevClassId = currentClassId;
     currentClassId = classId;
     const cls = availableClasses.find(c => c.id === classId);
@@ -793,6 +801,7 @@ function toggleSidebar() {
 // UI整理 (2026-12-13): サイドバー6項目のグループ対応。配下画面はサブタブで切り替える。
 const NAV_GROUPS = { home: 'home', materials: 'learning', assignments: 'learning', announce: 'announce', surveys: 'announce', schedule: 'schedule', daily: 'records', students: 'records' };
 function showSection(id) {
+    if (id === 'daily' && !dailyRecordEnabled) id = 'students'; // 健康観察フラグOFFでは記録画面を開かない
     const target = document.getElementById(`section-${id}`);
     if (!target) return; // 対象が無い場合は全セクションを隠す前に止める (真っ白にしない)
     currentSectionId = id;
@@ -931,6 +940,7 @@ function loadWhiteboards() {
 async function createWhiteboard() {
     const nameInput = document.getElementById('new-wb-name');
     if (!nameInput.value) return showDialog("名前を入力してください");
+    if (nameInput.value.length > 100) return showDialog("ボード名は100文字以内で入力してください");
     joinWhiteboard('wb_' + (function(){ const b = new Uint8Array(16); crypto.getRandomValues(b); return Array.from(b, x => x.toString(16).padStart(2, '0')).join(''); })(), nameInput.value);
     nameInput.value = '';
 }
@@ -948,7 +958,7 @@ async function loadMaterials() {
     snap.forEach(doc => {
         const d = doc.data();
         const div = document.createElement('div'); div.className = "flex justify-between items-center bg-gray-50 p-3 rounded-lg border border-gray-100 group";
-        div.innerHTML = `<div class="flex items-center gap-3"><span class="text-xl"><i class="fa-solid fa-file"></i></span><a href="${sanitizeUrl(d.url)}" target="_blank" rel="noopener" class="text-sm font-bold text-indigo-600 hover:underline truncate max-w-xs">${escapeHtml(d.title)}</a></div><button onclick="deleteMaterial('${doc.id}')" class="text-red-400 hover:text-red-600 transition">&times;</button>`;
+        div.innerHTML = `<div class="flex items-center gap-3"><span class="text-xl"><i class="fa-solid fa-file"></i></span><a href="${sanitizeUrl(d.url)}" target="_blank" rel="noopener" class="text-sm font-bold text-indigo-600 hover:underline truncate max-w-xs">${escapeHtml(d.title)}</a></div><button data-gb-action="deleteMaterial" data-gb-arg="${escapeHtml(doc.id)}" class="text-red-400 hover:text-red-600 transition">&times;</button>`;
         list.appendChild(div);
     });
     } catch (e) { console.error(e); if (classId === currentClassId) showListError(list, undefined, loadMaterials); }
@@ -956,6 +966,7 @@ async function loadMaterials() {
 async function addMaterial() {
     const title = document.getElementById('mat-title').value; const url = document.getElementById('mat-url').value;
     if(!title || !url) return showDialog("入力してください");
+    if (title.length > 200 || url.length > 2048) return showDialog("タイトルは200文字以内、URLは2048文字以内で入力してください");
     const ok = await withBusy(document.getElementById('btn-add-material'), '追加中...', async () => {
         await db.collection('materials').add({ classId: currentClassId, ...affiliationFields(), title, url, createdBy: currentUser.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
@@ -976,7 +987,7 @@ async function loadPortalLinks() {
     snap.forEach(doc => {
         const d = doc.data();
         const div = document.createElement('div'); div.className = "bg-gray-50 p-3 rounded-lg flex flex-col items-center relative group border";
-        div.innerHTML = `<img src="${sanitizeUrl(d.iconUrl || 'https://via.placeholder.com/64')}" class="w-12 h-12 rounded mb-2 object-cover"><span class="font-bold text-xs text-center truncate w-full">${escapeHtml(d.title)}</span><button onclick="deletePortalLink('${doc.id}')" class="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs transition shadow">×</button>`;
+        div.innerHTML = `<img src="${sanitizeUrl(d.iconUrl || 'https://via.placeholder.com/64')}" class="w-12 h-12 rounded mb-2 object-cover"><span class="font-bold text-xs text-center truncate w-full">${escapeHtml(d.title)}</span><button data-gb-action="deletePortalLink" data-gb-arg="${escapeHtml(doc.id)}" class="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs transition shadow">×</button>`;
         container.appendChild(div);
     });
     } catch (e) { console.error(e); if (classId === currentClassId) showListError(container, undefined, loadPortalLinks); }
@@ -1009,6 +1020,7 @@ function renderSharedPortalLink(d, container) {
 async function addPortalLink() {
     const title = document.getElementById('link-title').value; const url = document.getElementById('link-url').value; const iconUrl = document.getElementById('link-icon').value;
     if (!title || !url) return showDialog('必須項目を入力してください');
+    if (title.length > 100 || url.length > 2048 || iconUrl.length > 2048) return showDialog("アプリ名は100文字以内、URLは2048文字以内で入力してください");
     const ok = await withBusy(document.getElementById('btn-add-portal'), '追加中...', async () => {
         await db.collection('portal_links').add({ classId: currentClassId, ...affiliationFields(), title, url, iconUrl, createdBy: currentUser.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
@@ -1032,7 +1044,7 @@ async function loadAssignments() {
     assignDocs.forEach(doc => {
         const d = doc.data();
         const div = document.createElement('div'); div.className = "bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex flex-col justify-between";
-        div.innerHTML = `<div><h3 class="font-bold text-lg text-gray-800 mb-2">${escapeHtml(d.title)}</h3><p class="text-sm text-gray-500 mb-4 truncate">${escapeHtml(d.description || '')}</p><div class="text-xs text-red-500 font-bold mb-4">期限: ${escapeHtml(d.dueDate ? new Date(d.dueDate).toLocaleString() : 'なし')}</div></div><div class="flex gap-2"><button onclick="viewSubmissions('${doc.id}')" class="flex-grow bg-indigo-50 text-indigo-700 py-2 rounded-lg font-bold hover:bg-indigo-100 transition">提出物を確認</button><button onclick="deleteAssignment('${doc.id}')" class="bg-gray-100 text-gray-400 p-2 rounded-lg hover:text-red-600 transition"><i class="fa-solid fa-trash"></i></button></div>`;
+        div.innerHTML = `<div><h3 class="font-bold text-lg text-gray-800 mb-2">${escapeHtml(d.title)}</h3><p class="text-sm text-gray-500 mb-4 truncate">${escapeHtml(d.description || '')}</p><div class="text-xs text-red-500 font-bold mb-4">期限: ${escapeHtml(d.dueDate ? new Date(d.dueDate).toLocaleString() : 'なし')}</div></div><div class="flex gap-2"><button data-gb-action="viewSubmissions" data-gb-arg="${escapeHtml(doc.id)}" class="flex-grow bg-indigo-50 text-indigo-700 py-2 rounded-lg font-bold hover:bg-indigo-100 transition">提出物を確認</button><button data-gb-action="deleteAssignment" data-gb-arg="${escapeHtml(doc.id)}" class="bg-gray-100 text-gray-400 p-2 rounded-lg hover:text-red-600 transition"><i class="fa-solid fa-trash"></i></button></div>`;
         list.appendChild(div);
     });
     } catch (e) { console.error(e); if (classId === currentClassId) showListError(list, undefined, loadAssignments); }
@@ -1082,6 +1094,7 @@ async function createAssignment() {
         dueDate = parsed;
     }
     if(!title) return showDialog("タイトルは必須です");
+    if (title.length > 200 || description.length > 5000) return showDialog("課題名は200文字以内、説明は5000文字以内で入力してください");
     const ok = await withBusy(document.getElementById('btn-create-assignment'), '作成中...', async () => {
         await db.collection('assignments').add({ classId: currentClassId, ...affiliationFields(), title, description, dueDate, createdBy: currentUser.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
@@ -1099,7 +1112,7 @@ async function viewSubmissions(assignId, title) {
         snap = await db.collection('assignments').doc(assignId).collection('submissions').get();
     } catch (e) {
         console.error(e);
-        list.innerHTML = '<tr><td colspan="4" class="p-4 text-center text-red-500">提出物の読み込みに失敗しました <button onclick="viewSubmissions(\'' + assignId + '\')" class="gb-btn gb-btn-sm" style="margin-left:0.5rem">再試行</button></td></tr>';
+        list.innerHTML = '<tr><td colspan="4" class="p-4 text-center text-red-500">提出物の読み込みに失敗しました <button data-gb-action="viewSubmissions" data-gb-arg="' + escapeHtml(assignId) + '" class="gb-btn gb-btn-sm" style="margin-left:0.5rem">再試行</button></td></tr>';
         return;
     }
     list.innerHTML = '';
@@ -1107,12 +1120,13 @@ async function viewSubmissions(assignId, title) {
     snap.forEach(doc => {
         const d = doc.data(); const date = d.createdAt ? d.createdAt.toDate().toLocaleString() : '-';
         const tr = document.createElement('tr');
-        tr.innerHTML = `<td class="p-3 font-bold">${escapeHtml(d.studentName)}</td><td class="p-3"><a href="${sanitizeUrl(d.url)}" target="_blank" rel="noopener" class="text-blue-600 underline">開く</a></td><td class="p-3 text-xs text-gray-400">${escapeHtml(date)}</td><td class="p-3 text-center"><input type="text" placeholder="評価" id="grade-${doc.id}" value="${escapeHtml(d.feedback || '')}" class="border rounded px-2 py-1 text-xs w-24"><button onclick="saveFeedback('${assignId}', '${doc.id}')" class="bg-indigo-600 text-white text-xs px-2 py-1 rounded ml-1">保存</button></td>`;
+        tr.innerHTML = `<td class="p-3 font-bold">${escapeHtml(d.studentName)}</td><td class="p-3"><a href="${sanitizeUrl(d.url)}" target="_blank" rel="noopener" class="text-blue-600 underline">開く</a></td><td class="p-3 text-xs text-gray-400">${escapeHtml(date)}</td><td class="p-3 text-center"><input type="text" maxlength="200" placeholder="評価" id="grade-${escapeHtml(doc.id)}" value="${escapeHtml(d.feedback || '')}" class="border rounded px-2 py-1 text-xs w-24"><button data-gb-action="saveFeedback" data-gb-arg="${escapeHtml(assignId)}" data-gb-arg2="${escapeHtml(doc.id)}" class="bg-indigo-600 text-white text-xs px-2 py-1 rounded ml-1">保存</button></td>`;
         list.appendChild(tr);
     });
 }
 async function saveFeedback(assignId, subId) {
     const val = document.getElementById(`grade-${subId}`).value;
+    if (val.length > 200) return showDialog("評価は200文字以内で入力してください");
     try {
         await db.collection('assignments').doc(assignId).collection('submissions').doc(subId).update({ feedback: val });
         await showDialog("保存しました");
@@ -1137,7 +1151,7 @@ async function loadSurveys() {
     surveyDocs.forEach(doc => {
         const d = doc.data();
         const div = document.createElement('div'); div.className = "bg-white p-6 rounded-xl shadow-sm border border-gray-100";
-        div.innerHTML = `<h3 class="font-bold text-lg mb-2">${escapeHtml(d.title)}</h3><p class="text-sm text-gray-500 mb-4">${escapeHtml(d.description || '')}</p><div class="flex gap-2"><button onclick="viewSurveyResults('${doc.id}')" class="flex-grow bg-blue-50 text-blue-700 py-2 rounded-lg font-bold hover:bg-blue-100 transition">集計結果</button><button onclick="deleteSurvey('${doc.id}')" class="bg-gray-100 text-gray-400 p-2 rounded-lg hover:text-red-600"><i class="fa-solid fa-trash"></i></button></div>`;
+        div.innerHTML = `<h3 class="font-bold text-lg mb-2">${escapeHtml(d.title)}</h3><p class="text-sm text-gray-500 mb-4">${escapeHtml(d.description || '')}</p><div class="flex gap-2"><button data-gb-action="viewSurveyResults" data-gb-arg="${escapeHtml(doc.id)}" class="flex-grow bg-blue-50 text-blue-700 py-2 rounded-lg font-bold hover:bg-blue-100 transition">集計結果</button><button data-gb-action="deleteSurvey" data-gb-arg="${escapeHtml(doc.id)}" class="bg-gray-100 text-gray-400 p-2 rounded-lg hover:text-red-600"><i class="fa-solid fa-trash"></i></button></div>`;
         list.appendChild(div);
     });
     } catch (e) { console.error(e); if (classId === currentClassId) showListError(list, undefined, loadSurveys); }
@@ -1146,6 +1160,7 @@ async function createSurvey() {
     const title = document.getElementById('new-survey-title').value; const description = document.getElementById('new-survey-desc').value;
     const options = Array.from(document.querySelectorAll('.survey-opt-input')).map(i => i.value).filter(v => v);
     if(!title || options.length < 2) return showDialog("タイトルと2つ以上の選択肢が必要です");
+    if (title.length > 200 || description.length > 2000 || options.length > 20 || options.some(o => o.length > 200)) return showDialog("タイトル・選択肢は200文字以内（選択肢は20個まで）、説明は2000文字以内で入力してください");
     const ok = await withBusy(document.getElementById('btn-create-survey'), '作成中...', async () => {
         await db.collection('surveys').add({ classId: currentClassId, ...affiliationFields(), title, description, options, createdBy: currentUser.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
@@ -1182,6 +1197,7 @@ function setAiDraftAvailability(aiConfig) {
 
 // --- DAILY RECORDS (健康観察) ---
 async function loadDailyRecords() {
+    if (!dailyRecordEnabled) return; // フラグOFFの学校では記録一覧を読まない (生徒側の送信停止と揃える)
     if (!currentClassId) return;
     const classId = currentClassId;
     const list = document.getElementById('daily-list'); if (!list) return; list.innerHTML = '<tr><td colspan="5" class="p-4 text-center">読み込み中...</td></tr>';
@@ -1209,7 +1225,7 @@ async function loadDailyRecords() {
         let statusBadge = '';
         if (isAbnormal) {
             const notifiedText = d.adminNotified ? '<span class="text-green-600 font-bold text-xs ml-2">通知済み</span>' : '';
-            const notifyBtn = !d.adminNotified ? `<button onclick="notifyAdmin('${doc.id}')" class="bg-red-600 text-white text-xs px-2 py-1 rounded hover:bg-red-700">管理者に通知</button>` : '';
+            const notifyBtn = !d.adminNotified ? `<button data-gb-action="notifyAdmin" data-gb-arg="${escapeHtml(doc.id)}" class="bg-red-600 text-white text-xs px-2 py-1 rounded hover:bg-red-700">管理者に通知</button>` : '';
             statusBadge = `<span class="text-xs px-2 py-0.5 rounded-full font-bold ml-2 ${st.cls}">${st.label}</span>`;
             const handlerText = d.handledByName ? `<span class="text-xs text-gray-600">担当: ${escapeHtml(d.handledByName)}</span>` : '';
             const noteText = d.handlingNote ? `<span class="text-xs text-gray-600">メモ: ${escapeHtml(d.handlingNote)}</span>` : '';
@@ -1217,11 +1233,11 @@ async function loadDailyRecords() {
             // UI整理: 主操作1つ＋「対応」メニューに残りを集約する
             let primaryBtn = '';
             let menuBtns = '';
-            if (st.key !== 'resolved') primaryBtn = `<button onclick="setRecordHandling('${doc.id}','resolved')" class="bg-green-600 text-white text-xs px-2 py-1 rounded hover:bg-green-700">対応済みにする</button>`;
-            else primaryBtn = `<button onclick="setRecordHandling('${doc.id}','unhandled')" class="${btnCls}">未対応に戻す</button>`;
-            if (st.key === 'unhandled') menuBtns += `<button onclick="setRecordHandling('${doc.id}','in_progress')" class="${btnCls}">対応中にする</button>`;
-            if (d.handledBy !== currentUser.uid) menuBtns += `<button onclick="assignRecordHandler('${doc.id}')" class="${btnCls}">担当者になる</button>`;
-            menuBtns += `<button onclick="editRecordNote('${doc.id}')" class="${btnCls}">メモ</button>`;
+            if (st.key !== 'resolved') primaryBtn = `<button data-gb-action="setRecordHandling" data-gb-arg="${escapeHtml(doc.id)}" data-gb-arg2="resolved" class="bg-green-600 text-white text-xs px-2 py-1 rounded hover:bg-green-700">対応済みにする</button>`;
+            else primaryBtn = `<button data-gb-action="setRecordHandling" data-gb-arg="${escapeHtml(doc.id)}" data-gb-arg2="unhandled" class="${btnCls}">未対応に戻す</button>`;
+            if (st.key === 'unhandled') menuBtns += `<button data-gb-action="setRecordHandling" data-gb-arg="${escapeHtml(doc.id)}" data-gb-arg2="in_progress" class="${btnCls}">対応中にする</button>`;
+            if (d.handledBy !== currentUser.uid) menuBtns += `<button data-gb-action="assignRecordHandler" data-gb-arg="${escapeHtml(doc.id)}" class="${btnCls}">担当者になる</button>`;
+            menuBtns += `<button data-gb-action="editRecordNote" data-gb-arg="${escapeHtml(doc.id)}" class="${btnCls}">メモ</button>`;
             if (notifyBtn) menuBtns += notifyBtn;
             const handlingBtns = primaryBtn + `<details class="inline-block"><summary class="${btnCls} cursor-pointer list-none">対応 ▾</summary><span class="inline-flex flex-wrap gap-2 ml-2 align-middle">${menuBtns}</span></details>`;
             // 操作要素は tr 直下に div では置けない (ブラウザが表の外へ移動させてしまい表示されない) ため、
@@ -1287,8 +1303,9 @@ async function assignRecordHandler(recordId) {
 
 async function editRecordNote(recordId) {
     const d = dailyRecordMap[recordId] || {};
-    const note = await showInputDialog('対応メモを入力してください（空にするとメモを消します）', { title: '対応メモ', defaultValue: d.handlingNote || '', okText: '保存' });
+    const note = await showInputDialog('対応メモを入力してください（空にするとメモを消します）', { title: '対応メモ', defaultValue: d.handlingNote || '', okText: '保存', maxLength: 1000 });
     if (note === null) return;
+    if (note.length > 1000) return showDialog('対応メモは1000文字以内で入力してください');
     try { await db.collection('daily_records').doc(recordId).update({ handlingNote: note }); loadDailyRecords(); }
     catch (e) { console.error(e); await showDialog('メモの保存に失敗しました'); }
 }
@@ -1315,7 +1332,7 @@ async function loadAnnouncements() {
     announceDocs.slice(0, 10).forEach(doc => {
         const d = doc.data(); const date = d.createdAt ? d.createdAt.toDate().toLocaleDateString() : '';
         const urgentBadge = d.urgent ? '<span class="bg-red-600 text-white text-xs px-2 py-0.5 rounded-full font-bold ml-2 align-middle">緊急</span>' : '';
-        const confBtn = d.urgent ? `<button onclick="showAnnouncementConfirmations('${doc.id}')" class="text-xs bg-red-50 text-red-700 border border-red-200 px-2 py-1 rounded hover:bg-red-100 mr-2">確認状況</button>` : '';
+        const confBtn = d.urgent ? `<button data-gb-action="showAnnouncementConfirmations" data-gb-arg="${escapeHtml(doc.id)}" class="text-xs bg-red-50 text-red-700 border border-red-200 px-2 py-1 rounded hover:bg-red-100 mr-2">確認状況</button>` : '';
         const card = document.createElement('div'); card.className = "border p-4 rounded-xl bg-white shadow-sm";
         card.innerHTML = `<div class="flex justify-between items-start mb-2"><span class="font-bold text-lg">${escapeHtml(d.title)}${urgentBadge}</span><span class="flex-none">${confBtn}<span class="text-xs text-gray-500">${escapeHtml(date)}</span></span></div><p class="text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(d.body)}</p>`;
         div.appendChild(card);
@@ -1333,6 +1350,7 @@ async function draftAnnouncementWithAI() {
 async function postAnnouncement() {
     const title = document.getElementById('announce-title').value; const body = document.getElementById('announce-body').value;
     if(!title || !body) return showDialog("入力してください");
+    if (title.length > 200 || body.length > 10000) return showDialog("件名は200文字以内、本文は10000文字以内で入力してください");
     const urgentEl = document.getElementById('announce-urgent');
     const urgent = !!(urgentEl && urgentEl.checked);
     const ok = await withBusy(document.getElementById('btn-post-announce'), '送信中...', async () => {
@@ -1372,7 +1390,7 @@ async function loadStudentList() {
     students.forEach(s => {
         const count = absentCounts[s.id] || 0; const clubs = s.affiliations ? s.affiliations.map(a => clubMap[a.classId]).filter(n => n).join(', ') : '-';
         const tr = document.createElement('tr'); tr.className = "border-b hover:bg-gray-50 transition";
-        tr.innerHTML = `<td class="p-3 text-center">${escapeHtml(s.attendanceNumber || '-')}</td><td class="p-3 font-bold">${escapeHtml(s.name || s.displayName || '')}</td><td class="p-3 text-sm text-gray-600">${escapeHtml(clubs)}</td><td class="p-3 text-center text-xs text-gray-400 font-bold">${count > 0 ? count + '回' : '-'}</td><td class="p-3 text-center"><button onclick="editStudent('${s.id}')" class="bg-gray-100 px-3 py-1 rounded text-xs hover:bg-gray-200 transition">編集</button></td>`;
+        tr.innerHTML = `<td class="p-3 text-center">${escapeHtml(s.attendanceNumber || '-')}</td><td class="p-3 font-bold">${escapeHtml(s.name || s.displayName || '')}</td><td class="p-3 text-sm text-gray-600">${escapeHtml(clubs)}</td><td class="p-3 text-center text-xs text-gray-400 font-bold">${count > 0 ? count + '回' : '-'}</td><td class="p-3 text-center"><button data-gb-action="editStudent" data-gb-arg="${escapeHtml(s.id)}" class="bg-gray-100 px-3 py-1 rounded text-xs hover:bg-gray-200 transition">編集</button></td>`;
         tbody.appendChild(tr);
     });
     if (absenceCountFailed) {
@@ -1386,27 +1404,25 @@ async function editStudent(uid, name, currentNum) {
     if (name === undefined) { try { const s = await db.collection('users').doc(uid).get(); if (s.exists) { name = s.data().name || ''; currentNum = s.data().attendanceNumber || ''; } } catch (e) { name = ''; currentNum = ''; } }
     const modalId = 'edit-student-modal'; if(document.getElementById(modalId)) document.getElementById(modalId).remove();
     const div = document.createElement('div'); div.id = modalId; div.className = "fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center z-50";
-    div.innerHTML = `<div class="bg-white rounded p-6 w-96"><h3 class="font-bold text-lg mb-4">${escapeHtml(name)} の編集</h3><label class="block text-sm font-bold mb-1">出席番号</label><input type="number" id="edit-num" value="${escapeHtml(currentNum)}" class="border p-2 w-full mb-4 rounded"><p class="text-xs text-red-500 mb-4">※ 学年・クラスの変更は、学校管理画面または本人のプロフィール設定から行ってください。</p><div class="flex justify-end gap-2"><button onclick="document.getElementById('${modalId}').remove()" class="bg-gray-300 px-4 py-2 rounded">キャンセル</button><button id="btn-save-student" class="bg-blue-600 text-white px-4 py-2 rounded">保存</button></div></div>`;
+    div.innerHTML = `<div class="bg-white rounded p-6 w-96"><h3 class="font-bold text-lg mb-4">${escapeHtml(name)} の編集</h3><label class="block text-sm font-bold mb-1">出席番号</label><input type="number" min="1" max="999" id="edit-num" value="${escapeHtml(currentNum)}" class="border p-2 w-full mb-4 rounded"><p class="text-xs text-red-500 mb-4">※ 学年・クラスの変更は、学校管理画面または本人のプロフィール設定から行ってください。</p><div class="flex justify-end gap-2"><button id="btn-cancel-student" class="bg-gray-300 px-4 py-2 rounded">キャンセル</button><button id="btn-save-student" class="bg-blue-600 text-white px-4 py-2 rounded">保存</button></div></div>`;
     document.body.appendChild(div);
+    document.getElementById('btn-cancel-student').addEventListener('click', () => div.remove());
     document.getElementById('btn-save-student').onclick = async () => {
         const rawNum = document.getElementById('edit-num').value.trim();
         // 空欄・不正値は NaN を書かず null にする (型は数値 or null に統一)
         const parsedNum = rawNum === '' ? null : parseInt(rawNum, 10);
-        const newAttendanceNumber = (parsedNum === null || isNaN(parsedNum)) ? null : parsedNum;
+        if (parsedNum !== null && (isNaN(parsedNum) || parsedNum < 1 || parsedNum > 999)) { await showDialog('出席番号は1〜999で入力してください'); return; }
+        const newAttendanceNumber = parsedNum;
         try { await db.collection('users').doc(uid).update({ attendanceNumber: newAttendanceNumber }); await showDialog("更新しました"); document.getElementById(modalId).remove(); loadStudentList(); }
         catch(e) { await showDialog("更新失敗"); }
     };
 }
 
 async function cleanOldLogs(db) {
-    // 自分の学校分だけに絞る (admin-utils.js 版と同じ。学校で絞らないと
-    // ルール前提が変わった場合に他校の旧記録まで削除対象になり得る)
-    const schoolId = currentProfile && currentProfile.schoolId;
-    if (!schoolId) return;
-    const cutoff = new Date(); cutoff.setFullYear(cutoff.getFullYear() - 1);
-    const deleteOld = async (collection) => {
-        const snap = await db.collection(collection).where('schoolId', '==', schoolId).where('createdAt', '<', cutoff).limit(500).get(); if(snap.empty) return;
-        const batch = db.batch(); snap.forEach(doc => batch.delete(doc.ref)); await batch.commit();
-    };
-    await deleteOld('daily_records'); await deleteOld('attendance');
+    // 自動削除は無効化 (no-op)。削除基準日を端末時計 (new Date()) で計算していたため、
+    // 端末の時計が進んでいる/誤設定の先生が開くだけで、保持期間内の健康観察
+    // (daily_records)・出欠 (attendance) まで消えてしまう。サーバ側 (サーバ時刻基準の
+    // 定期処理) へ移行するまではクライアントから一切削除しない。
+    // 呼び出し側はそのまま残し、移行時にここを差し替える。
+    return;
 }

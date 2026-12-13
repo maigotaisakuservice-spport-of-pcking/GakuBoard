@@ -430,8 +430,10 @@ async function joinMeetingRoom() {
 
     // 自分の参加登録 (ホスト自身も参加者に含める)
     try {
+        // 本人性はルールで本人一致が強制される userId のみで表す。uid フィールドは
+        // ルールで照合されず詐称できるため書かない (読み側も参照しない)。
         await meetingRef.collection('participants').doc(myId).set({
-            userId: currentUser.uid, uid: currentUser.uid, name: userData.name, isTeacher, isCameraOn: isCamOn, isMicOn,
+            userId: currentUser.uid, name: userData.name, isTeacher, isCameraOn: isCamOn, isMicOn,
             handRaised: false, isSharing: false, waiting: !selfAdmitted,
             lastActive: firebase.firestore.FieldValue.serverTimestamp()
         });
@@ -1397,7 +1399,10 @@ function meetingLobbyEnabled() { return !!(meetingDocData && meetingDocData.lobb
 
 function admittedUidSet() { return new Set((meetingDocData && meetingDocData.admittedUids) || []); }
 
-function participantUid(data) { return data ? (data.uid || data.userId || null) : null; }
+// 参加者の本人 uid は userId のみを参照する。uid フィールドはルールで本人一致が
+// 強制されず、他人の uid を書いて先生判定・待機室承認・指名等を詐称できるため、
+// 旧文書に残っていても一切参照しない。
+function participantUid(data) { return data ? (data.userId || null) : null; }
 
 function computeSelfAdmitted() {
     if (!meetingLobbyEnabled()) return true;
@@ -1408,7 +1413,7 @@ function computeSelfAdmitted() {
 }
 
 // 参加者文書が「入室済み (タイル・人数に含める)」かどうか
-// M-4: uid の無い文書は入室済みにしない。待機室の先生判定は自己申告の
+// M-4: userId の無い文書は入室済みにしない。待機室の先生判定は自己申告の
 // isTeacher ではなく users 文書で検証済みの先生判定のみを使う
 // (検証前は待機扱いになり、検証完了後の再処理で入室済みになる)。
 // 検証済みプロフィールが停止/ロック/保護者/不明ロールなら入室済みにしない。
