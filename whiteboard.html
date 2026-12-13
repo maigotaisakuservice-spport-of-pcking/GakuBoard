@@ -181,7 +181,7 @@
         let profileRejected = false;
         let boardClosed = false;
         // H-2: 先生側で把握するボード設定 (allowedStudents / studentCanDraw の先生側判定用)
-        let boardState = { known: false, allowedStudents: undefined, studentCanDraw: false };
+        let boardState = { known: false, allowedStudents: undefined, studentCanDraw: false, forceProject: false };
         const pendingStudentConns = new Set(); // 認証待ちの生徒接続 (先生側)
         const usedJoinCodes = new Set(); // 使用済み使い捨てコード (uid:code)
         const MAX_STUDENT_CONNECTIONS = 60;
@@ -362,21 +362,8 @@
                 document.getElementById('wbSendBtn').style.display = 'block';
 
                 // Load Webhook URL from Firestore (Class Config)
-                try {
-                    // 新: classes/{id}/private_config/webhook 優先、旧 classes.webhookUrl へフォールバック (移行互換)
-                    let loadedWebhookUrl = '';
-                    try {
-                        const privDoc = await db.collection('classes').doc(classId).collection('private_config').doc('webhook').get();
-                        if (privDoc.exists && privDoc.data().webhookUrl) loadedWebhookUrl = privDoc.data().webhookUrl;
-                    } catch(e) { /* ルール未対応時は旧フィールドへ */ }
-                    if (!loadedWebhookUrl) {
-                        const classDoc = await db.collection('classes').doc(classId).get();
-                        if(classDoc.exists && classDoc.data().webhookUrl) loadedWebhookUrl = classDoc.data().webhookUrl;
-                    }
-                    if (loadedWebhookUrl) document.getElementById('webhook-url').value = loadedWebhookUrl;
-                } catch(e) {
-                    console.error("Failed to load class webhook config", e);
-                }
+                // 配信先設定モーダルを開くたびにも同じ読み直しを行う (refreshWebhookUrlInput)。
+                await refreshWebhookUrlInput();
 
                 // Check AI Config
                 const tenantId = profile.tenantId;
@@ -483,8 +470,51 @@
 
         // Broadcast Logic
         let cachedStudents = null;
+
+        // 送信先 (Webhook URL) の現在値を読み直して入力欄へ反映する。
+        // 新: classes/{id}/private_config/webhook 優先、旧 classes.webhookUrl へ
+        // フォールバック (移行互換)。未設定に戻されていた場合は空欄に戻す
+        // (古い値を表示し続けない)。読み込み失敗時は既存表示を残す。
+        async function refreshWebhookUrlInput() {
+            try {
+                let loadedWebhookUrl = '';
+                try {
+                    const privDoc = await db.collection('classes').doc(classId).collection('private_config').doc('webhook').get();
+                    if (privDoc.exists && privDoc.data().webhookUrl) loadedWebhookUrl = privDoc.data().webhookUrl;
+                } catch(e) { /* ルール未対応時は旧フィールドへ */ }
+                if (!loadedWebhookUrl) {
+                    const classDoc = await db.collection('classes').doc(classId).get();
+                    if (classDoc.exists && classDoc.data().webhookUrl) loadedWebhookUrl = classDoc.data().webhookUrl;
+                }
+                document.getElementById('webhook-url').value = loadedWebhookUrl || '';
+            } catch(e) {
+                console.error("Failed to load class webhook config", e);
+            }
+        }
+
+        // 保存済みの配信先設定 (allowedStudents / forceProject) をモーダルの
+        // 入力欄へ反映する。モーダルを開くたびに呼び、前回開いたときに
+        // 「適用」せず閉じた編集内容が残らないようにする。
+        function applyBroadcastSettingsToUI(allowed, forceProject) {
+            const isSelect = Array.isArray(allowed);
+            document.querySelectorAll('input[name="broadcast-target"]').forEach(r => {
+                r.checked = (r.value === (isSelect ? 'select' : 'all'));
+            });
+            toggleStudentList(isSelect);
+            const selected = isSelect ? allowed : [];
+            document.querySelectorAll('.student-chk').forEach(chk => {
+                chk.checked = selected.includes(chk.value);
+            });
+            document.getElementById('force-project-check').checked = forceProject === true;
+        }
+
         async function openBroadcastSettings() {
             document.getElementById('broadcast-modal').style.display = 'block';
+            // 開くたびに現在設定を読み直す: まず手元の最新値 (boardState) で
+            // 即座に復元し、続けてボード文書と Webhook URL を取得して上書きする。
+            if (boardState.known) {
+                applyBroadcastSettingsToUI(boardState.allowedStudents, boardState.forceProject);
+            }
             if(!cachedStudents) {
                 const list = document.getElementById('student-selection-list');
 
@@ -502,7 +532,28 @@
                 } catch(e) {
                      list.textContent = "読み込みエラー: " + e.message;
                 }
+            } else {
+                // チェック状態を保存済み設定へ戻すため毎回描き直す
+                renderStudentList();
             }
+            // 生徒一覧の描画後に保存済み現在値を反映する (チェック復元のため)
+            let allowed = boardState.known ? boardState.allowedStudents : undefined;
+            let forceProject = boardState.known ? boardState.forceProject : false;
+            try {
+                const snap = await db.collection('classes').doc(classId).collection('active_boards').doc(boardId).get();
+                if (snap.exists) {
+                    const data = snap.data() || {};
+                    allowed = data.allowedStudents;
+                    forceProject = data.forceProject === true;
+                    boardState.allowedStudents = allowed;
+                    boardState.forceProject = forceProject;
+                    boardState.known = true;
+                }
+            } catch(e) {
+                console.warn('Failed to reload broadcast settings:', e);
+            }
+            applyBroadcastSettingsToUI(allowed, forceProject);
+            await refreshWebhookUrlInput();
         }
 
         function toggleStudentList(show) {
@@ -550,7 +601,7 @@
                 return; // モーダルは開いたままにして再試行できるようにする
             }
 
-            if (boardState.known) boardState.allowedStudents = allowed;
+            if (boardState.known) { boardState.allowedStudents = allowed; boardState.forceProject = forceProject; }
             // 配信対象から外れた認証済み接続は切断する
             if (Array.isArray(allowed)) {
                 connections.slice().forEach(conn => {
@@ -726,7 +777,8 @@
                         boardState = {
                             known: true,
                             allowedStudents: doc.data().allowedStudents,
-                            studentCanDraw: doc.data().studentCanDraw === true
+                            studentCanDraw: doc.data().studentCanDraw === true,
+                            forceProject: doc.data().forceProject === true
                         };
                     }
                     // 開き直し時も書き込み許可の表示を実状態に合わせる
@@ -839,7 +891,8 @@
                 boardState = {
                     known: true,
                     allowedStudents: allowed,
-                    studentCanDraw: boardData.studentCanDraw === true
+                    studentCanDraw: boardData.studentCanDraw === true,
+                    forceProject: boardData.forceProject === true
                 };
             }
             usedJoinCodes.add(uid + ':' + code);
@@ -918,7 +971,8 @@
                     boardState = {
                         known: true,
                         allowedStudents: data.allowedStudents,
-                        studentCanDraw: data.studentCanDraw === true
+                        studentCanDraw: data.studentCanDraw === true,
+                        forceProject: data.forceProject === true
                     };
                     // Access Control Check
                     if (data.allowedStudents && data.allowedStudents !== 'all') {

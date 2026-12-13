@@ -1510,6 +1510,7 @@
 
                         const tr = document.createElement('tr');
                         tr.className = `border-b ${rowClass}`;
+                        tr.dataset.alertStatus = hInfo.key;
                         tr.innerHTML = `
                             <td class="p-3">${escapeHtml(clsName)}</td>
                             <td class="p-3 font-bold">${escapeHtml(d.studentName)}</td>
@@ -2471,27 +2472,76 @@ function collapseEl(node,label){if(!node||node.dataset.gbCollapsed)return null;n
  node.parentNode.insertBefore(d,node);d.appendChild(node);return d;}
 function menuify(containerId,keepTexts){
  var c=document.getElementById(containerId);if(!c)return;
+ // 冪等化: 同じコンテナへの再呼び出しでは observer を増やさず、
+ // keepTexts を更新して既存メニューへ再適用するだけにする。
+ if(c.__gbMenuifyProcess){c.__gbKeepTexts=(keepTexts||[]).slice();c.__gbMenuifyProcess();return;}
+ c.__gbKeepTexts=(keepTexts||[]).slice();
+ var processing=false;
+ function norm(s){return (s||'').replace(/\s+/g,' ').trim();}
+ // keep判定は完全一致のみ。部分一致だと「確認」が「管理者確認済み」等、
+ // 「設定」が「DM設定」等に誤一致して残すボタンを取り違える。
+ function matchesKeep(b,k){k=norm(k);return !!k&&(norm(b.textContent)===k||norm(b.title)===k||norm(b.getAttribute&&b.getAttribute('aria-label'))===k);}
+ function ownRow(node){return node.closest?node.closest('tr,li'):null;}
  function process(){
+  if(processing)return;processing=true;
+  try{
   c.querySelectorAll('tr,li').forEach(function(row){
-   if(row.dataset.gbMenu)return;
-   var btns=Array.prototype.slice.call(row.querySelectorAll('button')).filter(function(b){return !b.closest('details.gb-rowmenu');});
-   if(btns.length<2)return;
+   // この行に属するボタンだけを対象にする（入れ子の行のボタンを二重に数えない。
+   // 折りたたみ details 内のボタンも引き抜かない）。
+   var all=Array.prototype.slice.call(row.querySelectorAll('button')).filter(function(b){
+    if(ownRow(b)!==row)return false;
+    var det=b.closest('details');
+    return !det||det.classList.contains('gb-rowmenu');
+   });
+   if(all.length<2)return;
    var keep=null;
-   for(var i=0;i<keepTexts.length&&!keep;i++){keep=btns.find(function(b){return b.textContent.indexOf(keepTexts[i])>=0||(b.title&&b.title.indexOf(keepTexts[i])>=0);});}
-   var rest=btns.filter(function(b){return b!==keep;});
+   for(var i=0;i<c.__gbKeepTexts.length&&!keep;i++){
+    keep=all.find(function(b){return matchesKeep(b,c.__gbKeepTexts[i]);})||null;
+   }
+   var rest=all.filter(function(b){return b!==keep;});
    if(!rest.length)return;
-   row.dataset.gbMenu='1';
-   var d=el('details','gb-rowmenu');d.appendChild(el('summary','','…'));
-   var body=el('div','gb-menu-body');
+   // 既存メニューを再利用する。行の innerHTML 再描画でメニューが消えた場合は
+   // 新規作成し、後から追加されたボタンは既存メニューへ取り込む。
+   // （旧実装は row.dataset.gbMenu で打ち切っていたため、再描画後の行が
+   //   メニュー化されなかったり、追加ボタンがメニュー外に増殖したりした）
+   var menus=Array.prototype.slice.call(row.querySelectorAll('details.gb-rowmenu')).filter(function(m){return ownRow(m)===row;});
+   var d=menus[0]||null, body=d?d.querySelector('.gb-menu-body'):null;
+   if(d&&!body){body=el('div','gb-menu-body');d.appendChild(body);}
+   // 二重化したメニューがあればボタンを先頭へ寄せて余分を取り除く
+   menus.slice(1).forEach(function(extra){
+    Array.prototype.slice.call(extra.querySelectorAll('button')).forEach(function(b){if(b!==keep)body.appendChild(b);});
+    extra.remove();
+   });
+   if(!d){
+    d=el('details','gb-rowmenu');d.appendChild(el('summary','','…'));
+    body=el('div','gb-menu-body');d.appendChild(body);
+    d.addEventListener('click',function(e){if(e.target.tagName==='BUTTON')setTimeout(function(){d.open=false;},0);});
+   }
+   // ボタンをメニューへ移す前に元の置き場所を覚える。移した後では
+   // rest[0].parentNode がメニュー本体になり、そこへメニュー自身を
+   // appendChild すると循環参照で例外になる（keep無し行の旧バグ）。
+   var origParent=null;
+   rest.forEach(function(b){if(!origParent&&b.parentNode&&b.parentNode!==body&&!b.closest('details.gb-rowmenu'))origParent=b.parentNode;});
    var danger=rest.filter(function(b){return /削除|緊急停止/.test(b.textContent);});
    var normal=rest.filter(function(b){return danger.indexOf(b)<0;});
-   normal.forEach(function(b){body.appendChild(b);});
-   if(danger.length){if(normal.length)body.appendChild(el('div','gb-menu-sep'));danger.forEach(function(b){b.style.color='#dc2626';body.appendChild(b);});}
-   d.appendChild(body);
-   (keep?keep.parentNode:rest[0].parentNode||row).appendChild(d);
-   d.addEventListener('click',function(e){if(e.target.tagName==='BUTTON')setTimeout(function(){d.open=false;},0);});
+   normal.forEach(function(b){if(b.parentNode!==body)body.appendChild(b);});
+   if(danger.length){
+    if(normal.length&&!body.querySelector('.gb-menu-sep'))body.appendChild(el('div','gb-menu-sep'));
+    danger.forEach(function(b){if(b.style.color!=='rgb(220, 38, 38)')b.style.color='#dc2626';if(b.parentNode!==body)body.appendChild(b);});
+   }
+   // keep がメニュー内に入っていたら外へ戻す（keepTexts 変更時の再適用）
+   if(keep&&keep.closest('details.gb-rowmenu')===d){
+    if(d.parentNode)d.parentNode.insertBefore(keep,d);
+   }
+   var cells=row.querySelectorAll('td');
+   var anchor=(keep&&keep.parentNode)?keep.parentNode:(d.parentNode||origParent||(cells.length?cells[cells.length-1]:row));
+   // 既に正しい場所にある場合は DOM を触らない（observer の無限発火防止）
+   if(d.parentNode!==anchor)anchor.appendChild(d);
+   row.dataset.gbMenu='1';
   });
+  }finally{processing=false;}
  }
+ c.__gbMenuifyProcess=process;
  process();
  new MutationObserver(function(){process();}).observe(c,{childList:true,subtree:true});
 }
@@ -2584,12 +2634,22 @@ U.menuify('club-list',[]);
 U.menuify('alert-list',['対応済みにする','未対応に戻す']);
 // バッジ
 function updateBadge(){
+ // 行の全文検索だと対応済み行の「未対応に戻す」ボタンやコメント内の語句まで
+ // 数えてしまうため、loadAlerts が付けた data-alert-status で正確に数える。
+ // 属性が無い行は対応状況バッジの完全一致テキストでのみ判定する。
  var rows=document.querySelectorAll('#alert-list tr');
- var n=0;rows.forEach(function(r){if(/未対応|対応中/.test(r.textContent))n++;});
+ var n=0;rows.forEach(function(r){
+  var st=r.dataset?r.dataset.alertStatus:null;
+  if(st){if(st==='unhandled'||st==='in_progress')n++;return;}
+  var hit=false;
+  r.querySelectorAll('span').forEach(function(sp){var t=sp.textContent.trim();if(t==='未対応'||t==='対応中')hit=true;});
+  if(hit)n++;
+ });
  var b=document.getElementById('gb-alert-badge');if(b)b.textContent=n?n:'';
  var c=document.getElementById('gb-home-alert-count');if(c)c.textContent=n;
 }
 new MutationObserver(updateBadge).observe(document.getElementById('alert-list'),{childList:true,subtree:true});
+updateBadge();
 // タブ切替（旧名も受ける）
 var subOf={manage:'members',invite:'members',clubs:'members',alerts:'home',emergency:'contact',gakutalk:'contact',portal:'settings'};
 var currentSub='manage';

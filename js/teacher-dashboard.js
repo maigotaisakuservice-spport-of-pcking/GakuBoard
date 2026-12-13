@@ -10,6 +10,8 @@ let currentProfile = null; // users/{uid} プロフィール (schoolId / tenantI
 let currentClassId = null; // The currently selected context class ID
 let availableClasses = []; // List of all classes teacher belongs to
 let wbUnsubscribe = null;
+let currentSectionId = null; // 表示中のセクションID (クラス切替時の再読込先)
+let dailyRecordEnabled = true; // 学校の健康観察フラグ (features.dailyRecord)。明示的に false の時だけ無効
 
 // ボタンの二重送信防止: 処理中は無効化して表示を切り替える。
 // 失敗時はエラーを画面に表示し、false を返す (呼び出し側は成功表示を出さないこと)。
@@ -209,8 +211,8 @@ function renderTodayCard() {
             shown++;
         }
     }
-    // 要対応の健康観察が未対応のまま残っている時だけ
-    if (st.health && !st.health.skip && st.health.count > 0) {
+    // 要対応の健康観察が未対応のまま残っている時だけ (健康観察フラグOFFの学校では出さない。他の行はそのまま)
+    if (dailyRecordEnabled && st.health && !st.health.skip && st.health.count > 0) {
         rowsEl.appendChild(buildTodayRow('fa-triangle-exclamation', {
             text: '未対応の要対応記録 (健康観察) が ' + st.health.count + ' 件あります',
             onClick: () => showSection('daily')
@@ -632,11 +634,16 @@ auth.onAuthStateChanged(async user => {
                 const schoolId = data.schoolId;
                 const schoolDoc = await db.collection('schools').doc(schoolId).get();
                 if(schoolDoc.exists && schoolDoc.data().features && schoolDoc.data().features.dailyRecord === false) {
+                    dailyRecordEnabled = false;
                     document.querySelectorAll('[data-daily-nav]').forEach(el => { el.style.display = 'none'; });
                     const recordsBtn = document.getElementById('nav-records');
                     if(recordsBtn) recordsBtn.setAttribute('onclick', "showSection('students')");
+                    // 健康観察の集計だけ隠す (欠席・遅刻の連絡まで消さないよう親カードは隠さない)
                     const widget = document.getElementById('home-stats');
-                    if(widget && widget.parentElement) widget.parentElement.style.display = 'none';
+                    if(widget) widget.style.display = 'none';
+                    // フラグ確認前に読み込まれていた場合も「今日やること」の健康行だけ消す
+                    todayState.health = { skip: true };
+                    renderTodayCard();
                 }
             } catch(e) { console.warn("Feature flag check failed", e); }
 
@@ -666,7 +673,12 @@ auth.onAuthStateChanged(async user => {
             cleanOldLogs(db).catch(e => console.error("Cleanup error", e));
 
             const hashSection = (location.hash || '').replace('#', '');
-            showSection(['home','materials','assignments','announce','surveys','daily','students','schedule'].includes(hashSection) ? hashSection : 'home');
+            // stats.html の戻りリンクは teacher-dashboard.html#daily (記録セクション)。
+            // 健康観察フラグOFFの学校では記録の代わりに生徒一覧を開く。
+            const initialSection = (hashSection === 'daily' && !dailyRecordEnabled)
+                ? 'students'
+                : (['home','materials','assignments','announce','surveys','daily','students','schedule'].includes(hashSection) ? hashSection : 'home');
+            showSection(initialSection);
         } else {
             await showDialog('プロフィールが見つかりませんでした。ログイン画面に戻ります。');
             window.location.href = 'login.html';
@@ -714,14 +726,43 @@ async function loadAffiliatedClasses(userData) {
 }
 
 function switchClassContext(classId) {
+    const prevClassId = currentClassId;
     currentClassId = classId;
     const cls = availableClasses.find(c => c.id === classId);
     const homeHeader = document.getElementById('home-class-name');
     if (homeHeader) homeHeader.textContent = cls ? `(${cls.name})` : '';
     const select = document.getElementById('ctx-class-select');
-    if (select.value !== classId) select.value = classId;
-    const activeSection = document.querySelector('section:not(.hidden)');
-    if (activeSection) { loadSectionData(activeSection.id.replace('section-', '')); }
+    if (select && select.value !== classId) select.value = classId;
+    if (prevClassId && prevClassId !== classId) {
+        // 旧クラスの表示・キャッシュを残さない。表示中セクションは下で再読込し、
+        // それ以外のセクションは旧クラスの内容を消しておく (開いた時に再読込される)。
+        // 追加の読み取りは表示中セクション分だけに抑える。
+        todayState.assign = null;
+        todayState.announce = null;
+        todayState.events = null;
+        todayState.health = null;
+        todayAssignClassId = null;
+        todayAnnounceClassId = null;
+        todayEventsClassId = null;
+        urgentQueue = [];
+        renderUrgentBanner();
+        announceDataMap = {};
+        Object.keys(dailyRecordMap).forEach(k => { delete dailyRecordMap[k]; });
+        const viewer = document.getElementById('submission-viewer');
+        if (viewer) viewer.classList.add('hidden');
+        if (wbUnsubscribe) { wbUnsubscribe(); wbUnsubscribe = null; }
+        ['material-list', 'portal-list-edit', 'assignment-list', 'survey-list',
+         'announce-history', 'daily-list', 'student-list-body', 'wb-list',
+         'home-absentees-container'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.innerHTML = '';
+        });
+        const statsEl = document.getElementById('home-stats');
+        if (statsEl) statsEl.innerHTML = '<p class="text-gray-500">データ取得中...</p>';
+        renderTodayCard();
+    }
+    // 表示中セクション (学習・お知らせ等) を新クラスで再読込する
+    if (currentSectionId) loadSectionData(currentSectionId);
 }
 
 // ルール v3 は文書の schoolId / tenantId が本人の所属と一致することを要求するため、
@@ -752,10 +793,13 @@ function toggleSidebar() {
 // UI整理 (2026-12-13): サイドバー6項目のグループ対応。配下画面はサブタブで切り替える。
 const NAV_GROUPS = { home: 'home', materials: 'learning', assignments: 'learning', announce: 'announce', surveys: 'announce', schedule: 'schedule', daily: 'records', students: 'records' };
 function showSection(id) {
+    const target = document.getElementById(`section-${id}`);
+    if (!target) return; // 対象が無い場合は全セクションを隠す前に止める (真っ白にしない)
+    currentSectionId = id;
     const sb = document.getElementById('dashboard-sidebar');
     if (sb) sb.classList.remove('gb-sidebar-open'); // モバイルでは遷移後に閉じる
     document.querySelectorAll('section').forEach(el => el.classList.add('hidden'));
-    document.getElementById(`section-${id}`).classList.remove('hidden');
+    target.classList.remove('hidden');
     document.querySelectorAll('.nav-item').forEach(btn => {
         if (btn.dataset.navGroup && btn.dataset.navGroup === NAV_GROUPS[id]) btn.classList.add('bg-indigo-800', 'font-bold');
         else btn.classList.remove('bg-indigo-800', 'font-bold');
@@ -765,7 +809,8 @@ function showSection(id) {
 
 // 右上の名前メニュー (表示設定・Q&A・ログアウト) の開閉
 function toggleNameMenu(btn) {
-    const list = btn.parentElement.querySelector('.gb-name-menu-list');
+    const list = btn && btn.parentElement ? btn.parentElement.querySelector('.gb-name-menu-list') : null;
+    if (!list) return;
     const willOpen = list.classList.contains('hidden');
     document.querySelectorAll('.gb-name-menu-list').forEach(el => el.classList.add('hidden'));
     if (willOpen) list.classList.remove('hidden');
@@ -796,14 +841,18 @@ function loadSectionData(id) {
 // --- HOME ---
 async function loadHomeStats() {
     if (!currentClassId) return;
+    const classId = currentClassId;
     const statsEl = document.getElementById('home-stats');
+    // 健康観察フラグOFFの学校では健康行を出さず、集計クエリ自体も行わない
+    if (!dailyRecordEnabled) { todayState.health = { skip: true }; renderTodayCard(); return; }
     try {
     const today = new Date(); today.setHours(0,0,0,0);
     const userDoc = await db.collection('users').doc(currentUser.uid).get();
     const recordsSnap = await db.collection('daily_records')
-        .where('classId', '==', currentClassId)
+        .where('classId', '==', classId)
         .where('schoolId', '==', userDoc.data().schoolId)
         .where('createdAt', '>=', today).get();
+    if (classId !== currentClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     // 要対応の未対応件数も同じ取得結果から数える (「今日やること」用。追加クエリなし)
     // 旧SOS記録 (sos: true) も mood: 'bad' としてここに数えられる。
     // 健康観察の提出人数には旧SOS記録を含めない。
@@ -821,11 +870,12 @@ async function loadHomeStats() {
     const html = `<p class="text-sm text-gray-600">健康観察提出 <span class="font-bold text-indigo-600">${submittedCount}人</span> ／ 要対応（未対応） <span class="font-bold ${healthCount > 0 ? 'text-red-600' : 'text-gray-400'}">${healthCount}件</span></p>` +
         (healthCount > 0 ? `<button type="button" onclick="showSection('daily')" class="mt-2 text-sm font-bold text-red-600 hover:underline">記録で対応する →</button>` : '');
     if (statsEl) statsEl.innerHTML = html;
-    } catch (e) { console.error(e); if (statsEl) showListError(statsEl, undefined, loadHomeStats); }
+    } catch (e) { console.error(e); if (classId === currentClassId && statsEl) showListError(statsEl, undefined, loadHomeStats); }
 }
 
 async function loadAbsenteesWidget() {
     if (!currentClassId) return;
+    const classId = currentClassId;
     const container = document.getElementById('home-absentees-container');
     if(!container) return;
     container.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
@@ -833,7 +883,8 @@ async function loadAbsenteesWidget() {
     const dateInput = document.getElementById('home-absent-date');
     const dateStr = dateInput ? dateInput.value : localDateStr();
     const userDoc = await db.collection('users').doc(currentUser.uid).get();
-    const snap = await db.collection('attendance').where('classId', '==', currentClassId).where('schoolId', '==', userDoc.data().schoolId).where('date', '==', dateStr).get();
+    const snap = await db.collection('attendance').where('classId', '==', classId).where('schoolId', '==', userDoc.data().schoolId).where('date', '==', dateStr).get();
+    if (classId !== currentClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     if(snap.empty) { container.innerHTML = '<p class="text-gray-500 text-sm text-center py-4 bg-gray-50 rounded-lg">欠席・遅刻の連絡はありません</p>'; return; }
     let html = '<h4 class="font-bold text-sm text-gray-600 mb-2">欠席・遅刻の連絡</h4><ul class="space-y-2">';
     const reasons = [];
@@ -845,7 +896,7 @@ async function loadAbsenteesWidget() {
     });
     html += '</ul>'; container.innerHTML = html;
     container.querySelectorAll('.absentee-item').forEach(li => { li.addEventListener('click', () => showDialog('理由: ' + reasons[Number(li.dataset.reasonIdx)])); });
-    } catch (e) { console.error(e); showListError(container, undefined, loadAbsenteesWidget); }
+    } catch (e) { console.error(e); if (classId === currentClassId) showListError(container, undefined, loadAbsenteesWidget); }
 }
 
 async function launchActivity(type) {
@@ -857,8 +908,11 @@ async function launchActivity(type) {
 function loadWhiteboards() {
     if (wbUnsubscribe) wbUnsubscribe();
     if (!currentClassId) return;
+    const classId = currentClassId;
     const list = document.getElementById('wb-list');
-    wbUnsubscribe = db.collection('classes').doc(currentClassId).collection('active_boards').onSnapshot(snap => {
+    if (!list) return;
+    wbUnsubscribe = db.collection('classes').doc(classId).collection('active_boards').onSnapshot(snap => {
+        if (classId !== currentClassId) return; // 旧クラスの購読結果で上書きしない
         list.innerHTML = '';
         if (snap.empty) { list.innerHTML = '<p class="text-xs text-gray-400">開催中のボードはありません</p>'; return; }
         snap.forEach(doc => {
@@ -884,9 +938,11 @@ async function joinWhiteboard(boardId, name) { if (name === undefined) { try { c
 
 // --- MATERIALS ---
 async function loadMaterials() {
-    const list = document.getElementById('material-list'); list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
+    const classId = currentClassId;
+    const list = document.getElementById('material-list'); if (!list) return; list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
     try {
-    const snap = await db.collection('materials').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get();
+    const snap = await db.collection('materials').where('classId', '==', classId).where('schoolId', '==', currentProfile.schoolId).get();
+    if (classId !== currentClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     list.innerHTML = '';
     if(snap.empty) { list.innerHTML = '<p class="text-gray-400 text-sm italic">登録された教材はありません</p>'; return; }
     snap.forEach(doc => {
@@ -895,7 +951,7 @@ async function loadMaterials() {
         div.innerHTML = `<div class="flex items-center gap-3"><span class="text-xl"><i class="fa-solid fa-file"></i></span><a href="${sanitizeUrl(d.url)}" target="_blank" rel="noopener" class="text-sm font-bold text-indigo-600 hover:underline truncate max-w-xs">${escapeHtml(d.title)}</a></div><button onclick="deleteMaterial('${doc.id}')" class="text-red-400 hover:text-red-600 transition">&times;</button>`;
         list.appendChild(div);
     });
-    } catch (e) { console.error(e); showListError(list, undefined, loadMaterials); }
+    } catch (e) { console.error(e); if (classId === currentClassId) showListError(list, undefined, loadMaterials); }
 }
 async function addMaterial() {
     const title = document.getElementById('mat-title').value; const url = document.getElementById('mat-url').value;
@@ -911,9 +967,11 @@ async function deleteMaterial(id) { if(await showConfirm("削除しますか？"
 
 // --- PORTAL ---
 async function loadPortalLinks() {
-    const container = document.getElementById('portal-list-edit'); container.innerHTML = '';
+    const classId = currentClassId;
+    const container = document.getElementById('portal-list-edit'); if (!container) return; container.innerHTML = '';
     try {
-    const snap = await db.collection('portal_links').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get();
+    const snap = await db.collection('portal_links').where('classId', '==', classId).where('schoolId', '==', currentProfile.schoolId).get();
+    if (classId !== currentClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     if (snap.empty) { container.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">リンクが登録されていません</p>'; }
     snap.forEach(doc => {
         const d = doc.data();
@@ -921,17 +979,20 @@ async function loadPortalLinks() {
         div.innerHTML = `<img src="${sanitizeUrl(d.iconUrl || 'https://via.placeholder.com/64')}" class="w-12 h-12 rounded mb-2 object-cover"><span class="font-bold text-xs text-center truncate w-full">${escapeHtml(d.title)}</span><button onclick="deletePortalLink('${doc.id}')" class="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs transition shadow">×</button>`;
         container.appendChild(div);
     });
-    } catch (e) { console.error(e); showListError(container, undefined, loadPortalLinks); }
+    } catch (e) { console.error(e); if (classId === currentClassId) showListError(container, undefined, loadPortalLinks); }
+    if (classId !== currentClassId) return; // 旧クラスの取得結果で共通リンクを二重に足さない
     // テナント共通・学校共通のリンクも表示する（閲覧のみ。ルール v3.3 で同一テナントの全員が読める）。
     const shared = document.getElementById('portal-list-shared');
     if (shared) {
         shared.innerHTML = '';
         try {
             const snapTenant = await db.collection('portal_links').where('tenantId', '==', currentProfile.tenantId).where('isTenantWide', '==', true).get();
+            if (classId !== currentClassId) return;
             snapTenant.forEach(doc => renderSharedPortalLink(doc.data(), shared));
         } catch (e) { console.warn('Tenant-wide portal links unavailable:', e); }
         try {
             const snapSchool = await db.collection('portal_links').where('schoolId', '==', currentProfile.schoolId).where('isSchoolWide', '==', true).get();
+            if (classId !== currentClassId) return;
             snapSchool.forEach(doc => renderSharedPortalLink(doc.data(), shared));
         } catch (e) { console.warn('School-wide portal links unavailable:', e); }
         if (!shared.children.length) shared.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">共通のアプリはありません</p>';
@@ -958,10 +1019,12 @@ async function deletePortalLink(id) { if(await showConfirm('削除しますか�
 
 // --- ASSIGNMENTS ---
 async function loadAssignments() {
-    const list = document.getElementById('assignment-list'); list.innerHTML = '<p class="col-span-full text-center text-gray-400 py-10">読み込み中...</p>';
+    const classId = currentClassId;
+    const list = document.getElementById('assignment-list'); if (!list) return; list.innerHTML = '<p class="col-span-full text-center text-gray-400 py-10">読み込み中...</p>';
     try {
     // ルール v3 の証明可能性のため schoolId でも絞り込む。orderBy は複合インデックス要求を避けるため付けず、クライアント側で並べ替える。
-    const snap = await db.collection('assignments').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get();
+    const snap = await db.collection('assignments').where('classId', '==', classId).where('schoolId', '==', currentProfile.schoolId).get();
+    if (classId !== currentClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     const assignDocs = []; snap.forEach(d => assignDocs.push(d));
     assignDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
     list.innerHTML = '';
@@ -972,7 +1035,7 @@ async function loadAssignments() {
         div.innerHTML = `<div><h3 class="font-bold text-lg text-gray-800 mb-2">${escapeHtml(d.title)}</h3><p class="text-sm text-gray-500 mb-4 truncate">${escapeHtml(d.description || '')}</p><div class="text-xs text-red-500 font-bold mb-4">期限: ${escapeHtml(d.dueDate ? new Date(d.dueDate).toLocaleString() : 'なし')}</div></div><div class="flex gap-2"><button onclick="viewSubmissions('${doc.id}')" class="flex-grow bg-indigo-50 text-indigo-700 py-2 rounded-lg font-bold hover:bg-indigo-100 transition">提出物を確認</button><button onclick="deleteAssignment('${doc.id}')" class="bg-gray-100 text-gray-400 p-2 rounded-lg hover:text-red-600 transition"><i class="fa-solid fa-trash"></i></button></div>`;
         list.appendChild(div);
     });
-    } catch (e) { console.error(e); showListError(list, undefined, loadAssignments); }
+    } catch (e) { console.error(e); if (classId === currentClassId) showListError(list, undefined, loadAssignments); }
 }
 // 提出期限のキーボード入力 (例: 2026/12/15 23:59 / 2026-12-15 23:59 / 2026/12/15) を
 // datetime-local と同じ形式 (YYYY-MM-DDTHH:mm) に変換する。不正な形式・日付は null。
@@ -1062,9 +1125,11 @@ function hideSubmissions() { document.getElementById('submission-viewer').classL
 
 // --- SURVEYS ---
 async function loadSurveys() {
-    const list = document.getElementById('survey-list'); list.innerHTML = '<p class="col-span-full text-center py-10 text-gray-400">読み込み中...</p>';
+    const classId = currentClassId;
+    const list = document.getElementById('survey-list'); if (!list) return; list.innerHTML = '<p class="col-span-full text-center py-10 text-gray-400">読み込み中...</p>';
     try {
-    const snap = await db.collection('surveys').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get();
+    const snap = await db.collection('surveys').where('classId', '==', classId).where('schoolId', '==', currentProfile.schoolId).get();
+    if (classId !== currentClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     const surveyDocs = []; snap.forEach(d => surveyDocs.push(d));
     surveyDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
     list.innerHTML = '';
@@ -1075,7 +1140,7 @@ async function loadSurveys() {
         div.innerHTML = `<h3 class="font-bold text-lg mb-2">${escapeHtml(d.title)}</h3><p class="text-sm text-gray-500 mb-4">${escapeHtml(d.description || '')}</p><div class="flex gap-2"><button onclick="viewSurveyResults('${doc.id}')" class="flex-grow bg-blue-50 text-blue-700 py-2 rounded-lg font-bold hover:bg-blue-100 transition">集計結果</button><button onclick="deleteSurvey('${doc.id}')" class="bg-gray-100 text-gray-400 p-2 rounded-lg hover:text-red-600"><i class="fa-solid fa-trash"></i></button></div>`;
         list.appendChild(div);
     });
-    } catch (e) { console.error(e); showListError(list, undefined, loadSurveys); }
+    } catch (e) { console.error(e); if (classId === currentClassId) showListError(list, undefined, loadSurveys); }
 }
 async function createSurvey() {
     const title = document.getElementById('new-survey-title').value; const description = document.getElementById('new-survey-desc').value;
@@ -1118,7 +1183,8 @@ function setAiDraftAvailability(aiConfig) {
 // --- DAILY RECORDS (健康観察) ---
 async function loadDailyRecords() {
     if (!currentClassId) return;
-    const list = document.getElementById('daily-list'); list.innerHTML = '<tr><td colspan="5" class="p-4 text-center">読み込み中...</td></tr>';
+    const classId = currentClassId;
+    const list = document.getElementById('daily-list'); if (!list) return; list.innerHTML = '<tr><td colspan="5" class="p-4 text-center">読み込み中...</td></tr>';
     try {
     const dateVal = document.getElementById('daily-date-picker').value;
     // <input type="date"> の値はローカル日付として解釈する (new Date('YYYY-MM-DD') は UTC 0時になる)
@@ -1126,8 +1192,9 @@ async function loadDailyRecords() {
     const date = new Date(dpParts[0], dpParts[1] - 1, dpParts[2]); const nextDate = new Date(date); nextDate.setDate(date.getDate() + 1);
     const userDoc = await db.collection('users').doc(currentUser.uid).get();
     const snap = await db.collection('daily_records')
-        .where('classId', '==', currentClassId).where('schoolId', '==', userDoc.data().schoolId)
+        .where('classId', '==', classId).where('schoolId', '==', userDoc.data().schoolId)
         .where('createdAt', '>=', date).where('createdAt', '<', nextDate).orderBy('createdAt', 'desc').get();
+    if (classId !== currentClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     list.innerHTML = '';
     if (snap.empty) { list.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-gray-400">データなし</td></tr>'; return; }
     let todayUnhandled = 0;
@@ -1172,11 +1239,12 @@ async function loadDailyRecords() {
         }
     });
     // 今日分を見ている時は「今日やること」の未対応件数も合わせて更新する (追加クエリなし)
-    if ((dateVal || localDateStr()) === localDateStr()) {
+    // 健康観察フラグOFFの学校では健康行を出さない
+    if (dailyRecordEnabled && (dateVal || localDateStr()) === localDateStr()) {
         todayState.health = todayUnhandled > 0 ? { count: todayUnhandled } : { skip: true };
         renderTodayCard();
     }
-    } catch (e) { console.error(e); list.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-red-500">読み込みに失敗しました <button onclick="loadDailyRecords()" class="gb-btn gb-btn-sm" style="margin-left:0.5rem">再試行</button></td></tr>'; }
+    } catch (e) { console.error(e); if (classId === currentClassId) list.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-red-500">読み込みに失敗しました <button onclick="loadDailyRecords()" class="gb-btn gb-btn-sm" style="margin-left:0.5rem">再試行</button></td></tr>'; }
 }
 async function notifyAdmin(recordId) {
     if(!(await showConfirm("管理者にこの生徒の体調不良を通知しますか？"))) return;
@@ -1229,13 +1297,16 @@ async function editRecordNote(recordId) {
 // 一覧で読み込んだお知らせ本文のキャッシュ (確認状況の対象判定に再利用し、追加クエリを避ける)
 let announceDataMap = {};
 async function loadAnnouncements() {
-    const div = document.getElementById('announce-history'); div.innerHTML = '';
+    const classId = currentClassId;
+    const div = document.getElementById('announce-history'); if (!div) return; div.innerHTML = '';
+    announceDataMap = {}; // 旧クラス・削除済みお知らせのキャッシュを残さない
     try {
     // クラス宛て + 学校全体宛て (classId: null。学校管理者の緊急連絡など) を合わせて読む
     const [classSnap, schoolSnap] = await Promise.all([
-        db.collection('announcements').where('classId', '==', currentClassId).where('schoolId', '==', currentProfile.schoolId).get(),
+        db.collection('announcements').where('classId', '==', classId).where('schoolId', '==', currentProfile.schoolId).get(),
         db.collection('announcements').where('classId', '==', null).where('schoolId', '==', currentProfile.schoolId).get()
     ]);
+    if (classId !== currentClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     const announceDocs = []; const announceSeenIds = new Set();
     [classSnap, schoolSnap].forEach(s => s.forEach(d => { if (!announceSeenIds.has(d.id)) { announceSeenIds.add(d.id); announceDocs.push(d); } }));
     announceDocs.forEach(d => { announceDataMap[d.id] = d.data(); });
@@ -1249,7 +1320,7 @@ async function loadAnnouncements() {
         card.innerHTML = `<div class="flex justify-between items-start mb-2"><span class="font-bold text-lg">${escapeHtml(d.title)}${urgentBadge}</span><span class="flex-none">${confBtn}<span class="text-xs text-gray-500">${escapeHtml(date)}</span></span></div><p class="text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(d.body)}</p>`;
         div.appendChild(card);
     });
-    } catch (e) { console.error(e); showListError(div, undefined, loadAnnouncements); }
+    } catch (e) { console.error(e); if (classId === currentClassId) showListError(div, undefined, loadAnnouncements); }
 }
 async function draftAnnouncementWithAI() {
     const userDoc = await db.collection('users').doc(currentUser.uid).get();
@@ -1278,7 +1349,8 @@ async function postAnnouncement() {
 
 // --- STUDENT LIST (UX Restore) ---
 async function loadStudentList() {
-    const tbody = document.getElementById('student-list-body'); tbody.innerHTML = '<tr><td colspan="5" class="text-center p-4">読み込み中...</td></tr>';
+    const classId = currentClassId;
+    const tbody = document.getElementById('student-list-body'); if (!tbody) return; tbody.innerHTML = '<tr><td colspan="5" class="text-center p-4">読み込み中...</td></tr>';
     try {
     const userDoc = await db.collection('users').doc(currentUser.uid).get(); const schoolId = userDoc.data().schoolId;
     const absentCounts = {}; const oneYearAgo = new Date(); oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
@@ -1290,9 +1362,10 @@ async function loadStudentList() {
     } catch(e) { console.warn('Absence count query failed (counts may show 0):', e); absenceCountFailed = true; }
     const snap = await db.collection('users').where('schoolId', '==', schoolId).where('tenantId', '==', userDoc.data().tenantId).where('role', '==', 'student').get();
     const clubSnap = await db.collection('classes').where('schoolId', '==', schoolId).where('type', '==', 'club').get();
+    if (classId !== currentClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     const clubMap = {}; clubSnap.forEach(c => clubMap[c.id] = c.data().name);
     const students = []; snap.forEach(doc => {
-        const d = doc.data(); if(d.classId === currentClassId || (d.affiliations && d.affiliations.some(a => a.classId === currentClassId))) students.push({id: doc.id, ...d});
+        const d = doc.data(); if(d.classId === classId || (d.affiliations && d.affiliations.some(a => a.classId === classId))) students.push({id: doc.id, ...d});
     });
     tbody.innerHTML = ''; if(students.length === 0) { tbody.innerHTML = '<tr><td colspan="5" class="text-center p-4">生徒がいません</td></tr>'; return; }
     students.sort((a,b) => (a.attendanceNumber || 999) - (b.attendanceNumber || 999));
@@ -1307,7 +1380,7 @@ async function loadStudentList() {
         noteTr.innerHTML = '<td colspan="5" class="text-center p-2 text-xs text-amber-600">欠席数の取得に失敗しました（検索用インデックス未作成の可能性があります）。欠席数は 0 と表示されています。</td>';
         tbody.appendChild(noteTr);
     }
-    } catch (e) { console.error(e); tbody.innerHTML = '<tr><td colspan="5" class="text-center p-4 text-red-500">生徒一覧の読み込みに失敗しました <button onclick="loadStudentList()" class="gb-btn gb-btn-sm" style="margin-left:0.5rem">再試行</button></td></tr>'; }
+    } catch (e) { console.error(e); if (classId === currentClassId) tbody.innerHTML = '<tr><td colspan="5" class="text-center p-4 text-red-500">生徒一覧の読み込みに失敗しました <button onclick="loadStudentList()" class="gb-btn gb-btn-sm" style="margin-left:0.5rem">再試行</button></td></tr>'; }
 }
 async function editStudent(uid, name, currentNum) {
     if (name === undefined) { try { const s = await db.collection('users').doc(uid).get(); if (s.exists) { name = s.data().name || ''; currentNum = s.data().attendanceNumber || ''; } } catch (e) { name = ''; currentNum = ''; } }

@@ -58,8 +58,11 @@ window.__firebaseReady.then(() => {
             window.location.href = 'login.html';
             return;
         }
-        document.getElementById('stats-back-link').href =
-            role === 'school_admin' ? 'school-admin.html' : 'teacher-dashboard.html';
+        // 先生は記録セクション (#daily) に戻す。teacher-dashboard.js の初期
+        // セクション解釈は #daily を記録として開く (stats.html の初期値と一致)。
+        const backLink = document.getElementById('stats-back-link');
+        if (backLink) backLink.href =
+            role === 'school_admin' ? 'school-admin.html' : 'teacher-dashboard.html#daily';
         try {
             await statsLoadClasses();
         } catch (e) {

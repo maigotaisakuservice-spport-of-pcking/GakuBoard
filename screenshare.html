@@ -41,13 +41,16 @@
     <main class="flex-grow relative flex items-center justify-center">
         <div id="placeholder" class="text-gray-500 text-center">
             <p class="text-2xl mb-2">待機中</p>
-            <p>共有が開始されるとここに表示されます</p>
+            <p id="placeholder-note">共有が開始されるとここに表示されます</p>
+            <!-- 全画面/ビューアを閉じた後も、共有が続いていればここから再表示できる -->
+            <button id="btn-rejoin-viewer" onclick="rejoinViewer()" class="hidden mt-4 bg-blue-600 hover:bg-blue-700 px-5 py-2 rounded font-bold text-white">共有画面を再表示</button>
         </div>
     </main>
 
     <!-- Fullscreen Modal -->
     <div id="fullscreen-viewer">
-        <div class="absolute top-4 right-4 z-50">
+        <div class="absolute top-4 right-4 z-50 flex gap-2">
+            <button id="btn-viewer-fullscreen" onclick="toggleViewerFullscreen()" class="bg-gray-700 px-4 py-2 rounded text-white font-bold opacity-50 hover:opacity-100 transition">全画面</button>
             <button onclick="closeViewer()" class="bg-red-600 px-4 py-2 rounded text-white font-bold opacity-50 hover:opacity-100 transition">閉じる</button>
         </div>
         <video id="remote-video" autoplay playsinline></video>
@@ -370,49 +373,7 @@
 
                 // Connect to Presenter if it's not me
                 if (peer && data.presenterPeerId && data.presenterPeerId !== peer.id && data.isPresenting) {
-                    // Check if already connected or calling
-                    if (currentCall && currentCall.peer === data.presenterPeerId && currentCall.open) return;
-                    if (requestingPresenterId === data.presenterPeerId) return;
-                    requestingPresenterId = data.presenterPeerId;
-                    const presenterPeerId = data.presenterPeerId;
-
-                    // M-3: 使い捨てコードを自分の users 文書へ書いてから
-                    // request_stream を送る (発表者側の資格確認用)。
-                    // peerId は互換のため含めるが、発表者側は conn.peer を使う。
-                    setTimeout(async () => {
-                        if (requestingPresenterId !== presenterPeerId) return;
-                        let code = null;
-                        try {
-                            code = generateJoinCode();
-                            await db.collection('users').doc(myUid).update({
-                                ssJoinAuth: {
-                                    code: code,
-                                    classId: classId,
-                                    peerId: peer.id,
-                                    expiresAt: Date.now() + 120000
-                                }
-                            });
-                        } catch (e) {
-                            console.warn('Failed to register join code:', e);
-                            code = null;
-                        }
-                        if (requestingPresenterId !== presenterPeerId || !peer || peer.destroyed) return;
-                        const con = peer.connect(presenterPeerId);
-                        con.on('open', () => {
-                            con.send({ type: 'request_stream', peerId: peer.id, uid: myUid, code: code });
-                        });
-                        con.on('error', e => {
-                            console.error("Connection error:", e);
-                            if (requestingPresenterId === presenterPeerId) requestingPresenterId = null;
-                        });
-                        con.on('close', () => {
-                            if (requestingPresenterId === presenterPeerId
-                                && !(currentCall && currentCall.peer === presenterPeerId)) {
-                                requestingPresenterId = null;
-                            }
-                        });
-                    }, 1000);
-
+                    requestStreamFromPresenter(data.presenterPeerId);
                 } else if (!data.isPresenting && seenPresenting) {
                     requestingPresenterId = null;
                     // 開始を見てからの終了だけを終了として扱う (開始前の false では閉じない)
@@ -606,14 +567,135 @@
             btn.className = newState ? "bg-green-600 px-4 py-2 rounded text-sm" : "bg-gray-600 px-4 py-2 rounded text-sm";
         }
 
+        // 発表者へ配信を要求する (初回参加と、ビューアを閉じた後の再表示で共用)。
+        // M-3: 使い捨てコードを自分の users 文書へ書いてから request_stream を
+        // 送る (発表者側の資格確認用)。再表示のたびに新しいコードを発行する。
+        // peerId は互換のため含めるが、発表者側は conn.peer を使う。
+        function requestStreamFromPresenter(presenterPeerId) {
+            if (!peer || peer.destroyed || !presenterPeerId || presenterPeerId === peer.id) return;
+            // Check if already connected or calling
+            if (currentCall && currentCall.peer === presenterPeerId && currentCall.open) return;
+            if (requestingPresenterId === presenterPeerId) return;
+            requestingPresenterId = presenterPeerId;
+
+            setTimeout(async () => {
+                if (requestingPresenterId !== presenterPeerId) return;
+                let code = null;
+                try {
+                    code = generateJoinCode();
+                    await db.collection('users').doc(myUid).update({
+                        ssJoinAuth: {
+                            code: code,
+                            classId: classId,
+                            peerId: peer.id,
+                            expiresAt: Date.now() + 120000
+                        }
+                    });
+                } catch (e) {
+                    console.warn('Failed to register join code:', e);
+                    code = null;
+                }
+                if (requestingPresenterId !== presenterPeerId || !peer || peer.destroyed) return;
+                const con = peer.connect(presenterPeerId);
+                con.on('open', () => {
+                    con.send({ type: 'request_stream', peerId: peer.id, uid: myUid, code: code });
+                });
+                con.on('error', e => {
+                    console.error("Connection error:", e);
+                    if (requestingPresenterId === presenterPeerId) requestingPresenterId = null;
+                    updateRejoinButton();
+                });
+                con.on('close', () => {
+                    if (requestingPresenterId === presenterPeerId
+                        && !(currentCall && currentCall.peer === presenterPeerId)) {
+                        requestingPresenterId = null;
+                        updateRejoinButton();
+                    }
+                });
+            }, 1000);
+        }
+
+        // 共有が続いているのにビューアを閉じている状態では「再表示」を出す。
+        // Firestore の購読は状態が変わらない限り再発火しないため、これが無いと
+        // 閉じた後に二度と表示できなかった。
+        function updateRejoinButton() {
+            const btn = document.getElementById('btn-rejoin-viewer');
+            const note = document.getElementById('placeholder-note');
+            const viewerOpen = document.getElementById('fullscreen-viewer').style.display === 'flex';
+            const canRejoin = !viewerOpen && activityState.isPresenting
+                && activityState.presenterPeerId
+                && (!peer || activityState.presenterPeerId !== peer.id)
+                && !currentCall && !requestingPresenterId;
+            if (btn) btn.classList.toggle('hidden', !canRejoin);
+            if (note && canRejoin) note.textContent = '画面共有中です。再び見るには「共有画面を再表示」を押してください';
+        }
+
+        // ビューアを閉じた後の再参加: 状態をリセットして配信を要求し直す。
+        function rejoinViewer() {
+            if (!activityState.isPresenting || !activityState.presenterPeerId
+                || (peer && activityState.presenterPeerId === peer.id)) {
+                updateRejoinButton();
+                return;
+            }
+            if (currentCall) {
+                const call = currentCall;
+                currentCall = null;
+                try { call.close(); } catch (e) {}
+            }
+            requestingPresenterId = null;
+            document.getElementById('btn-rejoin-viewer').classList.add('hidden');
+            document.getElementById('status').textContent = '共有画面に再接続しています…';
+            requestStreamFromPresenter(activityState.presenterPeerId);
+        }
+
         function showStream(stream) {
             const viewer = document.getElementById('fullscreen-viewer');
             const video = document.getElementById('remote-video');
             video.srcObject = stream;
             viewer.style.display = 'flex';
+            const btn = document.getElementById('btn-rejoin-viewer');
+            if (btn) btn.classList.add('hidden');
+            const playPromise = video.play && video.play();
+            if (playPromise && playPromise.catch) playPromise.catch(() => {});
         }
 
+        // 全画面の開始/終了。全画面を抜けても (Esc 等の fullscreenchange でも)
+        // 通話は切らずビューア表示に戻し、再度全画面にも閉じることもできる。
+        function toggleViewerFullscreen() {
+            const viewer = document.getElementById('fullscreen-viewer');
+            if (document.fullscreenElement) {
+                const p = document.exitFullscreen && document.exitFullscreen();
+                if (p && p.catch) p.catch(() => {});
+            } else if (viewer.requestFullscreen) {
+                const p = viewer.requestFullscreen();
+                if (p && p.catch) p.catch(() => {});
+            }
+        }
+
+        document.addEventListener('fullscreenchange', () => {
+            const btn = document.getElementById('btn-viewer-fullscreen');
+            if (btn) btn.textContent = document.fullscreenElement ? '全画面を終了' : '全画面';
+            if (!document.fullscreenElement) {
+                // 全画面終了で状態が残らないようリセットする: 映像が来ている
+                // 間はビューアを表示したままにし (再全画面・閉じるが可能)、
+                // 映像が無い場合は再表示ボタンの要否を再判定する。
+                const video = document.getElementById('remote-video');
+                if (video.srcObject && currentCall) {
+                    document.getElementById('fullscreen-viewer').style.display = 'flex';
+                } else {
+                    document.getElementById('fullscreen-viewer').style.display = 'none';
+                    requestingPresenterId = null;
+                    updateRejoinButton();
+                }
+            }
+        });
+
         function closeViewer() {
+            // 全画面中なら先に抜ける (fullscreenchange 側でも状態を整える)
+            if (document.fullscreenElement && document.exitFullscreen) {
+                const p = document.exitFullscreen();
+                if (p && p.catch) p.catch(() => {});
+            }
             document.getElementById('fullscreen-viewer').style.display = 'none';
             const video = document.getElementById('remote-video');
             if (video.srcObject) {
@@ -626,6 +708,8 @@
                 try { call.close(); } catch (e) {}
             }
             requestingPresenterId = null;
+            // 共有が続いていれば再表示できるようにする (終了時は出さない)
+            updateRejoinButton();
         }
 
     </script>

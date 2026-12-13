@@ -20,6 +20,31 @@ let qzDetail = null;           // 先生の詳細表示キャッシュ { quiz, r
 let qzTaking = null;           // 生徒が回答中のテスト
 let qzQuestionSeq = 0;         // 作成フォームの問題ブロック採番
 let qzListLoadError = false;   // 一覧読み込み失敗時、空白でなくエラー表示にする
+let qzClassLoadError = false;  // クラス読み込み失敗時、「クラスがありません」と区別して表示する
+const qzBusy = new Set();      // 二重実行防止: 実行中の操作キー ('save' / 'publish:<quizId>' 等)
+
+// 操作を開始できたら true。実行中なら false を返して二重送信を止める。
+// ボタンが渡された場合は無効化し、qzEndBusy で元の状態に戻す。
+function qzBeginBusy(key, btn) {
+    if (qzBusy.has(key)) return false;
+    qzBusy.add(key);
+    if (btn) {
+        btn._qzPrevDisabled = btn.disabled;
+        btn.disabled = true;
+        btn.style.opacity = '0.6';
+        btn.style.cursor = 'not-allowed';
+    }
+    return true;
+}
+
+function qzEndBusy(key, btn) {
+    qzBusy.delete(key);
+    if (btn) {
+        btn.disabled = !!btn._qzPrevDisabled;
+        btn.style.opacity = '';
+        btn.style.cursor = '';
+    }
+}
 
 function qzIsStaff() {
     return qzProfile && (qzProfile.role === 'teacher' || qzProfile.role === 'school_admin');
@@ -94,10 +119,18 @@ window.__firebaseReady.then(() => {
             await qzLoadClasses();
         } catch (e) {
             console.error(e);
+            // 失敗を「クラスがありません」と誤表示しないよう、失敗として覚えておく
+            qzClassLoadError = true;
             await showDialog('クラスの読み込みに失敗しました。');
         }
         document.getElementById('loading').classList.add('hidden');
-        if (!qzClasses.length) {
+        if (qzClassLoadError || !qzClasses.length) {
+            if (qzClassLoadError) {
+                // 途中まで読めたクラスがあっても不完全なので、失敗表示に寄せる
+                document.getElementById('empty-message').textContent =
+                    'クラスの読み込みに失敗しました。ページを再読み込みしてください。';
+                document.getElementById('empty-reload').classList.remove('hidden');
+            }
             document.getElementById('empty').classList.remove('hidden');
             return;
         }
@@ -276,16 +309,20 @@ function qzRowMenu(quiz) {
         item.textContent = label;
         item.setAttribute('role', 'menuitem');
         item.disabled = !!disabled;
-        item.addEventListener('click', () => { qzCloseRowMenus(null); handler(); });
+        // 実行中は項目自体も無効化できるよう、ボタン要素を渡す
+        item.addEventListener('click', () => { qzCloseRowMenus(null); handler(item); });
         list.appendChild(item);
         return item;
     };
 
     addItem(quiz.resultsPublished ? '結果公開済み' : '結果を公開する',
-        () => qzPublishFromList(quiz), false, !!quiz.resultsPublished);
-    addItem(quiz.status === 'open' ? '締め切る' : '受付を再開',
-        () => qzToggleStatus(quiz), false, false);
-    addItem('削除', () => qzDeleteQuiz(quiz), true, false);
+        item => qzPublishFromList(quiz, item), false, !!quiz.resultsPublished);
+    // 結果公開済みのテストは受付を再開できない (正解を見た後の回答を防ぐ)。
+    // 受付中のまま公開されてしまった旧データの「締め切る」だけは許可する。
+    const reopenBlocked = quiz.status !== 'open' && !!quiz.resultsPublished;
+    addItem(quiz.status === 'open' ? '締め切る' : reopenBlocked ? '受付を再開（結果公開済みのため不可）' : '受付を再開',
+        item => qzToggleStatus(quiz, item), false, reopenBlocked);
+    addItem('削除', item => qzDeleteQuiz(quiz, item), true, false);
 
     btn.addEventListener('click', () => {
         const opening = list.classList.contains('hidden');
@@ -297,20 +334,32 @@ function qzRowMenu(quiz) {
 }
 
 // 一覧の「…」メニューから結果を公開する。詳細画面と同じ条件
-// （正解データあり・採点済みが1件以上）を満たす場合だけ公開する。
-async function qzPublishFromList(quiz) {
+// （受付締め切り済み・正解データあり・採点済みが1件以上）を満たす場合だけ公開する。
+async function qzPublishFromList(quiz, btn) {
     if (quiz.resultsPublished) return;
-    const keyAnswers = await qzFetchKeyAnswers(quiz.id);
-    if (!keyAnswers) { await showDialog('正解データが無いため公開できません'); return; }
+    const busyKey = 'publish:' + quiz.id;
+    if (!qzBeginBusy(busyKey, btn)) return;
     try {
-        const graded = await db.collection('quizzes').doc(quiz.id).collection('scores').limit(1).get();
-        if (graded.empty) { await showDialog('まだ採点されていません。「回答状況・結果」から採点してから公開してください。'); return; }
-    } catch (e) {
-        console.error(e);
-        await showDialog('採点状況の確認に失敗しました: ' + (e && e.message ? e.message : e));
-        return;
+        // 受付中に公開すると、正解を見てから回答できてしまうため締め切りが必須
+        if (quiz.status === 'open') {
+            await showDialog('受付中のため結果を公開できません。先に「締め切る」で受付を終了してから公開してください。');
+            return;
+        }
+        const keyAnswers = await qzFetchKeyAnswers(quiz.id);
+        if (!keyAnswers) { await showDialog('正解データが無いため公開できません'); return; }
+        try {
+            const graded = await db.collection('quizzes').doc(quiz.id).collection('scores').limit(1).get();
+            if (graded.empty) { await showDialog('まだ採点されていません。「回答状況・結果」から採点してから公開してください。'); return; }
+        } catch (e) {
+            console.error(e);
+            await showDialog('採点状況の確認に失敗しました: ' + (e && e.message ? e.message : e));
+            return;
+        }
+        // 実行中フラグはこの関数が持っているので、qzDoPublish 側では取り直さない
+        await qzDoPublish(quiz, keyAnswers, btn, true);
+    } finally {
+        qzEndBusy(busyKey, btn);
     }
-    await qzDoPublish(quiz, keyAnswers);
 }
 
 // quizAnswers の読み取りルール (先生・学校管理者分岐) は schoolId 一致が条件のため、
@@ -328,41 +377,69 @@ function qzAnswersQuery(quiz) {
     return query;
 }
 
-async function qzToggleStatus(quiz) {
-    const next = quiz.status === 'open' ? 'closed' : 'open';
-    if (next === 'closed' && !await showConfirm('「' + (quiz.title || '') + '」を受付締め切りにしますか？生徒は回答できなくなります。')) return;
+async function qzToggleStatus(quiz, btn) {
+    const busyKey = 'toggle:' + quiz.id;
+    if (!qzBeginBusy(busyKey, btn)) return;
     try {
-        await db.collection('quizzes').doc(quiz.id).update({ status: next });
-        quiz.status = next;
-        qzRenderList();
-        if (qzDetail && qzDetail.quiz.id === quiz.id) qzDetail.quiz.status = next;
-    } catch (e) {
-        console.error(e);
-        await showDialog('状態の変更に失敗しました: ' + (e && e.message ? e.message : e));
+        const next = quiz.status === 'open' ? 'closed' : 'open';
+        // 結果公開済みのテストは受付を再開できない (正解を見た後の回答を防ぐ)
+        if (next === 'open' && quiz.resultsPublished) {
+            await showDialog('結果が公開済みのため、受付を再開できません。');
+            return;
+        }
+        if (next === 'closed' && !await showConfirm('「' + (quiz.title || '') + '」を受付締め切りにしますか？生徒は回答できなくなります。')) return;
+        try {
+            // 再開時は、表示後に他の先生が公開していないか最新状態でも確認する
+            if (next === 'open') {
+                const fresh = await db.collection('quizzes').doc(quiz.id).get();
+                if (!fresh.exists) { await showDialog('このテストは見つかりませんでした。'); return; }
+                if (fresh.data().resultsPublished) {
+                    quiz.resultsPublished = true;
+                    qzRenderList();
+                    await showDialog('結果が公開済みのため、受付を再開できません。');
+                    return;
+                }
+            }
+            await db.collection('quizzes').doc(quiz.id).update({ status: next });
+            quiz.status = next;
+            qzRenderList();
+            if (qzDetail && qzDetail.quiz.id === quiz.id) qzDetail.quiz.status = next;
+        } catch (e) {
+            console.error(e);
+            await showDialog('状態の変更に失敗しました: ' + (e && e.message ? e.message : e));
+        }
+    } finally {
+        qzEndBusy(busyKey, btn);
     }
 }
 
-async function qzDeleteQuiz(quiz) {
-    if (!await showConfirm('「' + (quiz.title || '') + '」を削除しますか？生徒の回答もすべて消えます。')) return;
+async function qzDeleteQuiz(quiz, btn) {
+    const busyKey = 'delete:' + quiz.id;
+    if (!qzBeginBusy(busyKey, btn)) return;
     try {
-        const snap = await qzAnswersQuery(quiz).get();
-        const refs = [];
-        snap.forEach(d => refs.push(db.collection('quizAnswers').doc(d.id)));
-        const scoreSnap = await db.collection('quizzes').doc(quiz.id).collection('scores').get();
-        scoreSnap.forEach(d => refs.push(d.ref));
-        refs.push(db.collection('quizzes').doc(quiz.id).collection('key').doc('answerKey'));
-        refs.push(db.collection('quizzes').doc(quiz.id));
-        for (let i = 0; i < refs.length; i += 400) {
-            const batch = db.batch();
-            refs.slice(i, i + 400).forEach(r => batch.delete(r));
-            await batch.commit();
+        if (!await showConfirm('「' + (quiz.title || '') + '」を削除しますか？生徒の回答もすべて消えます。')) return;
+        try {
+            const snap = await qzAnswersQuery(quiz).get();
+            const refs = [];
+            snap.forEach(d => refs.push(db.collection('quizAnswers').doc(d.id)));
+            const scoreSnap = await db.collection('quizzes').doc(quiz.id).collection('scores').get();
+            scoreSnap.forEach(d => refs.push(d.ref));
+            refs.push(db.collection('quizzes').doc(quiz.id).collection('key').doc('answerKey'));
+            refs.push(db.collection('quizzes').doc(quiz.id));
+            for (let i = 0; i < refs.length; i += 400) {
+                const batch = db.batch();
+                refs.slice(i, i + 400).forEach(r => batch.delete(r));
+                await batch.commit();
+            }
+            if (qzDetail && qzDetail.quiz.id === quiz.id) qzCloseDetail();
+            await qzLoadQuizzes();
+            await showDialog('削除しました');
+        } catch (e) {
+            console.error(e);
+            await showDialog('削除に失敗しました: ' + (e && e.message ? e.message : e));
         }
-        if (qzDetail && qzDetail.quiz.id === quiz.id) qzCloseDetail();
-        await qzLoadQuizzes();
-        await showDialog('削除しました');
-    } catch (e) {
-        console.error(e);
-        await showDialog('削除に失敗しました: ' + (e && e.message ? e.message : e));
+    } finally {
+        qzEndBusy(busyKey, btn);
     }
 }
 
@@ -473,60 +550,66 @@ function qzRenumberQuestions() {
 }
 
 async function qzSaveQuiz() {
-    const cls = qzCurrentClass();
-    if (!cls) { await showDialog('クラスが選択されていません'); return; }
-    const title = document.getElementById('qz-title').value.trim();
-    if (!title) { await showDialog('タイトルを入力してください'); return; }
-
-    const questions = [];
-    const answers = [];
-    const blocks = document.querySelectorAll('#qz-questions .qz-q');
-    if (!blocks.length) { await showDialog('問題を1つ以上追加してください'); return; }
-    for (let i = 0; i < blocks.length; i++) {
-        const block = blocks[i];
-        const text = block.querySelector('.qz-q-text').value.trim();
-        if (!text) { await showDialog('問題 ' + (i + 1) + ' の問題文を入力してください'); return; }
-        const choices = [];
-        let correct = -1;
-        block.querySelectorAll('.qz-choices > div').forEach((row, ci) => {
-            const v = row.querySelector('.qz-choice-text').value.trim();
-            if (v) {
-                if (row.querySelector('.qz-choice-correct').checked) correct = choices.length;
-                choices.push(v);
-            }
-        });
-        if (choices.length < 2) { await showDialog('問題 ' + (i + 1) + ' の選択肢は2つ以上入力してください'); return; }
-        if (correct < 0) { await showDialog('問題 ' + (i + 1) + ' の正解を選んでください'); return; }
-        questions.push({ text: text, choices: choices });
-        answers.push(correct);
-    }
-
+    const btn = document.getElementById('qz-save-btn');
+    if (!qzBeginBusy('save', btn)) return;
     try {
-        const ref = db.collection('quizzes').doc();
-        await ref.set({
-            title: title,
-            classId: cls.id,
-            schoolId: cls.schoolId || qzProfile.schoolId || null,
-            tenantId: cls.tenantId || qzProfile.tenantId || null,
-            createdBy: qzUser.uid,
-            questions: questions,
-            status: 'open',
-            resultsPublished: false,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp()
-        });
-        try {
-            await ref.collection('key').doc('answerKey').set({ answers: answers });
-        } catch (e) {
-            // 正解の保存に失敗したら、テスト本体だけが残らないよう消してから失敗として扱う
-            try { await ref.delete(); } catch (_) { /* 掃除の失敗は無視 */ }
-            throw e;
+        const cls = qzCurrentClass();
+        if (!cls) { await showDialog('クラスが選択されていません'); return; }
+        const title = document.getElementById('qz-title').value.trim();
+        if (!title) { await showDialog('タイトルを入力してください'); return; }
+
+        const questions = [];
+        const answers = [];
+        const blocks = document.querySelectorAll('#qz-questions .qz-q');
+        if (!blocks.length) { await showDialog('問題を1つ以上追加してください'); return; }
+        for (let i = 0; i < blocks.length; i++) {
+            const block = blocks[i];
+            const text = block.querySelector('.qz-q-text').value.trim();
+            if (!text) { await showDialog('問題 ' + (i + 1) + ' の問題文を入力してください'); return; }
+            const choices = [];
+            let correct = -1;
+            block.querySelectorAll('.qz-choices > div').forEach((row, ci) => {
+                const v = row.querySelector('.qz-choice-text').value.trim();
+                if (v) {
+                    if (row.querySelector('.qz-choice-correct').checked) correct = choices.length;
+                    choices.push(v);
+                }
+            });
+            if (choices.length < 2) { await showDialog('問題 ' + (i + 1) + ' の選択肢は2つ以上入力してください'); return; }
+            if (correct < 0) { await showDialog('問題 ' + (i + 1) + ' の正解を選んでください'); return; }
+            questions.push({ text: text, choices: choices });
+            answers.push(correct);
         }
-        qzCloseEditor();
-        await qzLoadQuizzes();
-        await showDialog('テストを作成しました。受付中です。');
-    } catch (e) {
-        console.error(e);
-        await showDialog('作成に失敗しました: ' + (e && e.message ? e.message : e));
+
+        try {
+            const ref = db.collection('quizzes').doc();
+            await ref.set({
+                title: title,
+                classId: cls.id,
+                schoolId: cls.schoolId || qzProfile.schoolId || null,
+                tenantId: cls.tenantId || qzProfile.tenantId || null,
+                createdBy: qzUser.uid,
+                questions: questions,
+                status: 'open',
+                resultsPublished: false,
+                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+            try {
+                await ref.collection('key').doc('answerKey').set({ answers: answers });
+            } catch (e) {
+                // 正解の保存に失敗したら、テスト本体だけが残らないよう消してから失敗として扱う
+                try { await ref.delete(); } catch (_) { /* 掃除の失敗は無視 */ }
+                throw e;
+            }
+            qzCloseEditor();
+            await qzLoadQuizzes();
+            await showDialog('テストを作成しました。受付中です。');
+        } catch (e) {
+            console.error(e);
+            await showDialog('作成に失敗しました: ' + (e && e.message ? e.message : e));
+        }
+    } finally {
+        qzEndBusy('save', btn);
     }
 }
 
@@ -628,6 +711,7 @@ function qzRenderDetail() {
 
     const gradeBtn = document.createElement('button');
     gradeBtn.type = 'button';
+    gradeBtn.id = 'qz-grade-btn';
     gradeBtn.className = 'bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700';
     gradeBtn.textContent = '採点する';
     gradeBtn.disabled = answeredCount === 0;
@@ -638,11 +722,11 @@ function qzRenderDetail() {
     if (!quiz.resultsPublished) {
         const pubBtn = document.createElement('button');
         pubBtn.type = 'button';
+        pubBtn.id = 'qz-publish-btn';
         pubBtn.className = 'bg-indigo-600 text-white px-4 py-2 rounded text-sm hover:bg-indigo-700';
         pubBtn.textContent = '結果を公開する';
-        pubBtn.disabled = gradedCount === 0;
-        if (gradedCount === 0) pubBtn.className = 'bg-gray-300 text-gray-500 px-4 py-2 rounded text-sm';
-        pubBtn.addEventListener('click', qzPublish);
+        // 受付中・未採点でも押せるようにし、公開できない理由をダイアログで知らせる
+        pubBtn.addEventListener('click', () => qzPublish(pubBtn));
         summary.appendChild(pubBtn);
     }
     body.appendChild(summary);
@@ -755,64 +839,120 @@ function qzReviewQuestion(q, qi, myAnswer, correctAnswer, showCorrect) {
 async function qzGrade() {
     if (!qzDetail) return;
     const { quiz, keyAnswers } = qzDetail;
-    if (!keyAnswers) { await showDialog('正解データが無いため採点できません'); return; }
-    if (!await showConfirm('全員の回答を採点しますか？（採点済みの回答も再計算します）')) return;
+    const btn = document.getElementById('qz-grade-btn');
+    const busyKey = 'grade:' + quiz.id;
+    if (!qzBeginBusy(busyKey, btn)) return;
     try {
-        const snap = await qzAnswersQuery(quiz).get();
-        const updates = [];
-        snap.forEach(d => {
-            const a = d.data();
-            let score = 0;
-            (quiz.questions || []).forEach((q, qi) => {
-                if (a.answers && a.answers[qi] != null && a.answers[qi] === keyAnswers[qi]) score++;
-            });
-            updates.push({ studentId: a.studentId, score: score });
-        });
-        if (!updates.length) { await showDialog('回答がありません'); return; }
-        // 点数は回答文書ではなく quizzes/{quizId}/scores/{studentUid} に書く
-        // (生徒は結果公開まで自分の scores 文書を読めない)
-        const scoresRef = db.collection('quizzes').doc(quiz.id).collection('scores');
-        for (let i = 0; i < updates.length; i += 400) {
-            const batch = db.batch();
-            updates.slice(i, i + 400).forEach(u => {
-                batch.set(scoresRef.doc(u.studentId), {
-                    score: u.score,
-                    gradedAt: firebase.firestore.FieldValue.serverTimestamp(),
-                    studentId: u.studentId
+        if (!keyAnswers) { await showDialog('正解データが無いため採点できません'); return; }
+        if (!await showConfirm('全員の回答を採点しますか？（採点済みの回答も再計算します）')) return;
+        try {
+            const snap = await qzAnswersQuery(quiz).get();
+            const updates = [];
+            snap.forEach(d => {
+                const a = d.data();
+                let score = 0;
+                (quiz.questions || []).forEach((q, qi) => {
+                    if (a.answers && a.answers[qi] != null && a.answers[qi] === keyAnswers[qi]) score++;
                 });
+                updates.push({ studentId: a.studentId, score: score });
             });
-            await batch.commit();
+            if (!updates.length) { await showDialog('回答がありません'); return; }
+            // 点数は回答文書ではなく quizzes/{quizId}/scores/{studentUid} に書く
+            // (生徒は結果公開まで自分の scores 文書を読めない)
+            const scoresRef = db.collection('quizzes').doc(quiz.id).collection('scores');
+            for (let i = 0; i < updates.length; i += 400) {
+                const batch = db.batch();
+                updates.slice(i, i + 400).forEach(u => {
+                    batch.set(scoresRef.doc(u.studentId), {
+                        score: u.score,
+                        gradedAt: firebase.firestore.FieldValue.serverTimestamp(),
+                        studentId: u.studentId
+                    });
+                });
+                await batch.commit();
+            }
+            await qzOpenDetail(quiz.id);
+            await showDialog('採点しました（' + updates.length + ' 件）');
+        } catch (e) {
+            console.error(e);
+            await showDialog('採点に失敗しました: ' + (e && e.message ? e.message : e));
         }
-        await qzOpenDetail(quiz.id);
-        await showDialog('採点しました（' + updates.length + ' 件）');
-    } catch (e) {
-        console.error(e);
-        await showDialog('採点に失敗しました: ' + (e && e.message ? e.message : e));
+    } finally {
+        qzEndBusy(busyKey, btn);
     }
 }
 
-async function qzPublish() {
+async function qzPublish(btn) {
     if (!qzDetail) return;
-    const { quiz, keyAnswers } = qzDetail;
-    if (!keyAnswers) { await showDialog('正解データが無いため公開できません'); return; }
-    await qzDoPublish(quiz, keyAnswers);
+    const { quiz, keyAnswers, scoresByStudent } = qzDetail;
+    if (quiz.resultsPublished) return;
+    const busyKey = 'publish:' + quiz.id;
+    const pubBtn = btn || document.getElementById('qz-publish-btn');
+    if (!qzBeginBusy(busyKey, pubBtn)) return;
+    try {
+        // 受付中に公開すると、正解を見てから回答できてしまうため締め切りが必須
+        if (quiz.status === 'open') {
+            await showDialog('受付中のため結果を公開できません。先に受付を締め切ってから公開してください。');
+            return;
+        }
+        if (!keyAnswers) { await showDialog('正解データが無いため公開できません'); return; }
+        if (!scoresByStudent || !Object.keys(scoresByStudent).length) {
+            await showDialog('まだ採点されていません。先に「採点する」で採点してから公開してください。');
+            return;
+        }
+        // 実行中フラグはこの関数が持っているので、qzDoPublish 側では取り直さない
+        await qzDoPublish(quiz, keyAnswers, pubBtn, true);
+    } finally {
+        qzEndBusy(busyKey, pubBtn);
+    }
 }
 
-async function qzDoPublish(quiz, keyAnswers) {
-    if (!await showConfirm('結果を公開しますか？生徒が自分の点数と正解を見られるようになります。')) return;
+// 結果公開の本体。busyHeld=true の場合は呼び出し側が実行中フラグと
+// ボタン無効化を持っている (qzPublish / qzPublishFromList 経由)。
+async function qzDoPublish(quiz, keyAnswers, btn, busyHeld) {
+    const busyKey = 'publish:' + quiz.id;
+    if (!busyHeld && !qzBeginBusy(busyKey, btn)) return;
     try {
-        await db.collection('quizzes').doc(quiz.id).update({
-            resultsPublished: true,
-            publishedAnswers: keyAnswers
-        });
-        quiz.resultsPublished = true;
-        quiz.publishedAnswers = keyAnswers;
-        qzRenderList();
-        if (qzDetail && qzDetail.quiz.id === quiz.id) qzRenderDetail();
-        await showDialog('結果を公開しました');
-    } catch (e) {
-        console.error(e);
-        await showDialog('公開に失敗しました: ' + (e && e.message ? e.message : e));
+        if (quiz.resultsPublished) return;
+        // 受付中に公開すると、正解を見てから回答できてしまうため締め切りが必須
+        if (quiz.status === 'open') {
+            await showDialog('受付中のため結果を公開できません。先に受付を締め切ってから公開してください。');
+            return;
+        }
+        if (!await showConfirm('結果を公開しますか？生徒が自分の点数と正解を見られるようになります。')) return;
+        try {
+            // 確認の間に受付が再開されていないか、最新状態でも確認する
+            const fresh = await db.collection('quizzes').doc(quiz.id).get();
+            if (!fresh.exists) { await showDialog('このテストは見つかりませんでした。'); return; }
+            if (fresh.data().resultsPublished) {
+                quiz.resultsPublished = true;
+                qzRenderList();
+                if (qzDetail && qzDetail.quiz.id === quiz.id) qzRenderDetail();
+                await showDialog('このテストの結果はすでに公開されています。');
+                return;
+            }
+            if (fresh.data().status === 'open') {
+                quiz.status = 'open';
+                qzRenderList();
+                if (qzDetail && qzDetail.quiz.id === quiz.id) qzRenderDetail();
+                await showDialog('受付中のため結果を公開できません。先に受付を締め切ってから公開してください。');
+                return;
+            }
+            await db.collection('quizzes').doc(quiz.id).update({
+                resultsPublished: true,
+                publishedAnswers: keyAnswers
+            });
+            quiz.resultsPublished = true;
+            quiz.publishedAnswers = keyAnswers;
+            qzRenderList();
+            if (qzDetail && qzDetail.quiz.id === quiz.id) qzRenderDetail();
+            await showDialog('結果を公開しました');
+        } catch (e) {
+            console.error(e);
+            await showDialog('公開に失敗しました: ' + (e && e.message ? e.message : e));
+        }
+    } finally {
+        if (!busyHeld) qzEndBusy(busyKey, btn);
     }
 }
 
@@ -880,6 +1020,12 @@ function qzRenderStudentList() {
             card.appendChild(cls);
         }
         card.appendChild(qzStatusBadge(quiz));
+        if (quiz.resultsPublished) {
+            const pub = document.createElement('span');
+            pub.className = 'text-xs bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full';
+            pub.textContent = '結果公開済み';
+            card.appendChild(pub);
+        }
         const spacer = document.createElement('span');
         spacer.className = 'flex-grow';
         card.appendChild(spacer);
@@ -902,23 +1048,36 @@ function qzRenderStudentList() {
                 reviewBtn.addEventListener('click', () => qzOpenReview(quiz.id));
                 card.appendChild(reviewBtn);
             } else if (quiz.resultsPublished) {
+                // 結果自体は公開済みで、この生徒の採点結果が無い (未採点) 状態
                 const wait = document.createElement('span');
                 wait.className = 'text-xs text-gray-400';
-                wait.textContent = 'まだ公開されていません';
+                wait.textContent = '採点結果がまだありません';
                 card.appendChild(wait);
+                const reviewBtn = document.createElement('button');
+                reviewBtn.type = 'button';
+                reviewBtn.className = 'gb-btn gb-btn-sm';
+                reviewBtn.textContent = '見直し';
+                reviewBtn.addEventListener('click', () => qzOpenReview(quiz.id));
+                card.appendChild(reviewBtn);
             } else {
                 const wait = document.createElement('span');
                 wait.className = 'text-xs text-gray-400';
                 wait.textContent = '結果は公開後に見られます';
                 card.appendChild(wait);
             }
-        } else if (quiz.status === 'open') {
+        } else if (quiz.status === 'open' && !quiz.resultsPublished) {
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700';
             btn.textContent = '回答する';
             btn.addEventListener('click', () => qzOpenTake(quiz.id));
             card.appendChild(btn);
+        } else if (quiz.resultsPublished) {
+            // 結果公開済みのテストには回答できない (正解を見た後の回答を防ぐ)
+            const closed = document.createElement('span');
+            closed.className = 'text-xs text-gray-400';
+            closed.textContent = '結果公開済みのため回答できません（未回答）';
+            card.appendChild(closed);
         } else {
             const closed = document.createElement('span');
             closed.className = 'text-xs text-gray-400';
@@ -929,9 +1088,20 @@ function qzRenderStudentList() {
     });
 }
 
-function qzOpenTake(quizId) {
+async function qzOpenTake(quizId) {
     const quiz = qzQuizzes.find(q => q.id === quizId);
-    if (!quiz || quiz.status !== 'open' || qzMyAnswers[quizId]) return;
+    if (!quiz || qzMyAnswers[quizId]) return;
+    // 一覧表示後に公開・締め切りされた場合に備え、ここでも確認する
+    if (quiz.resultsPublished) {
+        await showDialog('このテストは結果が公開済みのため、回答できません。');
+        await qzLoadStudentData();
+        return;
+    }
+    if (quiz.status !== 'open') {
+        await showDialog('このテストは受付が終了しています。');
+        await qzLoadStudentData();
+        return;
+    }
     qzTaking = quiz;
     document.getElementById('qz-take-title').textContent = quiz.title || '(タイトルなし)';
     const body = document.getElementById('qz-take-body');
@@ -971,52 +1141,67 @@ function qzCloseTake() {
 }
 
 async function qzSubmitAnswers() {
-    const quiz = qzTaking;
-    if (!quiz) return;
-    const answers = [];
-    for (let qi = 0; qi < (quiz.questions || []).length; qi++) {
-        const checked = document.querySelector('input[name="qz-take-' + qi + '"]:checked');
-        if (!checked) { await showDialog('問題 ' + (qi + 1) + ' が未回答です。すべて回答してください。'); return; }
-        answers.push(parseInt(checked.value, 10));
-    }
-    if (!await showConfirm('回答を送信しますか？送信は1回だけで、あとから変更できません。')) return;
+    const btn = document.getElementById('qz-submit-btn');
+    if (!qzBeginBusy('submit', btn)) return;
     try {
-        // 二重送信の最終確認 (受付状態も合わせて再確認する)
-        const quizDoc = await db.collection('quizzes').doc(quiz.id).get();
-        if (!quizDoc.exists || quizDoc.data().status !== 'open') {
-            await showDialog('このテストは受付が終了しています。');
+        const quiz = qzTaking;
+        if (!quiz) return;
+        // 結果公開済みのテストには回答できない (正解を見た後の回答を防ぐ)
+        if (quiz.resultsPublished) {
+            await showDialog('このテストは結果が公開済みのため、回答できません。');
             qzCloseTake();
             await qzLoadStudentData();
             return;
         }
-        const dup = await db.collection('quizAnswers')
-            .where('quizId', '==', quiz.id)
-            .where('studentId', '==', qzUser.uid)
-            .limit(1).get();
-        if (!dup.empty) {
-            await showDialog('すでに回答済みです。');
-            qzCloseTake();
-            await qzLoadStudentData();
-            return;
+        const answers = [];
+        for (let qi = 0; qi < (quiz.questions || []).length; qi++) {
+            const checked = document.querySelector('input[name="qz-take-' + qi + '"]:checked');
+            if (!checked) { await showDialog('問題 ' + (qi + 1) + ' が未回答です。すべて回答してください。'); return; }
+            answers.push(parseInt(checked.value, 10));
         }
-        const cls = qzClasses.find(c => c.id === quiz.classId);
-        const ref = await db.collection('quizAnswers').add({
-            quizId: quiz.id,
-            classId: quiz.classId,
-            schoolId: quiz.schoolId || (cls && cls.schoolId) || qzProfile.schoolId || null,
-            tenantId: quiz.tenantId || (cls && cls.tenantId) || qzProfile.tenantId || null,
-            studentId: qzUser.uid,
-            studentName: qzProfile.name || '',
-            answers: answers,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp()
-        });
-        qzMyAnswers[quiz.id] = { id: ref.id, quizId: quiz.id, answers: answers };
-        qzCloseTake();
-        qzRenderStudentList();
-        await showDialog('回答を送信しました');
-    } catch (e) {
-        console.error(e);
-        await showDialog('送信に失敗しました: ' + (e && e.message ? e.message : e));
+        if (!await showConfirm('回答を送信しますか？送信は1回だけで、あとから変更できません。')) return;
+        try {
+            // 二重送信の最終確認 (受付状態・結果公開も合わせて再確認する)
+            const quizDoc = await db.collection('quizzes').doc(quiz.id).get();
+            if (!quizDoc.exists || quizDoc.data().status !== 'open' || quizDoc.data().resultsPublished) {
+                await showDialog(quizDoc.exists && quizDoc.data().resultsPublished
+                    ? 'このテストは結果が公開済みのため、回答できません。'
+                    : 'このテストは受付が終了しています。');
+                qzCloseTake();
+                await qzLoadStudentData();
+                return;
+            }
+            const dup = await db.collection('quizAnswers')
+                .where('quizId', '==', quiz.id)
+                .where('studentId', '==', qzUser.uid)
+                .limit(1).get();
+            if (!dup.empty) {
+                await showDialog('すでに回答済みです。');
+                qzCloseTake();
+                await qzLoadStudentData();
+                return;
+            }
+            const cls = qzClasses.find(c => c.id === quiz.classId);
+            const ref = await db.collection('quizAnswers').add({
+                quizId: quiz.id,
+                classId: quiz.classId,
+                schoolId: quiz.schoolId || (cls && cls.schoolId) || qzProfile.schoolId || null,
+                tenantId: quiz.tenantId || (cls && cls.tenantId) || qzProfile.tenantId || null,
+                studentId: qzUser.uid,
+                studentName: qzProfile.name || '',
+                answers: answers,
+                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+            qzMyAnswers[quiz.id] = { id: ref.id, quizId: quiz.id, answers: answers };
+            qzCloseTake();
+            qzRenderStudentList();
+            await showDialog('回答を送信しました');
+        } catch (e) {
+            console.error(e);
+            await showDialog('送信に失敗しました: ' + (e && e.message ? e.message : e));
+        }
+    } finally {
+        qzEndBusy('submit', btn);
     }
 }
 
@@ -1037,7 +1222,8 @@ function qzOpenReview(quizId) {
     } else {
         const note = document.createElement('p');
         note.className = 'text-sm text-gray-400';
-        note.textContent = '点数はまだ公開されていません。';
+        // 結果自体は公開済みで、この生徒の採点結果が無い (未採点) 状態
+        note.textContent = 'あなたの採点結果はまだありません。先生が採点すると点数が表示されます。';
         body.appendChild(note);
     }
     const correct = Array.isArray(quiz.publishedAnswers) ? quiz.publishedAnswers : null;

@@ -997,27 +997,76 @@ function collapseEl(node,label){if(!node||node.dataset.gbCollapsed)return null;n
  node.parentNode.insertBefore(d,node);d.appendChild(node);return d;}
 function menuify(containerId,keepTexts){
  var c=document.getElementById(containerId);if(!c)return;
+ // 冪等化: 同じコンテナへの再呼び出しでは observer を増やさず、
+ // keepTexts を更新して既存メニューへ再適用するだけにする。
+ if(c.__gbMenuifyProcess){c.__gbKeepTexts=(keepTexts||[]).slice();c.__gbMenuifyProcess();return;}
+ c.__gbKeepTexts=(keepTexts||[]).slice();
+ var processing=false;
+ function norm(s){return (s||'').replace(/\s+/g,' ').trim();}
+ // keep判定は完全一致のみ。部分一致だと「確認」が「管理者確認済み」等、
+ // 「設定」が「DM設定」等に誤一致して残すボタンを取り違える。
+ function matchesKeep(b,k){k=norm(k);return !!k&&(norm(b.textContent)===k||norm(b.title)===k||norm(b.getAttribute&&b.getAttribute('aria-label'))===k);}
+ function ownRow(node){return node.closest?node.closest('tr,li'):null;}
  function process(){
+  if(processing)return;processing=true;
+  try{
   c.querySelectorAll('tr,li').forEach(function(row){
-   if(row.dataset.gbMenu)return;
-   var btns=Array.prototype.slice.call(row.querySelectorAll('button')).filter(function(b){return !b.closest('details.gb-rowmenu');});
-   if(btns.length<2)return;
+   // この行に属するボタンだけを対象にする（入れ子の行のボタンを二重に数えない。
+   // 折りたたみ details 内のボタンも引き抜かない）。
+   var all=Array.prototype.slice.call(row.querySelectorAll('button')).filter(function(b){
+    if(ownRow(b)!==row)return false;
+    var det=b.closest('details');
+    return !det||det.classList.contains('gb-rowmenu');
+   });
+   if(all.length<2)return;
    var keep=null;
-   for(var i=0;i<keepTexts.length&&!keep;i++){keep=btns.find(function(b){return b.textContent.indexOf(keepTexts[i])>=0||(b.title&&b.title.indexOf(keepTexts[i])>=0);});}
-   var rest=btns.filter(function(b){return b!==keep;});
+   for(var i=0;i<c.__gbKeepTexts.length&&!keep;i++){
+    keep=all.find(function(b){return matchesKeep(b,c.__gbKeepTexts[i]);})||null;
+   }
+   var rest=all.filter(function(b){return b!==keep;});
    if(!rest.length)return;
-   row.dataset.gbMenu='1';
-   var d=el('details','gb-rowmenu');d.appendChild(el('summary','','…'));
-   var body=el('div','gb-menu-body');
+   // 既存メニューを再利用する。行の innerHTML 再描画でメニューが消えた場合は
+   // 新規作成し、後から追加されたボタンは既存メニューへ取り込む。
+   // （旧実装は row.dataset.gbMenu で打ち切っていたため、再描画後の行が
+   //   メニュー化されなかったり、追加ボタンがメニュー外に増殖したりした）
+   var menus=Array.prototype.slice.call(row.querySelectorAll('details.gb-rowmenu')).filter(function(m){return ownRow(m)===row;});
+   var d=menus[0]||null, body=d?d.querySelector('.gb-menu-body'):null;
+   if(d&&!body){body=el('div','gb-menu-body');d.appendChild(body);}
+   // 二重化したメニューがあればボタンを先頭へ寄せて余分を取り除く
+   menus.slice(1).forEach(function(extra){
+    Array.prototype.slice.call(extra.querySelectorAll('button')).forEach(function(b){if(b!==keep)body.appendChild(b);});
+    extra.remove();
+   });
+   if(!d){
+    d=el('details','gb-rowmenu');d.appendChild(el('summary','','…'));
+    body=el('div','gb-menu-body');d.appendChild(body);
+    d.addEventListener('click',function(e){if(e.target.tagName==='BUTTON')setTimeout(function(){d.open=false;},0);});
+   }
+   // ボタンをメニューへ移す前に元の置き場所を覚える。移した後では
+   // rest[0].parentNode がメニュー本体になり、そこへメニュー自身を
+   // appendChild すると循環参照で例外になる（keep無し行の旧バグ）。
+   var origParent=null;
+   rest.forEach(function(b){if(!origParent&&b.parentNode&&b.parentNode!==body&&!b.closest('details.gb-rowmenu'))origParent=b.parentNode;});
    var danger=rest.filter(function(b){return /削除|緊急停止/.test(b.textContent);});
    var normal=rest.filter(function(b){return danger.indexOf(b)<0;});
-   normal.forEach(function(b){body.appendChild(b);});
-   if(danger.length){if(normal.length)body.appendChild(el('div','gb-menu-sep'));danger.forEach(function(b){b.style.color='#dc2626';body.appendChild(b);});}
-   d.appendChild(body);
-   (keep?keep.parentNode:rest[0].parentNode||row).appendChild(d);
-   d.addEventListener('click',function(e){if(e.target.tagName==='BUTTON')setTimeout(function(){d.open=false;},0);});
+   normal.forEach(function(b){if(b.parentNode!==body)body.appendChild(b);});
+   if(danger.length){
+    if(normal.length&&!body.querySelector('.gb-menu-sep'))body.appendChild(el('div','gb-menu-sep'));
+    danger.forEach(function(b){if(b.style.color!=='rgb(220, 38, 38)')b.style.color='#dc2626';if(b.parentNode!==body)body.appendChild(b);});
+   }
+   // keep がメニュー内に入っていたら外へ戻す（keepTexts 変更時の再適用）
+   if(keep&&keep.closest('details.gb-rowmenu')===d){
+    if(d.parentNode)d.parentNode.insertBefore(keep,d);
+   }
+   var cells=row.querySelectorAll('td');
+   var anchor=(keep&&keep.parentNode)?keep.parentNode:(d.parentNode||origParent||(cells.length?cells[cells.length-1]:row));
+   // 既に正しい場所にある場合は DOM を触らない（observer の無限発火防止）
+   if(d.parentNode!==anchor)anchor.appendChild(d);
+   row.dataset.gbMenu='1';
   });
+  }finally{processing=false;}
  }
+ c.__gbMenuifyProcess=process;
  process();
  new MutationObserver(function(){process();}).observe(c,{childList:true,subtree:true});
 }
@@ -1056,10 +1105,15 @@ var head2=el('div','flex flex-wrap gap-2 mb-4');
 var b2=el('button','px-4 py-2 rounded bg-blue-600 text-white font-bold','＋ 管理者を追加');
 head2.appendChild(b2);panels.admins.appendChild(head2);
 if(adminList)panels.admins.appendChild(adminList);
+// 作成フォームは初期表示で見えないよう hidden の退避先へ移す
+// （旧実装はカードをどこへも移さず container 直下に残していたため常時表示だった）
+var stash=el('div','hidden');stash.id='gb-super-form-stash';document.body.appendChild(stash);
+if(createTenant)stash.appendChild(createTenant);
+if(addAdmin)stash.appendChild(addAdmin);
 var modal=el('div','gb-modal hidden');modal.id='gb-super-modal';
 modal.innerHTML='<div class="gb-modal-box"><div class="flex justify-between items-center mb-4"><h2 class="text-xl font-bold" id="gb-super-modal-title"></h2><button class="text-2xl" onclick="document.getElementById(\'gb-super-modal\').classList.add(\'hidden\')">&times;</button></div><div id="gb-super-modal-body"></div></div>';
 document.body.appendChild(modal);
-function openModal(card,title){modal.querySelector('#gb-super-modal-title').textContent=title;var body=modal.querySelector('#gb-super-modal-body');body.innerHTML='';if(card)body.appendChild(card);modal.classList.remove('hidden');}
+function openModal(card,title){modal.querySelector('#gb-super-modal-title').textContent=title;var body=modal.querySelector('#gb-super-modal-body');Array.prototype.slice.call(body.children).forEach(function(ch){stash.appendChild(ch);});if(card)body.appendChild(card);modal.classList.remove('hidden');}
 b1.onclick=function(){openModal(createTenant,'テナントを追加（管理者も同時作成）');};
 b2.onclick=function(){openModal(addAdmin,'既存テナントへ管理者を追加');};
 U.menuify('tenant-list',['AI設定']);

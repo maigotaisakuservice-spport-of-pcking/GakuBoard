@@ -45,6 +45,10 @@
 //    (role 'parent') 対応を撤去した。保護者の招待が残っていてもプロフィールは
 //    作成せず、既存の保護者アカウントでログインした場合は終了の案内を表示して
 //    サインアウトする。保護者は生徒のアカウントから子どもの情報を見る運用に変更。
+// 9. 認証処理の同時実行防止: ログイン/登録/Google/Microsoft/確認メール
+//    再送/パスワード再設定は実行中フラグで排他し、全認証ボタンを無効化して
+//    finally で復帰する（hCaptcha ゲートは復帰時に再適用）。
+//    ログイン/登録/確認案内/再設定セクションは排他表示（login.html）。
 // ============================================================
 
 // ------------------------------------------------------------
@@ -125,8 +129,69 @@ function hideAuthInfo() {
 }
 
 // ------------------------------------------------------------
-// 処理中表示（ボタン無効化）
+// 処理中表示（ボタン無効化）と同時実行防止
+// ログイン / 登録 / Google / Microsoft / 確認メール再送 / パスワード再設定は
+// どれか1つでも実行中なら他を開始しない（二重クリック・Enter 連打・
+// 別ボタンの連打で signIn やメール送信が並行実行されるのを防ぐ）。
+// 実行中は認証系ボタンをすべて無効化し、終了時 (finally) に復帰する。
+// 復帰時は hCaptcha ゲートを再適用するため、ロボット認証が必須で
+// 未完了の間はゲート対象ボタンが押せる状態に戻ることはない。
 // ------------------------------------------------------------
+var AUTH_ACTION_BUTTON_IDS = [
+    'login-btn', 'register-btn', 'google-btn', 'microsoft-btn',
+    'verify-resend-btn', 'reset-btn', 'other-methods-toggle'
+];
+var _authOperationInProgress = false;
+var _authNavigatingAway = false;
+
+function isAuthOperationInProgress() {
+    return _authOperationInProgress;
+}
+
+function authActionButtons() {
+    var buttons = [];
+    for (var i = 0; i < AUTH_ACTION_BUTTON_IDS.length; i++) {
+        var button = document.getElementById(AUTH_ACTION_BUTTON_IDS[i]);
+        if (button) buttons.push(button);
+    }
+    return buttons;
+}
+
+// 認証処理の開始を試みる。既に実行中なら false を返し、呼び出し側は何もしない。
+function beginAuthOperation(button) {
+    if (_authOperationInProgress) return false;
+    _authOperationInProgress = true;
+    var buttons = authActionButtons();
+    for (var i = 0; i < buttons.length; i++) {
+        buttons[i].disabled = true;
+    }
+    if (button) {
+        if (!button.dataset.originalText) {
+            button.dataset.originalText = button.textContent;
+        }
+        button.disabled = true;
+        button.textContent = '処理中…';
+    }
+    return true;
+}
+
+// 認証処理の終了（finally から必ず呼ぶ）。画面遷移が始まっている場合は
+// 遷移完了までの間も再実行できないよう無効化したままにする。
+function endAuthOperation(button) {
+    if (button && button.dataset.originalText) {
+        button.textContent = button.dataset.originalText;
+    }
+    if (_authNavigatingAway) return;
+    _authOperationInProgress = false;
+    var buttons = authActionButtons();
+    for (var i = 0; i < buttons.length; i++) {
+        buttons[i].disabled = false;
+    }
+    // hCaptcha 未完了なら、認証系ボタンは再度ゲートで閉じる
+    refreshCaptchaGate();
+}
+
+// 互換用（従来の単一ボタン無効化）。新規コードは begin/endAuthOperation を使う。
 function setAuthBusy(button, busy) {
     if (!button) return;
     if (busy) {
@@ -140,7 +205,6 @@ function setAuthBusy(button, busy) {
         if (button.dataset.originalText) {
             button.textContent = button.dataset.originalText;
         }
-        // hCaptcha 未完了なら、認証系ボタンは再度ゲートで閉じる
         refreshCaptchaGate();
     }
 }
@@ -290,13 +354,25 @@ function refreshCaptchaGate() {
     var required = captchaRequired();
     var section = document.getElementById('captcha-section');
     if (section) {
-        section.classList.toggle('hidden', !required);
-        section.classList.toggle('flex', required);
+        // 確認案内・再設定セクション表示中はロボット認証欄を出さない
+        // （ゲート対象のログイン/登録ボタン自体が表示されていないため。
+        // ログイン/登録へ戻った時点でこの関数が再び表示を判定する）。
+        var loginSection = document.getElementById('login-section');
+        var registerSection = document.getElementById('register-section');
+        var authSectionVisible = (!loginSection && !registerSection)
+            || (loginSection && !loginSection.classList.contains('hidden'))
+            || (registerSection && !registerSection.classList.contains('hidden'));
+        var showSection = required && authSectionVisible;
+        section.classList.toggle('hidden', !showSection);
+        section.classList.toggle('flex', showSection);
     }
     var buttons = document.querySelectorAll('[data-captcha-gate]');
     for (var i = 0; i < buttons.length; i++) {
-        // 処理中表示のボタンは setAuthBusy 側で管理するのでここでは触らない
-        if (buttons[i].textContent === '処理中…') continue;
+        // 認証処理の実行中は、ゲート条件を満たしていても押せる状態に戻さない
+        if (_authOperationInProgress) {
+            buttons[i].disabled = true;
+            continue;
+        }
         buttons[i].disabled = required && !_captchaVerified;
     }
 }
@@ -433,15 +509,36 @@ function isPasswordProviderUser(user) {
         && user.providerData.some(function (p) { return p && p.providerId === 'password'; }));
 }
 
-// メール確認案内＋再送ボタンを表示する（login.html の #verify-section）
+// メール確認案内＋再送ボタンを表示する（login.html の #verify-section）。
+// ログイン / 登録 / 確認案内 / 再設定は排他表示とし、確認案内を出すときは
+// 他のセクションを必ず隠す（login.html の showAuthSection に委ね、
+// 無い画面ではここで同じ排他処理を行う）。
 function showVerificationNotice() {
-    var section = document.getElementById('verify-section');
-    if (section) section.classList.remove('hidden');
+    if (typeof showAuthSection === 'function') {
+        showAuthSection('verify');
+    } else {
+        var sectionIds = ['login-section', 'register-section', 'verify-section', 'reset-section'];
+        for (var i = 0; i < sectionIds.length; i++) {
+            var section = document.getElementById(sectionIds[i]);
+            if (section) section.classList.toggle('hidden', sectionIds[i] !== 'verify-section');
+        }
+        refreshCaptchaGate();
+    }
     showAuthInfo('確認メールを送りました。メール内のリンクを開いてからログインしてください。');
 }
 
 // 確認メールの再送（未確認でログインした状態で押す）
 async function handleResendVerification() {
+    var button = document.getElementById('verify-resend-btn');
+    if (!beginAuthOperation(button)) return;
+    try {
+        await handleResendVerificationInner();
+    } finally {
+        endAuthOperation(button);
+    }
+}
+
+async function handleResendVerificationInner() {
     var button = document.getElementById('verify-resend-btn');
     hideAuthError();
     hideAuthInfo();
@@ -451,7 +548,6 @@ async function handleResendVerification() {
         return;
     }
     try {
-        setAuthBusy(button, true);
         if (typeof user.reload === 'function') { try { await user.reload(); } catch (e) { /* 再送は続ける */ } }
         if (user.emailVerified) {
             showAuthInfo('メールアドレスの確認は完了しています。もう一度ログインしてください。');
@@ -462,8 +558,6 @@ async function handleResendVerification() {
     } catch (error) {
         console.error('Resend verification failed:', error);
         showAuthError('確認メールの再送に失敗しました: ' + authErrorMessageJa(error));
-    } finally {
-        setAuthBusy(button, false);
     }
 }
 
@@ -490,6 +584,16 @@ async function syncPublicProfile(user, profile, schoolIdOverride) {
 // Login with Email/Password（既存ユーザー用）
 // ------------------------------------------------------------
 async function handleLogin() {
+    var button = document.getElementById('login-btn');
+    if (!beginAuthOperation(button)) return;
+    try {
+        await handleLoginInner();
+    } finally {
+        endAuthOperation(button);
+    }
+}
+
+async function handleLoginInner() {
     var emailInput = document.getElementById('email');
     var passwordInput = document.getElementById('password');
     var button = document.getElementById('login-btn');
@@ -510,7 +614,6 @@ async function handleLogin() {
     if (!checkCaptchaOrWarn()) return;
 
     try {
-        setAuthBusy(button, true);
         await auth.signInWithEmailAndPassword(email, password);
         recordAuthSuccess();
         await redirectBasedOnRole(false);
@@ -520,8 +623,6 @@ async function handleLogin() {
         showAuthError('ログインに失敗しました: ' + authErrorMessageJa(error)
             + (captchaJustShown ? ' ロボット認証が表示されました。完了してから再度お試しください。' : ''));
         resetCaptcha();
-    } finally {
-        setAuthBusy(button, false);
     }
 }
 
@@ -529,6 +630,16 @@ async function handleLogin() {
 // 新規登録（メール+パスワード、招待必須）
 // ------------------------------------------------------------
 async function handleRegister() {
+    var button = document.getElementById('register-btn');
+    if (!beginAuthOperation(button)) return;
+    try {
+        await handleRegisterInner();
+    } finally {
+        endAuthOperation(button);
+    }
+}
+
+async function handleRegisterInner() {
     var nameInput = document.getElementById('reg-name');
     var emailInput = document.getElementById('reg-email');
     var passwordInput = document.getElementById('reg-password');
@@ -557,7 +668,6 @@ async function handleRegister() {
     var createdUser = null;
     var verificationSent = false;
     try {
-        setAuthBusy(button, true);
 
         // 1. アカウントを先に作成し、認証後に招待を確認する
         //    （未認証で whitelist を読める前提に依存しないため）。
@@ -614,8 +724,6 @@ async function handleRegister() {
         showAuthError('登録に失敗しました: ' + authErrorMessageJa(error)
             + (captchaJustShownOnError ? ' ロボット認証が表示されました。完了してから再度お試しください。' : ''));
         resetCaptcha();
-    } finally {
-        setAuthBusy(button, false);
     }
 }
 
@@ -623,12 +731,20 @@ async function handleRegister() {
 // Login with Google / Microsoft（共通処理）
 // ------------------------------------------------------------
 async function handleOAuthLogin(provider, providerLabel, button) {
+    if (!beginAuthOperation(button)) return;
+    try {
+        await handleOAuthLoginInner(provider, providerLabel, button);
+    } finally {
+        endAuthOperation(button);
+    }
+}
+
+async function handleOAuthLoginInner(provider, providerLabel, button) {
     hideAuthError();
     hideAuthInfo();
     if (!checkCaptchaOrWarn()) return;
 
     try {
-        setAuthBusy(button, true);
         await auth.signInWithPopup(provider);
         recordAuthSuccess();
         // プロフィールが無い場合は招待を確認する。招待が無ければアカウント自体を削除する。
@@ -638,8 +754,6 @@ async function handleOAuthLogin(provider, providerLabel, button) {
         console.error(providerLabel + " Login failed:", error);
         showAuthError(providerLabel + 'ログインに失敗しました: ' + authErrorMessageJa(error));
         resetCaptcha();
-    } finally {
-        setAuthBusy(button, false);
     }
 }
 
@@ -659,6 +773,16 @@ async function handleMicrosoftLogin() {
 // パスワード再設定
 // ------------------------------------------------------------
 async function handlePasswordReset() {
+    var button = document.getElementById('reset-btn');
+    if (!beginAuthOperation(button)) return;
+    try {
+        await handlePasswordResetInner();
+    } finally {
+        endAuthOperation(button);
+    }
+}
+
+async function handlePasswordResetInner() {
     var emailInput = document.getElementById('reset-email');
     var loginEmailInput = document.getElementById('email');
     var button = document.getElementById('reset-btn');
@@ -677,14 +801,11 @@ async function handlePasswordReset() {
     }
 
     try {
-        setAuthBusy(button, true);
         await auth.sendPasswordResetEmail(email);
         showAuthInfo('パスワード再設定用のメールを送信しました。メール内のリンクから新しいパスワードを設定してください。');
     } catch (error) {
         console.error("Password reset failed:", error);
         showAuthError('パスワード再設定メールの送信に失敗しました: ' + authErrorMessageJa(error));
-    } finally {
-        setAuthBusy(button, false);
     }
 }
 
@@ -769,19 +890,19 @@ async function redirectBasedOnRole(deleteUninvited) {
 
         switch (role) {
             case 'super_admin':
-                window.location.href = 'super-admin.html';
+                _authNavigatingAway = true; window.location.href = 'super-admin.html';
                 break;
             case 'tenant_admin':
-                window.location.href = 'tenant-admin.html';
+                _authNavigatingAway = true; window.location.href = 'tenant-admin.html';
                 break;
             case 'school_admin':
-                window.location.href = 'school-admin.html';
+                _authNavigatingAway = true; window.location.href = 'school-admin.html';
                 break;
             case 'teacher':
-                window.location.href = 'teacher-dashboard.html';
+                _authNavigatingAway = true; window.location.href = 'teacher-dashboard.html';
                 break;
             case 'student':
-                window.location.href = 'student-dashboard.html';
+                _authNavigatingAway = true; window.location.href = 'student-dashboard.html';
                 break;
             default:
                 // parent・不明ロールは上の共通チェックで弾かれるため通常ここには来ない
@@ -890,7 +1011,7 @@ async function forceSignOutWithCleanup(message, options) {
     try {
         if (message) sessionStorage.setItem('gb-auth-flash', message);
     } catch (e) { /* 理由表示は補助。遷移は続ける */ }
-    window.location.href = 'login.html';
+    _authNavigatingAway = true; window.location.href = 'login.html';
     return true;
 }
 
@@ -913,7 +1034,7 @@ async function handleLogout() {
         return;
     }
     await clearLocalUserData();
-    window.location.href = 'login.html';
+    _authNavigatingAway = true; window.location.href = 'login.html';
 }
 
 // ------------------------------------------------------------

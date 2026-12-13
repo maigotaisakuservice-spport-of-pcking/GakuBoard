@@ -213,6 +213,29 @@ let lastMarkReadAt = 0;
 let currentMessages = [];       // {id, data} の配列 (描画・検索・ピンの元)
 let msgLimit = 100;
 let announceOnly = false;
+// お知らせのみフィルタの切替を一元化する。有効な間は一覧上部に
+// バー (解除ボタン付き) を出し、メニュー項目にも表示中であることを
+// 示す。チャンネル・画面遷移時は gtResetAnnounceFilter で必ず解除する
+// (フィルタが残ったまま別チャンネルを開くと一覧が空に見えるため)。
+function gtSetAnnounceOnly(on) {
+    announceOnly = on === true;
+    const btn = document.getElementById('btn-announce-only');
+    if (btn) {
+        btn.classList.toggle('bg-amber-100', announceOnly);
+        btn.classList.toggle('border-amber-300', announceOnly);
+        btn.setAttribute('aria-pressed', announceOnly ? 'true' : 'false');
+        btn.textContent = announceOnly ? '📢 お知らせのみ（表示中）' : 'お知らせのみ';
+    }
+    const bar = document.getElementById('announce-filter-bar');
+    if (bar) {
+        bar.classList.toggle('hidden', !announceOnly);
+        bar.classList.toggle('flex', announceOnly);
+    }
+}
+function gtResetAnnounceFilter() {
+    if (announceOnly) gtSetAnnounceOnly(false);
+    else gtSetAnnounceOnly(false); // 表示側の残留も確実に消す
+}
 let replyTarget = null;         // {id, senderName, text}
 let pendingMentions = {};      // name -> uid (補完で選んだメンション)
 let pendingChannelSelect = null; // {chanId, msgId} (ブックマーク/ディープリンク用)
@@ -1164,6 +1187,7 @@ function gtInitDeepLink() {
 }
 
 function enterGroup(groupId, groupName) {
+    gtResetAnnounceFilter();
     isDmMode = false;
     isInvitedMode = false;
     gtDmPartnerUid = null;
@@ -1184,6 +1208,7 @@ function enterGroup(groupId, groupName) {
 }
 
 function exitGroup() {
+    gtResetAnnounceFilter();
     gtClearTyping();
     gtCloseSidePanel();
     currentGroupId = null;
@@ -1444,6 +1469,8 @@ async function deleteChannel(id) {
 }
 
 function selectChannel(chanId, chanName) {
+    // チャンネル遷移でお知らせのみフィルタを持ち越さない
+    gtResetAnnounceFilter();
     // 切り替え前に下書きを保存し、入力中表示を消す
     gtSaveDraft();
     gtClearTyping();
@@ -1643,7 +1670,7 @@ function renderMessages() {
 
     container.innerHTML = '';
     if (filtered.length === 0) {
-        container.innerHTML = `<p class="text-center py-10 text-gray-400">${announceOnly ? 'お知らせはありません' : 'メッセージがありません'}</p>`;
+        container.innerHTML = `<p class="text-center py-10 text-gray-400">${announceOnly ? 'お知らせはありません（お知らせのみ表示中です。上の「解除してすべて表示」で全件に戻ります）' : 'メッセージがありません'}</p>`;
         renderPinnedBar();
         return;
     }
@@ -2890,13 +2917,19 @@ function initComposer() {
         document.getElementById('search-input').value = '';
     });
 
-    // お知らせのみ表示 (強化11)
-    document.getElementById('btn-announce-only').addEventListener('click', (e) => {
-        announceOnly = !announceOnly;
-        e.currentTarget.classList.toggle('bg-amber-100', announceOnly);
-        e.currentTarget.classList.toggle('border-amber-300', announceOnly);
+    // お知らせのみ表示 (強化11)。有効表示バーと解除ボタンも連動させる
+    document.getElementById('btn-announce-only').addEventListener('click', () => {
+        gtSetAnnounceOnly(!announceOnly);
         renderMessages();
     });
+    const announceClearBtn = document.getElementById('btn-announce-filter-clear');
+    if (announceClearBtn) {
+        announceClearBtn.addEventListener('click', () => {
+            gtSetAnnounceOnly(false);
+            renderMessages();
+        });
+    }
+    gtSetAnnounceOnly(announceOnly);
 
     // パネル類
     document.getElementById('btn-bookmarks').addEventListener('click', renderBookmarksPanel);

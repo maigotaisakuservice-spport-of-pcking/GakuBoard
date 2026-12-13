@@ -130,6 +130,8 @@ auth.onAuthStateChanged(async user => {
         if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
         isTeacher = userData.role === 'teacher' || userData.role === 'school_admin' || userData.role === 'tenant_admin' || userData.role === 'super_admin';
         isCamOn = isTeacher;
+        // 参加直後から自分のタイルにカメラ状態を表示する (生徒はOFF表示)
+        updateLocalPreview();
         // 会議の全員終了はホスト/先生・管理者のみ (ルール上も meetings 文書の
         // update は先生・学校管理者・テナント管理者・スーパー管理者に限られる)
         if (isTeacher) {
@@ -151,6 +153,47 @@ async function rejectMeetingProfile(message) {
     }
     try { await auth.signOut(); } catch (e) { /* 遷移は続ける */ }
     window.location.href = 'login.html';
+}
+
+// 自分の映像タイルの初期表示・状態表示を実状態に合わせる。
+// 生徒はカメラOFFで参加する設計のため、参加直後は真っ黒なタイルではなく
+// 「カメラはオフです」を表示し、カメライボタンもOFF状態に合わせる。
+// カメラ/画面共有の映像トラックがあるときはローカル映像を表示する。
+function updateLocalPreview() {
+    const videoEl = document.getElementById('local-video');
+    const note = document.getElementById('local-cam-off-note');
+    if (videoEl && myStream && videoEl.srcObject !== myStream) {
+        videoEl.srcObject = myStream;
+    }
+    const hasVideo = !!(myStream && myStream.getVideoTracks().some(t => t.readyState === 'live'));
+    if (note) {
+        // カメラ・マイク自体が使えない案内 (local-no-media) と重ねない
+        const noMedia = document.getElementById('local-no-media');
+        note.classList.toggle('hidden', hasVideo || !!noMedia);
+        if (!hasVideo && !noMedia) {
+            const title = document.getElementById('local-cam-off-title');
+            const sub = document.getElementById('local-cam-off-sub');
+            if (isCamOn) {
+                if (title) title.textContent = 'カメラを準備しています…';
+                if (sub) sub.textContent = '映像が表示されるまでお待ちください';
+            } else {
+                if (title) title.textContent = 'カメラはオフです';
+                if (sub) sub.textContent = '下の「カメラ」ボタンでオンにできます';
+            }
+        }
+    }
+    if (videoEl && hasVideo) {
+        videoEl.style.display = '';
+        const playPromise = videoEl.play && videoEl.play();
+        if (playPromise && playPromise.catch) playPromise.catch(() => {});
+    }
+    // カメライボタンの見た目も初期状態から合わせる (画面共有中は触らない)
+    if (!isSharing) {
+        const btn = document.getElementById('btn-cam');
+        const icon = document.getElementById('icon-cam');
+        if (btn) btn.classList.toggle('bg-red-600', !isCamOn);
+        if (icon) icon.innerHTML = isCamOn ? '<i class="fa-solid fa-video"></i>' : '<i class="fa-solid fa-video-slash"></i>';
+    }
 }
 
 async function init() {
@@ -179,6 +222,7 @@ async function init() {
         // Reduced resolution for scalability
         myStream = await acquireLocalStream();
         document.getElementById('local-video').srcObject = myStream;
+        updateLocalPreview();
         attachAudioMonitor('local', myStream);
     } catch (e) {
         console.warn("Media failed", e);
@@ -193,6 +237,7 @@ async function init() {
             note.textContent = 'カメラ・マイクが利用できません（音声のみで参加します）';
             container.insertBefore(note, container.firstChild);
         }
+        updateLocalPreview();
     }
 
     peer = new Peer({ host: '0.peerjs.com', port: 443, secure: true });
@@ -839,7 +884,7 @@ async function toggleCam() {
             const videoTrack = videoStream.getVideoTracks()[0];
             if (myStream) myStream.addTrack(videoTrack);
             else myStream = videoStream; // メディア取得に失敗した環境 (myStream === null) では新しいストリーム自体を採用する
-        } catch(e) { isCamOn = false; return showDialog("カメラを起動できません"); }
+        } catch(e) { isCamOn = false; updateLocalPreview(); return showDialog("カメラを起動できません"); }
     } else {
         if (myStream) myStream.getVideoTracks().forEach(t => { t.stop(); myStream.removeTrack(t); });
     }
@@ -856,6 +901,7 @@ async function toggleCam() {
     }
     document.getElementById('btn-cam').classList.toggle('bg-red-600', !isCamOn);
     document.getElementById('icon-cam').innerHTML = isCamOn ? '<i class="fa-solid fa-video"></i>' : '<i class="fa-solid fa-video-slash"></i>';
+    updateLocalPreview();
     updatePresence({ isCameraOn: isCamOn });
     attachAudioMonitor('local', myStream);
     updateLocalBadges();
@@ -908,6 +954,7 @@ async function toggleShare() {
         const note = document.getElementById('local-no-media');
         if (note) note.remove();
     }
+    updateLocalPreview();
 }
 
 function replaceStream(newStream) {

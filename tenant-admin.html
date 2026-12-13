@@ -478,14 +478,27 @@
                 document.querySelector('#tenant-info h2').textContent = `テナント: ${data.name}`;
 
                 // AI Settings check
+                // ゲート: 契約が有効なときだけトグルを表示する。未契約時は
+                // トグルを隠したまま、設定タブの見出し・説明と理由だけを残す。
+                const aiContainer = document.getElementById('ai-toggle-container');
+                const aiNote = document.getElementById('gb-ai-gate-note');
+                const aiState = document.getElementById('gb-ai-state');
                 if (data.aiSettings && data.aiSettings.contractEnabled) {
-                    const container = document.getElementById('ai-toggle-container');
-                    container.classList.remove('hidden');
+                    if (aiContainer) aiContainer.classList.remove('hidden');
+                    if (aiNote) aiNote.classList.add('hidden');
 
                     // usageEnabled 未保存 (undefined) は OFF ではなく「契約どおり有効」。
                     // 明示的に false の場合のみ OFF と表示する (ai-service.js の getConfig と同じ判定)。
                     const isUsageOn = data.aiSettings.usageEnabled !== false;
                     updateAIToggleUI(isUsageOn);
+                    if (aiState) aiState.textContent = isUsageOn ? 'ON' : 'OFF';
+                } else {
+                    if (aiContainer) aiContainer.classList.add('hidden');
+                    if (aiNote) {
+                        aiNote.textContent = 'AI機能は現在このテナントでは有効になっていません。利用するにはスーパー管理者による契約の有効化が必要です。';
+                        aiNote.classList.remove('hidden');
+                    }
+                    if (aiState) aiState.textContent = '未契約';
                 }
 
                 // GAKU-Talk Settings check
@@ -1750,27 +1763,76 @@ function collapseEl(node,label){if(!node||node.dataset.gbCollapsed)return null;n
  node.parentNode.insertBefore(d,node);d.appendChild(node);return d;}
 function menuify(containerId,keepTexts){
  var c=document.getElementById(containerId);if(!c)return;
+ // 冪等化: 同じコンテナへの再呼び出しでは observer を増やさず、
+ // keepTexts を更新して既存メニューへ再適用するだけにする。
+ if(c.__gbMenuifyProcess){c.__gbKeepTexts=(keepTexts||[]).slice();c.__gbMenuifyProcess();return;}
+ c.__gbKeepTexts=(keepTexts||[]).slice();
+ var processing=false;
+ function norm(s){return (s||'').replace(/\s+/g,' ').trim();}
+ // keep判定は完全一致のみ。部分一致だと「確認」が「管理者確認済み」等、
+ // 「設定」が「DM設定」等に誤一致して残すボタンを取り違える。
+ function matchesKeep(b,k){k=norm(k);return !!k&&(norm(b.textContent)===k||norm(b.title)===k||norm(b.getAttribute&&b.getAttribute('aria-label'))===k);}
+ function ownRow(node){return node.closest?node.closest('tr,li'):null;}
  function process(){
+  if(processing)return;processing=true;
+  try{
   c.querySelectorAll('tr,li').forEach(function(row){
-   if(row.dataset.gbMenu)return;
-   var btns=Array.prototype.slice.call(row.querySelectorAll('button')).filter(function(b){return !b.closest('details.gb-rowmenu');});
-   if(btns.length<2)return;
+   // この行に属するボタンだけを対象にする（入れ子の行のボタンを二重に数えない。
+   // 折りたたみ details 内のボタンも引き抜かない）。
+   var all=Array.prototype.slice.call(row.querySelectorAll('button')).filter(function(b){
+    if(ownRow(b)!==row)return false;
+    var det=b.closest('details');
+    return !det||det.classList.contains('gb-rowmenu');
+   });
+   if(all.length<2)return;
    var keep=null;
-   for(var i=0;i<keepTexts.length&&!keep;i++){keep=btns.find(function(b){return b.textContent.indexOf(keepTexts[i])>=0||(b.title&&b.title.indexOf(keepTexts[i])>=0);});}
-   var rest=btns.filter(function(b){return b!==keep;});
+   for(var i=0;i<c.__gbKeepTexts.length&&!keep;i++){
+    keep=all.find(function(b){return matchesKeep(b,c.__gbKeepTexts[i]);})||null;
+   }
+   var rest=all.filter(function(b){return b!==keep;});
    if(!rest.length)return;
-   row.dataset.gbMenu='1';
-   var d=el('details','gb-rowmenu');d.appendChild(el('summary','','…'));
-   var body=el('div','gb-menu-body');
+   // 既存メニューを再利用する。行の innerHTML 再描画でメニューが消えた場合は
+   // 新規作成し、後から追加されたボタンは既存メニューへ取り込む。
+   // （旧実装は row.dataset.gbMenu で打ち切っていたため、再描画後の行が
+   //   メニュー化されなかったり、追加ボタンがメニュー外に増殖したりした）
+   var menus=Array.prototype.slice.call(row.querySelectorAll('details.gb-rowmenu')).filter(function(m){return ownRow(m)===row;});
+   var d=menus[0]||null, body=d?d.querySelector('.gb-menu-body'):null;
+   if(d&&!body){body=el('div','gb-menu-body');d.appendChild(body);}
+   // 二重化したメニューがあればボタンを先頭へ寄せて余分を取り除く
+   menus.slice(1).forEach(function(extra){
+    Array.prototype.slice.call(extra.querySelectorAll('button')).forEach(function(b){if(b!==keep)body.appendChild(b);});
+    extra.remove();
+   });
+   if(!d){
+    d=el('details','gb-rowmenu');d.appendChild(el('summary','','…'));
+    body=el('div','gb-menu-body');d.appendChild(body);
+    d.addEventListener('click',function(e){if(e.target.tagName==='BUTTON')setTimeout(function(){d.open=false;},0);});
+   }
+   // ボタンをメニューへ移す前に元の置き場所を覚える。移した後では
+   // rest[0].parentNode がメニュー本体になり、そこへメニュー自身を
+   // appendChild すると循環参照で例外になる（keep無し行の旧バグ）。
+   var origParent=null;
+   rest.forEach(function(b){if(!origParent&&b.parentNode&&b.parentNode!==body&&!b.closest('details.gb-rowmenu'))origParent=b.parentNode;});
    var danger=rest.filter(function(b){return /削除|緊急停止/.test(b.textContent);});
    var normal=rest.filter(function(b){return danger.indexOf(b)<0;});
-   normal.forEach(function(b){body.appendChild(b);});
-   if(danger.length){if(normal.length)body.appendChild(el('div','gb-menu-sep'));danger.forEach(function(b){b.style.color='#dc2626';body.appendChild(b);});}
-   d.appendChild(body);
-   (keep?keep.parentNode:rest[0].parentNode||row).appendChild(d);
-   d.addEventListener('click',function(e){if(e.target.tagName==='BUTTON')setTimeout(function(){d.open=false;},0);});
+   normal.forEach(function(b){if(b.parentNode!==body)body.appendChild(b);});
+   if(danger.length){
+    if(normal.length&&!body.querySelector('.gb-menu-sep'))body.appendChild(el('div','gb-menu-sep'));
+    danger.forEach(function(b){if(b.style.color!=='rgb(220, 38, 38)')b.style.color='#dc2626';if(b.parentNode!==body)body.appendChild(b);});
+   }
+   // keep がメニュー内に入っていたら外へ戻す（keepTexts 変更時の再適用）
+   if(keep&&keep.closest('details.gb-rowmenu')===d){
+    if(d.parentNode)d.parentNode.insertBefore(keep,d);
+   }
+   var cells=row.querySelectorAll('td');
+   var anchor=(keep&&keep.parentNode)?keep.parentNode:(d.parentNode||origParent||(cells.length?cells[cells.length-1]:row));
+   // 既に正しい場所にある場合は DOM を触らない（observer の無限発火防止）
+   if(d.parentNode!==anchor)anchor.appendChild(d);
+   row.dataset.gbMenu='1';
   });
+  }finally{processing=false;}
  }
+ c.__gbMenuifyProcess=process;
  process();
  new MutationObserver(function(){process();}).observe(c,{childList:true,subtree:true});
 }
@@ -1796,6 +1858,9 @@ var userList=U.cardByHeading('テナント内ユーザー一覧');
 var csv=U.cardByHeading('CSVでまとめて');
 var exp=U.cardByHeading('データエクスポート');
 var portal=document.getElementById('content-portal');
+// 学校: テナント名の見出し（tenant-info）を復旧して最上部へ
+// （旧実装は content-school ごと hidden にしていたため見出しが消えていた）
+if(tenantInfo){tenantInfo.classList.remove('mb-8');tenantInfo.classList.add('mb-4');panels.schools.appendChild(tenantInfo);}
 // 学校: 一覧最上部 + 追加モーダル
 var schoolHead=el('div','flex flex-wrap gap-2 mb-4');
 var b1=el('button','px-4 py-2 rounded bg-indigo-600 text-white font-bold','＋ 学校を追加');
@@ -1820,12 +1885,26 @@ var setCard=el('div','bg-white p-6 rounded shadow mb-8','<h2 class="text-xl font
 [['ai-toggle-container','AI機能','有効にすると、先生・管理者がAI下書きやリスク分析を使えます。ボタンは現在の状態を示します。'],
  ['gakutalk-toggle-container','GAKU-Talk','有効にすると、このテナントでチャット機能を使えます。ボタンは現在の状態を示します。']].forEach(function(t){
   var c=document.getElementById(t[0]);if(!c)return;
+  var isAi=t[0]==='ai-toggle-container';
   var wrap=el('div','border rounded p-4 mb-3');
-  wrap.appendChild(el('p','font-bold mb-1',t[1]+'（現在: <span data-gb-state>確認中</span>）'));
+  var stateId=isAi?' id="gb-ai-state"':'';
+  wrap.appendChild(el('h3','font-bold mb-1',t[1]+'（現在: <span data-gb-state'+stateId+'>確認中</span>）'));
   wrap.appendChild(el('p','text-sm text-gray-600 mb-3',t[2]));
-  c.classList.remove('hidden');wrap.appendChild(c);setCard.appendChild(wrap);
+  if(isAi){
+   // ゲート復旧: AIトグルは契約確認（loadTenantInfo）が済むまで hidden のまま。
+   // 見出し・説明・理由は常に見えるようにし、カード自体は隠さない。
+   var note=el('p','text-sm text-gray-500 mb-3','AI機能の契約状態を確認しています…');
+   note.id='gb-ai-gate-note';wrap.appendChild(note);
+  }else{
+   c.classList.remove('hidden');
+  }
+  wrap.appendChild(c);setCard.appendChild(wrap);
   var btn=c.querySelector('button');
-  function sync(){wrap.querySelector('[data-gb-state]').textContent=btn?btn.textContent.trim():'-';}
+  function sync(){
+   // AIはゲートが開く（hiddenが外れる）までボタンの初期値OFFを状態として出さない
+   if(isAi&&c.classList.contains('hidden'))return;
+   wrap.querySelector('[data-gb-state]').textContent=btn?btn.textContent.trim():'-';
+  }
   if(btn)new MutationObserver(sync).observe(btn,{childList:true,characterData:true,subtree:true});
   sync();
  });

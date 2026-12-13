@@ -63,7 +63,11 @@ function showListError(list, msg, retryFn) {
 // (null=未取得 / {skip:true}=表示なし / {error:true}=失敗 / それ以外=表示データ)、
 // 取得が終わるたびに renderTodayCard() で描き直す (段階的表示)。
 // 失敗した項目だけ「読み込めませんでした」+再試行を出し、カード全体は落とさない。
-const todayState = { schedule: null, assign: null, talk: null, announce: null, events: null };
+const todayState = { schedule: null, health: null, assign: null, talk: null, announce: null, events: null };
+let dailyRecordEnabled = null; // 学校の健康観察フラグ (null=未確定 / true=有効 / false=features.dailyRecord が明示的に false)
+let currentStudentSection = 'home'; // 表示中のトップセクション (クラス切替時の再読込先)
+let currentLearnTab = 'apps';       // 学習内の表示中サブタブ (apps / assignments)
+let currentAnnounceTab = 'announce'; // お知らせ内の表示中サブタブ (announce / surveys)
 let todayAssignClassId = null;   // 課題サマリを取得済みのクラス (二重取得防止)
 let classDataById = {};          // resolveAffiliations が既に読んだクラス文書 (追加読み取りなし)
 let gakuTalkEnabled = null;      // checkGakuTalkSettings の結果 (null=未確定)
@@ -172,6 +176,21 @@ function renderTodayCard() {
             subText: st.schedule.overridden && st.schedule.note ? 'メモ: ' + st.schedule.note : '',
             onClick: () => window.location.href='timetable.html'
         }));
+        shown++;
+    }
+    // 健康観察 (健康観察フラグが有効な学校だけ。未提出なら記録画面への導線、提出済みなら済み表示)
+    if (dailyRecordEnabled === true && st.health && !st.health.skip) {
+        if (st.health.error) {
+            rowsEl.appendChild(buildTodayRow('fa-temperature-half', { text: '健康観察の提出状況を読み込めませんでした', error: true, onRetry: () => checkDailySubmission() }));
+        } else if (st.health.submitted) {
+            rowsEl.appendChild(buildTodayRow('fa-temperature-half', { text: '今日の健康観察は提出済みです' }));
+        } else {
+            rowsEl.appendChild(buildTodayRow('fa-temperature-half', {
+                text: '今日の健康観察がまだ提出されていません',
+                subText: 'タップして記録画面で提出できます',
+                onClick: () => { showStudentSection('attendance'); switchAttendTab('daily'); }
+            }));
+        }
         shown++;
     }
     // 未提出の課題
@@ -398,6 +417,19 @@ const isPreview = urlParams.get('preview') === 'true';
 const previewClassId = urlParams.get('classId');
 const previewSchoolId = urlParams.get('schoolId');
 
+// プレビュー中はログアウトできないようにする。ボタンは非表示+無効化し、
+// onclick 自体も外す (クリック横取りだけでは先に登録された inline onclick が
+// 先に実行されてしまうため)。このスクリプトは body 末尾で読まれるので、
+// ここで実行すれば認証確認・初期化を待たずに隠せる。
+function hidePreviewLogoutButtons() {
+    document.querySelectorAll('.logout-btn, button[onclick*="handleLogout"]').forEach(btn => {
+        btn.disabled = true;
+        btn.style.display = 'none';
+        btn.removeAttribute('onclick');
+    });
+}
+if (isPreview) hidePreviewLogoutButtons();
+
 // プレビューは先生・管理者が生徒画面の見え方を確認するためのもの。
 // URL パラメータだけでは開始せず、初期化前に必ず
 //   1. 認証済みであること
@@ -560,7 +592,9 @@ async function initDashboard(data) {
     // GAKU-Talk の先読み（裏でキャッシュを温める。本体表示はブロックしない。プレビューでは呼ばない）
     if (!isPreview) prefetchGakuTalkGroups(userData);
 
-    if(!isPreview) checkDailySubmission();
+    // 健康観察フラグを確認してから提出状況を読む (フラグOFFの学校では
+    // 「今日やること」に健康観察行を出さず、提出状況クエリも行わない)
+    if(!isPreview) checkDailyRecordFeature().then(enabled => { if (enabled) checkDailySubmission(); });
     loadUnifiedPortal(userData.schoolId);
     loadHomeAnnouncements();
     loadTodayEvents();
@@ -568,9 +602,12 @@ async function initDashboard(data) {
     showStudentSection('home');
 
     if (isPreview) {
+        hidePreviewLogoutButtons();
         document.querySelectorAll('button, input, select').forEach(el => {
             if(el.id === 'student-context-select' || el.classList.contains('nav-item') || el.classList.contains('subtab-btn')) return;
-            el.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); showDialog("プレビューモードでは操作できません"); }, true);
+            // 名前メニューの開閉自体は許可する (ログアウトは非表示・無効化済み)
+            if ((el.getAttribute('onclick') || '').includes('toggleNameMenu')) return;
+            el.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); showDialog("プレビューモードでは操作できません"); }, true);
         });
     }
 }
@@ -641,7 +678,8 @@ window.editProfile = function() {
 
 // 右上の名前メニュー (アカウント設定 / Q&A / ログアウト)
 window.toggleNameMenu = function(btn) {
-    const menu = btn.parentElement.querySelector('.name-menu');
+    const menu = btn && btn.parentElement ? btn.parentElement.querySelector('.name-menu') : null;
+    if (!menu) return;
     const wasHidden = menu.classList.contains('hidden');
     document.querySelectorAll('.name-menu').forEach(m => m.classList.add('hidden'));
     if (wasHidden) menu.classList.remove('hidden');
@@ -654,8 +692,12 @@ document.addEventListener('click', (e) => {
 
 // 学習タブ内のサブ切替 (教材・アプリ / 課題・提出物)
 window.switchLearnTab = function(tab) {
-    document.getElementById('sec-apps').classList.toggle('hidden', tab !== 'apps');
-    document.getElementById('sec-assignments').classList.toggle('hidden', tab !== 'assignments');
+    const appsEl = document.getElementById('sec-apps');
+    const assignEl = document.getElementById('sec-assignments');
+    if (!appsEl || !assignEl) return;
+    currentLearnTab = tab;
+    appsEl.classList.toggle('hidden', tab !== 'apps');
+    assignEl.classList.toggle('hidden', tab !== 'assignments');
     ['apps', 'assignments'].forEach(t => {
         const b = document.getElementById('learn-tab-' + t);
         if (b) { b.classList.toggle('border-blue-500', t === tab); b.classList.toggle('text-blue-600', t === tab); b.classList.toggle('border-transparent', t !== tab); b.classList.toggle('text-gray-400', t !== tab); }
@@ -665,8 +707,12 @@ window.switchLearnTab = function(tab) {
 
 // お知らせタブ内のサブ切替 (お知らせ / アンケート)
 window.switchAnnounceTab = function(tab) {
-    document.getElementById('panel-announce').classList.toggle('hidden', tab !== 'announce');
-    document.getElementById('sec-surveys').classList.toggle('hidden', tab !== 'surveys');
+    const announceEl = document.getElementById('panel-announce');
+    const surveysEl = document.getElementById('sec-surveys');
+    if (!announceEl || !surveysEl) return;
+    currentAnnounceTab = tab;
+    announceEl.classList.toggle('hidden', tab !== 'announce');
+    surveysEl.classList.toggle('hidden', tab !== 'surveys');
     ['announce', 'surveys'].forEach(t => {
         const b = document.getElementById('announce-tab-' + t);
         if (b) { b.classList.toggle('border-blue-500', t === tab); b.classList.toggle('text-blue-600', t === tab); b.classList.toggle('border-transparent', t !== tab); b.classList.toggle('text-gray-400', t !== tab); }
@@ -681,10 +727,13 @@ window.showStudentSection = function(id) {
     // 旧セクションIDは統合先へ振り替える
     const sub = { apps: 'apps', assignments: 'assignments', surveys: 'surveys' }[id];
     const top = (id === 'apps' || id === 'assignments') ? 'learn' : (id === 'surveys' ? 'announce' : id);
+    const target = document.getElementById(`sec-${top}`);
+    if (!target) return; // 対象が無い場合は全セクションを隠す前に止める (真っ白にしない)
+    currentStudentSection = top;
     document.querySelectorAll('main section').forEach(s => s.classList.add('hidden'));
     document.querySelectorAll('.nav-item').forEach(btn => btn.classList.remove('nav-active', 'bg-blue-50', 'text-blue-700', 'font-bold'));
 
-    document.getElementById(`sec-${top}`).classList.remove('hidden');
+    target.classList.remove('hidden');
     const navBtn = document.getElementById(`nav-${top}`);
     if(navBtn) navBtn.classList.add('nav-active', 'bg-blue-50', 'text-blue-700', 'font-bold');
     if (top === 'learn') switchLearnTab(sub || 'apps');
@@ -693,30 +742,58 @@ window.showStudentSection = function(id) {
 }
 
 function loadStudentSectionData(id) {
+    // トップセクション名で呼ばれた場合は表示中サブタブのデータを読む
+    // (旧実装は 'learn' で何も読まず、クラス切替時に学習が旧クラスのまま残った)
+    if (id === 'learn') id = currentLearnTab;
+    if (id === 'announce' && currentAnnounceTab === 'surveys') id = 'surveys';
     if (id === 'apps') { loadUnifiedPortal(userData.schoolId); loadMaterials(); }
     if (id === 'assignments') loadAssignments();
     if (id === 'surveys') loadSurveys();
     if (id === 'announce') loadAnnouncementsList();
-    if (id === 'home') { loadHomeAnnouncements(); computeTodayTalk(); loadTodayAssignments(); refreshTodaySchedule(); }
+    if (id === 'home') { loadHomeAnnouncements(); computeTodayTalk(); loadTodayAssignments(); refreshTodaySchedule(); loadTodayEvents(); }
 }
 
 window.switchStudentContext = function(classId) {
     if (isPreview && classId !== previewClassId) return;
+    const prevClassId = primaryClassId;
     primaryClassId = classId;
+    if (prevClassId && prevClassId !== classId) {
+        // 旧クラスの表示・キャッシュを残さない。表示中セクションは下で再読込し、
+        // それ以外は旧クラスの内容を消しておく (開いた時に再読込される)。
+        // 健康観察行は生徒本人・日付単位なのでクラス切替では消さない。
+        todayState.assign = null;
+        todayState.announce = null;
+        todayState.events = null;
+        todayAssignClassId = null;
+        todayEventsClassId = null;
+        urgentQueue = [];
+        renderUrgentBanner();
+        ['material-list', 'assignment-list', 'survey-list', 'announce-list-full', 'app-grid-class'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.innerHTML = '';
+        });
+        renderTodayCard();
+    }
     loadHomeAnnouncements();
+    loadTodayAssignments();
     loadTodayEvents();
     loadUnifiedActivities();
     refreshTodaySchedule();
-    // Refresh current view if applicable
-    const activeSec = document.querySelector('section:not(.hidden)');
-    if(activeSec) loadStudentSectionData(activeSec.id.replace('sec-', ''));
+    // 表示中セクション (学習・お知らせのサブタブ含む) を新クラスで再読込する。
+    // ホームは上の loadHomeAnnouncements / loadTodayAssignments 等で再読込済み。
+    if (currentStudentSection === 'learn') loadStudentSectionData(currentLearnTab);
+    else if (currentStudentSection === 'announce') loadStudentSectionData(currentAnnounceTab);
+    else if (currentStudentSection !== 'home') loadStudentSectionData(currentStudentSection);
 }
 
 async function loadMaterials() {
+    const classId = primaryClassId;
     const list = document.getElementById('material-list');
+    if (!list) return;
     list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
     try {
-    const snap = await db.collection('materials').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
+    const snap = await db.collection('materials').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get();
+    if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     list.innerHTML = '';
     if(snap.empty) {
         list.innerHTML = '<p class="text-gray-400 text-sm italic">教材はありません</p>';
@@ -738,15 +815,18 @@ async function loadMaterials() {
         `;
         list.appendChild(div);
     });
-    } catch (e) { console.error(e); showListError(list, undefined, loadMaterials); }
+    } catch (e) { console.error(e); if (classId === primaryClassId) showListError(list, undefined, loadMaterials); }
 }
 
 async function loadAssignments() {
+    const classId = primaryClassId;
     const list = document.getElementById('assignment-list');
+    if (!list) return;
     list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
     try {
     // ルール v3 の証明可能性のため schoolId でも絞り込む。orderBy は複合インデックス要求を避けるため付けず、クライアント側で並べ替える。
-    const snap = await db.collection('assignments').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
+    const snap = await db.collection('assignments').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get();
+    if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     const assignDocs = []; snap.forEach(d => assignDocs.push(d));
     assignDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
     list.innerHTML = '';
@@ -757,6 +837,7 @@ async function loadAssignments() {
     for (const doc of assignDocs) {
         const d = doc.data();
         const subSnap = await db.collection('assignments').doc(doc.id).collection('submissions').where('studentId', '==', currentUser.uid).get();
+        if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら旧クラスのカードを足さない
         const isSubmitted = !subSnap.empty;
         const feedback = isSubmitted ? subSnap.docs[0].data().feedback : null;
 
@@ -780,7 +861,7 @@ async function loadAssignments() {
         `;
         list.appendChild(div);
     }
-    } catch (e) { console.error(e); showListError(list, undefined, loadAssignments); }
+    } catch (e) { console.error(e); if (classId === primaryClassId) showListError(list, undefined, loadAssignments); }
 }
 
 let activeAssignId = null;
@@ -827,10 +908,13 @@ document.addEventListener('visibilitychange', () => {
 });
 
 async function loadSurveys() {
+    const classId = primaryClassId;
     const list = document.getElementById('survey-list');
+    if (!list) return;
     list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
     try {
-    const snap = await db.collection('surveys').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
+    const snap = await db.collection('surveys').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get();
+    if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     const surveyDocs = []; snap.forEach(d => surveyDocs.push(d));
     surveyDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
     list.innerHTML = '';
@@ -841,6 +925,7 @@ async function loadSurveys() {
     for (const doc of surveyDocs) {
         const d = doc.data();
         const respSnap = await db.collection('surveys').doc(doc.id).collection('responses').where('studentId', '==', currentUser.uid).get();
+        if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら旧クラスのカードを足さない
         const isAnswered = !respSnap.empty;
 
         const div = document.createElement('div');
@@ -855,7 +940,7 @@ async function loadSurveys() {
         `;
         list.appendChild(div);
     }
-    } catch (e) { console.error(e); showListError(list, undefined, loadSurveys); }
+    } catch (e) { console.error(e); if (classId === primaryClassId) showListError(list, undefined, loadSurveys); }
 }
 
 let activeSurveyId = null;
@@ -896,14 +981,16 @@ async function performSubmitSurvey() {
 }
 
 async function loadHomeAnnouncements() {
+    const classId = primaryClassId;
     const list = document.getElementById('announce-list-home');
     if(!list) return;
     try {
     // クラス宛て + 学校全体宛て (classId: null。学校管理者の緊急連絡など) を合わせて読む
     const [classSnap, schoolSnap] = await Promise.all([
-        db.collection('announcements').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get(),
+        db.collection('announcements').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get(),
         db.collection('announcements').where('classId', '==', null).where('schoolId', '==', userData.schoolId).get()
     ]);
+    if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     const homeAnnounceDocs = []; const homeSeenIds = new Set();
     [classSnap, schoolSnap].forEach(s => s.forEach(d => { if (!homeSeenIds.has(d.id)) { homeSeenIds.add(d.id); homeAnnounceDocs.push(d); } }));
     homeAnnounceDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
@@ -922,18 +1009,21 @@ async function loadHomeAnnouncements() {
         div.innerHTML = `<div class="flex justify-between mb-1"><span class="font-bold text-gray-800 text-sm">${escapeHtml(d.title)}</span><span class="text-xs text-gray-400">${escapeHtml(date)}</span></div><p class="text-xs text-gray-600 truncate">${escapeHtml(d.body)}</p>`;
         list.appendChild(div);
     });
-    } catch (e) { console.error(e); todayState.announce = { error: true }; renderTodayCard(); showListError(list, undefined, loadHomeAnnouncements); }
+    } catch (e) { console.error(e); if (classId === primaryClassId) { todayState.announce = { error: true }; renderTodayCard(); showListError(list, undefined, loadHomeAnnouncements); } }
 }
 
 async function loadAnnouncementsList() {
+    const classId = primaryClassId;
     const list = document.getElementById('announce-list-full');
+    if (!list) return;
     list.innerHTML = '読み込み中...';
     try {
     // クラス宛て + 学校全体宛て (classId: null。学校管理者の緊急連絡など) を合わせて読む
     const [classSnap, schoolSnap] = await Promise.all([
-        db.collection('announcements').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get(),
+        db.collection('announcements').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get(),
         db.collection('announcements').where('classId', '==', null).where('schoolId', '==', userData.schoolId).get()
     ]);
+    if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     const fullAnnounceDocs = []; const fullSeenIds = new Set();
     [classSnap, schoolSnap].forEach(s => s.forEach(d => { if (!fullSeenIds.has(d.id)) { fullSeenIds.add(d.id); fullAnnounceDocs.push(d); } }));
     fullAnnounceDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
@@ -947,7 +1037,7 @@ async function loadAnnouncementsList() {
         div.innerHTML = `<div class="flex justify-between mb-2"><span class="font-bold text-lg">${escapeHtml(d.title)}</span><span class="text-xs text-gray-400">${escapeHtml(date)}</span></div><p class="text-sm text-gray-700 whitespace-pre-wrap leading-relaxed">${escapeHtml(d.body)}</p>`;
         list.appendChild(div);
     });
-    } catch (e) { console.error(e); showListError(list, undefined, loadAnnouncementsList); }
+    } catch (e) { console.error(e); if (classId === primaryClassId) showListError(list, undefined, loadAnnouncementsList); }
 }
 
 // --- 緊急連絡バナー (第3波-a) ---
@@ -1063,27 +1153,33 @@ async function loadTodayEvents(force) {
 
 // Reuse logic from original
 async function loadUnifiedPortal(schoolId) {
+    const classId = primaryClassId;
     const gridClass = document.getElementById('app-grid-class');
     const gridSchool = document.getElementById('app-grid-school');
-    if(!gridClass) return;
+    if(!gridClass || !gridSchool) return;
     gridClass.innerHTML = ''; gridSchool.innerHTML = '';
 
     // 各クエリは独立に失敗を許容する (1件の拒否で全体が止まらないようにする)。
     // ルール v3.3 でテナント共通リンクも同一テナントの全員が読めるようになった。
     try {
         const snapTenant = await db.collection('portal_links').where('tenantId', '==', userData.tenantId).where('isTenantWide', '==', true).get();
+        if (classId !== primaryClassId) return; // 旧クラスの取得結果で二重に足さない
         snapTenant.forEach(doc => renderPortalLink(doc.data(), gridSchool)); // Show tenant wide in school grid for students
     } catch (e) { console.warn('Tenant-wide portal links unavailable:', e); }
 
     try {
         const snapSchool = await db.collection('portal_links').where('schoolId', '==', schoolId).where('isSchoolWide', '==', true).get();
+        if (classId !== primaryClassId) return;
         snapSchool.forEach(doc => renderPortalLink(doc.data(), gridSchool));
     } catch (e) { console.warn('School-wide portal links unavailable:', e); }
 
+    if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら旧クラスのリンクを足さない
     try {
-        const snapClass = await db.collection('portal_links').where('classId', '==', primaryClassId).where('schoolId', '==', userData.schoolId).get();
+        const snapClass = await db.collection('portal_links').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get();
+        if (classId !== primaryClassId) return;
         snapClass.forEach(doc => renderPortalLink(doc.data(), gridClass));
     } catch (e) { console.warn('Class portal links unavailable:', e); }
+    if (classId !== primaryClassId) return;
     if (!gridClass.children.length) gridClass.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">登録されたアプリはありません</p>';
     if (!gridSchool.children.length) gridSchool.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">登録されたアプリはありません</p>';
 }
@@ -1229,6 +1325,24 @@ function joinActivity(type, boardId, cid) {
     else window.location.href=`whiteboard.html?classId=${encodeURIComponent(cid)}&boardId=${encodeURIComponent(boardId)}`;
 }
 
+// 学校の健康観察フラグ (schools/{schoolId}.features.dailyRecord) を確認する。
+// 先生ダッシュボードと同じ判定で、明示的に false の時だけ無効。確認に失敗した
+// 場合は有効として扱う (フラグ確認の失敗で健康観察行や提出確認を止めない)。
+// フラグOFFの時は「今日やること」の健康観察行だけを出さない (他の行はそのまま)。
+async function checkDailyRecordFeature() {
+    if (!userData || !userData.schoolId) { dailyRecordEnabled = true; return true; }
+    try {
+        const schoolDoc = await db.collection('schools').doc(userData.schoolId).get();
+        dailyRecordEnabled = !(schoolDoc.exists && schoolDoc.data().features && schoolDoc.data().features.dailyRecord === false);
+    } catch (e) {
+        console.warn('Daily record feature check failed:', e);
+        dailyRecordEnabled = true;
+    }
+    if (!dailyRecordEnabled) todayState.health = { skip: true };
+    renderTodayCard();
+    return dailyRecordEnabled;
+}
+
 async function checkDailySubmission() {
     try {
     // 旧SOS記録 (sos: true、機能廃止前の既存データ) は毎日の記録の提出では
@@ -1236,21 +1350,31 @@ async function checkDailySubmission() {
     // 記録で判定する (クエリは1回だけ)。
     const snap = await db.collection('daily_records').where('studentId', '==', currentUser.uid).orderBy('createdAt', 'desc').limit(10).get();
     const dailyDoc = snap.docs.find(doc => !doc.data().sos);
+    let submittedToday = false;
     if(dailyDoc) {
         const d = dailyDoc.data();
         const rDate = d.createdAt ? d.createdAt.toDate() : new Date(0);
         const today = new Date();
         if(rDate.toDateString() === today.toDateString()) {
-            document.getElementById('daily-form').classList.add('hidden');
-            document.getElementById('daily-done').classList.remove('hidden');
+            submittedToday = true;
+            const formEl = document.getElementById('daily-form');
+            const doneEl = document.getElementById('daily-done');
+            if (formEl) formEl.classList.add('hidden');
+            if (doneEl) doneEl.classList.remove('hidden');
         }
     }
+    // 「今日やること」の健康観察行にも同じ判定結果を渡す (追加クエリなし)
+    todayState.health = { submitted: submittedToday };
+    renderTodayCard();
     } catch (e) {
         // D9: 複合インデックス未作成などで確認に失敗した場合、提出済みかどうかは不明。
         // 「未提出」と断定して二重提出を招かないよう、フォームは残したまま注意を表示する。
         console.warn('checkDailySubmission failed:', e);
         const warn = document.getElementById('daily-check-warning');
         if (warn) warn.classList.remove('hidden');
+        // 未提出とは断定せず、今日やることには再試行できるエラー行を出す
+        todayState.health = { error: true };
+        renderTodayCard();
     }
 }
 
@@ -1270,15 +1394,27 @@ async function submitDaily() {
     if (!ok) return;
     document.getElementById('daily-form').classList.add('hidden');
     document.getElementById('daily-done').classList.remove('hidden');
+    // 「今日やること」の健康観察行を提出済み表示に合わせる
+    todayState.health = { submitted: true };
+    renderTodayCard();
 }
 
 window.switchAttendTab = function(tab) {
-    document.getElementById('panel-daily').classList.toggle('hidden', tab!=='daily');
-    document.getElementById('panel-absent').classList.toggle('hidden', tab!=='absent');
-    document.getElementById('tab-daily').classList.toggle('border-blue-500', tab==='daily');
-    document.getElementById('tab-daily').classList.toggle('text-blue-600', tab==='daily');
-    document.getElementById('tab-absent').classList.toggle('border-blue-500', tab==='absent');
-    document.getElementById('tab-absent').classList.toggle('text-blue-600', tab==='absent');
+    const dailyPanel = document.getElementById('panel-daily');
+    const absentPanel = document.getElementById('panel-absent');
+    const dailyTab = document.getElementById('tab-daily');
+    const absentTab = document.getElementById('tab-absent');
+    if (!dailyPanel || !absentPanel) return;
+    dailyPanel.classList.toggle('hidden', tab!=='daily');
+    absentPanel.classList.toggle('hidden', tab!=='absent');
+    if (dailyTab) {
+        dailyTab.classList.toggle('border-blue-500', tab==='daily');
+        dailyTab.classList.toggle('text-blue-600', tab==='daily');
+    }
+    if (absentTab) {
+        absentTab.classList.toggle('border-blue-500', tab==='absent');
+        absentTab.classList.toggle('text-blue-600', tab==='absent');
+    }
 }
 
 // 出席停止を選んだときだけ終了日入力 (#suspend-container) を表示する

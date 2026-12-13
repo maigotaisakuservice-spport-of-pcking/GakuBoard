@@ -58,7 +58,7 @@
                         <button type="button" onclick="qzAddQuestion()" class="text-sm text-blue-600 hover:text-blue-800">＋ 問題を追加</button>
                         <p class="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">注意：作成するとすぐに受付が開始され、生徒が回答できるようになります。下書きとして保存することはできません。</p>
                         <div class="flex gap-2 pt-2">
-                            <button type="button" onclick="qzSaveQuiz()" class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">作成する（受付を開始）</button>
+                            <button type="button" id="qz-save-btn" onclick="qzSaveQuiz()" class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">作成する（受付を開始）</button>
                             <button type="button" onclick="qzCloseEditor()" class="bg-gray-300 px-4 py-2 rounded text-sm">テスト一覧へ戻る</button>
                         </div>
                         <p class="text-xs text-gray-400">正解は生徒からは見えない場所に別々に保存されます。</p>
@@ -88,7 +88,7 @@
                     <h3 id="qz-take-title" class="font-bold text-lg text-gray-700 mb-4"></h3>
                     <div id="qz-take-body" class="space-y-6 max-w-3xl"></div>
                     <div class="flex gap-2 mt-6">
-                        <button type="button" onclick="qzSubmitAnswers()" class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">回答を送信する</button>
+                        <button type="button" id="qz-submit-btn" onclick="qzSubmitAnswers()" class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">回答を送信する</button>
                         <button type="button" onclick="qzCloseTake()" class="bg-gray-300 px-4 py-2 rounded text-sm">テスト一覧へ戻る</button>
                     </div>
                     <p class="text-xs text-gray-400 mt-3">送信は1回だけです。送信したあとは変更できません。</p>
@@ -106,7 +106,10 @@
             </div>
         </div>
 
-        <div id="empty" class="hidden text-center text-gray-500 py-10">表示できるクラスがありません。</div>
+        <div id="empty" class="hidden text-center text-gray-500 py-10">
+            <p id="empty-message">表示できるクラスがありません。</p>
+            <button type="button" id="empty-reload" onclick="window.location.reload()" class="hidden mt-4 bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">再読み込みする</button>
+        </div>
     </main>
 
     <script src="js/quiz.js"></script>

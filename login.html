@@ -15,6 +15,15 @@
   - カード下部に Q&A・ヘルプ（qa.html）へのリンクを追加。
   - Microsoft ログインを提供開始（2026-12-06）: Firebase 側で Microsoft プロバイダー有効＋クライアント ID / シークレット設定済みを確認したため、ボタンに data-captcha-gate を付け直して押せる状態に戻した。
   - hCaptcha 読み込み失敗時の案内表示を追加（計画 A-4）。判定は下部スクリプト、通知要素は #captcha-load-error。
+  2026-12-13 の変更点:
+  - 招待登録は確認メール方式（登録→確認メール送信→ログアウト→リンク確認後に
+    ログインでプロフィール作成）。未確認ログイン時は確認案内＋再送ボタンを表示。
+  - ログイン画面はメール/パスワード前面。Google / Microsoft は
+    「その他の方法でログイン」折りたたみ内（type="button" のため Enter では発火しない）。
+  - ログイン / 登録 / 確認案内 / パスワード再設定は排他表示（showAuthSection）。
+  - 各セクションは form 化し、入力欄で Enter を押すと表示中セクションの
+    主ボタン（ログイン / 新規登録 / 再送 / 再設定送信）が実行される。
+    novalidate でブラウザ標準検証は使わず、従来の日本語チェックを維持する。
 -->
 <html lang="ja">
 <head>
@@ -49,7 +58,7 @@
         <div id="info-message" class="bg-green-100 text-green-700 p-3 rounded mb-4 hidden" role="status"></div>
 
         <!-- ===== ログイン ===== -->
-        <div id="login-section" class="space-y-4">
+        <form id="login-section" class="space-y-4" novalidate onsubmit="event.preventDefault(); handleLogin();">
             <div>
                 <label for="email" class="block text-gray-700 text-sm font-bold mb-2">メールアドレス</label>
                 <input type="email" id="email" required placeholder="例: taro@example.jp" autocomplete="email" class="w-full border p-3 text-base rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
@@ -59,7 +68,7 @@
                 <input type="password" id="password" required placeholder="パスワード" autocomplete="current-password" class="w-full border p-3 text-base rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
             </div>
 
-            <button id="login-btn" data-captcha-gate disabled onclick="handleLogin()" class="w-full bg-blue-600 text-white font-bold text-lg py-3 px-4 rounded hover:bg-blue-700 transition disabled:opacity-50">
+            <button type="submit" id="login-btn" data-captcha-gate disabled class="w-full bg-blue-600 text-white font-bold text-lg py-3 px-4 rounded hover:bg-blue-700 transition disabled:opacity-50">
                 ログイン
             </button>
 
@@ -74,10 +83,10 @@
                     その他の方法でログイン <i id="other-methods-icon" class="fa-solid fa-chevron-down text-xs"></i>
                 </button>
                 <div id="other-methods" class="hidden space-y-2 pt-2">
-                    <button id="google-btn" data-captcha-gate disabled onclick="handleGoogleLogin()" class="w-full bg-white border border-gray-300 text-gray-700 text-sm font-bold py-2 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center disabled:opacity-50">
+                    <button type="button" id="google-btn" data-captcha-gate disabled onclick="handleGoogleLogin()" class="w-full bg-white border border-gray-300 text-gray-700 text-sm font-bold py-2 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center disabled:opacity-50">
                         Googleでログイン
                     </button>
-                    <button id="microsoft-btn" data-captcha-gate disabled onclick="handleMicrosoftLogin()" class="w-full bg-white border border-gray-300 text-gray-700 text-sm font-bold py-2 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center disabled:opacity-50">
+                    <button type="button" id="microsoft-btn" data-captcha-gate disabled onclick="handleMicrosoftLogin()" class="w-full bg-white border border-gray-300 text-gray-700 text-sm font-bold py-2 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center disabled:opacity-50">
                         Microsoftでログイン
                     </button>
                 </div>
@@ -87,10 +96,10 @@
                 招待を受けた方は
                 <a href="#" onclick="toggleAuthMode(event, true)" class="text-blue-600 hover:underline font-bold">新規登録はこちら</a>
             </div>
-        </div>
+        </form>
 
         <!-- ===== 新規登録（招待必須） ===== -->
-        <div id="register-section" class="space-y-4 hidden">
+        <form id="register-section" class="space-y-4 hidden" novalidate onsubmit="event.preventDefault(); handleRegister();">
             <p class="text-sm text-gray-600">招待されたメールアドレスでのみ登録できます。登録後は確認メールのリンクを開いてからログインしてください。<a href="qa.html" class="text-blue-600 hover:underline">詳しくはQ&amp;Aへ</a></p>
             <div>
                 <label for="reg-name" class="block text-gray-700 text-sm font-bold mb-2">名前 <span class="text-red-500">*</span></label>
@@ -105,7 +114,7 @@
                 <input type="password" id="reg-password" required placeholder="6文字以上" autocomplete="new-password" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
             </div>
 
-            <button id="register-btn" data-captcha-gate disabled onclick="handleRegister()" class="w-full bg-green-600 text-white font-bold py-2 px-4 rounded hover:bg-green-700 transition disabled:opacity-50">
+            <button type="submit" id="register-btn" data-captcha-gate disabled class="w-full bg-green-600 text-white font-bold py-2 px-4 rounded hover:bg-green-700 transition disabled:opacity-50">
                 新規登録
             </button>
 
@@ -113,15 +122,19 @@
                 既にアカウントをお持ちの方は
                 <a href="#" onclick="toggleAuthMode(event, false)" class="text-blue-600 hover:underline font-bold">ログインはこちら</a>
             </div>
-        </div>
+        </form>
 
         <!-- ===== メール確認案内（未確認でログインした場合に js/auth.js が表示） ===== -->
-        <div id="verify-section" class="hidden space-y-4 mt-6 border-t pt-4">
-            <p class="text-sm text-gray-600">確認メールのリンクを開いてから、もう一度ログインしてください。届いていない場合は再送できます。</p>
-            <button id="verify-resend-btn" onclick="handleResendVerification()" class="w-full bg-blue-600 text-white font-bold py-2 px-4 rounded hover:bg-blue-700 transition disabled:opacity-50">
+        <form id="verify-section" class="hidden space-y-4" novalidate onsubmit="event.preventDefault(); handleResendVerification();">
+            <p class="text-sm text-gray-600">確認メールのリンクを開いてから、もう一度ログインしてください。メールが届いていない場合は、迷惑メールフォルダを確認のうえ再送できます（再送はログインした状態で押してください）。</p>
+            <button type="submit" id="verify-resend-btn" class="w-full bg-blue-600 text-white font-bold py-2 px-4 rounded hover:bg-blue-700 transition disabled:opacity-50">
                 確認メールを再送する
             </button>
-        </div>
+            <div class="text-center text-sm text-gray-600 pt-2">
+                確認が済んだ方は
+                <a href="#" onclick="toggleAuthMode(event, false)" class="text-blue-600 hover:underline font-bold">ログインはこちら</a>
+            </div>
+        </form>
 
         <!-- ===== hCaptcha（ログイン/登録 共通） =====
              Bot 対策のため最初は非表示。メール/パスワード認証に3回連続で失敗したら
@@ -136,16 +149,19 @@
         </div>
 
         <!-- ===== パスワード再設定 ===== -->
-        <div id="reset-section" class="space-y-4 hidden mt-6 border-t pt-4">
+        <form id="reset-section" class="space-y-4 hidden" novalidate onsubmit="event.preventDefault(); handlePasswordReset();">
             <p class="text-sm text-gray-600">再設定用のメールを送信します。</p>
             <div>
                 <label for="reset-email" class="block text-gray-700 text-sm font-bold mb-2">メールアドレス</label>
                 <input type="email" id="reset-email" placeholder="例: taro@example.jp" autocomplete="email" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
             </div>
-            <button id="reset-btn" onclick="handlePasswordReset()" class="w-full bg-gray-600 text-white font-bold py-2 px-4 rounded hover:bg-gray-700 transition disabled:opacity-50">
+            <button type="submit" id="reset-btn" class="w-full bg-gray-600 text-white font-bold py-2 px-4 rounded hover:bg-gray-700 transition disabled:opacity-50">
                 再設定メールを送信
             </button>
-        </div>
+            <div class="text-center text-sm text-gray-600 pt-2">
+                <a href="#" onclick="toggleAuthMode(event, false)" class="text-blue-600 hover:underline font-bold">ログインに戻る</a>
+            </div>
+        </form>
 
         <!-- ===== Q&A・ヘルプへの導線 ===== -->
         <div class="text-center text-xs mt-6 border-t pt-4">
@@ -157,11 +173,35 @@
     </div>
 
     <script>
-        // ログイン / 新規登録 の表示切り替え（UI のみ。認証処理は js/auth.js）
+        // ログイン / 新規登録 / 確認案内 / パスワード再設定 の排他表示（UI のみ。
+        // 認証処理は js/auth.js）。常にどれか1つだけを表示し、複数同時表示や
+        // 切替漏れを防ぐ。js/auth.js の showVerificationNotice からも呼ばれる。
+        var AUTH_SECTIONS = {
+            login: 'login-section',
+            register: 'register-section',
+            verify: 'verify-section',
+            reset: 'reset-section'
+        };
+        function showAuthSection(name) {
+            for (var key in AUTH_SECTIONS) {
+                var section = document.getElementById(AUTH_SECTIONS[key]);
+                if (section) section.classList.toggle('hidden', key !== name);
+            }
+            // ロボット認証欄はログイン/登録表示中だけ出す（判定は js/auth.js。
+            // 確認案内/再設定では refreshCaptchaGate 側でも非表示になる）
+            if (typeof refreshCaptchaGate === 'function') refreshCaptchaGate();
+        }
+
+        // 認証処理の実行中はセクションを切り替えない（js/auth.js の実行中フラグ）
+        function authOperationRunning() {
+            return typeof isAuthOperationInProgress === 'function' && isAuthOperationInProgress();
+        }
+
+        // ログイン / 新規登録 の表示切り替え
         function toggleAuthMode(event, showRegister) {
             if (event) event.preventDefault();
-            document.getElementById('login-section').classList.toggle('hidden', showRegister);
-            document.getElementById('register-section').classList.toggle('hidden', !showRegister);
+            if (authOperationRunning()) return;
+            showAuthSection(showRegister ? 'register' : 'login');
             if (typeof hideAuthError === 'function') hideAuthError();
             if (typeof hideAuthInfo === 'function') hideAuthInfo();
         }
@@ -170,6 +210,7 @@
         // ボタン自体は常に DOM 上にあり、js/auth.js の表示・disabled 制御とは競合しない）
         function toggleOtherMethods(event) {
             if (event) event.preventDefault();
+            if (authOperationRunning()) return;
             var panel = document.getElementById('other-methods');
             var toggle = document.getElementById('other-methods-toggle');
             var icon = document.getElementById('other-methods-icon');
@@ -182,16 +223,25 @@
             }
         }
 
-        // パスワード再設定フォームの表示切り替え
+        // パスワード再設定フォームの表示（排他表示。戻る場合は「ログインに戻る」）
         function toggleResetForm(event) {
             if (event) event.preventDefault();
-            var section = document.getElementById('reset-section');
-            section.classList.toggle('hidden');
-            if (!section.classList.contains('hidden')) {
-                var loginEmail = document.getElementById('email').value;
-                if (loginEmail) document.getElementById('reset-email').value = loginEmail;
-            }
+            if (authOperationRunning()) return;
+            var loginEmail = document.getElementById('email').value;
+            if (loginEmail) document.getElementById('reset-email').value = loginEmail;
+            showAuthSection('reset');
+            if (typeof hideAuthError === 'function') hideAuthError();
+            if (typeof hideAuthInfo === 'function') hideAuthInfo();
         }
+
+        // 日本語入力の変換確定 Enter でフォーム送信（ログイン等）が誤発火しないようにする。
+        // 通常の Enter は form の暗黙送信で表示中セクションの主ボタンが実行される
+        // （折りたたみ内の Google / Microsoft は type="button" なので発火しない）。
+        document.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229)) {
+                event.preventDefault();
+            }
+        }, true);
 
         // hCaptcha 読み込み失敗時の案内（計画 A-4, 2026-12-05）
         // ページ表示から5秒たっても hcaptcha が未定義なら、読み込み失敗の通知を出す。

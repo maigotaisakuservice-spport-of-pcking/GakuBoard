@@ -56,7 +56,10 @@
         /* UI整理: 日常ボタンはアイコン+文字ラベル、「…」/退室メニューは上向きポップアップ */
         .ctl-btn { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 5rem; padding: 0.55rem 0.25rem; border-radius: 1rem; }
         .ctl-label { font-size: 11px; line-height: 1.1; font-weight: 600; white-space: nowrap; }
-        .ctl-menu { position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); z-index: 60; width: 17rem; max-width: 90vw; background: #1f2937; border: 1px solid #4b5563; border-radius: 0.75rem; padding: 0.5rem; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+        .ctl-menu { position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); z-index: 60; width: 17rem; max-width: calc(100vw - 16px); max-height: calc(100vh - 120px); overflow-y: auto; box-sizing: border-box; background: #1f2937; border: 1px solid #4b5563; border-radius: 0.75rem; padding: 0.5rem; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+        /* 自分のカメラOFF表示 (生徒はカメラOFFで参加するため初期表示する) */
+        .local-cam-off { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #d1d5db; font-size: 13px; text-align: center; padding: 12px; pointer-events: none; }
+        .local-cam-off.hidden { display: none; }
         .ctl-menu button { width: 100%; display: flex; align-items: center; gap: 0.75rem; text-align: left; padding: 0.6rem 0.75rem; border-radius: 0.5rem; }
         .ctl-menu button.hidden { display: none; }
         .ctl-menu .menu-sub { display: block; font-size: 11px; color: #9ca3af; font-weight: 400; }
@@ -92,6 +95,11 @@
                 <!-- Local Video -->
                 <div class="video-wrapper border-2 border-indigo-500" id="local-video-container">
                     <video id="local-video" autoplay muted playsinline></video>
+                    <div id="local-cam-off-note" class="local-cam-off">
+                        <span class="text-2xl"><i class="fa-solid fa-video-slash"></i></span>
+                        <span id="local-cam-off-title">カメラはオフです</span>
+                        <span id="local-cam-off-sub" class="text-xs text-gray-400">下の「カメラ」ボタンでオンにできます</span>
+                    </div>
                     <div class="name-tag">あなた (自分)</div>
                     <div id="local-caption" class="tile-caption" style="display:none"></div>
                     <div class="tile-badges">
@@ -274,6 +282,19 @@
             var lm = document.getElementById('btn-leave-menu');
             if (lm) lm.setAttribute('aria-expanded', 'false');
         }
+        // 狭い画面ではボタン中心配置のメニューが画面外へはみ出すため、
+        // 開いた直後に実寸を測って左右へ寄せ、画面内 (余白8px) に収める。
+        function clampCtlMenu(menu) {
+            menu.style.transform = 'translateX(-50%)';
+            var rect = menu.getBoundingClientRect();
+            var margin = 8;
+            var shift = 0;
+            if (rect.left < margin) shift = margin - rect.left;
+            else if (rect.right > window.innerWidth - margin) shift = (window.innerWidth - margin) - rect.right;
+            if (shift !== 0) {
+                menu.style.transform = 'translateX(calc(-50% + ' + Math.round(shift) + 'px))';
+            }
+        }
         function toggleMoreMenu(event) {
             if (event) event.stopPropagation();
             var menu = document.getElementById('more-menu');
@@ -281,6 +302,7 @@
             closeCtlMenus();
             if (willOpen) {
                 menu.classList.remove('hidden');
+                clampCtlMenu(menu);
                 document.getElementById('btn-more').setAttribute('aria-expanded', 'true');
             }
         }
@@ -291,9 +313,17 @@
             closeCtlMenus();
             if (willOpen) {
                 menu.classList.remove('hidden');
+                clampCtlMenu(menu);
                 document.getElementById('btn-leave-menu').setAttribute('aria-expanded', 'true');
             }
         }
+        // 開いたまま画面サイズが変わったら収め直す
+        window.addEventListener('resize', function () {
+            ['more-menu', 'leave-menu'].forEach(function (id) {
+                var menu = document.getElementById(id);
+                if (menu && !menu.classList.contains('hidden')) clampCtlMenu(menu);
+            });
+        });
         document.addEventListener('click', function (e) {
             if (!e.target.closest('#more-menu, #leave-menu, #btn-more, #btn-leave-menu')) closeCtlMenus();
         });

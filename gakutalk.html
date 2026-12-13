@@ -57,7 +57,7 @@
         .gt-tab { padding:0.5rem 1rem; border-radius:9999px; font-size:0.875rem; font-weight:700; color:#4b5563; background:#fff; border:1px solid #e5e7eb; cursor:pointer; display:inline-flex; align-items:center; gap:0.4rem; }
         .gt-tab:hover { border-color:#c7d2fe; color:#4338ca; }
         .gt-tab[aria-selected="true"] { background:#4f46e5; border-color:#4f46e5; color:#fff; }
-        .gt-chan-menu { min-width:11rem; }
+        .gt-chan-menu { min-width:11rem; max-width:calc(100vw - 16px); }
     </style>
 </head>
 <body class="bg-gray-100 h-screen flex flex-col overflow-hidden">
@@ -190,6 +190,13 @@
                         <div id="search-results" class="mt-2 max-h-56 overflow-y-auto divide-y divide-gray-100"></div>
                     </div>
                 </header>
+
+                <!-- お知らせのみフィルタ有効表示 (js/gakutalk.js が表示制御) -->
+                <div id="announce-filter-bar" class="hidden border-b bg-amber-50 px-4 py-2 flex items-center gap-3" role="status">
+                    <span class="text-sm font-bold text-amber-800">📢 お知らせのみ表示中</span>
+                    <span class="text-xs text-amber-700">通常のメッセージは表示されていません</span>
+                    <button type="button" id="btn-announce-filter-clear" class="ml-auto text-xs font-bold border border-amber-300 bg-white text-amber-800 rounded-lg px-3 py-1.5 hover:bg-amber-100">解除してすべて表示</button>
+                </div>
 
                 <!-- Pinned bar -->
                 <div id="pinned-bar" class="hidden border-b bg-yellow-50 px-4 py-2 flex items-center gap-2 overflow-x-auto"></div>
@@ -455,8 +462,13 @@
             }
             if (chanList && window.MutationObserver) {
                 new MutationObserver(transformChannelRows).observe(chanList, { childList: true, subtree: true });
-                chanList.addEventListener('scroll', function () { closeMenus(null); });
             }
+            // 行メニューは fixed 配置のため、スクロールすると行からずれて
+            // 残留する。スクロールする要素は channel-list 自身ではなく
+            // 祖先のサイドバー等なので、capture で全スクロールを拾って閉じる。
+            // 画面サイズ変更でも位置がずれるため同様に閉じる。
+            document.addEventListener('scroll', function () { closeMenus(null); }, true);
+            window.addEventListener('resize', function () { closeMenus(null); });
             transformChannelRows();
         })();
     </script>
