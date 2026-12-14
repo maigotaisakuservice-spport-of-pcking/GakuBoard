@@ -11,7 +11,7 @@ name: lockout
 #   restore : 復号 (スーパー管理者の承認記録がある場合のみ GAS から鍵を受け取る)
 #
 # 認証: Workload Identity Federation（鍵ファイルなし、patrol と同方式）。
-# サービスアカウント gakuboard-patrol はこのリポジトリからの借用だけに限定されている。
+# サービスアカウント gakuboard-lockout はこのリポジトリからの借用だけに限定されている。
 #
 # 必要な Actions secrets:
 #   GAS_LOCKOUT_URL    : GAS ウェブアプリの URL
@@ -98,7 +98,7 @@ jobs:
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
         with:
           workload_identity_provider: 'projects/503011631132/locations/global/workloadIdentityPools/github-pool/providers/github-provider'
-          service_account: 'gakuboard-patrol@gakuboard.iam.gserviceaccount.com'
+          service_account: 'gakuboard-lockout@gakuboard.iam.gserviceaccount.com'
 
       - name: Run lockout
         env:
