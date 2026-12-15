@@ -151,9 +151,17 @@ async function escrowStore(incidentId, key) {
 }
 
 async function escrowDelete(incidentId) {
-  const data = await gasEscrow({ action: 'escrow-delete', incidentId });
-  if (!data || data.ok !== true) {
-    throw new Error(`GAS escrow-delete failed: ${data?.reason ?? 'unknown'}`);
+  // 一時的な混雑 (busy) や照会失敗 (unavailable) のときだけ、2秒間隔で最大3回まで再試行する。
+  // それ以外の失敗 (案件状態不一致など) は再試行しても結果が変わらないため即座に失敗させる。
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const data = await gasEscrow({ action: 'escrow-delete', incidentId });
+    if (data && data.ok === true) return;
+    const reason = data?.reason ?? 'unknown';
+    if ((reason === 'unavailable' || reason === 'busy') && attempt < 3) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      continue;
+    }
+    throw new Error(`GAS escrow-delete failed: ${reason}`);
   }
 }
 
