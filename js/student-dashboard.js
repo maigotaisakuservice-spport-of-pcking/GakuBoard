@@ -208,7 +208,7 @@ function renderTodayCard() {
     // GAKU-Talk 未読 (キャッシュで分かる範囲のみ)
     if (st.talk && !st.talk.skip) {
         if (st.talk.count > 0) {
-            rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk に未読が ' + st.talk.count + ' 件あります', onClick: () => window.location.href='gakutalk.html' }));
+            rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk に未読が ' + st.talk.count + ' 件あります', onClick: () => window.open('gakutalk.html', '_blank', 'noopener') }));
         } else {
             rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk の未読はありません' }));
         }
