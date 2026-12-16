@@ -1333,11 +1333,24 @@ async function loadAnnouncements() {
         const d = doc.data(); const date = d.createdAt ? d.createdAt.toDate().toLocaleDateString() : '';
         const urgentBadge = d.urgent ? '<span class="bg-red-600 text-white text-xs px-2 py-0.5 rounded-full font-bold ml-2 align-middle">緊急</span>' : '';
         const confBtn = d.urgent ? `<button data-gb-action="showAnnouncementConfirmations" data-gb-arg="${escapeHtml(doc.id)}" class="text-xs bg-red-50 text-red-700 border border-red-200 px-2 py-1 rounded hover:bg-red-100 mr-2">確認状況</button>` : '';
+        // 削除できるのは作成者本人 (作成者不明の旧文書は担当クラス分のみ。ルール準拠)
+        const delBtn = (!d.createdBy || d.createdBy === currentUser.uid) ? `<button data-gb-action="deleteAnnouncement" data-gb-arg="${escapeHtml(doc.id)}" class="text-xs bg-gray-100 text-gray-500 border border-gray-200 px-2 py-1 rounded hover:bg-red-50 hover:text-red-600 mr-2">削除</button>` : '';
         const card = document.createElement('div'); card.className = "border p-4 rounded-xl bg-white shadow-sm";
-        card.innerHTML = `<div class="flex justify-between items-start mb-2"><span class="font-bold text-lg">${escapeHtml(d.title)}${urgentBadge}</span><span class="flex-none">${confBtn}<span class="text-xs text-gray-500">${escapeHtml(date)}</span></span></div><p class="text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(d.body)}</p>`;
+        card.innerHTML = `<div class="flex justify-between items-start mb-2"><span class="font-bold text-lg">${escapeHtml(d.title)}${urgentBadge}</span><span class="flex-none">${confBtn}${delBtn}<span class="text-xs text-gray-500">${escapeHtml(date)}</span></span></div><p class="text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(d.body)}</p>`;
         div.appendChild(card);
     });
     } catch (e) { console.error(e); if (classId === currentClassId) showListError(div, undefined, loadAnnouncements); }
+}
+async function deleteAnnouncement(id) {
+    const d = announceDataMap[id] || {};
+    if (!await showConfirm(`お知らせ「${d.title || ''}」を削除しますか？\n確認記録も一緒に削除され、元に戻せません。`)) return;
+    try {
+        // 確認記録 (サブコレクション) を先に消してから本体を削除する
+        const confSnap = await db.collection('announcements').doc(id).collection('confirmations').get();
+        if (!confSnap.empty) { const batch = db.batch(); confSnap.forEach(c => batch.delete(c.ref)); await batch.commit(); }
+        await db.collection('announcements').doc(id).delete();
+        await showDialog('削除しました'); loadAnnouncements(); loadTodayAnnouncements(true);
+    } catch (e) { console.error(e); await showDialog('削除に失敗しました（権限がない可能性があります）'); }
 }
 async function draftAnnouncementWithAI() {
     const userDoc = await db.collection('users').doc(currentUser.uid).get();

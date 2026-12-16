@@ -58,7 +58,7 @@
         deleteAssignment: true, saveFeedback: true, viewSurveyResults: true,
         deleteSurvey: true, notifyAdmin: true, setRecordHandling: true,
         assignRecordHandler: true, editRecordNote: true,
-        showAnnouncementConfirmations: true, editStudent: true,
+        showAnnouncementConfirmations: true, editStudent: true, deleteAnnouncement: true, deleteEmergencyAnnouncement: true,
         showEmergencyConfirmations: true, openClassSettings: true,
         deleteClassFull: true, openUserClassChange: true, deleteUserFull: true,
         setAlertHandling: true, assignAlertHandler: true, editAlertNote: true,

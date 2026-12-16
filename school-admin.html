@@ -599,7 +599,7 @@
                     const date = d.createdAt ? d.createdAt.toDate().toLocaleString('ja-JP') : '';
                     const card = document.createElement('div');
                     card.className = 'border p-4 rounded-xl bg-white shadow-sm';
-                    card.innerHTML = `<div class="flex justify-between items-start mb-2"><span class="font-bold text-lg">${escapeHtml(d.title || '')}<span class="bg-red-600 text-white text-xs px-2 py-0.5 rounded-full font-bold ml-2 align-middle">緊急</span></span><span class="flex-none"><button data-gb-action="showEmergencyConfirmations" data-gb-arg="${escapeHtml(doc.id)}" class="text-xs bg-red-50 text-red-700 border border-red-200 px-2 py-1 rounded hover:bg-red-100 mr-2">確認状況</button><span class="text-xs text-gray-500">${escapeHtml(date)}</span></span></div><p class="text-xs text-gray-500 mb-1">宛先: ${escapeHtml(emergencyTargetLabel(d.classId || null))}</p><p class="text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(d.body || '')}</p>`;
+                    card.innerHTML = `<div class="flex justify-between items-start mb-2"><span class="font-bold text-lg">${escapeHtml(d.title || '')}<span class="bg-red-600 text-white text-xs px-2 py-0.5 rounded-full font-bold ml-2 align-middle">緊急</span></span><span class="flex-none"><button data-gb-action="showEmergencyConfirmations" data-gb-arg="${escapeHtml(doc.id)}" class="text-xs bg-red-50 text-red-700 border border-red-200 px-2 py-1 rounded hover:bg-red-100 mr-2">確認状況</button><button data-gb-action="deleteEmergencyAnnouncement" data-gb-arg="${escapeHtml(doc.id)}" class="text-xs bg-gray-100 text-gray-500 border border-gray-200 px-2 py-1 rounded hover:bg-red-50 hover:text-red-600 mr-2">削除</button><span class="text-xs text-gray-500">${escapeHtml(date)}</span></span></div><p class="text-xs text-gray-500 mb-1">宛先: ${escapeHtml(emergencyTargetLabel(d.classId || null))}</p><p class="text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(d.body || '')}</p>`;
                     list.appendChild(card);
                 });
             } catch (e) {
@@ -687,6 +687,19 @@
                 console.error(e);
                 await showDialog('確認状況の読み込みに失敗しました。');
             }
+        }
+
+        // 学校管理者は自校のお知らせ (先生が送った緊急連絡含む) を削除できる (ルール準拠)
+        async function deleteEmergencyAnnouncement(announceId) {
+            const d = emergencyDataMap[announceId] || {};
+            if (!await showConfirm(`緊急連絡「${d.title || ''}」を削除しますか？\n確認記録も一緒に削除され、元に戻せません。`)) return;
+            try {
+                const confSnap = await db.collection('announcements').doc(announceId).collection('confirmations').get();
+                if (!confSnap.empty) { const batch = db.batch(); confSnap.forEach(c => batch.delete(c.ref)); await batch.commit(); }
+                await db.collection('announcements').doc(announceId).delete();
+                await gbAudit('emergency_announcement_delete', 'announcement', announceId, d.title || '', '', { schoolId: currentSchoolId, tenantId: currentTenantId });
+                await showDialog('削除しました'); loadEmergencyAnnouncements();
+            } catch (e) { console.error(e); await showDialog('削除に失敗しました（権限がない可能性があります）'); }
         }
 
         async function loadGakuTalkGroups() {
