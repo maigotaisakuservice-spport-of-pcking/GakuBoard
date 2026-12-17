@@ -1,0 +1,79 @@
+name: backfill
+
+# GakuBoard バックフィル (ルール v3 対応・一回限り想定)
+# 2025-12-05 のアプリ修正より前に作られ、schoolId / tenantId が不足している
+# クラス系コンテンツ文書へ、クラス文書から導出した所属フィールドを後付けする。
+# 仕様の詳細は tools/backfill/README.md と backfill.mjs の冒頭コメント参照。
+#
+# 配置方法: このファイルを .github/workflows/backfill.yml として置くこと
+# （GitHub コネクタではワークフローファイルを push できないため、ブラウザで作成する）。
+#
+# モード切替の設計:
+# - スケジュール実行は無い。手動実行 (workflow_dispatch) のみ。
+# - 入力 mode の既定は dry-run。dry-run はスクリプト側で report として扱われ、
+#   一切書き込まない。apply を明示的に選んだときだけ書き込む。
+# - backfill.mjs 側も BACKFILL_MODE が 'apply' 以外なら絶対に書き込まない
+#   二重の安全弁を持つ。
+# - 必ず最初に dry-run で計画を確認してから apply すること。
+#
+# 前提: apply には サービスアカウント gakuboard-patrol への
+# Cloud Datastore User (roles/datastore.user) 付与が必要（現状は Viewer のみ。
+# ドライランは読み取りだけなので現状のロールで実行可能）。詳細は README 参照。
+#
+# 認証: Workload Identity Federation（鍵ファイルなし）。patrol.yml と同一。
+# サービスアカウント gakuboard-patrol はこのリポジトリからの借用だけに限定されている。
+#
+# 注意: 初回実行前に tools/backfill で `npm install` を実行して
+# package-lock.json を生成し、コミットしておくこと（npm ci は lockfile が必要）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'dry-run = 計画のみ（書き込まない） / apply = 実際に後付けする'
+        required: true
+        default: 'dry-run'
+        type: choice
+        options:
+          - dry-run
+          - apply
+
+permissions:
+  contents: read
+  id-token: write # Workload Identity Federation の OIDC トークン発行に必要
+
+# 同時実行を防ぐ（誤って二重に走らせても直列化する）
+concurrency:
+  group: backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          workload_identity_provider: 'projects/503011631132/locations/global/workloadIdentityPools/github-pool/providers/github-provider'
+          service_account: 'gakuboard-patrol@gakuboard.iam.gserviceaccount.com'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        working-directory: tools/backfill
+        run: npm ci --ignore-scripts
+
+      - name: Run backfill
+        env:
+          # 入力 apply のときだけ 'apply'。それ以外は report（= ドライラン）。
+          BACKFILL_MODE: ${{ inputs.mode == 'apply' && 'apply' || 'report' }}
+        run: node tools/backfill/backfill.mjs

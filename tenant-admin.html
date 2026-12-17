@@ -42,10 +42,10 @@
         <h1 class="text-xl font-bold">テナント管理 (学校管理)</h1>
         <div class="flex items-center gap-3">
             <details class="gb-other"><summary class="text-sm underline hover:text-gray-200">その他</summary><div class="gb-other-body">
-            <a href="audit-log.html" target="_blank">監査ログ</a>
+            <a href="audit-log.html" target="_blank" rel="noopener">監査ログ</a>
             <button onclick="openSupportTicketDialog()">サポートへ問い合わせ</button>
             </div></details>
-            <a href="qa.html?q=%E3%83%86%E3%83%8A%E3%83%B3%E3%83%88%E7%AE%A1%E7%90%86" target="_blank" class="text-sm underline hover:text-gray-200">Q&A・ヘルプ</a>
+            <a href="qa.html?q=%E3%83%86%E3%83%8A%E3%83%B3%E3%83%88%E7%AE%A1%E7%90%86" target="_blank" rel="noopener" class="text-sm underline hover:text-gray-200">Q&A・ヘルプ</a>
             <button onclick="openDisplaySettings()" class="text-sm underline hover:text-gray-200">表示設定</button>
             <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
         </div>
@@ -96,7 +96,7 @@
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div class="col-span-2">
                         <label class="block text-gray-700 text-sm font-bold mb-2">学校名</label>
-                        <input type="text" id="new-school-name" placeholder="例: 渋谷小学校" class="w-full border p-2 rounded">
+                        <input type="text" id="new-school-name" maxlength="100" placeholder="例: 渋谷小学校" class="w-full border p-2 rounded">
                     </div>
 
                     <div class="col-span-2 border-t pt-4 mt-2">
@@ -105,15 +105,15 @@
 
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-2">管理者名</label>
-                        <input type="text" id="admin-name" placeholder="校長 先生" class="w-full border p-2 rounded">
+                        <input type="text" id="admin-name" maxlength="100" placeholder="校長 先生" class="w-full border p-2 rounded">
                     </div>
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-2">メールアドレス</label>
-                        <input type="email" id="admin-email" placeholder="principal@example.com" class="w-full border p-2 rounded">
+                        <input type="email" id="admin-email" maxlength="254" placeholder="principal@example.com" class="w-full border p-2 rounded">
                     </div>
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-2">パスワード</label>
-                        <input type="password" id="admin-password" placeholder="パスワード" autocomplete="new-password" class="w-full border p-2 rounded">
+                        <input type="password" id="admin-password" maxlength="128" placeholder="パスワード" autocomplete="new-password" class="w-full border p-2 rounded">
                         <label class="inline-flex items-center mt-1">
                             <input type="checkbox" id="auto-generate-pass" class="form-checkbox h-4 w-4 text-blue-600" onchange="togglePasswordGen()">
                             <span class="ml-2 text-gray-600 text-sm">自動生成</span>
@@ -141,15 +141,15 @@
                     </div>
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-2">管理者名</label>
-                        <input type="text" id="existing-admin-name" placeholder="校長 先生" class="w-full border p-2 rounded">
+                        <input type="text" id="existing-admin-name" maxlength="100" placeholder="校長 先生" class="w-full border p-2 rounded">
                     </div>
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-2">メールアドレス</label>
-                        <input type="email" id="existing-admin-email" placeholder="principal@example.com" class="w-full border p-2 rounded">
+                        <input type="email" id="existing-admin-email" maxlength="254" placeholder="principal@example.com" class="w-full border p-2 rounded">
                     </div>
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-2">パスワード</label>
-                        <input type="password" id="existing-admin-password" placeholder="パスワード" autocomplete="new-password" class="w-full border p-2 rounded">
+                        <input type="password" id="existing-admin-password" maxlength="128" placeholder="パスワード" autocomplete="new-password" class="w-full border p-2 rounded">
                         <label class="inline-flex items-center mt-1">
                             <input type="checkbox" id="existing-auto-generate-pass" class="form-checkbox h-4 w-4 text-blue-600" onchange="toggleExistingPasswordGen()">
                             <span class="ml-2 text-gray-600 text-sm">自動生成</span>
@@ -324,15 +324,15 @@
                 <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4 items-end bg-gray-50 p-4 rounded border">
                     <div class="col-span-1">
                         <label class="block text-xs font-bold mb-1">タイトル</label>
-                        <input type="text" id="portal-title" placeholder="例: 教育委員会ポータル" class="w-full border p-2 rounded">
+                        <input type="text" id="portal-title" maxlength="100" placeholder="例: 教育委員会ポータル" class="w-full border p-2 rounded">
                     </div>
                     <div class="col-span-1">
                         <label class="block text-xs font-bold mb-1">URL</label>
-                        <input type="url" id="portal-url" placeholder="https://..." class="w-full border p-2 rounded">
+                        <input type="url" id="portal-url" maxlength="2048" placeholder="https://..." class="w-full border p-2 rounded">
                     </div>
                     <div class="col-span-1">
                         <label class="block text-xs font-bold mb-1">アイコンURL (任意)</label>
-                        <input type="url" id="portal-icon" placeholder="https://..." class="w-full border p-2 rounded">
+                        <input type="url" id="portal-icon" maxlength="2048" placeholder="https://..." class="w-full border p-2 rounded">
                     </div>
                     <div class="flex gap-2">
                         <button onclick="addTenantPortalLink()" class="bg-indigo-600 text-white flex-grow py-2 rounded hover:bg-indigo-700">追加する</button>
@@ -1681,7 +1681,9 @@
                                 tenantId: currentTenantId,
                                 schoolId: row.schoolId,
                                 createdBy: auth.currentUser.uid,
-                                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                                createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                                // v3.21: 招待期限30日 (ルールで expiresAt 必須・期限切れ登録拒否)
+                                expiresAt: firebase.firestore.Timestamp.fromMillis(Date.now() + 30*24*60*60*1000)
                             };
                             if (row.classId) inviteData.classId = row.classId;
                             // プレビュー後に招待が作られていた場合も上書きしない
@@ -1938,7 +1940,7 @@ var setCard=el('div','bg-white p-6 rounded shadow mb-8','<h2 class="text-xl font
  });
 panels.settings.appendChild(setCard);
 if(exp)panels.settings.appendChild(exp);
-var links=el('div','bg-white p-6 rounded shadow mb-8','<h2 class="text-xl font-bold mb-4">その他</h2><div class="flex flex-wrap gap-2"><a class="bg-gray-100 px-4 py-2 rounded font-bold" href="audit-log.html" target="_blank">監査ログ</a><button class="bg-gray-100 px-4 py-2 rounded font-bold" onclick="openSupportTicketDialog()">サポートへ問い合わせ</button></div>');
+var links=el('div','bg-white p-6 rounded shadow mb-8','<h2 class="text-xl font-bold mb-4">その他</h2><div class="flex flex-wrap gap-2"><a class="bg-gray-100 px-4 py-2 rounded font-bold" href="audit-log.html" target="_blank" rel="noopener">監査ログ</a><button class="bg-gray-100 px-4 py-2 rounded font-bold" onclick="openSupportTicketDialog()">サポートへ問い合わせ</button></div>');
 panels.settings.appendChild(links);
 if(schoolContent)schoolContent.classList.add('hidden');
 U.menuify('school-list',['確認']);

@@ -143,6 +143,23 @@ auth.onAuthStateChanged(async user => {
 });
 });
 
+
+// js/auth.js の clearLocalUserData と同じ利用者キーの消去 (この画面は
+// auth.js を読み込まないため、拒否時サインアウト用に最小限を持つ)。
+function clearLocalUserKeys() {
+    var prefixes = ['gakutalk:', 'gtdraft:', 'gb-sos-last-sent:'];
+    var exact = ['gb-qa-role', 'gb-role', 'gb_role', 'gakuboard-role', 'userRole', 'role'];
+    [window.sessionStorage, window.localStorage].forEach(function (storage) {
+        try {
+            Object.keys(storage).forEach(function (k) {
+                if (exact.indexOf(k) !== -1 || prefixes.some(function (p) { return k.indexOf(p) === 0; })) {
+                    storage.removeItem(k);
+                }
+            });
+        } catch (e) { /* 使えない環境では無視 */ }
+    });
+}
+
 // M-2: プロフィール不備時の共通拒否処理 (案内 -> サインアウト -> ログイン画面)
 async function rejectMeetingProfile(message) {
     profileRejected = true;
@@ -152,6 +169,7 @@ async function rejectMeetingProfile(message) {
         await showDialog(message);
     }
     try { await auth.signOut(); } catch (e) { /* 遷移は続ける */ }
+    clearLocalUserKeys();
     window.location.href = 'login.html';
 }
 
@@ -377,7 +395,11 @@ async function joinMeetingRoom() {
     const mySchoolId = (userData && userData.schoolId) || aff0.schoolId;
     const myTenantId = (userData && userData.tenantId) || aff0.tenantId;
     if (mySchoolId) parentData.schoolId = mySchoolId;
-    if (myTenantId) parentData.tenantId = myTenantId;
+    // tenantId は作成時に必ず送る (所属不明な管理者等は null)。
+    // 既存文書がある場合はその値をそのまま送り、所属の付け替えをしない。
+    // 既存文書に tenantId が無い旧文書へ後付けすると update の所属不変
+    // ルールで拒否されるため、その場合だけ送らない。
+    parentData.tenantId = myTenantId || null;
     // 会議の開始/再開の記録: 文書が無い、または前回が終了済みのときだけ
     // 終了フラグを解除し、開始者 (ホスト) を記録する。開催中の会議に途中
     // 参加した場合は既存の開始記録に触れない。
@@ -409,6 +431,10 @@ async function joinMeetingRoom() {
         if (existing) parentData.muteRequests = firebase.firestore.FieldValue.delete();
         parentData.removedUids = [];
         startedMeeting = true;
+    }
+    if (existing) {
+        if ('tenantId' in existing) parentData.tenantId = existing.tenantId;
+        else delete parentData.tenantId;
     }
     let parentSetOk = false;
     try {
@@ -1221,12 +1247,19 @@ async function endMeeting() {
         if (!ok) return;
     }
     try {
-        await db.collection('meetings').doc(channelId).set({
+        const endData = {
             ended: true,
             endedAt: firebase.firestore.FieldValue.serverTimestamp(),
             endedBy: currentUser ? currentUser.uid : '',
             endedByName: userData ? (userData.name || '') : ''
-        }, { merge: true });
+        };
+        if (meetingDocData && 'tenantId' in meetingDocData) {
+            endData.tenantId = meetingDocData.tenantId;
+        } else if (!meetingDocData) {
+            const aff0 = (userData && Array.isArray(userData.affiliations) && userData.affiliations[0]) || {};
+            endData.tenantId = (userData && userData.tenantId) || aff0.tenantId || null;
+        }
+        await db.collection('meetings').doc(channelId).set(endData, { merge: true });
         // 自分にも終了表示が出る (会議文書の購読が検知する)。購読が
         // 効いていない場合に備えて直接も出す。
         if (!meetingEnded) {
@@ -1492,6 +1525,14 @@ async function updateMeetingDoc(patch) {
             }
             cur[parts[parts.length - 1]] = patch[k];
         });
+        if (!('tenantId' in nested)) {
+            if (meetingDocData && 'tenantId' in meetingDocData) {
+                nested.tenantId = meetingDocData.tenantId;
+            } else if (!meetingDocData) {
+                const aff0 = (userData && Array.isArray(userData.affiliations) && userData.affiliations[0]) || {};
+                nested.tenantId = (userData && userData.tenantId) || aff0.tenantId || null;
+            }
+        }
         await ref.set(nested, { merge: true });
     }
 }

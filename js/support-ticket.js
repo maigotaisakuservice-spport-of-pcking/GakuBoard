@@ -201,6 +201,7 @@ bodyWrap.appendChild(bodyCount);
 
 var emailInput = el('input');
 emailInput.type = 'email';
+emailInput.maxLength = 254;
 emailInput.value = profile.email || '';
 emailInput.setAttribute('style', inputStyle);
 field('連絡先メールアドレス（返信先）').appendChild(emailInput);

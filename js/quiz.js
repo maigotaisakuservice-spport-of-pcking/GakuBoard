@@ -488,6 +488,7 @@ function qzAddQuestion() {
     text.type = 'text';
     text.className = 'qz-q-text w-full border p-2 rounded text-sm bg-white';
     text.placeholder = '問題文';
+    text.maxLength = 1000;
     block.appendChild(text);
 
     const choices = document.createElement('div');
@@ -527,6 +528,7 @@ function qzAddChoice(block, seq, value) {
     input.type = 'text';
     input.className = 'qz-choice-text flex-grow border p-2 rounded text-sm bg-white';
     input.placeholder = '選択肢';
+    input.maxLength = 500;
     input.value = value || '';
     const del = document.createElement('button');
     del.type = 'button';

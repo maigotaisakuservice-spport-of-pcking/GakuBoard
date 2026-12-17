@@ -124,7 +124,7 @@
              #webhook-url は読み込み時と「送信」時に参照されるため id を維持する -->
         <div style="margin-top:10px; border-top:1px solid #eee; padding-top:10px;">
             <label style="display:block; margin-bottom:5px; font-weight:bold;">送信先（Webhook URL・表示のみ）:</label>
-            <input type="text" id="webhook-url" readonly style="width:100%; padding:5px; margin-bottom:5px; background:#f3f4f6; color:#374151; box-sizing:border-box;" placeholder="未設定">
+            <input type="text" id="webhook-url" maxlength="2048" readonly style="width:100%; padding:5px; margin-bottom:5px; background:#f3f4f6; color:#374151; box-sizing:border-box;" placeholder="未設定">
             <p style="font-size:12px; color:#6b7280; margin:0;">「送信」でボード画像を送る先です。変更は学校管理画面（学校管理 &gt; クラス設定）から行ってください。</p>
         </div>
 
@@ -389,6 +389,19 @@
         });
         });
 
+        // js/auth.js の clearLocalUserData と同じ利用者キーの消去 (auth.js 未読込画面用)
+        function clearLocalUserKeys() {
+            var prefixes = ['gakutalk:', 'gtdraft:', 'gb-sos-last-sent:'];
+            var exact = ['gb-qa-role', 'gb-role', 'gb_role', 'gakuboard-role', 'userRole', 'role'];
+            [window.sessionStorage, window.localStorage].forEach(function (storage) {
+                try {
+                    Object.keys(storage).forEach(function (k) {
+                        if (exact.indexOf(k) !== -1 || prefixes.some(function (p) { return k.indexOf(p) === 0; })) storage.removeItem(k);
+                    });
+                } catch (e) { /* 無視 */ }
+            });
+        }
+
         // M-2: プロフィール不備時の共通拒否処理
         async function rejectWhiteboardProfile(message) {
             profileRejected = true;
@@ -398,6 +411,7 @@
             if (notice) notice.style.display = 'none';
             await showDialog(message);
             try { await auth.signOut(); } catch (e) { /* 遷移は続ける */ }
+            clearLocalUserKeys();
             window.location.href = 'login.html';
         }
 

@@ -20,7 +20,7 @@
 // - ログには鍵・個人情報を出さない (件数と ID のみ)。
 //
 // 認証: Application Default Credentials (GitHub Actions では Workload Identity
-// Federation 経由でサービスアカウント gakuboard-patrol を借用。patrol と同方式)。
+// Federation 経由で専用サービスアカウント gakuboard-lockout を借用)。
 // GAS との鍵受け渡しは環境変数 GAS_LOCKOUT_URL / GAS_SHARED_SECRET (Actions secrets)。
 //
 // 記録: Firestore incidents/{incidentId} とサブコレクション lockedUsers /
@@ -58,6 +58,22 @@ const GAS_SHARED_SECRET = process.env.GAS_SHARED_SECRET ?? '';
 
 function log(message) {
   console.log(`[lockout ${new Date().toISOString()}] ${message}`);
+}
+
+// 所属判定: トップレベル tenantId/schoolId と affiliations[] 全要素の両方を見る。
+// affiliations のみに書かれたユーザーを遮断・照合から取りこぼさないため。
+function affiliationsOf(data) {
+  return Array.isArray(data?.affiliations) ? data.affiliations.filter((a) => a && typeof a === 'object') : [];
+}
+function belongsToTenant(data, tenantId) {
+  return data?.tenantId === tenantId ||
+    affiliationsOf(data).some((a) => a.tenantId === tenantId);
+}
+function belongsToSchool(data, tenantId, schoolId) {
+  if (data?.schoolId === schoolId && belongsToTenant(data, tenantId)) return true;
+  return affiliationsOf(data).some(
+    (a) => a.schoolId === schoolId && a.tenantId === tenantId,
+  );
 }
 
 function chunk(array, size) {
@@ -188,9 +204,13 @@ async function verifyApplicant(db) {
     return { ok: false, note: '学校管理者は自校 (scope=school) のみ申請できます' };
   }
   const snap = await db.collection('users').where('email', '==', APPLICANT_EMAIL).get();
-  const profiles = snap.docs.map((d) => d.data());
+  // 遮断中・利用停止中の管理者は申請者として認めない (運営者の直接遮断で対応)。
+  const profiles = snap.docs.map((d) => d.data())
+    .filter((p) => p.locked !== true && p.suspended !== true);
   if (APPLICANT_ROLE === 'tenant_admin') {
-    const mine = profiles.some((p) => p.role === 'tenant_admin' && p.tenantId === TENANT_ID);
+    const mine = profiles.some(
+      (p) => p.role === 'tenant_admin' && belongsToTenant(p, TENANT_ID),
+    );
     if (!mine) return { ok: false, note: 'テナント管理者として照合できませんでした' };
     if (SCOPE === 'school') {
       const schoolSnap = await db.doc(`schools/${SCHOOL_ID}`).get();
@@ -202,7 +222,7 @@ async function verifyApplicant(db) {
   }
   // school_admin
   const mine = profiles.some(
-    (p) => p.role === 'school_admin' && p.schoolId === SCHOOL_ID && p.tenantId === TENANT_ID,
+    (p) => p.role === 'school_admin' && belongsToSchool(p, TENANT_ID, SCHOOL_ID),
   );
   if (!mine) return { ok: false, note: '学校管理者として照合できませんでした' };
   return { ok: true };
@@ -265,20 +285,18 @@ async function opLock(db, auth) {
 
   try {
     // 対象ユーザー抽出 (super_admin は絶対に対象にしない)
-    // 学校範囲では所属が affiliations[] のみに書かれたユーザーも対象にするため、
-    // テナント内ユーザーを取得してトップレベル schoolId / affiliations の両方で判定する。
-    const usersSnap = await db.collection('users').where('tenantId', '==', TENANT_ID).get();
+    // affiliations[] の内側フィールドは Firestore クエリで絞れないため、
+    // users 全件を取得してトップレベル / affiliations 全要素で判定する。
+    // 緊急操作であり、affiliations のみのユーザーを遮断から漏らす方が
+    // 全件読み取りのコストより重い (規模が大きくなったら索引方式を検討)。
+    const usersSnap = await db.collection('users').get();
     const targets = [];
     let skippedSuperAdmin = 0;
     let skippedAlreadyLocked = 0;
     for (const doc of usersSnap.docs) {
       const data = doc.data();
-      if (SCOPE === 'school') {
-        const inSchool = data.schoolId === SCHOOL_ID ||
-          (Array.isArray(data.affiliations) &&
-            data.affiliations.some((a) => a && a.schoolId === SCHOOL_ID));
-        if (!inSchool) continue;
-      }
+      if (!belongsToTenant(data, TENANT_ID)) continue;
+      if (SCOPE === 'school' && !belongsToSchool(data, TENANT_ID, SCHOOL_ID)) continue;
       if (data.role === 'super_admin') {
         skippedSuperAdmin += 1;
         continue;
@@ -320,7 +338,14 @@ async function opLock(db, auth) {
       SCOPE === 'tenant'
         ? db.collection('whitelist').where('tenantId', '==', TENANT_ID)
         : db.collection('whitelist').where('schoolId', '==', SCHOOL_ID);
-    const invitesSnap = await invitesQuery.get();
+    const invitesSnapAll = await invitesQuery.get();
+    // 学校範囲では他テナントの招待を巻き込まないよう tenantId も確認する
+    // (tenantId 未記録の旧招待は学校ID一致で対象に含める)。
+    const inviteDocs = invitesSnapAll.docs.filter((doc) => {
+      const t = doc.data().tenantId;
+      return !t || t === TENANT_ID;
+    });
+    const invitesSnap = { docs: inviteDocs, size: inviteDocs.length };
     const inviteWrites = [];
     for (const doc of invitesSnap.docs) {
       // 退避文書のIDはメールアドレスを残さないようハッシュ化し (snapshotDocId 参照)、
@@ -626,8 +651,14 @@ async function listTargetDocs(db, target, incident, schoolIds) {
   return listScopedDocs(db, target.collection, incident, schoolIds);
 }
 
+// AAD: 案件ID・文書パス・フィールド名に暗号文を束縛する。
+function aadFor(incidentId, docPath, field) {
+  return `${incidentId}|${docPath}|${field}`;
+}
+
 // 1文書分の変換。変更があれば更新内容オブジェクト、無ければ null。
-function transformDoc(data, fields, key, mode) {
+// 復号失敗 (鍵違い・改ざん・AAD 不一致) は例外として呼び出し側へ伝える。
+function transformDoc(data, fields, key, mode, incidentId, docPath) {
   const updates = {};
   for (const field of fields) {
     if (!(field in data)) continue;
@@ -637,20 +668,34 @@ function transformDoc(data, fields, key, mode) {
       if (isEncryptedValue(value)) continue;
       // 空文字は暗号化しても情報量が無いのでそのまま (音声メッセージの text:'' 等)
       if (value === '') continue;
-      updates[field] = encryptValue(key, value);
+      updates[field] = encryptValue(key, value, aadFor(incidentId, docPath, field));
     } else {
       if (!isEncryptedValue(value)) continue;
-      updates[field] = decryptValue(key, value);
+      updates[field] = decryptValue(key, value, aadFor(incidentId, docPath, field));
     }
   }
   return Object.keys(updates).length > 0 ? updates : null;
 }
 
-async function transformCollection(db, docs, fields, key, mode, progress, progressKey) {
+async function transformCollection(db, docs, fields, key, mode, progress, progressKey, incidentId) {
   const writes = [];
   let changed = 0;
   for (const doc of docs) {
-    const updates = transformDoc(doc.data(), fields, key, mode);
+    let updates;
+    try {
+      updates = transformDoc(doc.data(), fields, key, mode, incidentId, doc.ref.path);
+    } catch (err) {
+      // 毒文書 (壊れた暗号文・鍵違い等) 1件で全体を止めない。
+      // その文書は未変換のまま残し、失敗として記録して続行する。
+      // 最後に失敗が残っていれば runTransform が例外にし state='failed' になる。
+      progress.failures = progress.failures ?? [];
+      if (progress.failures.length < 50) {
+        progress.failures.push({ path: doc.ref.path, error: String(err?.message ?? err) });
+      }
+      progress.failureCount = (progress.failureCount ?? 0) + 1;
+      console.error(`[lockout] ${mode} failed for ${doc.ref.path}: ${err?.message ?? err}`);
+      continue;
+    }
     if (updates) {
       writes.push((batch) => batch.update(doc.ref, updates));
       changed += 1;
@@ -672,6 +717,8 @@ async function runTransform(db, incident, key, mode) {
   const progress = {
     phase: mode,
     collections: {},
+    failures: [],
+    failureCount: 0,
     // 暗号化済み文書の累計。restore の途中失敗でも unlock ガードが効くよう引き継ぐ。
     encryptedTotal: incident.progress?.encryptedTotal ?? 0,
     updatedAt: new Date().toISOString(),
@@ -688,7 +735,7 @@ async function runTransform(db, incident, key, mode) {
     if (target.tenantScopeOnly && incident.scope !== 'tenant') continue;
     const docs = await listTargetDocs(db, target, incident, schoolIds);
     const changed = await transformCollection(
-      db, docs, target.fields, key, mode, progress, target.collection,
+      db, docs, target.fields, key, mode, progress, target.collection, incident.id,
     );
     log(`${mode} ${target.collection}: scanned=${docs.length} changed=${changed}`);
     for (const sub of target.subcollections ?? []) {
@@ -698,7 +745,7 @@ async function runTransform(db, incident, key, mode) {
         const subSnap = await doc.ref.collection(sub.name).get();
         scanned += subSnap.size;
         subChanged += await transformCollection(
-          db, subSnap.docs, sub.fields, key, mode, progress, `${target.collection}/${sub.name}`,
+          db, subSnap.docs, sub.fields, key, mode, progress, `${target.collection}/${sub.name}`, incident.id,
         );
       }
       log(`${mode} ${target.collection}/${sub.name}: scanned=${scanned} changed=${subChanged}`);
@@ -710,13 +757,13 @@ async function runTransform(db, incident, key, mode) {
   // originalInviteDocId は解除時の復元キーなので暗号化しない。
   const inviteSnap = await db.collection(`incidents/${incident.id}/invitesSnapshot`).get();
   const inviteChanged = await transformCollection(
-    db, inviteSnap.docs, ['email', 'name', 'furigana'], key, mode, progress, 'incidents/invitesSnapshot',
+    db, inviteSnap.docs, ['email', 'name', 'furigana'], key, mode, progress, 'incidents/invitesSnapshot', incident.id,
   );
   log(`${mode} incidents/invitesSnapshot: scanned=${inviteSnap.size} changed=${inviteChanged}`);
   const incidentSnap = await db.doc(`incidents/${incident.id}`).get();
   if (incidentSnap.exists) {
     const incChanged = await transformCollection(
-      db, [incidentSnap], ['applicantEmail', 'reason'], key, mode, progress, 'incidents',
+      db, [incidentSnap], ['applicantEmail', 'reason'], key, mode, progress, 'incidents', incident.id,
     );
     log(`${mode} incidents: scanned=1 changed=${incChanged}`);
   }
@@ -730,7 +777,7 @@ async function runTransform(db, incident, key, mode) {
     for (const s of snaps) if (s.exists) meetingDocs.push(s);
   }
   const meetingChanged = await transformCollection(
-    db, meetingDocs, ['endedByName', 'title', 'name', 'hostName'], key, mode, progress, 'meetings',
+    db, meetingDocs, ['endedByName', 'title', 'name', 'hostName'], key, mode, progress, 'meetings', incident.id,
   );
   log(`${mode} meetings: scanned=${meetingDocs.length} changed=${meetingChanged}`);
   let pScanned = 0;
@@ -739,12 +786,60 @@ async function runTransform(db, incident, key, mode) {
     const subSnap = await doc.ref.collection('participants').get();
     pScanned += subSnap.size;
     pChanged += await transformCollection(
-      db, subSnap.docs, ['name', 'displayName'], key, mode, progress, 'meetings/participants',
+      db, subSnap.docs, ['name', 'displayName'], key, mode, progress, 'meetings/participants', incident.id,
     );
   }
   log(`${mode} meetings/participants: scanned=${pScanned} changed=${pChanged}`);
   await saveProgress();
+  if (progress.failureCount > 0) {
+    // 変換できなかった文書が残っている。完了扱いにせず failed にして、
+    // 原因 (鍵違い・壊れた暗号文) を直してから再実行できるようにする。
+    // 変換済み分は冪等にスキップされるため再実行で二重変換にはならない。
+    const err = new Error(
+      `${mode} incomplete: ${progress.failureCount} document(s) failed ` +
+      `(first: ${progress.failures[0]?.path ?? 'unknown'})`,
+    );
+    err.progress = progress;
+    throw err;
+  }
   return progress;
+}
+
+// 既に暗号化済みの値がこの鍵で復号できるか確認する。
+// 暗号化の再実行で別鍵を使うと平文だけ別鍵で暗号化され復元不能になるため、
+// 変換を始める前に必ず照合する。暗号化済み値が1つも無ければ true。
+async function verifyKeyMatchesExisting(db, incident, key) {
+  const schoolIds =
+    incident.scope === 'tenant' ? await tenantSchoolIds(db, incident.tenantId) : [incident.schoolId];
+  const probe = (data, fields, docPath) => {
+    for (const field of fields) {
+      const value = data?.[field];
+      if (!isEncryptedValue(value)) continue;
+      try {
+        decryptValue(key, value, aadFor(incident.id, docPath, field));
+        return true; // 1件でも復号できれば鍵は合っている
+      } catch {
+        return false;
+      }
+    }
+    return null; // この文書には暗号化済み値なし
+  };
+  for (const target of ENCRYPT_TARGETS) {
+    if (target.tenantScopeOnly && incident.scope !== 'tenant') continue;
+    const docs = await listTargetDocs(db, target, incident, schoolIds);
+    for (const doc of docs) {
+      const result = probe(doc.data(), target.fields, doc.ref.path);
+      if (result !== null) return result;
+    }
+  }
+  const incidentSnap = await db.doc(`incidents/${incident.id}`).get();
+  if (incidentSnap.exists) {
+    const result = probe(
+      incidentSnap.data(), ['applicantEmail', 'reason'], incidentSnap.ref.path,
+    );
+    if (result !== null) return result;
+  }
+  return true;
 }
 
 async function opEncrypt(db) {
@@ -781,6 +876,18 @@ async function opEncrypt(db) {
     await escrowStore(INCIDENT_ID, key);
   }
 
+  if (hadPriorAttempt || resumable) {
+    // 別鍵で続きを暗号化すると復元不能になるため、既存暗号文と照合する。
+    if (!(await verifyKeyMatchesExisting(db, incident, key))) {
+      await appendHistory(
+        db, INCIDENT_ID, 'encrypt-key-mismatch',
+        '受け取った鍵で既存の暗号文を復号できません。何も変更していません',
+      );
+      log(`encrypt aborted (key mismatch): incident=${INCIDENT_ID}`);
+      return 1;
+    }
+  }
+
   await appendHistory(db, INCIDENT_ID, 'encrypt-start', resumable ? '暗号化を再開' : '暗号化を開始', {
     state: 'encrypting',
   });
@@ -798,6 +905,7 @@ async function opEncrypt(db) {
   } catch (err) {
     await appendHistory(db, INCIDENT_ID, 'failed', `暗号化の途中で失敗: ${err.message}`, {
       state: 'failed',
+      ...(err.progress ? { progress: err.progress } : {}),
     }).catch(() => {});
     throw err;
   }
@@ -829,6 +937,15 @@ async function opRestore(db) {
     return 1;
   }
 
+  if (!(await verifyKeyMatchesExisting(db, incident, key))) {
+    await appendHistory(
+      db, INCIDENT_ID, 'restore-key-mismatch',
+      '受け取った鍵で暗号文を復号できません。何も変更していません',
+    );
+    log(`restore aborted (key mismatch): incident=${INCIDENT_ID}`);
+    return 1;
+  }
+
   await appendHistory(db, INCIDENT_ID, 'restore-start', '復号を開始', { state: 'restoring' });
   try {
     const progress = await runTransform(db, incident, key, 'restore');
@@ -841,6 +958,7 @@ async function opRestore(db) {
   } catch (err) {
     await appendHistory(db, INCIDENT_ID, 'failed', `復号の途中で失敗: ${err.message}`, {
       state: 'failed',
+      ...(err.progress ? { progress: err.progress } : {}),
     }).catch(() => {});
     throw err;
   }

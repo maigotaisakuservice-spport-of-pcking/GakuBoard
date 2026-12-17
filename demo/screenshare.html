@@ -21,8 +21,9 @@
 
     <div class="bg-gray-800 p-6 rounded shadow-lg w-full max-w-md mb-8">
         <label class="block mb-2 text-base text-gray-100">部屋名 (ユニークな名前を入力)</label>
+        <p class="text-sm text-gray-300 mb-2">部屋名を知っている人だけが参加できます。先生は空欄のまま開始すると推測困難な部屋名が自動生成されます。手入力する場合は12文字以上（半角英数字・-・_）が必要です。</p>
         <div class="flex gap-2 mb-4">
-            <input type="text" id="roomName" placeholder="空欄なら自動でランダム生成" class="bg-gray-700 border border-gray-600 p-2 rounded flex-grow text-white">
+            <input type="text" id="roomName" maxlength="64" autocomplete="off" placeholder="空欄なら自動でランダム生成（推奨）" class="bg-gray-700 border border-gray-600 p-2 rounded flex-grow text-white">
         </div>
 
         <div class="flex flex-col gap-4">
@@ -58,13 +59,29 @@
             return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
         }
 
-        function startHost() {
+        // 部屋名は参加コードそのもの (知っている人だけが入れる) ため、
+        // 推測しやすい短い名前は拒否する。ホストが空欄で開始した場合は
+        // 上の暗号論的ランダム生成 (32文字) がデフォルトになる。
+        const ROOM_MIN_LENGTH = 12;
+        function validateRoomName(room) {
+            if (room.length < ROOM_MIN_LENGTH) {
+                return '部屋名が短すぎます。推測されにくいよう、12文字以上にしてください（空欄のまま先生として開始すると、推測困難な部屋名が自動で生成されます）。';
+            }
+            if (room.length > 64 || !/^[A-Za-z0-9_-]+$/.test(room)) {
+                return '部屋名は半角英数字・ハイフン・アンダースコアの12〜64文字で入力してください。';
+            }
+            return null;
+        }
+
+        async function startHost() {
             const input = document.getElementById('roomName');
             let room = input.value.trim();
             if (!room) {
                 room = randomRoomId();
                 input.value = room;
             }
+            const roomError = validateRoomName(room);
+            if (roomError) return await showDialog(roomError);
             const id = `gaku-demo-screen-${room}`;
 
             peer = new Peer(id);
@@ -85,6 +102,8 @@
         async function startGuest() {
             const room = document.getElementById('roomName').value.trim();
             if (!room) return await showDialog('参加するには、先生から共有された部屋名を入力してください');
+            const roomError = validateRoomName(room);
+            if (roomError) return await showDialog(roomError);
             const hostId = `gaku-demo-screen-${room}`;
 
             peer = new Peer();

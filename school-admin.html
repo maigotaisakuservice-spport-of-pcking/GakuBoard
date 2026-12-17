@@ -44,13 +44,13 @@
         <h1 class="text-xl font-bold">学校管理 (クラス・ユーザー)</h1>
         <div class="flex items-center gap-3">
             <details class="gb-other"><summary class="text-sm underline hover:text-gray-200">その他</summary><div class="gb-other-body">
-            <a href="stats.html" target="_blank">出欠・健康の集計</a>
-            <a href="events.html" target="_blank">学校行事</a>
-            <a href="rollover.html" target="_blank">年度更新</a>
-            <a href="audit-log.html" target="_blank">監査ログ</a>
+            <a href="stats.html" target="_blank" rel="noopener">出欠・健康の集計</a>
+            <a href="events.html" target="_blank" rel="noopener">学校行事</a>
+            <a href="rollover.html" target="_blank" rel="noopener">年度更新</a>
+            <a href="audit-log.html" target="_blank" rel="noopener">監査ログ</a>
             <button onclick="openSupportTicketDialog()">サポートへ問い合わせ</button>
             </div></details>
-            <a href="qa.html?q=%E5%AD%A6%E6%A0%A1%E7%AE%A1%E7%90%86" target="_blank" class="text-sm underline hover:text-gray-200">Q&A・ヘルプ</a>
+            <a href="qa.html?q=%E5%AD%A6%E6%A0%A1%E7%AE%A1%E7%90%86" target="_blank" rel="noopener" class="text-sm underline hover:text-gray-200">Q&A・ヘルプ</a>
             <button onclick="openDisplaySettings()" class="text-sm underline hover:text-gray-200">表示設定</button>
             <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
         </div>
@@ -86,7 +86,7 @@
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h3 class="text-lg font-bold mb-4">クラス管理 (ホームルーム)</h3>
                 <div class="flex gap-2 mb-4">
-                    <input type="text" id="new-class-name" placeholder="クラス名 (例: 1年A組)" class="border p-2 rounded flex-grow">
+                    <input type="text" id="new-class-name" maxlength="100" placeholder="クラス名 (例: 1年A組)" class="border p-2 rounded flex-grow">
                     <select id="new-class-term" class="border p-2 rounded text-sm" title="期間の種別">
                         <option value="school_year" selected>年度制</option>
                         <option value="indefinite">無期限</option>
@@ -104,11 +104,11 @@
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-2">名前</label>
-                        <input type="text" id="user-name" placeholder="山田 太郎" class="w-full border p-2 rounded">
+                        <input type="text" id="user-name" maxlength="100" placeholder="山田 太郎" class="w-full border p-2 rounded">
                     </div>
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-2">メールアドレス</label>
-                        <input type="email" id="user-email" placeholder="student@example.com" class="w-full border p-2 rounded">
+                        <input type="email" id="user-email" maxlength="254" placeholder="student@example.com" class="w-full border p-2 rounded">
                     </div>
 
                     <div class="flex gap-4">
@@ -129,7 +129,7 @@
 
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-2">パスワード</label>
-                        <input type="password" id="user-password" placeholder="パスワード" autocomplete="new-password" class="w-full border p-2 rounded">
+                        <input type="password" id="user-password" maxlength="128" placeholder="パスワード" autocomplete="new-password" class="w-full border p-2 rounded">
                         <label class="inline-flex items-center mt-1">
                             <input type="checkbox" id="auto-generate-pass" class="form-checkbox h-4 w-4 text-blue-600" onchange="togglePasswordGen()">
                             <span class="ml-2 text-gray-600 text-sm">自動生成</span>
@@ -184,7 +184,7 @@
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-2">メールアドレス</label>
-                        <input type="email" id="invite-email" placeholder="student@example.com" class="w-full border p-2 rounded">
+                        <input type="email" id="invite-email" maxlength="254" placeholder="student@example.com" class="w-full border p-2 rounded">
                     </div>
                     <div class="flex gap-4">
                         <div class="w-1/2">
@@ -289,7 +289,7 @@
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h3 class="text-lg font-bold mb-4">部活動管理</h3>
                 <div class="flex gap-2 mb-6">
-                    <input type="text" id="new-club-name" placeholder="部活動名 (例: サッカー部)" class="border p-2 rounded flex-grow">
+                    <input type="text" id="new-club-name" maxlength="100" placeholder="部活動名 (例: サッカー部)" class="border p-2 rounded flex-grow">
                     <button onclick="createClub()" class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">作成</button>
                 </div>
 
@@ -380,12 +380,12 @@
                     </div>
                     <div class="md:col-span-2">
                         <label class="block text-xs font-bold mb-1" for="emergency-title">件名</label>
-                        <input type="text" id="emergency-title" placeholder="例: 明日は臨時休校です" class="w-full border p-2 rounded">
+                        <input type="text" id="emergency-title" maxlength="200" placeholder="例: 明日は臨時休校です" class="w-full border p-2 rounded">
                     </div>
                 </div>
                 <div class="mb-4">
                     <label class="block text-xs font-bold mb-1" for="emergency-body">本文</label>
-                    <textarea id="emergency-body" rows="4" placeholder="連絡内容を入力してください" class="w-full border p-2 rounded"></textarea>
+                    <textarea id="emergency-body" maxlength="10000" rows="4" placeholder="連絡内容を入力してください" class="w-full border p-2 rounded"></textarea>
                 </div>
                 <button id="btn-send-emergency" onclick="sendEmergencyAnnouncement()" class="bg-red-600 text-white px-6 py-2 rounded font-bold hover:bg-red-700 transition">緊急連絡を送信</button>
             </div>
@@ -422,15 +422,15 @@
                 <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4 items-end bg-gray-50 p-4 rounded border">
                     <div class="col-span-1">
                         <label class="block text-xs font-bold mb-1">タイトル</label>
-                        <input type="text" id="portal-title" placeholder="例: 学校公式サイト" class="w-full border p-2 rounded">
+                        <input type="text" id="portal-title" maxlength="100" placeholder="例: 学校公式サイト" class="w-full border p-2 rounded">
                     </div>
                     <div class="col-span-1">
                         <label class="block text-xs font-bold mb-1">URL</label>
-                        <input type="url" id="portal-url" placeholder="https://..." class="w-full border p-2 rounded">
+                        <input type="url" id="portal-url" maxlength="2048" placeholder="https://..." class="w-full border p-2 rounded">
                     </div>
                     <div class="col-span-1">
                         <label class="block text-xs font-bold mb-1">アイコンURL (任意)</label>
-                        <input type="url" id="portal-icon" placeholder="https://..." class="w-full border p-2 rounded">
+                        <input type="url" id="portal-icon" maxlength="2048" placeholder="https://..." class="w-full border p-2 rounded">
                     </div>
                     <div>
                         <button onclick="addSchoolPortalLink()" class="bg-blue-600 text-white w-full py-2 rounded hover:bg-blue-700">追加する</button>
@@ -462,7 +462,7 @@
             <h3 class="font-bold text-lg mb-4">クラス設定</h3>
             <div class="mb-4">
                 <label class="block text-sm font-bold text-gray-700 mb-1">クラス名</label>
-                <input type="text" id="settings-class-name" class="w-full border p-2 rounded text-sm">
+                <input type="text" id="settings-class-name" maxlength="100" class="w-full border p-2 rounded text-sm">
             </div>
             <input type="hidden" id="settings-class-id">
 
@@ -477,7 +477,7 @@
 
             <div class="mb-4">
                 <label class="block text-sm font-bold text-gray-700 mb-1">Webhook URL (通知用)</label>
-                <input type="url" id="settings-webhook" placeholder="https://..." class="w-full border p-2 rounded text-sm">
+                <input type="url" id="settings-webhook" maxlength="2048" placeholder="https://..." class="w-full border p-2 rounded text-sm">
                 <p class="text-xs text-gray-400 mt-1">ホワイトボード保存時などに通知を送ります (Google Chat/Teamsなど)</p>
             </div>
 
@@ -1033,6 +1033,7 @@
             input.type = 'text';
             input.className = 'sched-subject flex-grow border p-2 rounded text-sm';
             input.placeholder = '科目 (例: 国語)';
+            input.maxLength = 100;
             input.value = subject || '';
             const del = document.createElement('button');
             del.type = 'button';
@@ -1766,7 +1767,7 @@
                     const div = document.createElement('div');
                     div.className = "flex items-center space-x-2 mb-1";
                     div.innerHTML = `
-                        <input type="checkbox" value="${doc.id}" class="student-check form-checkbox h-4 w-4 text-blue-600">
+                        <input type="checkbox" value="${escapeHtml(doc.id)}" class="student-check form-checkbox h-4 w-4 text-blue-600">
                         <span class="text-sm">${escapeHtml(d.name || d.displayName || '')}</span>
                     `;
                     container.appendChild(div);
@@ -1919,7 +1920,9 @@
                 tenantId: currentTenantId,
                 schoolId: currentSchoolId,
                 createdBy: auth.currentUser.uid,
-                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                // v3.21: 招待期限30日 (ルールで expiresAt 必須・期限切れ登録拒否)
+                expiresAt: firebase.firestore.Timestamp.fromMillis(Date.now() + 30*24*60*60*1000)
             };
             if (classId) {
                 inviteData.classId = classId;
@@ -2413,7 +2416,9 @@
                                 tenantId: currentTenantId,
                                 schoolId: currentSchoolId,
                                 createdBy: auth.currentUser.uid,
-                                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                                createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                                // v3.21: 招待期限30日 (ルールで expiresAt 必須・期限切れ登録拒否)
+                                expiresAt: firebase.firestore.Timestamp.fromMillis(Date.now() + 30*24*60*60*1000)
                             };
                             if (row.classId) inviteData.classId = row.classId;
                             // プレビュー後に招待が作られていた場合も上書きしない
@@ -2621,8 +2626,8 @@ var summary=el('div','bg-white p-6 rounded shadow mb-8',
  '<p class="text-sm text-gray-600 mb-4">要確認 <span id="gb-home-alert-count" class="font-bold text-red-600">-</span> 件。緊急連絡の送信・確認状況は「連絡・チャット」から行えます。</p>'+
  '<div class="flex flex-wrap gap-2">'+
  '<button class="bg-red-600 text-white px-4 py-2 rounded font-bold" onclick="switchTab(\'emergency\')">緊急連絡を送る</button>'+
- '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="stats.html" target="_blank">今日の集計（出欠・健康）</a>'+
- '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="events.html" target="_blank">学校行事</a></div>');
+ '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="stats.html" target="_blank" rel="noopener">今日の集計（出欠・健康）</a>'+
+ '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="events.html" target="_blank" rel="noopener">学校行事</a></div>');
 panels.home.appendChild(summary);
 move('content-alerts',panels.home);
 // クラス・ユーザー: サブタブ + ユーザー追加モーダル
@@ -2657,10 +2662,10 @@ move('content-emergency',panels.contact);move('content-gakutalk',panels.contact)
 // 設定: リンク + DM設定 + ポータル
 var links=el('div','bg-white p-6 rounded shadow mb-8',
  '<h2 class="text-xl font-bold mb-4">設定・その他</h2><div class="flex flex-wrap gap-2">'+
- '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="rollover.html" target="_blank">年度更新</a>'+
- '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="audit-log.html" target="_blank">監査ログ</a>'+
- '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="stats.html" target="_blank">出欠・健康の集計</a>'+
- '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="events.html" target="_blank">学校行事</a>'+
+ '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="rollover.html" target="_blank" rel="noopener">年度更新</a>'+
+ '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="audit-log.html" target="_blank" rel="noopener">監査ログ</a>'+
+ '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="stats.html" target="_blank" rel="noopener">出欠・健康の集計</a>'+
+ '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="events.html" target="_blank" rel="noopener">学校行事</a>'+
  '<button class="bg-gray-100 px-4 py-2 rounded font-bold" onclick="openSupportTicketDialog()">サポートへ問い合わせ</button></div>');
 panels.settings.appendChild(links);
 var dm=document.querySelector('#school-info > div');

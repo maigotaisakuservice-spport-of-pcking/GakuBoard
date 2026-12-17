@@ -157,12 +157,26 @@
         });
         });
 
+        // js/auth.js の clearLocalUserData と同じ利用者キーの消去 (auth.js 未読込画面用)
+        function clearLocalUserKeys() {
+            var prefixes = ['gakutalk:', 'gtdraft:', 'gb-sos-last-sent:'];
+            var exact = ['gb-qa-role', 'gb-role', 'gb_role', 'gakuboard-role', 'userRole', 'role'];
+            [window.sessionStorage, window.localStorage].forEach(function (storage) {
+                try {
+                    Object.keys(storage).forEach(function (k) {
+                        if (exact.indexOf(k) !== -1 || prefixes.some(function (p) { return k.indexOf(p) === 0; })) storage.removeItem(k);
+                    });
+                } catch (e) { /* 無視 */ }
+            });
+        }
+
         // M-2: プロフィール不備時の共通拒否処理
         async function rejectScreenshareProfile(message) {
             profileRejected = true;
             document.getElementById('status').textContent = '入室できません';
             await showDialog(message);
             try { await auth.signOut(); } catch (e) { /* 遷移は続ける */ }
+            clearLocalUserKeys();
             window.location.href = 'login.html';
         }
 

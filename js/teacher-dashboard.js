@@ -1,7 +1,7 @@
 // escape.js 未読込ページでも安全側に倒すためのフォールバック (通常は js/escape.js が先に読まれる)
 if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
     window.escapeHtml = function (v) { if (v === null || v === undefined) return ''; return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\//g, '&#x2F;'); };
-    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).trim(); if (/^[\/\\]{2}/.test(u)) return '#'; return /^(https?:\/\/|\/|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
+    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).replace(/[\u0000-\u0020\u007f]/g, ''); if (/^[\/\\]{2}/.test(u)) return '#'; return /^(https?:\/\/|\/(?![\/\\])|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
 }
 // js/teacher-dashboard.js
 
@@ -233,11 +233,13 @@ function computeTodayTalk() {
         const raw = sessionStorage.getItem('gakutalk:unread:' + currentUser.uid);
         if (!raw) { todayState.talk = { skip: true }; renderTodayCard(); return; }
         const parsed = JSON.parse(raw);
-        if (!parsed || (Date.now() - (parsed.savedAt || 0) > GT_PREFETCH_TTL_MS)) { todayState.talk = { skip: true }; renderTodayCard(); return; }
-        const counts = parsed.value || {};
+        if (!parsed || typeof parsed.savedAt !== 'number' || !isFinite(parsed.savedAt)
+            || (Date.now() - parsed.savedAt > GT_PREFETCH_TTL_MS)
+            || !parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) { todayState.talk = { skip: true }; renderTodayCard(); return; }
+        const counts = parsed.value;
         const muted = (currentProfile && currentProfile.gakutalkMuted) || {};
         let total = 0;
-        Object.keys(counts).forEach(id => { if (!muted[id]) total += counts[id] || 0; });
+        Object.keys(counts).forEach(id => { const n = counts[id]; if (!muted[id] && /^[A-Za-z0-9_-]{1,200}$/.test(id) && typeof n === 'number' && isFinite(n) && n > 0) total += Math.floor(n); });
         todayState.talk = { count: total };
     } catch (e) { todayState.talk = { skip: true }; }
     renderTodayCard();
@@ -513,6 +515,46 @@ async function loadTodayEvents(force) {
 // handleLogout() が 'gakutalk:' キーを全消去する。書き込み直前にログイン中の
 // 本人であることを確認し、ログアウト後の書き戻しで消去と競合しないようにする。
 const GT_PREFETCH_TTL_MS = 60 * 60 * 1000;
+// キャッシュは改変され得るため型・ID形式を検証し、書込は必要最小限に絞る
+// (js/gakutalk.js の gtSanitizeCacheValue と同じ規則。メール等は残さない)。
+const GT_PREFETCH_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
+const GT_PREFETCH_ROLES = { super_admin: true, tenant_admin: true, school_admin: true, teacher: true, student: true };
+function gtPrefetchSanitize(kind, value) {
+    if (kind === 'groups') {
+        if (!Array.isArray(value)) return null;
+        const out = [];
+        value.slice(0, 500).forEach(g => {
+            if (!g || typeof g !== 'object' || typeof g.id !== 'string' || !GT_PREFETCH_ID_RE.test(g.id)) return;
+            if (typeof g.name !== 'string' || g.name.length > 200) return;
+            const item = { id: g.id, name: g.name };
+            if (g.type === 'class' || g.type === 'club') item.type = g.type;
+            out.push(item);
+        });
+        return out;
+    }
+    if (kind === 'profile') {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+        const name = (typeof value.name === 'string' && value.name) ? value.name
+            : (typeof value.displayName === 'string' ? value.displayName : '');
+        const out = { name: name.slice(0, 100) };
+        if (typeof value.role === 'string' && GT_PREFETCH_ROLES[value.role]) out.role = value.role;
+        ['tenantId', 'schoolId', 'classId'].forEach(k => {
+            out[k] = (typeof value[k] === 'string' && GT_PREFETCH_ID_RE.test(value[k])) ? value[k] : null;
+        });
+        if (Array.isArray(value.affiliations)) {
+            out.affiliations = value.affiliations.slice(0, 10)
+                .filter(a => a && typeof a === 'object' && !Array.isArray(a))
+                .map(a => ({
+                    schoolId: (typeof a.schoolId === 'string' && GT_PREFETCH_ID_RE.test(a.schoolId)) ? a.schoolId : null,
+                    classId: (typeof a.classId === 'string' && GT_PREFETCH_ID_RE.test(a.classId)) ? a.classId : null,
+                    role: (typeof a.role === 'string' && GT_PREFETCH_ROLES[a.role]) ? a.role : null,
+                    yearType: (a.yearType === 'current' || a.yearType === 'club') ? a.yearType : null
+                }));
+        }
+        return out;
+    }
+    return null;
+}
 function gtPrefetchIsFresh(uid, kind) {
     const key = 'gakutalk:' + kind + ':' + uid;
     const raws = [];
@@ -522,13 +564,19 @@ function gtPrefetchIsFresh(uid, kind) {
         if (!raw) continue;
         try {
             const parsed = JSON.parse(raw);
-            if (!!parsed && (Date.now() - (parsed.savedAt || 0) <= GT_PREFETCH_TTL_MS)) return true;
+            if (!!parsed && typeof parsed.savedAt === 'number' && isFinite(parsed.savedAt)
+                && (Date.now() - parsed.savedAt >= -60 * 1000)
+                && (Date.now() - parsed.savedAt <= GT_PREFETCH_TTL_MS)
+                && gtPrefetchSanitize(kind, parsed.value) !== null) return true;
         } catch (e) { /* 壊れたエントリは鮮度なしとして扱う */ }
     }
     return false;
 }
 function gtPrefetchWrite(uid, kind, value) {
-    const payload = JSON.stringify({ savedAt: Date.now(), value: value });
+    if (typeof uid !== 'string' || !GT_PREFETCH_ID_RE.test(uid)) return;
+    const minimal = gtPrefetchSanitize(kind, value);
+    if (minimal === null) return;
+    const payload = JSON.stringify({ savedAt: Date.now(), value: minimal });
     try { localStorage.setItem('gakutalk:' + kind + ':' + uid, payload); } catch (e) { /* 容量不足等は無視 */ }
     try { sessionStorage.setItem('gakutalk:' + kind + ':' + uid, payload); } catch (e) { /* 容量不足等は無視 */ }
 }
@@ -910,7 +958,7 @@ async function loadAbsenteesWidget() {
 
 async function launchActivity(type) {
     if (!currentClassId) return showDialog("クラス設定エラー");
-    window.open(`${type}.html?classId=${encodeURIComponent(currentClassId)}`, '_blank');
+    window.open(`${type}.html?classId=${encodeURIComponent(currentClassId)}`, '_blank', 'noopener');
 }
 
 // --- WHITEBOARDS ---
@@ -944,7 +992,7 @@ async function createWhiteboard() {
     joinWhiteboard('wb_' + (function(){ const b = new Uint8Array(16); crypto.getRandomValues(b); return Array.from(b, x => x.toString(16).padStart(2, '0')).join(''); })(), nameInput.value);
     nameInput.value = '';
 }
-async function joinWhiteboard(boardId, name) { if (name === undefined) { try { const s = await db.collection('classes').doc(currentClassId).collection('active_boards').doc(boardId).get(); name = s.exists ? (s.data().name || '') : ''; } catch (e) { name = ''; } } window.open(`whiteboard.html?classId=${encodeURIComponent(currentClassId)}&boardId=${encodeURIComponent(boardId)}&name=${encodeURIComponent(name)}`, '_blank'); }
+async function joinWhiteboard(boardId, name) { if (name === undefined) { try { const s = await db.collection('classes').doc(currentClassId).collection('active_boards').doc(boardId).get(); name = s.exists ? (s.data().name || '') : ''; } catch (e) { name = ''; } } window.open(`whiteboard.html?classId=${encodeURIComponent(currentClassId)}&boardId=${encodeURIComponent(boardId)}&name=${encodeURIComponent(name)}`, '_blank', 'noopener'); }
 
 // --- MATERIALS ---
 async function loadMaterials() {

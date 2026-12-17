@@ -467,24 +467,29 @@ async function fetchInvite(email) {
     return inviteDoc.data();
 }
 
-// 招待内容と完全一致するプロフィール文書データを作る
+// 招待内容と完全一致するプロフィール文書データを作る。
+// affiliations は招待の classId のみから作る単一要素に固定する
+// (招待以外の所属を混入させない)。ID 系は文字列以外を null に倒す。
 function buildProfileData(user, invite, name) {
+    var inviteTenantId = (typeof invite.tenantId === 'string' && invite.tenantId) ? invite.tenantId : null;
+    var inviteSchoolId = (typeof invite.schoolId === 'string' && invite.schoolId) ? invite.schoolId : null;
+    var inviteClassId = (typeof invite.classId === 'string' && invite.classId) ? invite.classId : null;
     var profile = {
         email: user.email,
         role: invite.role,
-        name: name || user.displayName || 'No Name',
-        tenantId: (invite.tenantId !== undefined ? invite.tenantId : null),
-        schoolId: (invite.schoolId !== undefined ? invite.schoolId : null),
+        name: String(name || user.displayName || 'No Name').slice(0, 100),
+        tenantId: inviteTenantId,
+        schoolId: inviteSchoolId,
         affiliations: [{
-            schoolId: (invite.schoolId !== undefined ? invite.schoolId : null),
-            classId: (invite.classId !== undefined ? invite.classId : null),
+            schoolId: inviteSchoolId,
+            classId: inviteClassId,
             role: invite.role
         }],
         createdAt: firebase.firestore.FieldValue.serverTimestamp()
     };
     // ルール v3: 招待に classId がある場合、プロフィールにも一致する classId が必須
-    if (invite.classId !== undefined) {
-        profile.classId = invite.classId;
+    if (inviteClassId !== null) {
+        profile.classId = inviteClassId;
     }
     // 注: 保護者 (role 'parent') の招待は廃止済みのため、ここでは扱わない。
     // 呼び出し側 (handleRegister / redirectBasedOnRole) で事前に弾いている。
@@ -928,6 +933,7 @@ async function redirectBasedOnRole(deleteUninvited) {
 //   - GAKU-Talk キャッシュ・よく使う絵文字 (gakutalk:*)
 //   - GAKU-Talk の下書き (gtdraft:*、未送信文が残るため)
 //   - 旧SOS機能の再送待ち記録 (gb-sos-last-sent:*、廃止前の残存分)
+//   - Q&A の役割表示用キー (gb-qa-role 等、qa.html が保存する)
 //   - ホワイトボードの IndexedDB (GakuBoardDB、ボードのスナップショット)
 // 消さないもの: 文字サイズ・会議の音声設定などの端末設定、
 //   hCaptcha の失敗回数（消すと Bot 抑止がリセットされてしまうため）。
@@ -956,8 +962,10 @@ function deleteIndexedDbByName(name) {
 async function clearLocalUserData(options) {
     var opts = options || {};
     var userDataKeyPrefixes = ['gakutalk:', 'gtdraft:', 'gb-sos-last-sent:'];
+    var userDataExactKeys = ['gb-qa-role', 'gb-role', 'gb_role', 'gakuboard-role', 'userRole', 'role'];
     var isUserDataKey = function (k) {
-        return !!k && userDataKeyPrefixes.some(function (p) { return k.indexOf(p) === 0; });
+        return !!k && (userDataExactKeys.indexOf(k) !== -1
+            || userDataKeyPrefixes.some(function (p) { return k.indexOf(p) === 0; }));
     };
     [window.sessionStorage, window.localStorage].forEach(function (storage) {
         try {

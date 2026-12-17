@@ -46,7 +46,7 @@
                 inputEl.className = 'gb-dialog-input';
                 inputEl.setAttribute('style', 'width:100%;margin-top:0.75rem;padding:0.5rem 0.75rem;border:1px solid #cbd5e1;border-radius:0.5rem;font-size:14px;box-sizing:border-box;');
                 if (opts.placeholder) inputEl.placeholder = opts.placeholder;
-                if (opts.maxLength) inputEl.maxLength = opts.maxLength;
+                inputEl.maxLength = opts.maxLength || 1000; // 既定の上限 (呼び出し側で指定可)
                 if (opts.defaultValue != null) inputEl.value = String(opts.defaultValue);
                 box.appendChild(inputEl);
             }

@@ -397,6 +397,7 @@ function ttAddEditorRow(subject) {
     input.type = 'text';
     input.className = 'tt-subject flex-grow border p-2 rounded text-sm';
     input.placeholder = '科目 (例: 国語)';
+    input.maxLength = 100;
     input.value = subject || '';
     const del = document.createElement('button');
     del.type = 'button';

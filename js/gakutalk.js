@@ -1,7 +1,7 @@
 // escape.js 未読込ページでも安全側に倒すためのフォールバック (通常は js/escape.js が先に読まれる)
 if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
     window.escapeHtml = function (v) { if (v === null || v === undefined) return ''; return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\//g, '&#x2F;'); };
-    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).trim(); if (/^[\/\\]{2}/.test(u)) return '#'; return /^(https?:\/\/|\/|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
+    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).replace(/[\u0000-\u0020\u007f]/g, ''); if (/^[\/\\]{2}/.test(u)) return '#'; return /^(https?:\/\/|\/(?![\/\\])|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
 }
 // js/gakutalk.js
 
@@ -33,33 +33,104 @@ function gtLogSummary() {
     console.info('[gakutalk] init ' + total + 'ms: ' + gtStages.map(s => s.label + '=' + s.ms + 'ms').join(', '));
 }
 function gtCacheKey(kind, uid) { return 'gakutalk:' + kind + ':' + uid; }
+// --- キャッシュ検証・最小化 ---
+// localStorage / sessionStorage は同一オリジンの他コードや端末利用者が
+// 書き換えられるため、読込時は型・ID形式を検証し、不正なエントリは
+// 破棄する (未読数に文字列等が混ざるとバッジ描画の innerHTML へ
+// そのまま流れ得るため)。書込時も必要最小限のフィールドだけに絞り、
+// メールアドレス・ブックマーク本文等の平文を端末に残さない。
+const GT_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
+const GT_ROLE_SET = { super_admin: true, tenant_admin: true, school_admin: true, teacher: true, student: true };
+function gtIsValidId(v) { return typeof v === 'string' && GT_ID_RE.test(v); }
+function gtSanitizeUnread(v) {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    const out = {};
+    Object.keys(v).slice(0, 1000).forEach(id => {
+        const n = v[id];
+        if (gtIsValidId(id) && typeof n === 'number' && isFinite(n) && n >= 0) {
+            out[id] = Math.min(Math.floor(n), 99999);
+        }
+    });
+    return out;
+}
+function gtSanitizeGroups(v) {
+    if (!Array.isArray(v)) return null;
+    const out = [];
+    v.slice(0, 500).forEach(g => {
+        if (!g || typeof g !== 'object' || !gtIsValidId(g.id)) return;
+        if (typeof g.name !== 'string' || g.name.length > 200) return;
+        const item = { id: g.id, name: g.name };
+        if (g.type === 'class' || g.type === 'club') item.type = g.type;
+        out.push(item);
+    });
+    return out;
+}
+function gtMinimalProfile(p) {
+    if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
+    const name = (typeof p.name === 'string' && p.name) ? p.name
+        : (typeof p.displayName === 'string' ? p.displayName : '');
+    const out = { name: name.slice(0, 100) };
+    if (typeof p.role === 'string' && GT_ROLE_SET[p.role]) out.role = p.role;
+    ['tenantId', 'schoolId', 'classId'].forEach(k => {
+        out[k] = gtIsValidId(p[k]) ? p[k] : null;
+    });
+    if (Array.isArray(p.affiliations)) {
+        out.affiliations = p.affiliations.slice(0, 10)
+            .filter(a => a && typeof a === 'object' && !Array.isArray(a))
+            .map(a => ({
+                schoolId: gtIsValidId(a.schoolId) ? a.schoolId : null,
+                classId: gtIsValidId(a.classId) ? a.classId : null,
+                role: (typeof a.role === 'string' && GT_ROLE_SET[a.role]) ? a.role : null,
+                yearType: (a.yearType === 'current' || a.yearType === 'club') ? a.yearType : null
+            }));
+    }
+    return out;
+}
+function gtSanitizeCacheValue(kind, value) {
+    if (kind === 'unread') return gtSanitizeUnread(value);
+    if (kind === 'groups') return gtSanitizeGroups(value);
+    if (kind === 'profile') return gtMinimalProfile(value);
+    return null;
+}
 // 保存済みエントリ (JSON { savedAt, value }) を TTL 付きで解釈する。形式が壊れて
 // いる・期限切れの場合は null。値そのものが null の場合も null として扱う
 // (キャッシュ対象はプロフィール/グループ一覧/未読マップで null にはならない)。
 function gtParseCacheEntry(raw, ttlMs) {
-    if (!raw) return null;
+    if (!raw || typeof raw !== 'string' || raw.length > 512 * 1024) return null;
     try {
         const parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed !== 'object') return null;
-        if (Date.now() - (parsed.savedAt || 0) > ttlMs) return null;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+        if (typeof parsed.savedAt !== 'number' || !isFinite(parsed.savedAt)) return null;
+        const age = Date.now() - parsed.savedAt;
+        if (age < -60 * 1000 || age > ttlMs) return null;
         return parsed.value;
     } catch (e) { return null; }
 }
 function gtReadCache(kind, uid) {
+    if (!gtIsValidId(uid)) return null;
     const key = gtCacheKey(kind, uid);
-    // 1) localStorage: ダッシュボード (別タブ) の先読み。新鮮 (5分以内) なものだけ採用する。
-    try {
-        const fromLocal = gtParseCacheEntry(localStorage.getItem(key), GT_LOCAL_TTL_MS);
-        if (fromLocal !== null && fromLocal !== undefined) return fromLocal;
-    } catch (e) { /* localStorage が使えない環境では sessionStorage のみで続行 */ }
-    // 2) sessionStorage: 同一タブでの再訪用 (従来形式のまま。古いエントリが残って
-    //    いても TTL 判定で安全に読み飛ばす)。
-    try {
-        return gtParseCacheEntry(sessionStorage.getItem(key), GT_CACHE_TTL_MS);
-    } catch (e) { return null; }
+    const sources = [
+        { storage: () => localStorage, ttl: GT_LOCAL_TTL_MS },
+        { storage: () => sessionStorage, ttl: GT_CACHE_TTL_MS }
+    ];
+    for (const src of sources) {
+        try {
+            const storage = src.storage();
+            const raw = storage.getItem(key);
+            if (raw === null) continue;
+            const value = gtSanitizeCacheValue(kind, gtParseCacheEntry(raw, src.ttl));
+            if (value !== null && value !== undefined) return value;
+            // 不正・期限切れエントリは残さず破棄する
+            try { storage.removeItem(key); } catch (e) { /* 無視 */ }
+        } catch (e) { /* 使えない環境では次の保存先へ */ }
+    }
+    return null;
 }
 function gtWriteCache(kind, uid, value) {
-    const payload = JSON.stringify({ savedAt: Date.now(), value: value });
+    if (!gtIsValidId(uid)) return;
+    const minimal = gtSanitizeCacheValue(kind, value);
+    if (minimal === null) return;
+    const payload = JSON.stringify({ savedAt: Date.now(), value: minimal });
     // 別タブから開かれた場合に効くよう localStorage にも書く (採用期間は読み側で5分)。
     try { localStorage.setItem(gtCacheKey(kind, uid), payload); } catch (e) { /* 容量不足等は無視 */ }
     try { sessionStorage.setItem(gtCacheKey(kind, uid), payload); } catch (e) { /* 容量不足等は無視 */ }
@@ -483,7 +554,7 @@ function renderGroups(groups) {
             <div>
                 <div class="flex items-start justify-between gap-2">
                     <span class="text-xs font-bold px-2 py-1 rounded bg-indigo-50 text-indigo-600 mb-2 inline-block">${typeLabel}</span>
-                    <span id="group-badge-${data.id}"></span>
+                    <span id="group-badge-${escapeHtml(data.id)}"></span>
                 </div>
                 <h3 class="text-xl font-bold text-gray-800">${escapeHtml(data.name)}</h3>
             </div>
@@ -559,8 +630,9 @@ function gtSaveUnreadCache() {
 }
 
 function gtBadgeHtml(count, muted) {
-    if (!count) return '';
-    const label = count > 99 ? '99+' : String(count);
+    const n = (typeof count === 'number' && isFinite(count) && count > 0) ? Math.floor(count) : 0;
+    if (!n) return '';
+    const label = n > 99 ? '99+' : String(n);
     return `<span class="gt-badge${muted ? ' gt-badge-muted' : ''}">${label}</span>`;
 }
 
@@ -735,7 +807,7 @@ async function loadDmList() {
                     <span class="text-xs font-bold px-2 py-1 rounded bg-green-50 text-green-600">DM</span>
                     <span class="font-bold text-gray-800 truncate">${escapeHtml(partnerName)}</span>
                 </div>
-                <span id="dm-badge-${id}"></span>
+                <span id="dm-badge-${escapeHtml(id)}"></span>
             `;
             list.appendChild(card);
         });
@@ -1052,7 +1124,7 @@ async function loadInvitedChannels() {
                         <p class="text-xs text-gray-400 truncate">${escapeHtml(className || 'クラス')} のチャネル</p>
                     </div>
                 </div>
-                <span id="invited-badge-${id}"></span>
+                <span id="invited-badge-${escapeHtml(id)}"></span>
             `;
             list.appendChild(card);
         });
@@ -1777,6 +1849,7 @@ function buildMessageElement(id, data) {
         const ta = document.createElement('textarea');
         ta.className = "w-full text-sm text-gray-800 border rounded-lg p-2";
         ta.rows = 3;
+        ta.maxLength = 4000;
         ta.value = data.text || '';
         ta.id = 'edit-area-' + id;
         wrapper.appendChild(ta);
@@ -2304,19 +2377,30 @@ async function gtOnRecordingStop() {
 // 下書き (強化9): 端末の localStorage にチャンネル単位で自動保存する
 // ============================================================
 function gtDraftKey(chanId) { return 'gtdraft:' + (currentUser ? currentUser.uid : '') + ':' + chanId; }
+const GT_DRAFT_MAX_LENGTH = 4000; // メッセージ入力欄の maxlength と一致
 function gtSaveDraft() {
-    if (!currentChannelId || !currentUser) return;
+    if (!currentChannelId || !currentUser || !gtIsValidId(currentChannelId)) return;
     const input = document.getElementById('msg-input');
     if (!input) return;
     try {
-        if (input.value) localStorage.setItem(gtDraftKey(currentChannelId), input.value);
+        if (input.value) localStorage.setItem(gtDraftKey(currentChannelId), String(input.value).slice(0, GT_DRAFT_MAX_LENGTH));
         else localStorage.removeItem(gtDraftKey(currentChannelId));
     } catch (e) { /* 保存失敗は無視 */ }
 }
 function gtLoadDraft(chanId) {
-    try { return localStorage.getItem(gtDraftKey(chanId)) || ''; } catch (e) { return ''; }
+    if (!gtIsValidId(chanId)) return '';
+    try {
+        const v = localStorage.getItem(gtDraftKey(chanId)) || '';
+        // 入力欄の上限を超える下書きは改変されたものとして破棄する
+        if (v.length > GT_DRAFT_MAX_LENGTH) {
+            try { localStorage.removeItem(gtDraftKey(chanId)); } catch (e) { /* 無視 */ }
+            return '';
+        }
+        return v;
+    } catch (e) { return ''; }
 }
 function gtClearDraft(chanId) {
+    if (!gtIsValidId(chanId)) return;
     try { localStorage.removeItem(gtDraftKey(chanId)); } catch (e) { /* 無視 */ }
 }
 
@@ -2845,13 +2929,21 @@ function initComposer() {
         gtUpdateReplyBanner();
     });
 
+    // 最近使った絵文字は改変され得るため、短い文字列だけを採用する
+    const gtLoadRecentEmojis = () => {
+        try {
+            const v = JSON.parse(localStorage.getItem('gakutalk:recentEmojis') || '[]');
+            if (!Array.isArray(v)) return [];
+            return v.filter(x => typeof x === 'string' && x.length > 0 && x.length <= 16).slice(0, 12);
+        } catch (e) { return []; }
+    };
+
     // 絵文字ピッカー (強化15)
     const emojiPanel = document.getElementById('emoji-panel');
     const renderEmojis = () => {
         const recentsBox = document.getElementById('emoji-recents');
         const grid = document.getElementById('emoji-grid');
-        let recents = [];
-        try { recents = JSON.parse(localStorage.getItem('gakutalk:recentEmojis') || '[]'); } catch (e) { recents = []; }
+        const recents = gtLoadRecentEmojis();
         recentsBox.innerHTML = '';
         if (recents.length > 0) {
             const label = document.createElement('span');
@@ -2873,8 +2965,7 @@ function initComposer() {
             input.value = input.value.slice(0, s) + em + input.value.slice(en);
             input.focus();
             input.selectionStart = input.selectionEnd = s + em.length;
-            let recents = [];
-            try { recents = JSON.parse(localStorage.getItem('gakutalk:recentEmojis') || '[]'); } catch (e) { recents = []; }
+            let recents = gtLoadRecentEmojis();
             recents = [em].concat(recents.filter(x => x !== em)).slice(0, 12);
             try { localStorage.setItem('gakutalk:recentEmojis', JSON.stringify(recents)); } catch (e) { /* 無視 */ }
             renderEmojis();
@@ -2973,5 +3064,5 @@ function initComposer() {
 function startMeeting() {
     if (!currentChannelId || isDmMode || isInvitedMode) return;
     const url = `meeting.html?groupId=${encodeURIComponent(currentGroupId)}&channelId=${encodeURIComponent(currentChannelId)}`;
-    window.open(url, '_blank', 'width=1200,height=800');
+    window.open(url, '_blank', 'noopener,width=1200,height=800');
 }

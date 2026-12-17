@@ -153,6 +153,7 @@ function rolloverRenderClassList() {
         nameInput.type = 'text';
         nameInput.className = 'ro-new-name border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none hidden';
         nameInput.placeholder = '新しいクラス名 (例: 2年A組)';
+        nameInput.maxLength = 100;
 
         const existSel = document.createElement('select');
         existSel.className = 'ro-existing border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none hidden';

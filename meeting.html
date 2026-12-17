@@ -134,7 +134,7 @@
             </div>
             <div id="chat-messages" class="flex-grow overflow-y-auto p-3 space-y-3 text-sm"></div>
             <div class="p-3 border-t border-gray-700 flex gap-2">
-                <input id="chat-input" type="text" class="flex-grow min-w-0 bg-gray-700 rounded px-3 py-2 text-sm" placeholder="メッセージを入力" autocomplete="off">
+                <input id="chat-input" maxlength="5000" type="text" class="flex-grow min-w-0 bg-gray-700 rounded px-3 py-2 text-sm" placeholder="メッセージを入力" autocomplete="off">
                 <button onclick="sendChatMessage()" id="btn-chat-send" class="bg-indigo-600 hover:bg-indigo-500 px-3 py-2 rounded text-sm font-bold transition">送信</button>
             </div>
         </aside>

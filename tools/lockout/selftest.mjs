@@ -49,4 +49,20 @@ assert.throws(() => decryptValue(generateKey(), once));
 const tampered = once.slice(0, -4) + 'AAAA';
 assert.throws(() => decryptValue(key, tampered));
 
+// AAD 付き v2: 正しい AAD でのみ復号でき、移植 (別パス/別フィールド) は失敗する
+const aad = 'inc_test|users/abc|name';
+const encV2 = encryptValue(key, '山田太郎', aad);
+assert.equal(encV2.startsWith('enc:v2:'), true);
+assert.equal(isEncryptedValue(encV2), true);
+assert.equal(decryptValue(key, encV2, aad), '山田太郎');
+assert.throws(() => decryptValue(key, encV2, 'inc_test|users/xyz|name'));
+assert.throws(() => decryptValue(key, encV2)); // AAD なしでは復号できない
+const encV2j = encryptValue(key, { a: 1 }, aad);
+assert.equal(encV2j.startsWith('enc:v2j:'), true);
+assert.deepEqual(decryptValue(key, encV2j, aad), { a: 1 });
+// v1 (旧形式) は AAD 引数が渡されても互換復号できる
+const encV1 = encryptValue(key, '旧形式');
+assert.equal(encV1.startsWith('enc:v1:'), true);
+assert.equal(decryptValue(key, encV1, aad), '旧形式');
+
 console.log('selftest: all assertions passed');

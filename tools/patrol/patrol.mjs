@@ -28,7 +28,6 @@ const PROJECT_ID = 'gakuboard';
 
 // --- 設定（環境変数） ---
 const MODE = process.env.PATROL_MODE ?? 'report';
-const DELETE_ENABLED = MODE === 'delete'; // 'delete' 以外は絶対に削除しない
 const MAX_DELETE = parsePositiveInt(process.env.PATROL_MAX_DELETE, 25);
 
 const GRACE_MS = 24 * 60 * 60 * 1000; // 削除対象になるまでの猶予: 24時間
@@ -44,6 +43,11 @@ const EXCLUDE_EMAILS = new Set(
   (process.env.PATROL_EXCLUDE_EMAILS ?? '')
     .split(',').map((v) => v.trim().toLowerCase()).filter(Boolean),
 );
+// 除外リスト未設定のまま delete モードで走ると、プロフィール文書が無いのが
+// 正常なアカウント (スーパー管理者等) を消しかねないため、除外が1件も
+// 設定されていない場合は削除を無効化して報告のみに落とす (fail-safe)。
+const DELETE_ENABLED = MODE === 'delete' &&
+  (EXCLUDE_UIDS.size > 0 || EXCLUDE_EMAILS.size > 0);
 function isExcluded(user) {
   return EXCLUDE_UIDS.has(user.uid) ||
     (user.email && EXCLUDE_EMAILS.has(user.email.toLowerCase()));
@@ -115,6 +119,10 @@ async function main() {
   );
   if (!DELETE_ENABLED) {
     log('report mode: no account will be deleted in this run');
+    if (MODE === 'delete') {
+      log('WARNING: PATROL_MODE=delete but no exclusions configured ' +
+        '(PATROL_EXCLUDE_UIDS / PATROL_EXCLUDE_EMAILS); deletion disabled');
+    }
   }
 
   // 1) 全 Auth ユーザーを列挙

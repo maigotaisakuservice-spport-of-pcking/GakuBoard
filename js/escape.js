@@ -24,7 +24,10 @@
     // ブラウザが \ を / と同様に扱う形 (/\\evil.example, \\\\evil.example) も同じく拒否する。
     window.sanitizeUrl = function (value) {
         if (value === null || value === undefined) return '#';
-        var url = String(value).trim();
+        // タブ/改行等の制御文字を除去してから判定する。ブラウザは URL 内の
+        // タブ・改行を無視するため、除去前に判定すると "java\tscript:" の
+        // ような形が許可判定をすり抜けて javascript: として解釈され得る。
+        var url = String(value).replace(/[\u0000-\u0020\u007f]/g, '');
         if (!url) return '#';
         if (/^(https?:\/\/|\/(?![\/\\])|\.\/|\.\.\/|#)/i.test(url)) {
             return window.escapeHtml(url);
