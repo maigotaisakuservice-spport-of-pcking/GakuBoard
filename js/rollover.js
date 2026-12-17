@@ -323,6 +323,17 @@ async function rolloverExecute() {
     }
 }
 
+// ルール v3.22: classIds (所属クラス ID 一覧) をトップ classId と
+// affiliations から導出する。年度更新のたびに affiliations と同期する。
+function rolloverClassIdsOf(affiliations, topClassId) {
+    const ids = [];
+    if (typeof topClassId === 'string' && topClassId) ids.push(topClassId);
+    (affiliations || []).forEach(a => {
+        if (a && typeof a.classId === 'string' && a.classId && !ids.includes(a.classId)) ids.push(a.classId);
+    });
+    return ids;
+}
+
 // 1人分の更新内容を作る。対象でない場合は null。
 function rolloverBuildStudentUpdate(student, item, fiscalYear) {
     const fromId = item.fromId;
@@ -333,6 +344,8 @@ function rolloverBuildStudentUpdate(student, item, fiscalYear) {
         const kept = aff.filter(a => !(a && a.classId === fromId && a.yearType !== 'club'));
         const update = {
             affiliations: kept,
+            // 部活等の残る所属分だけを classIds に残す (卒業クラスの先生からは見えなくなる)
+            classIds: rolloverClassIdsOf(kept, isPrimary ? null : student.classId),
             graduated: true,
             graduationYear: fiscalYear
         };
@@ -361,6 +374,7 @@ function rolloverBuildStudentUpdate(student, item, fiscalYear) {
     }
     const update = {
         affiliations: aff,
+        classIds: rolloverClassIdsOf(aff, isPrimary ? destId : student.classId),
         graduated: firebase.firestore.FieldValue.delete(),
         graduationYear: firebase.firestore.FieldValue.delete()
     };

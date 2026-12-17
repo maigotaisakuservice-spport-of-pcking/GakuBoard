@@ -536,11 +536,34 @@
                 // Since we don't have full query power easily without index, we query users by classId
                 // Wait, users store 'classId'.
                 try {
-                     const snap = await db.collection('users').where('classId', '==', classId).where('role', '==', 'student').get();
-                     cachedStudents = [];
-                     snap.forEach(d => cachedStudents.push({id: d.id, ...d.data()}));
-
-                     // Also check affiliations if possible? For now, stick to primary class.
+                     const byId = {};
+                     const addSnap = snap => snap.forEach(d => {
+                         if (!byId[d.id]) byId[d.id] = {id: d.id, ...d.data()};
+                     });
+                     try {
+                         // 主クエリ: このクラスがトップ classId の生徒
+                         addSnap(await db.collection('users').where('classId', '==', classId).where('role', '==', 'student').get());
+                     } catch (e1) {
+                         // ルール v3.22: 先生は schoolId (+tenantId) 条件が無いと
+                         // 名簿クエリを証明できないため、条件を足して再試行する。
+                         if (!(myProfile && myProfile.schoolId)) throw e1;
+                         let q = db.collection('users').where('classId', '==', classId).where('role', '==', 'student')
+                             .where('schoolId', '==', myProfile.schoolId);
+                         if (myProfile.tenantId) q = q.where('tenantId', '==', myProfile.tenantId);
+                         addSnap(await q.get());
+                     }
+                     try {
+                         // affiliations のみで所属する生徒 (部活等) を classIds で併合する。
+                         // array-contains はルールで証明できない場合があるため、
+                         // 失敗しても主クエリ分で続行する。
+                         let mq = db.collection('users').where('classIds', 'array-contains', classId).where('role', '==', 'student');
+                         if (myProfile && myProfile.schoolId) mq = mq.where('schoolId', '==', myProfile.schoolId);
+                         if (myProfile && myProfile.tenantId) mq = mq.where('tenantId', '==', myProfile.tenantId);
+                         addSnap(await mq.get());
+                     } catch (e2) {
+                         console.warn('classIds 名簿マージに失敗しました (主クエリ分で続行):', e2);
+                     }
+                     cachedStudents = Object.values(byId);
 
                      renderStudentList();
                 } catch(e) {

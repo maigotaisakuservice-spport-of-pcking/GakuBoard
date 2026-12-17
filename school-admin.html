@@ -1270,6 +1270,18 @@
         // 固定されていないため、クラス変更は現行ルールの範囲内で実装できる。
         // 変更内容: トップレベル classId と、affiliations のうち yearType === 'current'
         // (ホームルーム) のエントリを差し替える。部活 (yearType === 'club') 等は保持する。
+        // ルール v3.22: classIds (所属クラス ID 一覧) をトップ classId と
+        // affiliations から導出する。所属を書き換える箇所では必ず同期する
+        // (先生の users 読み取り判定・array-contains 名簿クエリ用)。
+        function deriveClassIds(topClassId, affiliations) {
+            const ids = [];
+            if (typeof topClassId === 'string' && topClassId) ids.push(topClassId);
+            (affiliations || []).forEach(a => {
+                if (a && typeof a.classId === 'string' && a.classId && !ids.includes(a.classId)) ids.push(a.classId);
+            });
+            return ids;
+        }
+
         function primaryClassIdOfUser(data) {
             if (data.classId) return data.classId;
             if (Array.isArray(data.affiliations)) {
@@ -1353,6 +1365,7 @@
                 await db.collection('users').doc(uid).update({
                     classId: newClassId,
                     affiliations: kept,
+                    classIds: deriveClassIds(newClassId, kept),
                     attendanceNumber: newClassId ? carriedNumber : null
                 });
                 const oldCls = (window.classListCache || []).find(c => c.id === oldClassId);
@@ -1821,6 +1834,13 @@
                     if(aff.some(a => a.classId === clubId)) {
                         // Already exists, skip or update?
                         // User wants to prevent duplicate addition.
+                        // ただし classIds (ルール v3.22) が未同期の既存ユーザーは
+                        // この機会に同期だけしておく (部活担当の先生から見えるように)。
+                        const derived = deriveClassIds(data.classId, aff);
+                        const cur = Array.isArray(data.classIds) ? data.classIds : null;
+                        if (!cur || cur.length !== derived.length || derived.some(id => !cur.includes(id))) {
+                            t.update(ref, { classIds: derived });
+                        }
                         return; // Skip
                     }
 
@@ -1828,7 +1848,7 @@
                         classId: clubId,
                         yearType: 'club'
                     });
-                    t.update(ref, { affiliations: aff });
+                    t.update(ref, { affiliations: aff, classIds: deriveClassIds(data.classId, aff) });
                 });
             });
 

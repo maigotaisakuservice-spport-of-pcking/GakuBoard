@@ -106,6 +106,21 @@ async function createAccountDirectly(primaryDb, email, password, displayName, ro
         // Clean undefined values
         Object.keys(userDoc).forEach(key => userDoc[key] === undefined && delete userDoc[key]);
 
+        // ルール v3.22: 所属クラス ID 一覧 (classIds) をトップ classId と
+        // affiliations から導出して同期する (先生の users 読み取り判定・
+        // array-contains 名簿クエリ用)。additionalData に classIds が
+        // 明示されていればそれを尊重する。
+        if (!Array.isArray(userDoc.classIds)) {
+            const ids = [];
+            if (typeof userDoc.classId === 'string' && userDoc.classId) ids.push(userDoc.classId);
+            if (Array.isArray(userDoc.affiliations)) {
+                userDoc.affiliations.forEach(a => {
+                    if (a && typeof a.classId === 'string' && a.classId && !ids.includes(a.classId)) ids.push(a.classId);
+                });
+            }
+            userDoc.classIds = ids;
+        }
+
         await primaryDb.collection('users').doc(uid).set(userDoc);
 
         return { uid, email, password, displayName };

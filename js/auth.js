@@ -485,6 +485,10 @@ function buildProfileData(user, invite, name) {
             classId: inviteClassId,
             role: invite.role
         }],
+        // ルール v3.22: 先生の users 読み取り判定と array-contains 名簿クエリ用に、
+        // 所属クラス ID の一覧を classIds へ非正規化する (affiliations と同期)。
+        // 招待にクラスが無ければ空配列。
+        classIds: inviteClassId ? [inviteClassId] : [],
         createdAt: firebase.firestore.FieldValue.serverTimestamp()
     };
     // ルール v3: 招待に classId がある場合、プロフィールにも一致する classId が必須

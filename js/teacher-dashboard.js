@@ -416,10 +416,21 @@ async function confirmUrgent(announceId) {
 // (classId なし) ならその学校の生徒+先生全員。
 // 名簿の読み取りはボタンを押した時だけ行う。お知らせ本文は一覧表示時に読み込んだ
 // データ (announceDataMap) を再利用し、追加の読み取りはしない。
+//
+// ルール v3.22: 先生の users 読み取りは自校の先生・学校管理者と担当クラスの
+// 生徒のみ。先生の場合はクエリを分割する:
+//   - クラス宛て: 宛先クラスがトップ classId の生徒 (主) + classIds
+//     array-contains 分 (try/catch で併合) + 自校の先生・学校管理者 (各 role)。
+//     宛先が担当外クラスだと生徒分は証明できず取得できないため、その分は
+//     注記して先生・学校管理者分だけで集計を続行する (全体を落とさない)。
+//   - 学校全体宛て: 担当各クラスの生徒 + 自校の先生・学校管理者のみ集計し、
+//     「担当クラス分のみ」と注記する。
+// 学校管理者等は従来どおり自校全員を1クエリで数える。
 async function showAnnouncementConfirmations(announceId) {
     try {
         const schoolId = currentProfile.schoolId;
         const tenantId = currentProfile.tenantId;
+        const isTeacher = currentProfile.role === 'teacher';
         let announce = announceDataMap[announceId] || null;
         if (!announce) {
             // 一覧に無いお知らせ (念のための経路) だけ単体で読み直す
@@ -429,33 +440,95 @@ async function showAnnouncementConfirmations(announceId) {
         }
         const targetClassId = announce.classId || null; // null = 学校全体宛て
         const targetSchoolId = announce.schoolId || schoolId;
-        const [confSnap, usersSnap] = await Promise.all([
-            db.collection('announcements').doc(announceId).collection('confirmations').get(),
-            db.collection('users').where('schoolId', '==', schoolId).where('tenantId', '==', tenantId).get()
-        ]);
+        const confSnap = await db.collection('announcements').doc(announceId).collection('confirmations').get();
         const confirmed = new Set();
         confSnap.forEach(d => confirmed.add(d.id));
-        const targets = [];
-        usersSnap.forEach(doc => {
+        const targetById = new Map();
+        const addTarget = doc => {
             const d = doc.data();
-            if (d.role !== 'student' && d.role !== 'teacher') return;
+            if (!targetById.has(doc.id)) {
+                targetById.set(doc.id, { id: doc.id, name: d.name || d.displayName || '(名前なし)' });
+            }
+        };
+        let note = '';
+        if (!isTeacher) {
+            const usersSnap = await db.collection('users').where('schoolId', '==', schoolId).where('tenantId', '==', tenantId).get();
+            usersSnap.forEach(doc => {
+                const d = doc.data();
+                if (d.role !== 'student' && d.role !== 'teacher') return;
+                if (targetClassId) {
+                    // クラス宛て: そのクラスのメンバーだけを数える
+                    if (d.classId === targetClassId || (d.affiliations && d.affiliations.some(a => a.classId === targetClassId))) {
+                        addTarget(doc);
+                    }
+                } else {
+                    // 学校全体宛て: その学校のメンバー全員 (名簿クエリは自校で絞り済み。
+                    // 学校IDを持つ文書はお知らせの学校と一致するものだけに限定する)
+                    if (!d.schoolId || d.schoolId === targetSchoolId) addTarget(doc);
+                }
+            });
+        } else {
+            // 先生・学校管理者 (自校・自テナント、role ごとに証明できる形で取得)
+            const staffQueries = ['teacher', 'school_admin'].map(role =>
+                db.collection('users')
+                    .where('schoolId', '==', schoolId)
+                    .where('tenantId', '==', tenantId)
+                    .where('role', '==', role).get()
+                    .then(snap => snap.forEach(addTarget))
+                    .catch(e => console.warn('確認状況: 先生・学校管理者の取得に失敗しました:', role, e))
+            );
+            // 対象クラスの生徒: 主クエリ (トップ classId) + classIds 併合 (try/catch)。
+            // 担当外クラス宛てでは主クエリも証明できないため、失敗したら
+            // そのクラス分を落として続行し、注記で分かるようにする。
+            let studentsUnavailable = false;
+            const collectClassStudents = async classId => {
+                try {
+                    const snap = await db.collection('users')
+                        .where('classId', '==', classId)
+                        .where('schoolId', '==', schoolId)
+                        .where('tenantId', '==', tenantId)
+                        .where('role', '==', 'student').get();
+                    snap.forEach(addTarget);
+                } catch (e) {
+                    console.warn('確認状況: 生徒名簿の取得に失敗しました:', classId, e);
+                    studentsUnavailable = true;
+                    return;
+                }
+                try {
+                    const mergeSnap = await db.collection('users')
+                        .where('classIds', 'array-contains', classId)
+                        .where('schoolId', '==', schoolId)
+                        .where('tenantId', '==', tenantId)
+                        .where('role', '==', 'student').get();
+                    mergeSnap.forEach(addTarget);
+                } catch (e) {
+                    console.warn('確認状況: classIds 名簿マージに失敗しました (主クエリ分で続行):', e);
+                }
+            };
             if (targetClassId) {
-                // クラス宛て: そのクラスのメンバーだけを数える
-                if (d.classId === targetClassId || (d.affiliations && d.affiliations.some(a => a.classId === targetClassId))) {
-                    targets.push({ id: doc.id, name: d.name || d.displayName || '(名前なし)' });
+                await Promise.all([...staffQueries, collectClassStudents(targetClassId)]);
+                if (studentsUnavailable) {
+                    note = '※担当外クラスのため、生徒分は集計できていません（先生・学校管理者分のみ）。';
                 }
             } else {
-                // 学校全体宛て: その学校のメンバー全員 (名簿クエリは自校で絞り済み。
-                // 学校IDを持つ文書はお知らせの学校と一致するものだけに限定する)
-                if (!d.schoolId || d.schoolId === targetSchoolId) {
-                    targets.push({ id: doc.id, name: d.name || d.displayName || '(名前なし)' });
+                const myClassIds = new Set();
+                if (typeof currentProfile.classId === 'string' && currentProfile.classId) myClassIds.add(currentProfile.classId);
+                if (Array.isArray(currentProfile.affiliations)) {
+                    currentProfile.affiliations.forEach(a => {
+                        if (a && typeof a.classId === 'string' && a.classId) myClassIds.add(a.classId);
+                    });
                 }
+                await Promise.all([...staffQueries, ...Array.from(myClassIds).map(collectClassStudents)]);
+                note = '※先生は担当クラスの生徒と先生・学校管理者のみ集計しています（担当クラス分のみ）。';
+                if (studentsUnavailable) note += '\n※一部の担当クラスの生徒分は取得できませんでした。';
             }
-        });
+        }
+        const targets = Array.from(targetById.values());
         targets.sort((a, b) => a.name.localeCompare(b.name, 'ja'));
         const pending = targets.filter(t => !confirmed.has(t.id));
         let msg = `確認済み: ${targets.length - pending.length} / ${targets.length} 人`;
-        if (!targetClassId) msg = '対象: 学校全体\n' + msg;
+        if (!targetClassId) msg = '対象: 学校全体' + (isTeacher ? '（担当クラス分のみ）' : '') + '\n' + msg;
+        if (note) msg += '\n' + note;
         if (pending.length) msg += '\n\n未確認:\n' + pending.map(t => '・' + t.name).join('\n');
         else if (targets.length) msg += '\n\n全員が確認済みです。';
         await showDialog(msg, { title: '緊急連絡の確認状況' });
@@ -1439,13 +1512,49 @@ async function loadStudentList() {
         const attendSnap = await db.collection('attendance').where('classId', '==', classId).where('schoolId', '==', schoolId).get();
         attendSnap.forEach(doc => { const d = doc.data(); if (d.type !== 'absent' && d.type !== 'suspend') return; const t = d.createdAt && d.createdAt.toDate ? d.createdAt.toDate() : null; if (t && t < oneYearAgo) return; absentCounts[d.studentId] = (absentCounts[d.studentId] || 0) + 1; });
     } catch(e) { console.warn('Absence count query failed (counts may show 0):', e); absenceCountFailed = true; }
-    const snap = await db.collection('users').where('schoolId', '==', schoolId).where('tenantId', '==', userDoc.data().tenantId).where('role', '==', 'student').get();
+    // ルール v3.22: 先生の users 読み取りは自校の先生・学校管理者と担当クラスの
+    // 生徒のみ。そのため先生は「対象クラスがトップ classId の生徒」を主クエリにし、
+    // affiliations のみで所属する生徒 (部活等) は classIds array-contains で
+    // 併合する。array-contains 側はルールで証明できない場合があるため
+    // try/catch で握り、失敗しても主クエリ分で一覧を出す (サービス停止回避)。
+    // 学校管理者等は従来どおり自校の生徒全員から所属で絞る。
+    const tenantId = userDoc.data().tenantId;
+    const isTeacher = userDoc.data().role === 'teacher';
+    const studentById = new Map();
+    const addStudentDoc = doc => {
+        const d = doc.data();
+        if (d.classId === classId || (d.affiliations && d.affiliations.some(a => a.classId === classId))
+            || (Array.isArray(d.classIds) && d.classIds.includes(classId))) {
+            if (!studentById.has(doc.id)) studentById.set(doc.id, { id: doc.id, ...d });
+        }
+    };
+    if (isTeacher) {
+        if (classId) {
+            const snap = await db.collection('users')
+                .where('classId', '==', classId)
+                .where('schoolId', '==', schoolId)
+                .where('tenantId', '==', tenantId)
+                .where('role', '==', 'student').get();
+            snap.forEach(addStudentDoc);
+            try {
+                const mergeSnap = await db.collection('users')
+                    .where('classIds', 'array-contains', classId)
+                    .where('schoolId', '==', schoolId)
+                    .where('tenantId', '==', tenantId)
+                    .where('role', '==', 'student').get();
+                mergeSnap.forEach(addStudentDoc);
+            } catch (e) {
+                console.warn('classIds 名簿マージに失敗しました (主クエリ分で続行):', e);
+            }
+        }
+    } else {
+        const snap = await db.collection('users').where('schoolId', '==', schoolId).where('tenantId', '==', tenantId).where('role', '==', 'student').get();
+        snap.forEach(addStudentDoc);
+    }
     const clubSnap = await db.collection('classes').where('schoolId', '==', schoolId).where('type', '==', 'club').get();
     if (classId !== currentClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     const clubMap = {}; clubSnap.forEach(c => clubMap[c.id] = c.data().name);
-    const students = []; snap.forEach(doc => {
-        const d = doc.data(); if(d.classId === classId || (d.affiliations && d.affiliations.some(a => a.classId === classId))) students.push({id: doc.id, ...d});
-    });
+    const students = Array.from(studentById.values());
     tbody.innerHTML = ''; if(students.length === 0) { tbody.innerHTML = '<tr><td colspan="5" class="text-center p-4">生徒がいません</td></tr>'; return; }
     students.sort((a,b) => (a.attendanceNumber || 999) - (b.attendanceNumber || 999));
     students.forEach(s => {

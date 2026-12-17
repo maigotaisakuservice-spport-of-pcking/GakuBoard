@@ -3,7 +3,40 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3.21（v3.20 は要デプロイ。v3.21 も要デプロイ）
+// GakuBoard 修正版 Firestore ルール v3.22（v3.20 / v3.21 / v3.22 は要デプロイ）
+// v3.22 (2026-12-17, users read の先生制限と classIds 非正規化):
+// (1) users read: 本人 / super_admin / tenant_admin (自テナント) /
+//     school_admin (自校) は従来どおり。先生は自校かつ、対象が
+//     teacher / school_admin、または対象が student で担当クラスに所属する
+//     場合のみ (トップレベル classId が amMemberOfClass、または新フィールド
+//     classIds 配列が自分の担当クラス集合と hasAny 一致)。他クラスの生徒・
+//     tenant_admin・super_admin・不明ロールの文書は先生には開かない。
+//     v3.21 で「一覧クエリが証明不能」として見送った先生 read 制限を、
+//     classIds 非正規化とクエリ形の変更で実施する。
+// (2) classIds は classId + affiliations[].classId の非正規化配列
+//     (文字列のみ・最大10)。招待本人作成では keys 許可リストに classIds を
+//     追加し、招待に classId (文字列) があれば classIds は欠落 (移行措置)
+//     か [招待classId] のみ、無ければ欠落か [] のみ (別クラス注入禁止)。本人 update は原則不変で、
+//     初回クラス未設定時 (selfClassUnset) のみ自校範囲で設定可。管理者
+//     create / update は classIds があれば型・サイズ・各要素が自校
+//     (tenant_admin は自テナント) 範囲か検証する。先生 update は従来どおり
+//     attendanceNumber のみ (classIds 含め他は不変)。
+// 【デプロイ順序 (必須)】旧ルールは招待作成で classIds を禁止し、本ルール
+//     移行措置で classIds 欠落を許すため、(a) 本ルール v3.22 を先に
+//     デプロイ、(b) クライアント (招待登録で classIds 付与・管理者操作で
+//     同期・先生クエリ形変更) を公開、(c) 既存 users への classIds
+//     バックフィル (tools/backfill/classids-backfill.mjs、BACKFILL_MODE=apply)。
+//     クライアントを先に出すと旧ルールが classIds 付き招待登録を拒否する。
+//     バックフィル完了後、次版で招待作成の classIds 欠落許容を外すこと。
+// (3) list 証明の前提: 先生の生徒一覧は classId == 担当クラス +
+//     schoolId == 自校 + role == 'student'、先生・学校管理者一覧は
+//     schoolId == 自校 + role == 'teacher' / 'school_admin' の形なら
+//     証明できる想定 (担当クラスが複数ならクラスごとにクエリする)。
+//     classIds array-contains + hasAny の証明可否は未検証のため、
+//     クライアント側はそのクエリが失敗した場合のフォールバック
+//     (classId クエリ等) を前提とすること。affiliations のみに所属し
+//     classIds 未整備の生徒は、バックフィル完了まで先生の一覧・read に
+//     出ない (fail-closed)。
 // v3.21 (2026-12-17, セキュリティチェック高・中の修正):
 // (1) 招待登録: affiliations は招待と完全一致する1要素のみ (別クラス注入禁止。
 //     正規クライアント js/auth.js buildProfileData の形式に合わせ、要素の
@@ -1440,6 +1473,129 @@ return exists(/databases/$(database)/documents/assignments/$(assignmentId))
 && mySchoolIdMatches(get(/databases/$(database)/documents/assignments/$(assignmentId)).data.schoolId));
 }
 
+// ===== v3.22 追加ヘルパー (users read の先生制限と classIds) =====
+
+// 自分の affiliations[i].classId を1要素リストで返す (無ければ空リスト)。
+// affiliations 欠落・型不正・要素が map でない・classId 欠落/非文字列/空文字の
+// いずれでも評価エラーにならず空リストに倒す (全参照にガード付き)。
+function myAffClassIdListAt(i) {
+return (hasUserDoc() && ('affiliations' in userData())
+&& (userData().affiliations is list)
+&& userData().affiliations.size() > i
+&& (userData().affiliations[i] is map)
+&& ('classId' in userData().affiliations[i])
+&& (userData().affiliations[i].classId is string)
+&& userData().affiliations[i].classId != '')
+? [userData().affiliations[i].classId] : [];
+}
+
+// 自分の担当クラス集合 (トップレベル classId + affiliations 全要素)。
+// classIds との hasAny 判定用。欠落・型不正でも評価エラーにならない。
+// 重複があっても hasAny の結果は変わらないため除去しない。
+function myClassIdList() {
+return hasUserDoc()
+? ((('classId' in userData()) && (userData().classId is string)
+&& userData().classId != '') ? [userData().classId] : [])
++ myAffClassIdListAt(0) + myAffClassIdListAt(1) + myAffClassIdListAt(2)
++ myAffClassIdListAt(3) + myAffClassIdListAt(4) + myAffClassIdListAt(5)
++ myAffClassIdListAt(6) + myAffClassIdListAt(7) + myAffClassIdListAt(8)
++ myAffClassIdListAt(9)
+: [];
+}
+
+// v3.22: 先生が users 文書 (resource) を読めるか。自校 (トップレベル
+// schoolId 一致。従来の先生 read 分岐と同じ定義) かつ、対象が
+// teacher / school_admin、または対象が student で担当クラス所属
+// (トップレベル classId が amMemberOfClass、または classIds が自分の
+// 担当クラス集合と hasAny 一致) の場合のみ。
+// list 証明: classId == 担当クラス + schoolId + role == 'student' は
+// トップレベル classId 分岐で、schoolId + role == 'teacher' /
+// 'school_admin' はロール分岐で証明できる形にしてある。
+// classIds array-contains + hasAny の証明は未検証 (クライアントは
+// 失敗時フォールバック前提。冒頭 v3.22 コメント参照)。
+function teacherCanReadUser() {
+return hasRole('teacher')
+&& ('schoolId' in resource.data) && (resource.data.schoolId is string)
+&& ('schoolId' in userData()) && resource.data.schoolId == userData().schoolId
+&& ('role' in resource.data) && (
+resource.data.role in ['teacher', 'school_admin']
+|| (resource.data.role == 'student' && (
+(('classId' in resource.data) && (resource.data.classId is string)
+&& amMemberOfClass(resource.data.classId))
+|| (('classIds' in resource.data) && (resource.data.classIds is list)
+&& resource.data.classIds.size() <= 10
+&& resource.data.classIds.hasAny(myClassIdList())))));
+}
+
+// v3.22: classIds (classId + affiliations[].classId の非正規化配列) の
+// 検証。欠落は可 (旧文書・クラス無し)。ある場合は文字列のみ・最大10・
+// 各要素が指定校のクラスであること。data.classIds が list でない場合は
+// 呼び出し側の (is list) ガードで不一致に倒れる (affiliations 検証と同方式)。
+function classIdsEntryWithinSchool(data, i, schoolId) {
+return data.classIds.size() <= i
+|| ((data.classIds[i] is string)
+&& classSchoolMatches(data.classIds[i], schoolId));
+}
+
+function classIdsWithinSchool(data, schoolId) {
+return !('classIds' in data)
+|| ((data.classIds is list) && data.classIds.size() <= 10
+&& classIdsEntryWithinSchool(data, 0, schoolId)
+&& classIdsEntryWithinSchool(data, 1, schoolId)
+&& classIdsEntryWithinSchool(data, 2, schoolId)
+&& classIdsEntryWithinSchool(data, 3, schoolId)
+&& classIdsEntryWithinSchool(data, 4, schoolId)
+&& classIdsEntryWithinSchool(data, 5, schoolId)
+&& classIdsEntryWithinSchool(data, 6, schoolId)
+&& classIdsEntryWithinSchool(data, 7, schoolId)
+&& classIdsEntryWithinSchool(data, 8, schoolId)
+&& classIdsEntryWithinSchool(data, 9, schoolId));
+}
+
+// v3.22: クラス文書が実在し、その所属校が指定テナントの学校か
+// (tenant_admin の classIds 検証用。全参照にガード付き)。
+function classTenantMatches(classId, tenantId) {
+return classId is string && tenantId is string
+&& exists(/databases/$(database)/documents/classes/$(classId))
+&& ('schoolId' in get(/databases/$(database)/documents/classes/$(classId)).data)
+&& schoolTenantMatches(
+get(/databases/$(database)/documents/classes/$(classId)).data.schoolId, tenantId);
+}
+
+function classIdsEntryWithinTenant(data, i, tenantId) {
+return data.classIds.size() <= i
+|| ((data.classIds[i] is string)
+&& classTenantMatches(data.classIds[i], tenantId));
+}
+
+function classIdsWithinTenant(data, tenantId) {
+return !('classIds' in data)
+|| ((data.classIds is list) && data.classIds.size() <= 10
+&& classIdsEntryWithinTenant(data, 0, tenantId)
+&& classIdsEntryWithinTenant(data, 1, tenantId)
+&& classIdsEntryWithinTenant(data, 2, tenantId)
+&& classIdsEntryWithinTenant(data, 3, tenantId)
+&& classIdsEntryWithinTenant(data, 4, tenantId)
+&& classIdsEntryWithinTenant(data, 5, tenantId)
+&& classIdsEntryWithinTenant(data, 6, tenantId)
+&& classIdsEntryWithinTenant(data, 7, tenantId)
+&& classIdsEntryWithinTenant(data, 8, tenantId)
+&& classIdsEntryWithinTenant(data, 9, tenantId));
+}
+
+// v3.22: 招待本人作成時の classIds 厳密照合。招待に classId (空でない
+// 文字列) があれば classIds は欠落 (旧クライアント移行措置) か
+// [招待classId] のみ、無ければ欠落か [] のみ。
+// 別クラス・複数クラスへの自己注入を塞ぐ (inviteAffiliationsValid と同方針)。
+function inviteClassIdsValid() {
+return (('classId' in inviteData()) && (inviteData().classId is string)
+&& inviteData().classId != '')
+? (!('classIds' in request.resource.data)
+|| request.resource.data.classIds == [inviteData().classId])
+: (!('classIds' in request.resource.data)
+|| request.resource.data.classIds == []);
+}
+
 // --- Tenants ---
 
 match /tenants/{tenantId} {
@@ -1678,13 +1834,16 @@ match /users/{userId} {
 // 読めるのは自分の文書のみで、従来の本人読み取りと同じ範囲 (広げていない)。
 allow read: if isAuthenticated() && request.auth.uid == userId
 && exists(/databases/$(database)/documents/users/$(userId));
-// read: 本人、super_admin、同テナントの tenant_admin、同校の school_admin・teacher のみ
+// read: 本人、super_admin、同テナントの tenant_admin、同校の school_admin、
+// および v3.22 で制限した先生 (自校の teacher / school_admin と、担当
+// クラスの student のみ。teacherCanReadUser 参照)
 // （旧: 同一テナントなら全員＝他校の氏名・メールが全員分読めた）
 allow read: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 request.auth.uid == userId
 || isSuperAdmin()
 || (hasRole('tenant_admin') && ('tenantId' in resource.data) && ('tenantId' in userData()) && resource.data.tenantId == userData().tenantId)
-|| ((hasRole('school_admin') || hasRole('teacher')) && ('schoolId' in resource.data) && ('schoolId' in userData()) && resource.data.schoolId == userData().schoolId)
+|| (hasRole('school_admin') && ('schoolId' in resource.data) && ('schoolId' in userData()) && resource.data.schoolId == userData().schoolId)
+|| teacherCanReadUser()
 // v3.18 (M-6): 保護者アカウント廃止に伴い、保護者向け読み取り分岐を削除。
 ));
 // create: 原則は管理者のみ。v3 で唯一の例外として「whitelist 招待と完全一致する本人作成」を許可する。
@@ -1702,6 +1861,8 @@ isSuperAdmin()
 && (!('classId' in request.resource.data) || request.resource.data.classId == null
 || (('schoolId' in request.resource.data) && classSchoolMatches(request.resource.data.classId, request.resource.data.schoolId)))
 && affiliationsWithinTenant(request.resource.data, userData().tenantId)
+// v3.22: classIds があれば自テナント範囲のクラスのみ (型・サイズ含む)
+&& classIdsWithinTenant(request.resource.data, userData().tenantId)
 && !('locked' in request.resource.data) && !('lockIncidentId' in request.resource.data)
 && !('suspended' in request.resource.data))
 || (hasRole('school_admin') && ('schoolId' in request.resource.data) && ('schoolId' in userData())
@@ -1713,6 +1874,8 @@ isSuperAdmin()
 && (!('classId' in request.resource.data) || request.resource.data.classId == null
 || classSchoolMatches(request.resource.data.classId, request.resource.data.schoolId))
 && affiliationsWithinSchool(request.resource.data, request.resource.data.schoolId)
+// v3.22: classIds があれば自校のクラスのみ (型・サイズ含む)
+&& classIdsWithinSchool(request.resource.data, request.resource.data.schoolId)
 && !('locked' in request.resource.data) && !('lockIncidentId' in request.resource.data)
 && !('suspended' in request.resource.data))
 ))
@@ -1729,7 +1892,7 @@ isSuperAdmin()
 && (!('expiresAt' in inviteData())
 || ((inviteData().expiresAt is timestamp) && inviteData().expiresAt > request.time))
 // v3.21: プロフィールのキーは正規クライアントの生成形式のみ
-&& request.resource.data.keys().hasOnly(['email', 'role', 'name', 'displayName', 'tenantId', 'schoolId', 'classId', 'affiliations', 'createdAt'])
+&& request.resource.data.keys().hasOnly(['email', 'role', 'name', 'displayName', 'tenantId', 'schoolId', 'classId', 'classIds', 'affiliations', 'createdAt'])
 && optStrMax(request.resource.data, 'name', 100)
 && optStrMax(request.resource.data, 'displayName', 100)
 && ('email' in request.resource.data) && request.resource.data.email == request.auth.token.email
@@ -1743,9 +1906,11 @@ isSuperAdmin()
 : (!('classId' in request.resource.data) || request.resource.data.classId == null))
 // v3.21: affiliations は招待と完全一致する1要素のみ (別クラス注入禁止)
 && inviteAffiliationsValid()
+// v3.22: classIds は招待 classId があれば [招待classId]、無ければ欠落か [] のみ
+&& inviteClassIdsValid()
 && !('locked' in request.resource.data) && !('lockIncidentId' in request.resource.data)
 && !('suspended' in request.resource.data)
-&& !('studentIds' in request.resource.data) && !('classIds' in request.resource.data)));
+&& !('studentIds' in request.resource.data)));
 // v3.18 (M-6): 保護者招待経由の本人作成分岐は廃止に伴い削除。
 // update: 本人は role / tenantId / schoolId / classId を変えられない。
 // 管理者は所属内に限り、super_admin 文書の変更と super_admin への昇格は super_admin のみ。
@@ -1776,13 +1941,20 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 && request.resource.data.keys().size() <= 40
 // v3.19 (H-2): クラス替えは初回未設定時のみ。設定済みなら classId /
 // affiliations とも不変 (他クラスへの自己移動を禁止)。
+// v3.22: classIds も同じ扱い。初回未設定時のみ自校範囲で設定可
+// (classId / affiliations の初回設定と同期させるため)、設定済みなら不変。
+// classIds だけを書き換えて担当外の先生に読ませる/読めなくする経路を塞ぐ。
 && (selfClassUnset()
 ? ((!('classId' in request.resource.data) || request.resource.data.classId == null
 || (('schoolId' in resource.data) && classSchoolMatches(request.resource.data.classId, resource.data.schoolId)))
 && (('schoolId' in resource.data) && affiliationsWithinSchool(request.resource.data, resource.data.schoolId)
-&& (!('affiliations' in request.resource.data) || request.resource.data.affiliations.size() <= 1)))
-: (fieldUnchanged('classId') && fieldUnchanged('affiliations')))
-&& fieldUnchanged('studentIds') && fieldUnchanged('classIds'))
+&& (!('affiliations' in request.resource.data) || request.resource.data.affiliations.size() <= 1))
+&& (('schoolId' in resource.data)
+? classIdsWithinSchool(request.resource.data, resource.data.schoolId)
+: (!('classIds' in request.resource.data) || request.resource.data.classIds == [])))
+: (fieldUnchanged('classId') && fieldUnchanged('affiliations')
+&& fieldUnchanged('classIds')))
+&& fieldUnchanged('studentIds'))
 || isSuperAdmin()
 // 管理者・先生更新 (v3.18 M-1): locked / lockIncidentId は変更不可。
 // affiliations は先生は不変、管理者は自校・自テナント範囲内のみ変更可
@@ -1798,7 +1970,9 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 && (!('classId' in request.resource.data) || request.resource.data.classId == null
 || (('schoolId' in request.resource.data) && request.resource.data.schoolId is string
 && classSchoolMatches(request.resource.data.classId, request.resource.data.schoolId)))
-&& affiliationsWithinTenant(request.resource.data, userData().tenantId))
+&& affiliationsWithinTenant(request.resource.data, userData().tenantId)
+// v3.22: classIds があれば自テナント範囲のクラスのみ (型・サイズ含む)
+&& classIdsWithinTenant(request.resource.data, userData().tenantId))
 || (hasRole('school_admin') && ('schoolId' in resource.data) && ('schoolId' in userData())
 && resource.data.schoolId == userData().schoolId
 && ('role' in resource.data) && resource.data.role in ['student', 'teacher']
@@ -1807,14 +1981,17 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 && fieldUnchanged('email')
 && (!('classId' in request.resource.data) || request.resource.data.classId == null
 || classSchoolMatches(request.resource.data.classId, resource.data.schoolId))
-&& affiliationsWithinSchool(request.resource.data, resource.data.schoolId))
+&& affiliationsWithinSchool(request.resource.data, resource.data.schoolId)
+// v3.22: classIds があれば自校のクラスのみ (型・サイズ含む)
+&& classIdsWithinSchool(request.resource.data, resource.data.schoolId))
 // v3.21: 先生の users update は出席番号のみ・担当クラスの生徒のみ。
-// name / email / role / affiliations 等の改変 (なりすまし・所属付け替え)
-// は diff の許可リストで全面禁止する。正規フロー (teacher-dashboard の
-// editStudent) は attendanceNumber のみの更新であることを確認済み。
-// ※ read は制限しない: 先生の一覧クエリは schoolId (+tenantId/role) のみで
-// 引いて手元でクラス絞り込みしており、担当クラス制限を read に付けると
-// クエリが証明不能になって名簿・DM候補・確認状況が全て止まるため。
+// name / email / role / affiliations / classIds 等の改変 (なりすまし・
+// 所属付け替え) は diff の許可リストで全面禁止する。正規フロー
+// (teacher-dashboard の editStudent) は attendanceNumber のみの更新で
+// あることを確認済み。
+// ※ v3.22: read も先生は担当クラスの生徒 + 自校の先生・学校管理者のみに
+// 制限した (teacherCanReadUser)。クライアントの一覧クエリは冒頭 v3.22
+// コメント (3) の形に変更し、ルールより先にデプロイすること。
 || (hasRole('teacher') && ('schoolId' in resource.data) && ('schoolId' in userData())
 && resource.data.schoolId == userData().schoolId
 && ('role' in resource.data) && resource.data.role == 'student'

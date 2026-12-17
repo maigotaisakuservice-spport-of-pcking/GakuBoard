@@ -149,18 +149,44 @@ function statsSetPreset(kind) {
 }
 
 // クラス名簿 (ダッシュボードの生徒一覧と同じ取得方法)
+// ルール v3.22: 先生は担当クラスの生徒しか読めないため、対象クラスが
+// トップ classId の生徒を主クエリにし、classIds array-contains 分を
+// try/catch で併合する (証明失敗でも主クエリ分で集計を続行)。
+// 学校管理者は従来どおり自校の生徒全員から所属で絞る。
 async function statsLoadRoster(classId) {
-    const snap = await db.collection('users')
-        .where('schoolId', '==', statsProfile.schoolId)
-        .where('tenantId', '==', statsProfile.tenantId)
-        .where('role', '==', 'student').get();
-    const students = [];
-    snap.forEach(doc => {
+    const byId = new Map();
+    const addDoc = doc => {
         const d = doc.data();
-        if (d.classId === classId || (d.affiliations && d.affiliations.some(a => a.classId === classId))) {
-            students.push({ id: doc.id, ...d });
+        if (d.classId === classId || (d.affiliations && d.affiliations.some(a => a.classId === classId))
+            || (Array.isArray(d.classIds) && d.classIds.includes(classId))) {
+            if (!byId.has(doc.id)) byId.set(doc.id, { id: doc.id, ...d });
         }
-    });
+    };
+    if (statsProfile.role === 'teacher') {
+        const snap = await db.collection('users')
+            .where('classId', '==', classId)
+            .where('schoolId', '==', statsProfile.schoolId)
+            .where('tenantId', '==', statsProfile.tenantId)
+            .where('role', '==', 'student').get();
+        snap.forEach(addDoc);
+        try {
+            const mergeSnap = await db.collection('users')
+                .where('classIds', 'array-contains', classId)
+                .where('schoolId', '==', statsProfile.schoolId)
+                .where('tenantId', '==', statsProfile.tenantId)
+                .where('role', '==', 'student').get();
+            mergeSnap.forEach(addDoc);
+        } catch (e) {
+            console.warn('classIds 名簿マージに失敗しました (主クエリ分で続行):', e);
+        }
+    } else {
+        const snap = await db.collection('users')
+            .where('schoolId', '==', statsProfile.schoolId)
+            .where('tenantId', '==', statsProfile.tenantId)
+            .where('role', '==', 'student').get();
+        snap.forEach(addDoc);
+    }
+    const students = Array.from(byId.values());
     students.sort((a, b) => (a.attendanceNumber || 999) - (b.attendanceNumber || 999));
     return students;
 }

@@ -825,7 +825,54 @@ async function loadDmList() {
     }
 }
 
-// DM の相手候補: 先生・学校管理者は同校の users 一覧から、その他は自分の
+// 自分の担当クラス ID 一覧 (トップ classId + affiliations)。
+function gtMyClassIds() {
+    const ids = [];
+    if (userData && typeof userData.classId === 'string' && userData.classId) ids.push(userData.classId);
+    if (userData && Array.isArray(userData.affiliations)) {
+        userData.affiliations.forEach(a => {
+            if (a && typeof a.classId === 'string' && a.classId && !ids.includes(a.classId)) ids.push(a.classId);
+        });
+    }
+    return ids;
+}
+
+// ルール v3.22: 先生が読める users は自校の先生・学校管理者と担当クラスの
+// 生徒のみ。証明できる形に分割して集める:
+//   - 先生・学校管理者: schoolId (+tenantId) + role ごとのクエリ
+//   - 生徒: 対象クラスがトップ classId の主クエリ + classIds array-contains
+//     の併合クエリ
+// 各クエリは個別に try/catch し、証明できない分 (担当外クラス・
+// array-contains 証明失敗等) があっても取れた分で続行する。
+// 戻り値は uid -> users データ。
+async function gtCollectTeacherVisibleUsers(classIds) {
+    const map = {};
+    const addSnap = snap => snap.forEach(d => { if (!map[d.id]) map[d.id] = d.data(); });
+    const baseQuery = () => {
+        let q = db.collection('users').where('schoolId', '==', userData.schoolId);
+        if (userData.tenantId) q = q.where('tenantId', '==', userData.tenantId);
+        return q;
+    };
+    const queries = [];
+    ['teacher', 'school_admin'].forEach(role => {
+        queries.push(baseQuery().where('role', '==', role).limit(300).get()
+            .then(addSnap)
+            .catch(e => console.warn('先生・学校管理者の取得に失敗しました:', role, e)));
+    });
+    (classIds || []).forEach(classId => {
+        queries.push(baseQuery().where('role', '==', 'student').where('classId', '==', classId).limit(300).get()
+            .then(addSnap)
+            .catch(e => console.warn('担当クラス生徒の取得に失敗しました:', classId, e)));
+        queries.push(baseQuery().where('role', '==', 'student').where('classIds', 'array-contains', classId).limit(300).get()
+            .then(addSnap)
+            .catch(e => console.warn('classIds 名簿マージに失敗しました (主クエリ分で続行):', classId, e)));
+    });
+    await Promise.all(queries);
+    return map;
+}
+
+// DM の相手候補: 学校管理者は同校の users 一覧から、先生は担当クラスの
+// 生徒と自校の先生・学校管理者から (ルール v3.22)、その他は自分の
 // グループのチャンネルで発言・既読したメンバーから集める (生徒は他人の
 // users 文書を読めないため、候補は GAKU-Talk 上の接点がある人に限られる)。
 async function gtCollectDmCandidates() {
@@ -836,7 +883,13 @@ async function gtCollectDmCandidates() {
         else if (!map[uid].role && role) map[uid].role = role;
         if (role) gtDmPartnerRoles[uid] = role;
     };
-    if (userData.schoolId && gtIsStaffRole(userData.role)) {
+    if (userData.schoolId && userData.role === 'teacher') {
+        const visible = await gtCollectTeacherVisibleUsers(gtMyClassIds());
+        Object.keys(visible).forEach(uid => {
+            const u = visible[uid];
+            add(uid, u.name || u.displayName, u.role);
+        });
+    } else if (userData.schoolId && gtIsStaffRole(userData.role)) {
         try {
             const snap = await db.collection('users').where('schoolId', '==', userData.schoolId).limit(300).get();
             snap.forEach(d => { const u = d.data(); add(d.id, u.name || u.displayName, u.role); });
@@ -865,6 +918,13 @@ async function gtCollectDmCandidates() {
 async function gtOpenDmPicker() {
     const picker = document.getElementById('dm-picker');
     const box = document.getElementById('dm-candidates');
+    // ルール v3.22: 先生の候補は担当クラスの生徒と先生・学校管理者のみ
+    const titleEl = document.getElementById('dm-picker-title');
+    if (titleEl) {
+        titleEl.textContent = (userData && userData.role === 'teacher')
+            ? '相手を選んでください（担当クラスの生徒と先生・学校管理者）'
+            : '相手を選んでください（同じ学校のメンバー）';
+    }
     picker.classList.remove('hidden');
     box.innerHTML = '<p class="text-gray-400 text-sm py-2">読み込み中...</p>';
     await gtLoadStudentDmSetting();
@@ -876,7 +936,9 @@ async function gtOpenDmPicker() {
     }
     box.innerHTML = '';
     if (candidates.length === 0) {
-        box.innerHTML = '<p class="text-gray-400 text-sm py-2">候補が見つかりませんでした（同じ学校で GAKU-Talk を使っているメンバーが対象です）</p>';
+        box.innerHTML = (userData.role === 'teacher')
+            ? '<p class="text-gray-400 text-sm py-2">候補が見つかりませんでした（担当クラスの生徒と先生・学校管理者が対象です）</p>'
+            : '<p class="text-gray-400 text-sm py-2">候補が見つかりませんでした（同じ学校で GAKU-Talk を使っているメンバーが対象です）</p>';
         return;
     }
     candidates.forEach(c => {
@@ -1301,8 +1363,20 @@ function exitGroup() {
 }
 
 // クラス名簿 (先生・学校管理者のみ取得可能)。メンション候補と既読状況の元にする。
+// ルール v3.22: 先生は自校の先生・学校管理者と、このクラス (担当クラス) の
+// 生徒だけを分割クエリで集める。担当外クラスでは生徒分が証明できず
+// 先生・学校管理者分だけになるが、全体は落とさない。
+// 学校管理者は従来どおり同校全員からクラス所属で絞る。
 async function gtLoadClassMembers(groupId) {
     if (!userData.schoolId) return;
+    if (userData.role === 'teacher') {
+        const visible = await gtCollectTeacherVisibleUsers([groupId]);
+        Object.keys(visible).forEach(uid => {
+            const u = visible[uid];
+            gtMembers[uid] = { name: u.name || u.displayName || '', role: u.role || '' };
+        });
+        return;
+    }
     try {
         const snap = await db.collection('users').where('schoolId', '==', userData.schoolId).limit(300).get();
         snap.forEach(d => {
@@ -2576,9 +2650,11 @@ function renderReceipts() {
 // 招待はメールアドレス指定で、検索は users への1クエリ。users の read
 // ルール上、証明できる範囲はロールで異なる:
 //   - super_admin / tenant_admin: email + テナント (チャネルの tenantId)
-//   - 先生 / 学校管理者: 自校のユーザーまでしか証明できないため schoolId も
+//   - 学校管理者: 自校のユーザーまでしか証明できないため schoolId も
 //     付ける (同じ学校内なら別クラスでも招待できる。他校のユーザーの
 //     招待はテナント管理者が行う)
+//   - 先生 (ルール v3.22): 読めるのは自校の先生・学校管理者と担当クラスの
+//     生徒のみのため、role / 担当クラスで分割して順に検索する
 // 追加・削除は channels 文書の memberUids / memberNames だけを更新する
 // (許可範囲はルール v3.10 の channelMembersUpdateAllowed が決める)。
 // ============================================================
@@ -2589,17 +2665,51 @@ function gtCurrentChannelData() {
 async function gtFindInvitableUser(email, chanData) {
     const tenantId = (chanData && chanData.tenantId) || userData.tenantId;
     if (!tenantId) return null;
+    const toTarget = snap => {
+        if (!snap || snap.empty) return null;
+        const d = snap.docs[0];
+        const u = d.data();
+        if (u.tenantId !== tenantId) return null;
+        return { uid: d.id, name: u.name || u.displayName || 'メンバー', role: u.role || '' };
+    };
+    if (userData.role === 'teacher') {
+        // ルール v3.22: 先生が検索できるのは自校の先生・学校管理者と
+        // 担当クラスの生徒のみ。証明できる形に分割して順に探す。
+        // 各検索は個別に try/catch し、証明できない形があっても次を試す。
+        if (!userData.schoolId) return null;
+        const base = () => db.collection('users')
+            .where('email', '==', email)
+            .where('tenantId', '==', tenantId)
+            .where('schoolId', '==', userData.schoolId);
+        const myClassIds = gtMyClassIds();
+        const attempts = [
+            () => base().where('role', '==', 'teacher'),
+            () => base().where('role', '==', 'school_admin'),
+            ...myClassIds.map(classId => () => base().where('role', '==', 'student').where('classId', '==', classId)),
+            // affiliations のみで担当クラスに所属する生徒 (部活等) 向け。
+            // array-contains は証明できない場合があるため最後に試す。
+            ...myClassIds.map(classId => () => base().where('role', '==', 'student').where('classIds', 'array-contains', classId))
+        ];
+        for (const makeQuery of attempts) {
+            let snap = null;
+            try {
+                snap = await makeQuery().limit(1).get();
+            } catch (e) {
+                console.warn('招待先の検索に失敗しました (次の形を試します):', e);
+                continue;
+            }
+            const target = toTarget(snap);
+            if (target) return target;
+        }
+        return null;
+    }
     let q = db.collection('users').where('email', '==', email).where('tenantId', '==', tenantId);
-    if (userData.role === 'teacher' || userData.role === 'school_admin') {
+    if (userData.role === 'school_admin') {
         if (!userData.schoolId) return null;
         q = q.where('schoolId', '==', userData.schoolId);
     }
     const snap = await q.limit(1).get();
-    if (snap.empty) return null;
-    const d = snap.docs[0];
-    const u = d.data();
-    if (u.tenantId !== tenantId) return null;
-    return { uid: d.id, name: u.name || u.displayName || 'メンバー', role: u.role || '' };
+    return toTarget(snap);
 }
 
 function gtOpenMembersPanel() {
@@ -2637,9 +2747,11 @@ function renderMembersPanel(statusMsg) {
         box.appendChild(title);
         const note = document.createElement('p');
         note.className = "text-xs text-gray-400";
-        note.textContent = (userData.role === 'teacher' || userData.role === 'school_admin')
-            ? '同じ学校に登録されているユーザーを、メールアドレスで招待できます（別クラスでも招待できます）。'
-            : '同じテナントに登録されているユーザーを、メールアドレスで招待できます。';
+        note.textContent = userData.role === 'teacher'
+            ? '担当クラスの生徒と先生・学校管理者を、メールアドレスで招待できます。'
+            : (userData.role === 'school_admin'
+                ? '同じ学校に登録されているユーザーを、メールアドレスで招待できます（別クラスでも招待できます）。'
+                : '同じテナントに登録されているユーザーを、メールアドレスで招待できます。');
         box.appendChild(note);
         const row = document.createElement('div');
         row.className = "flex gap-2";
@@ -2713,7 +2825,8 @@ async function gtInviteByEmail(rawEmail) {
     }
     if (!target) {
         await showDialog('そのメールアドレスのユーザーが見つかりませんでした。同じテナントに登録されているか'
-            + ((userData.role === 'teacher' || userData.role === 'school_admin') ? '、同じ学校のユーザーか' : '')
+            + (userData.role === 'teacher' ? '、担当クラスの生徒または先生・学校管理者か'
+                : (userData.role === 'school_admin' ? '、同じ学校のユーザーか' : ''))
             + 'を確認してください。');
         return;
     }

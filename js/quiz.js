@@ -617,22 +617,49 @@ async function qzSaveQuiz() {
 
 // --- 回答状況・採点・公開 ---
 
-// stats.js と同じ取得方法 (自校・自テナントの生徒から対象クラス分を抜く)
+// stats.js と同じ取得方法
+// ルール v3.22: 先生は担当クラスの生徒しか読めないため、対象クラスが
+// トップ classId の生徒を主クエリにし、classIds array-contains 分を
+// try/catch で併合する (証明失敗でも主クエリ分で表示を続行)。
+// 学校管理者は従来どおり自校の生徒全員から所属で絞る。
 async function qzLoadRoster(quiz) {
     const cls = qzClasses.find(c => c.id === quiz.classId);
     const schoolId = (cls && cls.schoolId) || qzProfile.schoolId;
     const tenantId = (cls && cls.tenantId) || qzProfile.tenantId;
-    const snap = await db.collection('users')
-        .where('schoolId', '==', schoolId)
-        .where('tenantId', '==', tenantId)
-        .where('role', '==', 'student').get();
-    const students = [];
-    snap.forEach(doc => {
+    const classId = quiz.classId;
+    const byId = new Map();
+    const addDoc = doc => {
         const d = doc.data();
-        if (d.classId === quiz.classId || (d.affiliations && d.affiliations.some(a => a.classId === quiz.classId))) {
-            students.push({ id: doc.id, ...d });
+        if (d.classId === classId || (d.affiliations && d.affiliations.some(a => a.classId === classId))
+            || (Array.isArray(d.classIds) && d.classIds.includes(classId))) {
+            if (!byId.has(doc.id)) byId.set(doc.id, { id: doc.id, ...d });
         }
-    });
+    };
+    if (qzProfile.role === 'teacher') {
+        const snap = await db.collection('users')
+            .where('classId', '==', classId)
+            .where('schoolId', '==', schoolId)
+            .where('tenantId', '==', tenantId)
+            .where('role', '==', 'student').get();
+        snap.forEach(addDoc);
+        try {
+            const mergeSnap = await db.collection('users')
+                .where('classIds', 'array-contains', classId)
+                .where('schoolId', '==', schoolId)
+                .where('tenantId', '==', tenantId)
+                .where('role', '==', 'student').get();
+            mergeSnap.forEach(addDoc);
+        } catch (e) {
+            console.warn('classIds 名簿マージに失敗しました (主クエリ分で続行):', e);
+        }
+    } else {
+        const snap = await db.collection('users')
+            .where('schoolId', '==', schoolId)
+            .where('tenantId', '==', tenantId)
+            .where('role', '==', 'student').get();
+        snap.forEach(addDoc);
+    }
+    const students = Array.from(byId.values());
     students.sort((a, b) => (a.attendanceNumber || 999) - (b.attendanceNumber || 999));
     return students;
 }
