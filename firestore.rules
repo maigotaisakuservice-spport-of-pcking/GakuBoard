@@ -2782,7 +2782,7 @@ allow create: if isSuperAdmin() || (!isBlocked() && (
 || ((request.resource.data.memberUids is list) && request.resource.data.memberUids.size() <= 200))
 && optEncMemberNames(request.resource.data, 200)))
 // GAKU-Talk 強化 (iii): DM の作成（メンバー2名・相手は同校）
-|| dmCreateIsValid(channelId)));
+|| dmCreateIsValid(channelId));
 // v3.18 (H-3/M-7): 所属と type は不変、作成者本人か学校管理者以上のみ
 // (memberRoles 等の表示情報更新は先生のまま可能。作成者フィールドの無い
 // 既存チャンネルは移行措置で自校の先生を許容)。
