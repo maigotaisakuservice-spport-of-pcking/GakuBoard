@@ -896,6 +896,21 @@ async function redirectBasedOnRole(deleteUninvited) {
             return;
         }
 
+        // 個人情報暗号化: テナント鍵を取得してから進む (未発行/GAS未設定なら平文運用)
+        if (window.FieldCrypto) {
+            try {
+                var tenantIdForKey = userData.tenantId ||
+                    ((Array.isArray(userData.affiliations) && userData.affiliations[0]) || {}).tenantId;
+                if (tenantIdForKey) window.FieldCrypto.setCurrentTenant(tenantIdForKey);
+                var gotKey = await window.FieldCrypto.ensureKey(user, tenantIdForKey);
+                if (gotKey) {
+                    // 鍵取得前に読んだプロフィールは暗号文のままの可能性があるため読み直す
+                    var freshDoc = await db.collection('users').doc(user.uid).get();
+                    if (freshDoc.exists) Object.assign(userData, freshDoc.data());
+                }
+            } catch (e) { console.warn('FieldCrypto key fetch failed:', e); }
+        }
+
         // 公開プロフィール（氏名・role・schoolId のみ）を同期する
         await syncPublicProfile(user, userData);
 
@@ -966,7 +981,8 @@ function deleteIndexedDbByName(name) {
 async function clearLocalUserData(options) {
     var opts = options || {};
     var userDataKeyPrefixes = ['gakutalk:', 'gtdraft:', 'gb-sos-last-sent:'];
-    var userDataExactKeys = ['gb-qa-role', 'gb-role', 'gb_role', 'gakuboard-role', 'userRole', 'role'];
+    var userDataExactKeys = ['gb-qa-role', 'gb-role', 'gb_role', 'gakuboard-role', 'userRole', 'role', '_gb_tk_v1'];
+    if (window.FieldCrypto) window.FieldCrypto.clearKeys();
     var isUserDataKey = function (k) {
         return !!k && (userDataExactKeys.indexOf(k) !== -1
             || userDataKeyPrefixes.some(function (p) { return k.indexOf(p) === 0; }));

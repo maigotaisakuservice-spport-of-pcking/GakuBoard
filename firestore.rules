@@ -3,7 +3,37 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3.22（v3.20 / v3.21 / v3.22 は要デプロイ）
+// GakuBoard 修正版 Firestore ルール v3.23（v3.20 / v3.21 / v3.22 / v3.23 は要デプロイ）
+// v3.23 (2026-12-18, 個人情報フィールド暗号化・平文両対応移行期間):
+// クライアント / バックフィル (tools/backfill/encrypt-backfill.mjs) が
+// 個人情報フィールドを AES-256-GCM 暗号文文字列
+// 'enc:v2:' + base64(iv||tag||ciphertext) (文字列値) /
+// 'enc:v2j:' + 同 (数値・配列・マップ等の JSON 化した値、AAD=文書パス+
+// フィールド名) で書けるよう、対象フィールドの検証を暗号文対応にした。
+// 対象: users name/kana/email/attendanceNumber、publicProfiles name、
+// daily_records studentName/mood/temperature/comment/handlingNote、
+// attendance (トップレベル + classes 配下) studentName/reason、
+// channels/*/messages text/senderName/replyTo/mentionNames、
+// assignments/*/submissions studentName/comment/feedback、
+// quizzes/*/scores comment/studentName (キー許可リストへ追加)、
+// quizAnswers answers/studentName、supportTickets subject/body/email。
+// kana は従来から型・長さ検証が無く暗号文もそのまま通るため変更なし
+// (新規制限の追加は既存データでサービスを止める恐れがあり避けた)。
+// 平文は移行期間として従来どおり全て許可し、平文時の検証 (体温30-45、
+// attendanceNumber 整数1-999、mood 許可リスト、各種長さ上限等) は維持。
+// 暗号文のサイズ上限は平文上限の4倍+256 (日本語3バイト/字 x base64
+// 4/3 = 4倍、iv/tag/接頭辞の余裕) とし、数値系 (体温・出席番号・mood)
+// は512字、マップ/配列系 (replyTo/mentionNames/answers) は各所の
+// 個別上限とした。senderName/name/email 等の平文一致・不変チェックは、
+// どちらか一方でも暗号文なら検証不能なためスキップする (senderId 本人
+// 一致・所属・diff 許可リスト等の他のガードは従来どおり効く。暗号文を
+// 使った氏名偽装・改名はルールでは検出できない残存リスクであり、
+// 移行完了後に平文許容を外してもこの点は変わらない)。
+// プロフィール name の暗号化で連鎖的に壊れる箇所 (users displayName、
+// auditLogs actorName、channels memberNames) も暗号文を許容した。
+// 本ルールを暗号化クライアント公開・バックフィル
+// 実行より先 (または同時) にデプロイすること。旧ルールは暗号文を
+// 長さ・型・一致チェックで拒否する。
 // v3.22 (2026-12-17, users read の先生制限と classIds 非正規化):
 // (1) users read: 本人 / super_admin / tenant_admin (自テナント) /
 //     school_admin (自校) は従来どおり。先生は自校かつ、対象が
@@ -988,8 +1018,7 @@ return hasUserDoc()
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'memberNames'])
 && ('memberUids' in request.resource.data) && (request.resource.data.memberUids is list)
 && request.resource.data.memberUids.size() <= 200
-&& (!('memberNames' in request.resource.data)
-|| ((request.resource.data.memberNames is map) && request.resource.data.memberNames.size() <= 200))
+&& optEncMemberNames(request.resource.data, 200)
 && (
 // 作成者本人 (v3.19 H-8: 現在も所属範囲内であることを要求。追放・転校後の再編防止)
 (('createdBy' in resource.data) && resource.data.createdBy == request.auth.uid
@@ -1117,8 +1146,7 @@ return !dmChannelIsMember(channelId) || !dmChannelIsStudentPair(channelId) || dm
 function dmCreateIsValid(channelId) {
 return hasUserDoc()
 && request.resource.data.keys().hasOnly(['type', 'memberUids', 'memberNames', 'memberRoles', 'createdAt'])
-&& (!('memberNames' in request.resource.data)
-|| ((request.resource.data.memberNames is map) && request.resource.data.memberNames.size() <= 2))
+&& optEncMemberNames(request.resource.data, 2)
 && (!('memberRoles' in request.resource.data)
 || ((request.resource.data.memberRoles is map) && request.resource.data.memberRoles.size() <= 2))
 // v3.19 (H-4/H-5): 決定的ID dm_<uidA>_<uidB> (ソート順) のみ許可し、
@@ -1596,6 +1624,121 @@ return (('classId' in inviteData()) && (inviteData().classId is string)
 || request.resource.data.classIds == []);
 }
 
+// ===== v3.23 追加ヘルパー (個人情報フィールド暗号化・平文両対応) =====
+
+// 暗号文文字列か。形式は 'enc:v2:' / 'enc:v2j:' + base64(iv[12]||tag[16]||
+// ciphertext)。最小長47は接頭辞7 + 空平文でも iv+tag=28バイトの
+// base64 40字。本体が base64 文字集合であることまで見るため、平文が
+// 偶然 'enc:v2:' で始まっても通常は暗号文扱いにならない。
+function isEncValue(v) {
+return (v is string) && v.size() >= 47
+&& v.matches('^enc:v2j?:[A-Za-z0-9+/]+={0,2}$');
+}
+
+// 平文上限 plainMax 字に対する暗号文上限。UTF-8 最大3バイト/字 x
+// base64 4/3 = 4倍 + iv/tag/接頭辞/切り上げの余裕256。
+function encCap(plainMax) {
+return plainMax * 4 + 256;
+}
+
+// optStrMax の暗号文対応版。平文は従来どおり plainMax まで、暗号文は
+// encCap(plainMax) まで。欠落・null は従来どおり許容。
+function optEncStrMax(data, name, plainMax) {
+return !(name in data) || data[name] == null
+|| ((data[name] is string)
+&& (isEncValue(data[name])
+? data[name].size() <= encCap(plainMax)
+: data[name].size() <= plainMax));
+}
+
+// 必須・非空の文字列フィールド (supportTickets subject/body/email 用)。
+// 暗号文は最小長47のため非空は自明で、上限だけ encCap で見る。
+function reqEncStrMax(data, name, plainMax) {
+return (name in data) && (data[name] is string) && data[name].size() > 0
+&& (isEncValue(data[name])
+? data[name].size() <= encCap(plainMax)
+: data[name].size() <= plainMax);
+}
+
+// fieldUnchanged の暗号文対応版 (users email / attendanceNumber 用)。
+// 旧値・新値のどちらかが暗号文なら平文同値の検証ができないため通す
+// (平文→暗号文の移行書き込みと、再暗号化で iv が変わる書き込みの
+// 両方を止めないため)。フィールドの追加・削除は従来どおり不可。
+function encFieldUnchanged(name) {
+return fieldUnchanged(name)
+|| ((name in resource.data) && (name in request.resource.data)
+&& (isEncValue(resource.data[name]) || isEncValue(request.resource.data[name])));
+}
+
+// users name / displayName の本人変更可否 (v3.21 の初回のみ変更可、の
+// 暗号文対応版)。旧値・新値のどちらかが暗号文なら一致検証不能のため
+// 通す。平文同士は従来どおり初回 (未設定・空・'No Name') のみ変更可。
+function encNameChangeAllowed(name) {
+return fieldUnchanged(name)
+|| ((name in resource.data) && (name in request.resource.data)
+&& (isEncValue(resource.data[name]) || isEncValue(request.resource.data[name])))
+|| !(name in resource.data) || resource.data[name] == null
+|| resource.data[name] == '' || resource.data[name] == 'No Name';
+}
+
+// daily_records mood: 平文は許可リスト、暗号文 (enc:v2:) は512字まで。
+function optEncMood(data) {
+return !('mood' in data)
+|| data.mood in ['good', 'normal', 'bad']
+|| (isEncValue(data.mood) && data.mood.size() <= 512);
+}
+
+// daily_records temperature: 平文は数値30-45 (null 可)、暗号文
+// (数値の JSON 化 = enc:v2j:) は512字まで。
+function optEncTemperature(data) {
+return !('temperature' in data) || data.temperature == null
+|| ((data.temperature is number) && data.temperature >= 30 && data.temperature <= 45)
+|| (isEncValue(data.temperature) && data.temperature.size() <= 512);
+}
+
+// users attendanceNumber: 平文は整数1-999 (null 可)、暗号文
+// (数値の JSON 化 = enc:v2j:) は512字まで。
+function optEncAttendanceNumber(data) {
+return !('attendanceNumber' in data) || data.attendanceNumber == null
+|| ((data.attendanceNumber is int)
+&& data.attendanceNumber >= 1 && data.attendanceNumber <= 999)
+|| (isEncValue(data.attendanceNumber) && data.attendanceNumber.size() <= 512);
+}
+
+// messages replyTo: 平文はマップ {id, senderName, text}、暗号文
+// (マップの JSON 化 = enc:v2j:) は21000字まで (引用抜粋80字+氏名の
+// 平文換算で十分な余裕を持たせ、サービス停止を避ける)。
+function optEncReplyTo(data) {
+return !('replyTo' in data) || data.replyTo == null
+|| (data.replyTo is map)
+|| (isEncValue(data.replyTo) && data.replyTo.size() <= 21000);
+}
+
+// messages mentionNames: 平文は uid→氏名のマップ (mentions 上限50と
+// 揃える)、暗号文 (enc:v2j:) は40000字まで (50名分の氏名を収容)。
+function optEncMentionNames(data) {
+return !('mentionNames' in data) || data.mentionNames == null
+|| ((data.mentionNames is map) && data.mentionNames.size() <= 50)
+|| (isEncValue(data.mentionNames) && data.mentionNames.size() <= 40000);
+}
+
+// channels memberNames: 平文は uid→氏名のマップ、暗号文 (enc:v2j:) は
+// メンバー上限に比例した上限まで (氏名暗号化の連鎖対応)。
+function optEncMemberNames(data, maxMembers) {
+return !('memberNames' in data) || data.memberNames == null
+|| ((data.memberNames is map) && data.memberNames.size() <= maxMembers)
+|| (isEncValue(data.memberNames)
+&& data.memberNames.size() <= maxMembers * 600 + 1000);
+}
+
+// quizAnswers answers (必須): 平文はリスト200件まで、暗号文
+// (リストの JSON 化 = enc:v2j:) は200000字まで。
+function reqEncAnswers(data) {
+return ('answers' in data)
+&& (((data.answers is list) && data.answers.size() <= 200)
+|| (isEncValue(data.answers) && data.answers.size() <= 200000));
+}
+
 // --- Tenants ---
 
 match /tenants/{tenantId} {
@@ -1787,10 +1930,14 @@ allow create: if !isBlocked() && (hasUserDoc()
 && (!('tenantId' in request.resource.data) || (('tenantId' in userData()) && request.resource.data.tenantId == userData().tenantId))
 && (!('classId' in request.resource.data) || request.resource.data.classId == null || amMemberOfClass(request.resource.data.classId))
 && (!('type' in request.resource.data) || request.resource.data.type in ['absent', 'late', 'suspend', 'early', 'present'])
-&& (!('status' in request.resource.data) || request.resource.data.status in ['absent', 'late', 'suspend', 'early', 'present']));
+&& (!('status' in request.resource.data) || request.resource.data.status in ['absent', 'late', 'suspend', 'early', 'present'])
+// v3.23: studentName / reason は平文・暗号文の両対応
+&& optEncStrMax(request.resource.data, 'studentName', 500)
+&& optEncStrMax(request.resource.data, 'reason', 2000));
 // v3.5 (A-2): 本人 update は reason のみ変更可（出欠・所属の書き換え防止）
 allow update: if isSuperAdmin() || (!isBlocked() && ((('studentId' in resource.data) && resource.data.studentId == request.auth.uid)
-&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reason']))
+&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reason'])
+&& optEncStrMax(request.resource.data, 'reason', 2000))
 || amTeacherOfClass(classId)
 || (('schoolId' in resource.data) && isSchoolAdminOf(resource.data.schoolId)));
 allow delete: if isSuperAdmin() || (!isBlocked() && (('schoolId' in resource.data) && isSchoolAdminOf(resource.data.schoolId)));
@@ -1893,9 +2040,14 @@ isSuperAdmin()
 || ((inviteData().expiresAt is timestamp) && inviteData().expiresAt > request.time))
 // v3.21: プロフィールのキーは正規クライアントの生成形式のみ
 && request.resource.data.keys().hasOnly(['email', 'role', 'name', 'displayName', 'tenantId', 'schoolId', 'classId', 'classIds', 'affiliations', 'createdAt'])
-&& optStrMax(request.resource.data, 'name', 100)
-&& optStrMax(request.resource.data, 'displayName', 100)
-&& ('email' in request.resource.data) && request.resource.data.email == request.auth.token.email
+&& optEncStrMax(request.resource.data, 'name', 100)
+&& optEncStrMax(request.resource.data, 'displayName', 100)
+// v3.23: email は暗号文ならトークンメールとの一致検証をスキップ
+// (招待文書側の email 一致は平文のまま従来どおり効く)
+&& ('email' in request.resource.data)
+&& (isEncValue(request.resource.data.email)
+? request.resource.data.email.size() <= encCap(200)
+: request.resource.data.email == request.auth.token.email)
 && ('role' in request.resource.data) && request.resource.data.role == inviteData().role
 && ('tenantId' in request.resource.data) && request.resource.data.tenantId == inviteData().tenantId
 && ('schoolId' in request.resource.data) && request.resource.data.schoolId == inviteData().schoolId
@@ -1925,19 +2077,16 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 // 自校内クラス選択を維持しつつ、他校への越境を塞ぐ)。
 || (request.auth.uid == userId
 && ('role' in resource.data) && ('role' in request.resource.data) && request.resource.data.role == resource.data.role
-&& fieldUnchanged('tenantId') && fieldUnchanged('schoolId') && fieldUnchanged('email')
+&& fieldUnchanged('tenantId') && fieldUnchanged('schoolId') && encFieldUnchanged('email')
 && lockedFieldsUnchanged() && fieldUnchanged('suspended')
 // v3.21: 氏名は初回 (未設定・空・仮名 'No Name') のみ本人変更可
 // (profile-setup の初回入力を維持し、登録後の改名によるなりすましを防ぐ)。
 // 出席番号は管理者・担当先生のみ変更可。
-&& (fieldUnchanged('name')
-|| !('name' in resource.data) || resource.data.name == null
-|| resource.data.name == '' || resource.data.name == 'No Name')
-&& (fieldUnchanged('displayName')
-|| !('displayName' in resource.data) || resource.data.displayName == null
-|| resource.data.displayName == '' || resource.data.displayName == 'No Name')
-&& optStrMax(request.resource.data, 'name', 200)
-&& fieldUnchanged('attendanceNumber')
+&& encNameChangeAllowed('name')
+&& encNameChangeAllowed('displayName')
+&& optEncStrMax(request.resource.data, 'name', 200)
+&& optEncStrMax(request.resource.data, 'displayName', 500)
+&& encFieldUnchanged('attendanceNumber')
 && request.resource.data.keys().size() <= 40
 // v3.19 (H-2): クラス替えは初回未設定時のみ。設定済みなら classId /
 // affiliations とも不変 (他クラスへの自己移動を禁止)。
@@ -1963,7 +2112,7 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 && resource.data.tenantId == userData().tenantId
 && ('role' in resource.data) && resource.data.role != 'super_admin'
 && ('role' in request.resource.data) && request.resource.data.role in ['student', 'teacher', 'school_admin', 'tenant_admin']
-&& fieldUnchanged('tenantId') && lockedFieldsUnchanged() && fieldUnchanged('email')
+&& fieldUnchanged('tenantId') && lockedFieldsUnchanged() && encFieldUnchanged('email')
 && (!('schoolId' in request.resource.data) || request.resource.data.schoolId == null
 || schoolTenantMatches(request.resource.data.schoolId, userData().tenantId))
 // v3.19 (H-3): classId は所属校のクラスであること (他校侵入防止)
@@ -1978,7 +2127,7 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 && ('role' in resource.data) && resource.data.role in ['student', 'teacher']
 && ('role' in request.resource.data) && request.resource.data.role in ['student', 'teacher']
 && fieldUnchanged('tenantId') && fieldUnchanged('schoolId') && lockedFieldsUnchanged()
-&& fieldUnchanged('email')
+&& encFieldUnchanged('email')
 && (!('classId' in request.resource.data) || request.resource.data.classId == null
 || classSchoolMatches(request.resource.data.classId, resource.data.schoolId))
 && affiliationsWithinSchool(request.resource.data, resource.data.schoolId)
@@ -1997,11 +2146,7 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 && ('role' in resource.data) && resource.data.role == 'student'
 && docUserInMyClass()
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['attendanceNumber'])
-&& (!('attendanceNumber' in request.resource.data)
-|| request.resource.data.attendanceNumber == null
-|| ((request.resource.data.attendanceNumber is int)
-&& request.resource.data.attendanceNumber >= 1
-&& request.resource.data.attendanceNumber <= 999)))
+&& optEncAttendanceNumber(request.resource.data)))
 ));
 // delete: super_admin、または同テナントの tenant_admin（super_admin 文書は除く）。自己削除は不可。
 // ※ Firestore 文書の削除だけでは Auth アカウントは消えない。退会処理は別途 Auth 側の削除が必要。
@@ -2138,9 +2283,11 @@ request.auth.uid == uid
 allow create, update: if !isBlocked() && isAuthenticated() && request.auth.uid == uid
 && hasUserDoc()
 && request.resource.data.keys().hasOnly(['name', 'role', 'schoolId', 'updatedAt'])
-&& ('name' in request.resource.data) && (request.resource.data.name is string)
-&& request.resource.data.name.size() <= 100
-&& (!('name' in userData()) || request.resource.data.name == userData().name)
+&& reqEncStrMax(request.resource.data, 'name', 100)
+// v3.23: どちらかが暗号文なら氏名一致検証をスキップ
+&& (!('name' in userData()) || isEncValue(request.resource.data.name)
+|| isEncValue(userData().name)
+|| request.resource.data.name == userData().name)
 && ('role' in request.resource.data) && ('role' in userData())
 && request.resource.data.role == userData().role
 && ('schoolId' in request.resource.data)
@@ -2250,27 +2397,32 @@ allow create: if !isBlocked() && (hasUserDoc()
 && !('handledAt' in request.resource.data)
 && !('notifiedAt' in request.resource.data)
 && (!('sos' in request.resource.data) || request.resource.data.sos is bool)
-&& (!('mood' in request.resource.data) || request.resource.data.mood in ['good', 'normal', 'bad'])
-&& (!('temperature' in request.resource.data) || request.resource.data.temperature == null || ((request.resource.data.temperature is number) && request.resource.data.temperature >= 30 && request.resource.data.temperature <= 45))
+// v3.23: mood / temperature / comment / studentName は平文・暗号文両対応
+&& optEncMood(request.resource.data)
+&& optEncTemperature(request.resource.data)
 && request.resource.data.keys().size() <= 30
-&& (!('comment' in request.resource.data) || (request.resource.data.comment is string && request.resource.data.comment.size() <= 2000)));
+&& optEncStrMax(request.resource.data, 'studentName', 500)
+&& optEncStrMax(request.resource.data, 'comment', 2000));
 allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 // v3.5 (A-1): 本人 update は健康入力フィールドのみ変更可。adminNotified / notifiedAt /
 // 所属（studentId / schoolId / classId / tenantId）は本人が触れない。コメントは作成時と同じ 2000 文字まで。
 ((('studentId' in resource.data) && resource.data.studentId == request.auth.uid)
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mood', 'temperature', 'comment', 'studentName'])
-&& (!('comment' in request.resource.data) || (request.resource.data.comment is string && request.resource.data.comment.size() <= 2000)))
+&& optEncMood(request.resource.data)
+&& optEncTemperature(request.resource.data)
+&& optEncStrMax(request.resource.data, 'studentName', 500)
+&& optEncStrMax(request.resource.data, 'comment', 2000))
 || isSuperAdmin()
 || (docStaffClassScope()
 && affiliationFieldsUnchanged() && fieldUnchanged('studentId')
 && creatorFieldsUnchanged()
 // v3.21: 先生・管理者の対応更新にも型・長さ検証 (create と同等)
 && request.resource.data.keys().size() <= 30
-&& (!('comment' in request.resource.data) || (request.resource.data.comment is string && request.resource.data.comment.size() <= 2000))
-&& optStrMax(request.resource.data, 'handlingNote', 5000)
-&& optStrMax(request.resource.data, 'handledByName', 200)
-&& (!('mood' in request.resource.data) || request.resource.data.mood in ['good', 'normal', 'bad'])
-&& (!('temperature' in request.resource.data) || request.resource.data.temperature == null || ((request.resource.data.temperature is number) && request.resource.data.temperature >= 30 && request.resource.data.temperature <= 45))
+&& optEncStrMax(request.resource.data, 'comment', 2000)
+&& optEncStrMax(request.resource.data, 'handlingNote', 5000)
+&& optEncStrMax(request.resource.data, 'handledByName', 200)
+&& optEncMood(request.resource.data)
+&& optEncTemperature(request.resource.data)
 && (!('status' in request.resource.data) || request.resource.data.status in ['unhandled', 'in_progress', 'resolved']))
 ));
 allow delete: if isSuperAdmin() || (!isBlocked() && ((hasRole('tenant_admin') && docTenantIsMine()) || (hasRole('school_admin') && docSchoolIsMine())));
@@ -2362,7 +2514,8 @@ allow create: if !isBlocked() && (hasUserDoc()
 // 提出可。従来は自校であれば他クラスの課題にも提出できた。
 && parentAssignmentIsMine(assignmentId)
 && request.resource.data.keys().size() <= 30
-&& optStrMax(request.resource.data, 'studentName', 200)
+&& optEncStrMax(request.resource.data, 'studentName', 200)
+&& optEncStrMax(request.resource.data, 'comment', 10000)
 && (!('url' in request.resource.data) || (request.resource.data.url is string && request.resource.data.url.size() <= 2000 && request.resource.data.url.matches('^https://.*'))));
 allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && fieldUnchanged('studentId') && (
 // v3.21: 生徒本人の update は url / studentName / updatedAt のみ。
@@ -2371,8 +2524,9 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && fieldUnch
 // 親課題のクラス所属も作成時と同じく要求する。
 ((('studentId' in resource.data) && resource.data.studentId == request.auth.uid)
 && parentAssignmentIsMine(assignmentId)
-&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['url', 'studentName', 'updatedAt'])
-&& optStrMax(request.resource.data, 'studentName', 200)
+&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['url', 'studentName', 'comment', 'updatedAt'])
+&& optEncStrMax(request.resource.data, 'studentName', 200)
+&& optEncStrMax(request.resource.data, 'comment', 10000)
 && (!('url' in request.resource.data) || (request.resource.data.url is string && request.resource.data.url.size() <= 2000 && request.resource.data.url.matches('^https://.*'))))
 || isSuperAdmin()
 // v3.21: 先生・管理者の採点更新は feedback / score / gradedBy / gradedAt /
@@ -2380,7 +2534,7 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && fieldUnch
 || (exists(/databases/$(database)/documents/assignments/$(assignmentId))
 && staffClassScope(get(/databases/$(database)/documents/assignments/$(assignmentId)).data)
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['feedback', 'score', 'gradedBy', 'gradedAt', 'updatedAt'])
-&& optStrMax(request.resource.data, 'feedback', 2000)
+&& optEncStrMax(request.resource.data, 'feedback', 2000)
 && (!('score' in request.resource.data) || request.resource.data.score == null
 || ((request.resource.data.score is number) && request.resource.data.score >= 0 && request.resource.data.score <= 10000))
 && (!('gradedBy' in request.resource.data) || request.resource.data.gradedBy == null
@@ -2430,8 +2584,8 @@ allow read: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 // 複数回回答の防止はルールだけではできない。文書IDを uid にする運用（responseId == uid）と対で使うこと。
 // v3.5 (A-6): 親アンケートの所属照合を追加（他校アンケートへの回答作成を防止）
 allow create: if !isBlocked() && (hasUserDoc() && ('studentId' in request.resource.data) && request.resource.data.studentId == request.auth.uid && surveyIsMine(surveyId) && request.resource.data.keys().size() <= 30
-&& optStrMax(request.resource.data, 'studentName', 200)
-&& (!('answers' in request.resource.data) || ((request.resource.data.answers is list) && request.resource.data.answers.size() <= 200)));
+&& optEncStrMax(request.resource.data, 'studentName', 200)
+&& (!('answers' in request.resource.data) || reqEncAnswers(request.resource.data)));
 allow update: if isSuperAdmin();
 // v3.7 (CSV 一括削除の後片付け): 親アンケートの所属が一致する管理者も回答を削除できる
 allow delete: if isSuperAdmin() || (!isBlocked() && ((hasRole('school_admin') && ('schoolId' in userData())
@@ -2533,7 +2687,10 @@ allow create, update: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quiz
 // v3.19: 対象生徒がクイズと同じ学校であること
 && ('schoolId' in get(/databases/$(database)/documents/users/$(studentUid)).data)
 && get(/databases/$(database)/documents/users/$(studentUid)).data.schoolId == quizData(quizId).schoolId
-&& request.resource.data.keys().hasOnly(['score', 'gradedAt', 'studentId', 'maxScore', 'answers', 'updatedAt'])
+// v3.23: comment / studentName を許可キーへ追加 (平文・暗号文両対応)
+&& request.resource.data.keys().hasOnly(['score', 'gradedAt', 'studentId', 'maxScore', 'answers', 'updatedAt', 'comment', 'studentName'])
+&& optEncStrMax(request.resource.data, 'comment', 2000)
+&& optEncStrMax(request.resource.data, 'studentName', 200)
 && ('score' in request.resource.data) && (request.resource.data.score is int)
 && request.resource.data.score >= 0 && request.resource.data.score <= 10000)));
 allow delete: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quizId)
@@ -2568,8 +2725,8 @@ allow create: if !isBlocked() && (hasUserDoc() && hasRole('student')
 && ('schoolId' in quizData(request.resource.data.quizId)) && quizData(request.resource.data.quizId).schoolId == request.resource.data.schoolId
 && ('schoolId' in userData()) && request.resource.data.schoolId == userData().schoolId
 && amMemberOfClass(request.resource.data.classId)
-&& ('answers' in request.resource.data) && (request.resource.data.answers is list) && request.resource.data.answers.size() <= 200
-&& optStrMax(request.resource.data, 'studentName', 200)
+&& reqEncAnswers(request.resource.data)
+&& optEncStrMax(request.resource.data, 'studentName', 200)
 && (!('tenantId' in request.resource.data) || request.resource.data.tenantId == null
 || (('tenantId' in userData()) && request.resource.data.tenantId == userData().tenantId))
 && request.resource.data.keys().size() <= 20);
@@ -2624,8 +2781,7 @@ allow create: if isSuperAdmin() || (!isBlocked() && (
 && optStrMax(request.resource.data, 'topic', 500)
 && (!('memberUids' in request.resource.data)
 || ((request.resource.data.memberUids is list) && request.resource.data.memberUids.size() <= 200))
-&& (!('memberNames' in request.resource.data)
-|| ((request.resource.data.memberNames is map) && request.resource.data.memberNames.size() <= 200)))
+&& optEncMemberNames(request.resource.data, 200)))
 // GAKU-Talk 強化 (iii): DM の作成（メンバー2名・相手は同校）
 || dmCreateIsValid(channelId)));
 // v3.18 (H-3/M-7): 所属と type は不変、作成者本人か学校管理者以上のみ
@@ -2637,8 +2793,7 @@ allow update: if isSuperAdmin() || (!isBlocked() && (affiliationFieldsUnchanged(
 && contentTextValid(request.resource.data)
 && (!('memberUids' in request.resource.data)
 || ((request.resource.data.memberUids is list) && request.resource.data.memberUids.size() <= 200))
-&& (!('memberNames' in request.resource.data)
-|| ((request.resource.data.memberNames is map) && request.resource.data.memberNames.size() <= 200))
+&& optEncMemberNames(request.resource.data, 200)
 && (!('memberRoles' in request.resource.data)
 || ((request.resource.data.memberRoles is map) && request.resource.data.memberRoles.size() <= 200))
 && creatorOrAdmin()
@@ -2685,10 +2840,17 @@ allow create: if !isBlocked() && (hasUserDoc() && hasValidRole()
 // v3.19 (H-9): senderName は自分のプロフィール名と一致必須 (なりすまし防止)。
 // 初期 reactions / pollVotes は空のみ (他人名義の水増し防止)。
 && (!('senderName' in request.resource.data)
-|| ((request.resource.data.senderName is string) && request.resource.data.senderName.size() <= 100
-&& ((('name' in userData()) && request.resource.data.senderName == userData().name)
-|| (('displayName' in userData()) && request.resource.data.senderName == userData().displayName)
-|| request.resource.data.senderName == '')))
+|| ((request.resource.data.senderName is string)
+// v3.23: senderName かプロフィール氏名が暗号文なら一致検証をスキップ
+// (senderId 本人一致は従来どおり必須)。平文同士は従来どおり一致必須。
+&& (isEncValue(request.resource.data.senderName)
+? request.resource.data.senderName.size() <= encCap(100)
+: (request.resource.data.senderName.size() <= 100
+&& ((('name' in userData()) && (isEncValue(userData().name)
+|| request.resource.data.senderName == userData().name))
+|| (('displayName' in userData()) && (isEncValue(userData().displayName)
+|| request.resource.data.senderName == userData().displayName))
+|| request.resource.data.senderName == '')))))
 && (!('reactions' in request.resource.data)
 || ((request.resource.data.reactions is map) && request.resource.data.reactions.size() == 0))
 && (!('pollVotes' in request.resource.data)
@@ -2699,8 +2861,9 @@ allow create: if !isBlocked() && (hasUserDoc() && hasValidRole()
 && (!('mentions' in request.resource.data)
 || ((request.resource.data.mentions is list) && request.resource.data.mentions.size() <= 50))
 && ('createdAt' in request.resource.data) && request.resource.data.createdAt == request.time
-&& (!('text' in request.resource.data)
-|| (request.resource.data.text is string && request.resource.data.text.size() <= 5000))
+&& optEncStrMax(request.resource.data, 'text', 5000)
+&& optEncReplyTo(request.resource.data)
+&& optEncMentionNames(request.resource.data)
 && (!('announce' in request.resource.data) || request.resource.data.announce != true
 || hasRole('teacher') || hasRole('school_admin') || isSuperAdmin())
 && (!('pinned' in request.resource.data) || request.resource.data.pinned != true
@@ -2719,8 +2882,7 @@ allow create: if !isBlocked() && (hasUserDoc() && hasValidRole()
 allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 ((('senderId' in resource.data) && request.auth.uid == resource.data.senderId)
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt'])
-&& (!('text' in request.resource.data)
-|| (request.resource.data.text is string && request.resource.data.text.size() <= 5000)))
+&& optEncStrMax(request.resource.data, 'text', 5000))
 || isSuperAdmin()
 || (((hasRole('school_admin') && channelDocExists(channelId) && (
 (('schoolId' in userData()) && ('schoolId' in channelData(channelId)) && userData().schoolId == channelData(channelId).schoolId)
@@ -3021,16 +3183,20 @@ allow create: if !isBlocked() && (hasUserDoc()
 && (!('classId' in request.resource.data) || request.resource.data.classId == null
 || amMemberOfClass(request.resource.data.classId))
 && (!('type' in request.resource.data) || request.resource.data.type in ['absent', 'late', 'suspend', 'early', 'present'])
-&& (!('status' in request.resource.data) || request.resource.data.status in ['absent', 'late', 'suspend', 'early', 'present']));
+&& (!('status' in request.resource.data) || request.resource.data.status in ['absent', 'late', 'suspend', 'early', 'present'])
+// v3.23: studentName / reason は平文・暗号文の両対応
+&& optEncStrMax(request.resource.data, 'studentName', 500)
+&& optEncStrMax(request.resource.data, 'reason', 2000));
 allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 // v3.5 (A-2): 本人 update は reason のみ変更可（出欠・所属の書き換え防止）
 ((('studentId' in resource.data) && resource.data.studentId == request.auth.uid)
-&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reason']))
+&& request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reason'])
+&& optEncStrMax(request.resource.data, 'reason', 2000))
 || isSuperAdmin()
 || (docStaffClassScope()
 && affiliationFieldsUnchanged() && fieldUnchanged('studentId')
 && creatorFieldsUnchanged() && request.resource.data.keys().size() <= 30
-&& optStrMax(request.resource.data, 'reason', 2000)
+&& optEncStrMax(request.resource.data, 'reason', 2000)
 && (!('type' in request.resource.data) || request.resource.data.type in ['absent', 'late', 'suspend', 'early', 'present'])
 && (!('status' in request.resource.data) || request.resource.data.status in ['absent', 'late', 'suspend', 'early', 'present']))
 ));
@@ -3100,8 +3266,12 @@ allow create: if !isBlocked() && (hasUserDoc()
 && ('actorRole' in request.resource.data) && ('role' in userData())
 && request.resource.data.actorRole == userData().role
 && ('actorName' in request.resource.data)
-&& ((('name' in userData()) && request.resource.data.actorName == userData().name)
-|| (('displayName' in userData()) && request.resource.data.actorName == userData().displayName)
+// v3.23: actorName かプロフィール氏名が暗号文なら一致検証をスキップ
+&& (isEncValue(request.resource.data.actorName)
+|| (('name' in userData()) && (isEncValue(userData().name)
+|| request.resource.data.actorName == userData().name))
+|| (('displayName' in userData()) && (isEncValue(userData().displayName)
+|| request.resource.data.actorName == userData().displayName))
 || (!('name' in userData()) && !('displayName' in userData()) && request.resource.data.actorName == ''))
 && ('createdAt' in request.resource.data) && request.resource.data.createdAt == request.time
 && request.resource.data.keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'targetName', 'detail', 'schoolId', 'tenantId', 'createdAt'])
@@ -3111,7 +3281,7 @@ allow create: if !isBlocked() && (hasUserDoc()
 && optStrMax(request.resource.data, 'targetId', 200)
 && optStrMax(request.resource.data, 'targetName', 200)
 && optStrMax(request.resource.data, 'detail', 1000)
-&& optStrMax(request.resource.data, 'actorName', 100)
+&& optEncStrMax(request.resource.data, 'actorName', 100)
 && (isSuperAdmin()
 || (hasRole('tenant_admin') && newDocTenantIsMine()
 && (!('schoolId' in request.resource.data) || request.resource.data.schoolId == null
@@ -3161,17 +3331,15 @@ allow create: if !isBlocked() && (hasUserDoc()
 && request.resource.data.status == 'open'
 && request.resource.data.createdAt == request.time
 && request.resource.data.category in ['usage', 'bug', 'request', 'other']
-&& (request.resource.data.subject is string)
-&& request.resource.data.subject.size() > 0
-&& request.resource.data.subject.size() <= 200
-&& (request.resource.data.body is string)
-&& request.resource.data.body.size() > 0
-&& request.resource.data.body.size() <= 2000
-&& (request.resource.data.email is string)
-&& request.resource.data.email.size() > 0
-&& request.resource.data.email.size() <= 200
+// v3.23: subject / body / email は平文・暗号文の両対応
+&& reqEncStrMax(request.resource.data, 'subject', 200)
+&& reqEncStrMax(request.resource.data, 'body', 2000)
+&& reqEncStrMax(request.resource.data, 'email', 200)
 // v3.18 (L-4): 返信先メールは自分のアカウントのメールと一致必須
-&& ('email' in request.auth.token) && request.resource.data.email == request.auth.token.email
+// (v3.23: email が暗号文なら一致検証をスキップ)
+&& ('email' in request.auth.token)
+&& (isEncValue(request.resource.data.email)
+|| request.resource.data.email == request.auth.token.email)
 && (
 (hasRole('tenant_admin') && newDocTenantIsMine() && request.resource.data.schoolId == null)
 || (hasRole('school_admin') && newDocTenantIsMine() && newDocSchoolIsMine())

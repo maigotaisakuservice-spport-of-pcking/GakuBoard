@@ -2665,12 +2665,17 @@ function gtCurrentChannelData() {
 async function gtFindInvitableUser(email, chanData) {
     const tenantId = (chanData && chanData.tenantId) || userData.tenantId;
     if (!tenantId) return null;
+    // email は暗号化対象のためクエリでは引けない。範囲内の候補を取得し
+    // 復号後の email で照合する (名簿規模を想定)。
     const toTarget = snap => {
         if (!snap || snap.empty) return null;
-        const d = snap.docs[0];
-        const u = d.data();
-        if (u.tenantId !== tenantId) return null;
-        return { uid: d.id, name: u.name || u.displayName || 'メンバー', role: u.role || '' };
+        for (const d of snap.docs) {
+            const u = d.data();
+            if (u.tenantId !== tenantId) continue;
+            if ((u.email || '').toLowerCase() !== email.toLowerCase()) continue;
+            return { uid: d.id, name: u.name || u.displayName || 'メンバー', role: u.role || '' };
+        }
+        return null;
     };
     if (userData.role === 'teacher') {
         // ルール v3.22: 先生が検索できるのは自校の先生・学校管理者と
@@ -2678,7 +2683,6 @@ async function gtFindInvitableUser(email, chanData) {
         // 各検索は個別に try/catch し、証明できない形があっても次を試す。
         if (!userData.schoolId) return null;
         const base = () => db.collection('users')
-            .where('email', '==', email)
             .where('tenantId', '==', tenantId)
             .where('schoolId', '==', userData.schoolId);
         const myClassIds = gtMyClassIds();
@@ -2693,7 +2697,7 @@ async function gtFindInvitableUser(email, chanData) {
         for (const makeQuery of attempts) {
             let snap = null;
             try {
-                snap = await makeQuery().limit(1).get();
+                snap = await makeQuery().get();
             } catch (e) {
                 console.warn('招待先の検索に失敗しました (次の形を試します):', e);
                 continue;
@@ -2703,12 +2707,12 @@ async function gtFindInvitableUser(email, chanData) {
         }
         return null;
     }
-    let q = db.collection('users').where('email', '==', email).where('tenantId', '==', tenantId);
+    let q = db.collection('users').where('tenantId', '==', tenantId);
     if (userData.role === 'school_admin') {
         if (!userData.schoolId) return null;
         q = q.where('schoolId', '==', userData.schoolId);
     }
-    const snap = await q.limit(1).get();
+    const snap = await q.get();
     return toTarget(snap);
 }
 

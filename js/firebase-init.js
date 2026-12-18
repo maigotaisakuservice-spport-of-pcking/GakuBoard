@@ -90,6 +90,16 @@ const facadeFieldPath = {
 // compat: doc.exists は真偽値プロパティ / modular: exists() メソッド。
 // ここではプロパティとして公開する。
 // ---------------------------------------------------------------
+// 個人情報フィールド暗号化 (js/field-crypto.js)。未読込ページでは素通し。
+function fcEncrypt(path, data) {
+    return (typeof window !== 'undefined' && window.FieldCrypto)
+        ? window.FieldCrypto.encryptDoc(path, data) : data;
+}
+function fcDecrypt(path, data) {
+    return (typeof window !== 'undefined' && window.FieldCrypto)
+        ? window.FieldCrypto.decryptDoc(path, data) : data;
+}
+
 function wrapDocSnapshot(modSnap, dbFacade) {
     if (!modSnap) return modSnap;
     return {
@@ -97,7 +107,7 @@ function wrapDocSnapshot(modSnap, dbFacade) {
         exists: modSnap.exists(),
         ref: wrapDocRef(modSnap.ref, dbFacade),
         metadata: modSnap.metadata,
-        data: (options) => modSnap.data(options),
+        data: (options) => fcDecrypt(modSnap.ref.path, modSnap.data(options)),
         get: (fieldPath) => modSnap.get(fieldPath)
     };
 }
@@ -183,8 +193,11 @@ function wrapCollectionRef(modRef, dbFacade) {
     facade.parent = modRef.parent ? wrapDocRef(modRef.parent, dbFacade) : null;
     facade.doc = (id) =>
         wrapDocRef(id === undefined ? modDoc(modRef) : modDoc(modRef, id), dbFacade);
-    facade.add = (data) =>
-        addDoc(modRef, data).then((ref) => wrapDocRef(ref, dbFacade));
+    facade.add = (data) => {
+        // 暗号化 AAD に文書パスを使うため ID を先に決めて set する
+        const ref = modDoc(modRef);
+        return setDoc(ref, fcEncrypt(ref.path, data)).then(() => wrapDocRef(ref, dbFacade));
+    };
     return facade;
 }
 
@@ -203,8 +216,8 @@ function wrapDocRef(modRef, dbFacade) {
         get: (options) =>
             getDoc(modRef).then((snap) => wrapDocSnapshot(snap, dbFacade)),
         set: (data, options) =>
-            options ? setDoc(modRef, data, options) : setDoc(modRef, data),
-        update: (data) => updateDoc(modRef, data),
+            options ? setDoc(modRef, fcEncrypt(modRef.path, data), options) : setDoc(modRef, fcEncrypt(modRef.path, data)),
+        update: (data) => updateDoc(modRef, fcEncrypt(modRef.path, data)),
         delete: () => deleteDoc(modRef),
         onSnapshot: (...args) => {
             const { options, next, error } = normalizeSnapshotArgs(args);
@@ -226,12 +239,12 @@ function wrapBatch(modDb, dbFacade) {
     const batch = modWriteBatch(modDb);
     const facade = {
         set: (docRefFacade, data, options) => {
-            if (options) batch.set(docRefFacade._mod, data, options);
-            else batch.set(docRefFacade._mod, data);
+            if (options) batch.set(docRefFacade._mod, fcEncrypt(docRefFacade.path, data), options);
+            else batch.set(docRefFacade._mod, fcEncrypt(docRefFacade.path, data));
             return facade;
         },
         update: (docRefFacade, data) => {
-            batch.update(docRefFacade._mod, data);
+            batch.update(docRefFacade._mod, fcEncrypt(docRefFacade.path, data));
             return facade;
         },
         delete: (docRefFacade) => {
@@ -248,10 +261,10 @@ function wrapTransaction(modTx, dbFacade) {
         get: (docRefFacade) =>
             modTx.get(docRefFacade._mod).then((snap) => wrapDocSnapshot(snap, dbFacade)),
         set: (docRefFacade, data, options) => {
-            if (options) modTx.set(docRefFacade._mod, data, options);
-            else modTx.set(docRefFacade._mod, data);
+            if (options) modTx.set(docRefFacade._mod, fcEncrypt(docRefFacade.path, data), options);
+            else modTx.set(docRefFacade._mod, fcEncrypt(docRefFacade.path, data));
         },
-        update: (docRefFacade, data) => { modTx.update(docRefFacade._mod, data); },
+        update: (docRefFacade, data) => { modTx.update(docRefFacade._mod, fcEncrypt(docRefFacade.path, data)); },
         delete: (docRefFacade) => { modTx.delete(docRefFacade._mod); }
     };
 }
