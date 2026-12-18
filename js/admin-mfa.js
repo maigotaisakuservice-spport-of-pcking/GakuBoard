@@ -1,0 +1,267 @@
+// js/admin-mfa.js — 管理者 MFA (メール確認コード、2026-12-18)
+//
+// tenant_admin / school_admin / super_admin のログイン時に、登録メールへ
+// 送る6桁コード (10分・試行5回) の入力を必須にする。コード発行・照合は
+// tenant-key GAS が行い、通過すると mfaToken (12時間) が発行される。
+// 管理者のテナント鍵配布は GAS 側で mfaToken が無いと拒否されるため、
+// 未確認セッションでは暗号化データを読めない。
+// ただし Firestore ルールは MFA を判定できないため、平文フィールドの
+// 読み取り自体はルールの範囲で可能 (画面はオーバーレイで塞ぐ)。
+// トークンは sessionStorage のみに保持し、ログアウトで消去する。
+
+(function () {
+    'use strict';
+
+    var ADMIN_ROLES = ['super_admin', 'tenant_admin', 'school_admin'];
+    var STORAGE_KEY = '_gb_mfa_v1';
+    var GAS_URL = (window.FieldCrypto && window.FieldCrypto.GAS_URL) || '';
+
+    function loadSession(uid) {
+        try {
+            var rec = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null');
+            if (rec && rec.uid === uid && rec.token && rec.exp > Date.now()) return rec;
+        } catch (e) { /* ignore */ }
+        return null;
+    }
+
+    function saveSession(uid, token, exp) {
+        try {
+            sessionStorage.setItem(STORAGE_KEY,
+                JSON.stringify({ uid: uid, token: token, exp: exp }));
+        } catch (e) { /* ignore */ }
+    }
+
+    function clear() {
+        try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
+    }
+
+    function token() {
+        try {
+            var rec = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null');
+            return (rec && rec.token && rec.exp > Date.now()) ? rec.token : null;
+        } catch (e) { return null; }
+    }
+
+    function callGas(user, payload) {
+        return user.getIdToken().then(function (idToken) {
+            payload.idToken = idToken;
+            return fetch(GAS_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify(payload)
+            });
+        }).then(function (res) { return res.json(); });
+    }
+
+    var REASON_MESSAGES = {
+        mismatch: 'コードが違います。',
+        expired: 'コードの有効期限が切れました。再送してください。',
+        locked: '試行回数の上限に達しました。コードを再送してください。',
+        no_code: 'コードが発行されていません。再送してください。',
+        too_soon: '再送は少し待ってからお試しください。',
+        daily_limit: '本日の送信上限に達しました。明日以降にお試しください。',
+        busy: '混み合っています。少し待ってからお試しください。',
+        unavailable: '確認コードを送信できませんでした。時間をおいてお試しください。',
+        auth: '認証に失敗しました。再ログインしてください。'
+    };
+
+    // オーバーレイを表示し、通過で true、ログアウト選択で false を返す。
+    function showOverlay(user) {
+        return new Promise(function (resolve) {
+            var overlay = document.createElement('div');
+            overlay.id = 'gb-mfa-overlay';
+            overlay.setAttribute('style',
+                'position:fixed;inset:0;z-index:99999;background:rgba(17,24,39,.92);' +
+                'display:flex;align-items:center;justify-content:center;padding:16px;');
+            var box = document.createElement('div');
+            box.setAttribute('style',
+                'background:#fff;border-radius:12px;padding:28px;max-width:380px;width:100%;' +
+                'box-shadow:0 20px 50px rgba(0,0,0,.4);font-family:sans-serif;');
+            var title = document.createElement('h2');
+            title.textContent = '管理者ログイン確認';
+            title.setAttribute('style', 'font-size:20px;font-weight:700;margin:0 0 8px;');
+            var desc = document.createElement('p');
+            desc.textContent = '登録メールアドレスに6桁の確認コードを送りました。' +
+                '10分以内に入力してください。';
+            desc.setAttribute('style', 'font-size:14px;color:#4b5563;margin:0 0 16px;');
+            var input = document.createElement('input');
+            input.type = 'text';
+            input.inputMode = 'numeric';
+            input.autocomplete = 'one-time-code';
+            input.maxLength = 6;
+            input.placeholder = '6桁コード';
+            input.setAttribute('style',
+                'width:100%;box-sizing:border-box;border:1px solid #d1d5db;border-radius:8px;' +
+                'padding:12px;font-size:20px;letter-spacing:.3em;text-align:center;');
+            var msg = document.createElement('p');
+            msg.setAttribute('style', 'font-size:14px;color:#b91c1c;min-height:20px;margin:10px 0 0;');
+            var verifyBtn = document.createElement('button');
+            verifyBtn.textContent = '確認する';
+            verifyBtn.setAttribute('style',
+                'width:100%;margin-top:12px;background:#2563eb;color:#fff;border:0;' +
+                'border-radius:8px;padding:12px;font-size:16px;cursor:pointer;');
+            var row = document.createElement('div');
+            row.setAttribute('style', 'display:flex;justify-content:space-between;margin-top:12px;');
+            var resendBtn = document.createElement('button');
+            resendBtn.textContent = 'コードを再送';
+            resendBtn.setAttribute('style',
+                'background:none;border:0;color:#2563eb;font-size:14px;cursor:pointer;padding:0;');
+            var logoutBtn = document.createElement('button');
+            logoutBtn.textContent = 'ログアウト';
+            logoutBtn.setAttribute('style',
+                'background:none;border:0;color:#6b7280;font-size:14px;cursor:pointer;padding:0;');
+            row.appendChild(resendBtn);
+            row.appendChild(logoutBtn);
+            box.appendChild(title);
+            box.appendChild(desc);
+            box.appendChild(input);
+            box.appendChild(msg);
+            box.appendChild(verifyBtn);
+            box.appendChild(row);
+            overlay.appendChild(box);
+            document.body.appendChild(overlay);
+            input.focus();
+
+            var busy = false;
+            function setBusy(v) {
+                busy = v;
+                verifyBtn.disabled = v;
+                resendBtn.disabled = v;
+                verifyBtn.textContent = v ? '処理中…' : '確認する';
+            }
+            function requestCode() {
+                if (busy) return;
+                setBusy(true);
+                msg.textContent = '';
+                callGas(user, { action: 'mfaRequest', mfaToken: token() || undefined })
+                    .then(function (data) {
+                        if (data && data.ok) {
+                            msg.style.color = '#047857';
+                            msg.textContent = data.alreadyVerified
+                                ? '確認済みです。' : 'コードを送信しました。';
+                            if (data.alreadyVerified) finish(true);
+                        } else {
+                            msg.style.color = '#b91c1c';
+                            msg.textContent = REASON_MESSAGES[data && data.reason] ||
+                                '送信に失敗しました。';
+                        }
+                    })
+                    .catch(function () {
+                        msg.style.color = '#b91c1c';
+                        msg.textContent = '通信に失敗しました。接続を確認してください。';
+                    })
+                    .then(function () { setBusy(false); });
+            }
+            function finish(ok) {
+                if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+                resolve(ok);
+            }
+            verifyBtn.addEventListener('click', function () {
+                if (busy) return;
+                var code = input.value.trim();
+                if (!/^\d{6}$/.test(code)) {
+                    msg.style.color = '#b91c1c';
+                    msg.textContent = '6桁の数字を入力してください。';
+                    return;
+                }
+                setBusy(true);
+                msg.textContent = '';
+                callGas(user, { action: 'mfaVerify', code: code })
+                    .then(function (data) {
+                        if (data && data.ok && data.mfaToken) {
+                            saveSession(user.uid, data.mfaToken, data.expiresAt);
+                            finish(true);
+                            return;
+                        }
+                        msg.style.color = '#b91c1c';
+                        msg.textContent = (REASON_MESSAGES[data && data.reason] ||
+                            '確認に失敗しました。') +
+                            (data && data.attemptsLeft != null
+                                ? '（残り' + data.attemptsLeft + '回）' : '');
+                        input.value = '';
+                        input.focus();
+                    })
+                    .catch(function () {
+                        msg.style.color = '#b91c1c';
+                        msg.textContent = '通信に失敗しました。接続を確認してください。';
+                    })
+                    .then(function () { setBusy(false); });
+            });
+            input.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter') verifyBtn.click();
+            });
+            resendBtn.addEventListener('click', requestCode);
+            logoutBtn.addEventListener('click', function () { finish(false); });
+
+            requestCode();
+        });
+    }
+
+    // 管理者ロールなら MFA 通過を保証する。通過/対象外で true、
+    // ログアウト選択で false。GAS 未設定時は塞がず true (移行期間)。
+    function ensure(user, profile) {
+        if (!user || !profile || ADMIN_ROLES.indexOf(profile.role) === -1) {
+            return Promise.resolve(true);
+        }
+        if (!GAS_URL) return Promise.resolve(true);
+        var existing = loadSession(user.uid);
+        var check = existing
+            ? callGas(user, { action: 'mfaStatus', mfaToken: existing.token })
+                .then(function (data) { return !!(data && data.ok && data.verified); })
+                .catch(function () { return false; })
+            : Promise.resolve(false);
+        return check.then(function (verified) {
+            if (verified) return true;
+            clear();
+            return showOverlay(user);
+        });
+    }
+
+    window.AdminMfa = {
+        ADMIN_ROLES: ADMIN_ROLES,
+        ensure: ensure,
+        token: token,
+        clear: clear,
+        isAdminRole: function (role) { return ADMIN_ROLES.indexOf(role) !== -1; }
+    };
+
+    // 管理画面へ直接アクセスした場合のゲート (ログイン経由は auth.js 側)。
+    // 画面側のデータ読み込みと並行するため、オーバーレイで覆う形になる。
+    var ADMIN_PAGES = /(tenant-admin|school-admin|super-admin)\.html$/;
+    if (ADMIN_PAGES.test(window.location.pathname) &&
+        window.__firebaseReady && typeof window.__firebaseReady.then === 'function') {
+        window.__firebaseReady.then(function () {
+            if (typeof auth === 'undefined' || typeof db === 'undefined') return;
+            var unsub = auth.onAuthStateChanged(function (user) {
+                if (!user) return;
+                unsub();
+                db.collection('users').doc(user.uid).get().then(function (doc) {
+                    var profile = doc.exists ? doc.data() : null;
+                    return ensure(user, profile);
+                }).then(function (ok) {
+                    if (!ok && typeof handleLogout === 'function') handleLogout();
+                    // 通過後は鍵を取り直す (MFA 前は GAS が鍵を渡さないため)
+                    if (ok && window.FieldCrypto) {
+                        db.collection('users').doc(user.uid).get().then(function (doc) {
+                            var p = doc.exists ? doc.data() : {};
+                            var tid = p.tenantId ||
+                                ((Array.isArray(p.affiliations) && p.affiliations[0]) || {}).tenantId;
+                            if (tid) window.FieldCrypto.setCurrentTenant(tid);
+                            var wasEncrypted = window.FieldCrypto.isEncryptedValue(p.name);
+                            return window.FieldCrypto.ensureKey(user, tid).then(function (got) {
+                                // 鍵取得前に描画された enc:v2 表示を直すため1回だけ再読み込み
+                                var flag = 'gb-key-reload:' + user.uid;
+                                if (got && wasEncrypted && !sessionStorage.getItem(flag)) {
+                                    sessionStorage.setItem(flag, '1');
+                                    window.location.reload();
+                                }
+                            });
+                        }).catch(function () { /* 表示は平文両対応で続く */ });
+                    }
+                }).catch(function (e) {
+                    console.warn('admin MFA check failed:', e);
+                });
+            });
+        }).catch(function () { /* 初期化失敗時は firebase-ready 側に任せる */ });
+    }
+})();

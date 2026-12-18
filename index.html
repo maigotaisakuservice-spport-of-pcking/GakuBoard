@@ -161,13 +161,31 @@
             <div class="mt-20 bg-gray-900 text-white rounded-3xl p-8 md:p-10 text-left">
               <span class="text-blue-300 font-bold tracking-widest uppercase text-sm">Security</span>
               <h3 class="text-3xl font-bold mt-2 mb-6">安全に使うための仕組み</h3>
-              <ul class="space-y-3 text-gray-200 leading-relaxed">
-                <li><i class="fas fa-envelope-open-text text-blue-300 mr-2"></i><b>招待制</b>：招待されたメールアドレスの方だけが登録できます。招待にないアカウントは利用できません。</li>
-                <li><i class="fab fa-google text-blue-300 mr-2"></i><b>Google / Microsoftログイン</b>：学校で使っているアカウントでそのままログインできます（メール・パスワードも可）。</li>
-                <li><i class="fas fa-user-shield text-blue-300 mr-2"></i><b>権限管理</b>：生徒・先生・学校管理者・テナント管理者で見える範囲を分け、先生は担当クラスのみ操作できます。</li>
-                <li><i class="fas fa-scroll text-blue-300 mr-2"></i><b>監査ログ</b>：重要な操作は記録され、管理者が後から確認できます。</li>
-                <li><i class="fas fa-triangle-exclamation text-amber-300 mr-2"></i><b>緊急ロック</b>：不正利用が疑われる場合、学校・テナント単位で即座に利用を止め、データを暗号化して守れます。</li>
-              </ul>
+              <p class="text-gray-300 text-sm leading-relaxed mb-6">生徒の氏名や健康観察など、大切な情報を扱う前提で設計しています。通信はTLSで暗号化され、データは国内リージョン（東京）に保管されます。</p>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div class="bg-gray-800 border border-gray-700 rounded-2xl p-5"><h4 class="font-bold mb-2"><i class="fas fa-lock text-blue-300 mr-2"></i>項目単位の暗号化</h4><p class="text-gray-300 text-sm leading-relaxed">氏名・ふりがな・出席番号、健康観察のコメント、メッセージ本文など個人情報の項目は、AES-256-GCMで暗号化して保存します。鍵はデータベースとは別の場所で保管し、本人確認が取れた利用者にだけ渡します。データベースだけが漏れても、内容は読めません。</p></div>
+                <div class="bg-gray-800 border border-gray-700 rounded-2xl p-5"><h4 class="font-bold mb-2"><i class="fas fa-mobile-screen text-blue-300 mr-2"></i>管理者の多要素認証</h4><p class="text-gray-300 text-sm leading-relaxed">学校管理者・テナント管理者などの管理者は、ログイン後にメールへ送られる確認コードの入力が必要です。パスワードが漏れても、管理画面には入れません。</p></div>
+                <div class="bg-gray-800 border border-gray-700 rounded-2xl p-5"><h4 class="font-bold mb-2"><i class="fas fa-envelope-open-text text-blue-300 mr-2"></i>招待制</h4><p class="text-gray-300 text-sm leading-relaxed">招待されたメールアドレスの方だけが登録できます。招待にないアカウントは利用できず、期限切れの招待では登録できません。</p></div>
+                <div class="bg-gray-800 border border-gray-700 rounded-2xl p-5"><h4 class="font-bold mb-2"><i class="fas fa-user-shield text-blue-300 mr-2"></i>担当クラスだけの閲覧</h4><p class="text-gray-300 text-sm leading-relaxed">生徒・先生・学校管理者・テナント管理者で見える範囲を分け、先生は担当クラスの生徒だけを閲覧・操作できます。他のクラスの名簿や記録は見えません。</p></div>
+                <div class="bg-gray-800 border border-gray-700 rounded-2xl p-5"><h4 class="font-bold mb-2"><i class="fas fa-scroll text-blue-300 mr-2"></i>監査ログ</h4><p class="text-gray-300 text-sm leading-relaxed">重要な操作は記録され、管理者が後から「誰が・いつ・何をしたか」を確認できます。</p></div>
+                <div class="bg-gray-800 border border-gray-700 rounded-2xl p-5"><h4 class="font-bold mb-2"><i class="fas fa-triangle-exclamation text-amber-300 mr-2"></i>緊急ロック</h4><p class="text-gray-300 text-sm leading-relaxed">不正利用が疑われる場合、学校・テナント単位で即座に利用を止め、招待を無効化し、データを暗号化して守れます。解除は運営の確認を経て行います。</p></div>
+              </div>
+              <p class="text-gray-400 text-xs leading-relaxed mt-6">※ Google / Microsoftアカウントでのログインにも対応しています（メール・パスワードも可）。ログイン済みの端末そのものが乗っ取られた場合は、画面に表示される情報までは防げません。端末の管理とあわせてご利用ください。</p>
+            </div>
+
+            <div class="max-w-3xl mx-auto mt-20 text-left">
+              <div class="text-center mb-8"><span class="text-blue-600 font-bold tracking-widest uppercase text-sm">Pricing</span><h3 class="text-3xl font-bold mt-2 text-gray-900">料金の目安</h3><p class="text-gray-600 text-sm mt-3 leading-relaxed">学校全体でご利用いただく年額制です。生徒1人あたり年250〜500円程度が目安です。</p></div>
+              <div class="overflow-x-auto rounded-2xl border border-gray-200">
+                <table class="w-full text-sm">
+                  <thead><tr class="bg-gray-50 text-left"><th class="p-4 font-bold text-gray-900">学校規模（生徒数）</th><th class="p-4 font-bold text-gray-900">年額の目安</th></tr></thead>
+                  <tbody class="divide-y divide-gray-200">
+                    <tr><td class="p-4 text-gray-700">500人程度</td><td class="p-4 text-gray-700">20万〜30万円</td></tr>
+                    <tr><td class="p-4 text-gray-700">1,000人程度</td><td class="p-4 text-gray-700">30万〜50万円</td></tr>
+                    <tr><td class="p-4 text-gray-700">2,400人程度（800人×3学年）</td><td class="p-4 text-gray-700">60万〜120万円</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p class="text-gray-500 text-xs leading-relaxed mt-4">※ 上記は目安です。利用機能やサポート範囲により変わります。現在は試験運用期間のため、料金は個別にご相談のうえ決定します。正式な料金は、申し込み受付の開始時に改めてお知らせします。</p>
             </div>
 
             <div class="text-center mt-20 mb-10"><span class="text-blue-600 font-bold tracking-widest uppercase text-sm">Flow</span><h3 class="text-3xl font-bold mt-2 text-gray-900">導入の流れ</h3></div>
@@ -183,6 +201,7 @@
                 <div class="bg-gray-50 border border-gray-200 rounded-2xl p-5"><h4 class="font-bold mb-1">Q. 誰でも申し込めますか？</h4><p class="text-gray-600 text-sm leading-relaxed">現在は試験運用期間のため、新規お申し込みを停止しています。こちらからご案内した学校・団体様のみご利用いただけます。</p></div>
                 <div class="bg-gray-50 border border-gray-200 rounded-2xl p-5"><h4 class="font-bold mb-1">Q. 保護者はどうやって見ますか？</h4><p class="text-gray-600 text-sm leading-relaxed">保護者専用アカウントはありません。お子さまのアカウントで内容をご確認いただく形です。</p></div>
                 <div class="bg-gray-50 border border-gray-200 rounded-2xl p-5"><h4 class="font-bold mb-1">Q. 生徒同士のDMは心配です。</h4><p class="text-gray-600 text-sm leading-relaxed">生徒同士のDMは初期状態で禁止されており、学校管理者が学校ごとに許可・禁止を設定できます。</p></div>
+                <div class="bg-gray-50 border border-gray-200 rounded-2xl p-5"><h4 class="font-bold mb-1">Q. 料金はいくらですか？</h4><p class="text-gray-600 text-sm leading-relaxed">学校規模に応じた年額制で、生徒1人あたり年250〜500円程度が目安です。試験運用期間中は個別にご相談ください。</p></div>
                 <div class="bg-gray-50 border border-gray-200 rounded-2xl p-5"><h4 class="font-bold mb-1">Q. 詳しい使い方は？</h4><p class="text-gray-600 text-sm leading-relaxed">役割別の<a href="qa.html" class="text-blue-700 font-bold underline">Q&amp;A・ヘルプ</a>をご覧ください。デモでも実際の画面を体験できます。</p></div>
               </div>
             </div>

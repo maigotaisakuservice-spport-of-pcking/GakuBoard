@@ -274,8 +274,10 @@
 
     // GAS から鍵を取得する。user は Firebase User (getIdToken 必須)。
     // tenantId 省略時は所属テナント。戻り値: true=鍵あり false=未発行/取得不可
+    var lastKeyError = null;
     function ensureKey(user, tenantId) {
         if (tenantId && keys[tenantId]) { currentTenantId = tenantId; return Promise.resolve(true); }
+        if (!tenantId && currentTenantId && keys[currentTenantId]) return Promise.resolve(true);
         if (!GAS_URL || !user || typeof user.getIdToken !== 'function') {
             return Promise.resolve(false);
         }
@@ -283,7 +285,7 @@
             return fetch(GAS_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify({ action: 'getKey', idToken: idToken, tenantId: tenantId || undefined })
+                body: JSON.stringify({ action: 'getKey', idToken: idToken, tenantId: tenantId || undefined, mfaToken: (window.AdminMfa && window.AdminMfa.token()) || undefined })
             });
         }).then(function (res) { return res.json(); }).then(function (data) {
             var keyB64 = data && (data.keyBase64 || data.key);
@@ -294,10 +296,17 @@
             }
             if (data && data.ok && data.noKey) {
                 if (tenantId) noKeyTenants[tenantId] = true;
+                lastKeyError = 'noKey';
                 return false;
             }
+            lastKeyError = (data && (data.reason || data.detail)) || 'unknown';
+            console.warn('FieldCrypto getKey failed:', lastKeyError);
             return false;
-        }).catch(function () { return false; });
+        }).catch(function (e) {
+            lastKeyError = String(e && e.message || e);
+            console.warn('FieldCrypto getKey error:', lastKeyError);
+            return false;
+        });
     }
 
     // super_admin 用: テナント鍵を新規発行する
@@ -307,7 +316,7 @@
             return fetch(GAS_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify({ action: 'createKey', idToken: idToken, tenantId: tenantId })
+                body: JSON.stringify({ action: 'createKey', idToken: idToken, tenantId: tenantId, mfaToken: (window.AdminMfa && window.AdminMfa.token()) || undefined })
             });
         }).then(function (res) { return res.json(); }).then(function (data) {
             if (data && data.ok) return ensureKey(user, tenantId).then(function () { return data; });
@@ -409,6 +418,8 @@
         setKey: setKey,
         clearKeys: clearKeys,
         hasKey: function (tenantId) { return !!(keys[tenantId] || (currentTenantId && keys[currentTenantId])); },
+        hasAnyKey: function () { return Object.keys(keys).length > 0; },
+        lastKeyError: function () { return lastKeyError; },
         setCurrentTenant: function (tenantId) { currentTenantId = tenantId; },
         encryptDoc: function (path, data) { return transformDoc(path, data, 'encrypt'); },
         decryptDoc: function (path, data) { return transformDoc(path, data, 'decrypt'); },

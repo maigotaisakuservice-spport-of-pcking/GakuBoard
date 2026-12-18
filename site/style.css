@@ -1,0 +1,129 @@
+/* GakuBoard 公式サイト */
+:root{
+  --blue:#1d4ed8;--blue-d:#1e3a8a;--indigo:#312e81;--sky:#38bdf8;--teal:#2dd4bf;
+  --ink:#111827;--body:#374151;--muted:#6b7280;--line:#e5e7eb;--bg:#f4f7fc;
+  --shadow-sm:0 1px 3px rgba(30,58,138,.08),0 4px 14px rgba(30,58,138,.06);
+  --shadow-md:0 8px 30px rgba(30,58,138,.14),0 2px 8px rgba(30,58,138,.08);
+  --shadow-lg:0 20px 50px rgba(49,46,129,.22);
+  --r:18px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font-family:-apple-system,"Hiragino Sans","Noto Sans JP","Yu Gothic UI",sans-serif;color:var(--body);background:
+  radial-gradient(900px 500px at 110% -10%,rgba(56,189,248,.16),transparent 60%),
+  radial-gradient(800px 480px at -10% 30%,rgba(45,212,191,.12),transparent 60%),
+  linear-gradient(180deg,#eef4ff 0,var(--bg) 420px,var(--bg) 100%);
+  line-height:1.8;-webkit-font-smoothing:antialiased}
+::selection{background:#bfdbfe;color:var(--blue-d)}
+a{color:var(--blue);text-underline-offset:3px}
+a:hover{color:#2563eb}
+:focus-visible{outline:3px solid rgba(56,189,248,.65);outline-offset:2px;border-radius:6px}
+
+/* メンテナンスバナー */
+.banner{position:relative;background:linear-gradient(90deg,#7f1d1d,#b91c1c 45%,#dc2626);color:#fff;text-align:center;padding:14px 16px;font-weight:800;letter-spacing:.02em;box-shadow:0 4px 18px rgba(185,28,28,.35)}
+.banner a{color:#fde68a;font-weight:800}
+.banner a:hover{color:#fff}
+
+/* ヘッダー */
+header.site{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.86);backdrop-filter:blur(14px) saturate(1.4);-webkit-backdrop-filter:blur(14px) saturate(1.4);border-bottom:1px solid rgba(219,234,254,.9);box-shadow:0 6px 24px rgba(30,58,138,.07);padding:12px 24px;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:space-between}
+.logo{display:inline-flex;align-items:center;gap:10px;font-size:1.45rem;font-weight:900;letter-spacing:-.02em;text-decoration:none;background:linear-gradient(90deg,var(--blue-d),var(--blue) 55%,#0ea5e9);-webkit-background-clip:text;background-clip:text;color:transparent}
+.logo::before{content:"";width:34px;height:34px;border-radius:10px;flex:none;background:
+  linear-gradient(135deg,rgba(255,255,255,.35),transparent 55%),
+  linear-gradient(135deg,var(--blue),var(--indigo));
+  box-shadow:var(--shadow-sm),inset 0 0 0 2px rgba(255,255,255,.35);
+  clip-path:polygon(0 0,100% 0,100% 72%,72% 100%,0 100%)}
+nav{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center}
+nav a{position:relative;color:#334155;text-decoration:none;font-size:.95rem;font-weight:600;padding:7px 12px;border-radius:999px;transition:background .2s,color .2s,transform .2s}
+nav a::after{content:"";position:absolute;left:12px;right:12px;bottom:3px;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--sky),var(--teal));transform:scaleX(0);transform-origin:left;transition:transform .25s}
+nav a:hover{background:#eff6ff;color:var(--blue-d)}
+nav a:hover::after{transform:scaleX(1)}
+nav a[href$="login.html"]{background:linear-gradient(135deg,var(--blue),var(--indigo));color:#fff;box-shadow:0 6px 16px rgba(29,78,216,.35)}
+nav a[href$="login.html"]:hover{transform:translateY(-1px);color:#fff}
+nav a[href$="login.html"]::after{display:none}
+
+/* ヒーロー */
+.hero{position:relative;overflow:hidden;text-align:center;color:#fff;padding:96px 20px 104px;
+  background:
+   radial-gradient(700px 380px at 85% -10%,rgba(56,189,248,.55),transparent 60%),
+   radial-gradient(620px 420px at 5% 115%,rgba(45,212,191,.45),transparent 60%),
+   linear-gradient(125deg,#1e40af 0%,var(--blue) 38%,var(--indigo) 78%,#1e1b4b 100%)}
+.hero::before,.hero::after{content:"";position:absolute;border-radius:50%;pointer-events:none}
+.hero::before{width:520px;height:520px;right:-160px;top:-220px;border:2px solid rgba(255,255,255,.16);box-shadow:0 0 0 60px rgba(255,255,255,.045),0 0 0 130px rgba(255,255,255,.03);animation:float 9s ease-in-out infinite}
+.hero::after{width:340px;height:340px;left:-120px;bottom:-190px;background:radial-gradient(circle,rgba(255,255,255,.20),transparent 65%);animation:float 11s ease-in-out infinite reverse}
+@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(18px)}}
+.hero h1{position:relative;font-size:clamp(2.6rem,7vw,4.4rem);line-height:1.12;margin:0 0 18px;font-weight:900;letter-spacing:-.03em;text-shadow:0 10px 36px rgba(15,23,42,.35);animation:rise .45s ease both}
+.hero h1::after{content:"";display:block;width:88px;height:5px;margin:22px auto 0;border-radius:99px;background:linear-gradient(90deg,var(--sky),var(--teal))}
+.hero p{position:relative;max-width:680px;margin:0 auto 36px;color:#dbeafe;font-size:1.06rem;animation:rise .45s ease both}
+@keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+
+/* ボタン */
+.btn{position:relative;display:inline-block;background:linear-gradient(180deg,#fff,#eff6ff);color:#1e40af;font-weight:800;padding:15px 40px;border-radius:999px;text-decoration:none;margin:5px;box-shadow:0 12px 28px rgba(15,23,42,.28),inset 0 1px 0 #fff;transition:transform .2s,box-shadow .2s;animation:rise .45s ease both}
+.btn:hover{transform:translateY(-3px);box-shadow:0 18px 36px rgba(15,23,42,.32);color:#1d4ed8}
+.btn:active{transform:translateY(-1px)}
+.btn.sub{background:rgba(255,255,255,.10);color:#fff;border:1px solid rgba(255,255,255,.65);backdrop-filter:blur(6px);font-weight:700;padding:13px 30px;box-shadow:none}
+.btn.sub:hover{background:rgba(255,255,255,.22);color:#fff}
+
+/* 本文・カード */
+main{max-width:1020px;margin:0 auto;padding:52px 20px 76px}
+h2{font-size:clamp(1.5rem,3.4vw,1.95rem);color:var(--ink);letter-spacing:-.01em;margin:44px 0 20px;display:flex;align-items:center;gap:12px}
+h2::before{content:"";width:8px;height:1.15em;border-radius:99px;background:linear-gradient(180deg,var(--sky),var(--blue) 60%,var(--indigo));box-shadow:0 4px 12px rgba(29,78,216,.35);flex:none}
+h2:first-child{margin-top:0}
+h3{margin-top:0;color:var(--ink);font-size:1.12rem}
+.card{position:relative;background:linear-gradient(180deg,#fff,#fbfdff);border:1px solid #e2e8f0;border-radius:var(--r);padding:26px 28px;margin-bottom:20px;box-shadow:var(--shadow-sm);transition:transform .25s,box-shadow .25s,border-color .25s}
+.card::before{content:"";position:absolute;inset:0 0 auto 0;height:4px;border-radius:var(--r) var(--r) 0 0;background:linear-gradient(90deg,var(--sky),var(--blue),var(--indigo));opacity:0;transition:opacity .25s}
+.card:hover{transform:translateY(-4px);box-shadow:var(--shadow-md);border-color:#bfdbfe}
+.card:hover::before{opacity:1}
+.card p:last-child{margin-bottom:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px}
+.grid .card{margin:0}
+.grid .card h3{display:flex;align-items:center;gap:10px}
+.grid .card h3::before{content:"◆";display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:11px;font-size:.8rem;color:#fff;background:linear-gradient(135deg,var(--sky),var(--blue) 60%,var(--indigo));box-shadow:0 8px 18px rgba(29,78,216,.30)}
+.grid .card:nth-child(3n+2) h3::before{background:linear-gradient(135deg,var(--teal),#0d9488 60%,#115e59);box-shadow:0 8px 18px rgba(13,148,136,.30)}
+.grid .card:nth-child(3n) h3::before{background:linear-gradient(135deg,#a78bfa,#7c3aed 60%,#4c1d95);box-shadow:0 8px 18px rgba(124,58,237,.30)}
+.notice{background:linear-gradient(180deg,#fffbeb,#fff7e0);border-color:#fde68a}
+.notice::before{background:linear-gradient(90deg,#fbbf24,#f59e0b);opacity:1}
+.apply{background:linear-gradient(160deg,#f8fafc,#eef2ff);text-align:center;border-style:dashed;border-color:#c7d2fe}
+.badge{display:inline-block;background:linear-gradient(135deg,#334155,#111827);color:#fff;font-weight:700;font-size:.86rem;padding:6px 18px;border-radius:999px;box-shadow:0 8px 18px rgba(17,24,39,.25);letter-spacing:.03em}
+
+/* 表・フォーム（料金シミュレーション） */
+table{width:100%;border-collapse:separate;border-spacing:0;overflow:hidden;border-radius:14px;box-shadow:var(--shadow-sm);background:#fff}
+th,td{padding:14px 16px;border-bottom:1px solid var(--line);text-align:left}
+th{background:linear-gradient(135deg,var(--blue-d),var(--indigo));color:#fff;font-weight:700}
+tbody tr{transition:background .15s}
+tbody tr:hover{background:#eff6ff}
+tr:last-child td{border-bottom:none}
+label{font-weight:700;color:var(--ink)}
+input,select{font:inherit;color:var(--ink);background:#fff;border:1.5px solid #cbd5e1;border-radius:12px;padding:10px 14px;transition:border-color .2s,box-shadow .2s}
+input:focus,select:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 4px rgba(59,130,246,.18)}
+input[type=checkbox]{accent-color:var(--blue);width:1.15em;height:1.15em;vertical-align:-2px}
+button{font:inherit;font-weight:800;color:#fff;background:linear-gradient(135deg,var(--blue),var(--indigo));border:none;border-radius:999px;padding:12px 32px;cursor:pointer;box-shadow:0 10px 24px rgba(29,78,216,.35);transition:transform .2s,box-shadow .2s}
+button:hover{transform:translateY(-2px);box-shadow:0 14px 30px rgba(29,78,216,.42)}
+button:active{transform:none}
+
+/* ダーク節・フッター */
+.dark{position:relative;overflow:hidden;background:radial-gradient(600px 320px at 90% -20%,rgba(56,189,248,.35),transparent 60%),linear-gradient(150deg,#111827,#1e1b4b);color:#e5e7eb;border-radius:24px;padding:36px;box-shadow:var(--shadow-lg)}
+.dark h2,.dark h3{color:#fff}
+.dark .card{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.14);color:#d1d5db;backdrop-filter:blur(6px)}
+.dark .card:hover{border-color:rgba(125,211,252,.5)}
+footer{background:linear-gradient(180deg,#111827,#030712);color:#9ca3af;text-align:center;padding:48px 20px 40px;border-top:4px solid;border-image:linear-gradient(90deg,var(--sky),var(--blue),var(--indigo)) 1}
+footer a{color:#d1d5db;margin:0 10px;text-decoration:none;font-weight:600;transition:color .2s}
+footer a:hover{color:#7dd3fc}
+small{color:var(--muted)}
+.dark small{color:#9ca3af}
+
+/* レスポンシブ */
+@media (max-width:720px){
+  header.site{justify-content:center;text-align:center;padding:12px 14px}
+  nav{justify-content:center}
+  .hero{padding:64px 18px 72px}
+  .btn{display:block;max-width:320px;margin:10px auto}
+  main{padding:38px 16px 60px}
+  .card{padding:22px 20px}
+  .dark{padding:26px 20px}
+  table{display:block;overflow-x:auto;white-space:nowrap}
+  footer a{display:inline-block;margin:4px 8px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  html{scroll-behavior:auto}
+}
