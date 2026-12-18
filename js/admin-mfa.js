@@ -62,7 +62,24 @@
         daily_limit: '本日の送信上限に達しました。明日以降にお試しください。',
         busy: '混み合っています。少し待ってからお試しください。',
         unavailable: '確認コードを送信できませんでした。時間をおいてお試しください。',
+        email_unverified: 'メールアドレスが未確認のため、確認コードを送信できません。' +
+            'メール確認を完了してから、再度ログインしてください。',
         auth: '認証に失敗しました。再ログインしてください。'
+    };
+
+    // コード送信 (モーダル表示直後の自動送信を含む) の失敗文言。
+    // 未入力の段階で「認証に失敗しました」と出すと入力ミスに見えるため、
+    // 送信できなかったことと、その理由・次の手順を明示する。
+    var SEND_REASON_MESSAGES = {
+        email_unverified: REASON_MESSAGES.email_unverified,
+        auth: 'ログイン状態を確認できないため、確認コードを送信できません。' +
+            '再ログインしてください。',
+        daily_limit: '本日の送信上限に達したため、確認コードを送信できません。' +
+            '明日以降にお試しください。',
+        busy: '混み合っているため、確認コードを送信できません。' +
+            '少し待ってから「コードを再送」をお試しください。',
+        unavailable: '確認コードを送信できませんでした。' +
+            '時間をおいて「コードを再送」をお試しください。'
     };
 
     // オーバーレイを表示し、通過で true、ログアウト選択で false を返す。
@@ -81,8 +98,8 @@
             title.textContent = '管理者ログイン確認';
             title.setAttribute('style', 'font-size:20px;font-weight:700;margin:0 0 8px;');
             var desc = document.createElement('p');
-            desc.textContent = '登録メールアドレスに6桁の確認コードを送りました。' +
-                '10分以内に入力してください。';
+            // 送信が成功するまでは「送りました」と断定しない。
+            desc.textContent = '登録メールアドレスに6桁の確認コードを送信しています。';
             desc.setAttribute('style', 'font-size:14px;color:#4b5563;margin:0 0 16px;');
             var input = document.createElement('input');
             input.type = 'text';
@@ -132,23 +149,40 @@
             function requestCode() {
                 if (busy) return;
                 setBusy(true);
-                msg.textContent = '';
+                // 送信中はエラー色にせず、状態だけを中立に示す。
+                msg.style.color = '#4b5563';
+                msg.textContent = '確認コードを送信中…';
                 callGas(user, { action: 'mfaRequest', mfaToken: token() || undefined })
                     .then(function (data) {
                         if (data && data.ok) {
+                            desc.textContent = '登録メールアドレスに6桁の確認コードを' +
+                                '送りました。10分以内に入力してください。';
                             msg.style.color = '#047857';
                             msg.textContent = data.alreadyVerified
                                 ? '確認済みです。' : 'コードを送信しました。';
                             if (data.alreadyVerified) finish(true);
+                        } else if (data && data.reason === 'too_soon') {
+                            // 直前に送信済み。失敗ではなく案内として出す。
+                            desc.textContent = '登録メールアドレスに6桁の確認コードを' +
+                                '送りました。10分以内に入力してください。';
+                            msg.style.color = '#4b5563';
+                            msg.textContent = '確認コードは送信済みです。' +
+                                (data.retryAfterSec
+                                    ? '再送はあと約' + data.retryAfterSec + '秒お待ちください。'
+                                    : '再送は少し待ってからお試しください。');
                         } else {
+                            desc.textContent = '確認コードを送信できませんでした。';
                             msg.style.color = '#b91c1c';
-                            msg.textContent = REASON_MESSAGES[data && data.reason] ||
-                                '送信に失敗しました。';
+                            msg.textContent = SEND_REASON_MESSAGES[data && data.reason] ||
+                                '確認コードの送信に失敗しました。' +
+                                '「コードを再送」をお試しください。';
                         }
                     })
                     .catch(function () {
+                        desc.textContent = '確認コードを送信できませんでした。';
                         msg.style.color = '#b91c1c';
-                        msg.textContent = '通信に失敗しました。接続を確認してください。';
+                        msg.textContent = '通信に失敗したため送信できませんでした。' +
+                            '接続を確認して「コードを再送」をお試しください。';
                     })
                     .then(function () { setBusy(false); });
             }
