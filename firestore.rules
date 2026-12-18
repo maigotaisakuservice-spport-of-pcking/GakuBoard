@@ -2146,8 +2146,7 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 && ('role' in resource.data) && resource.data.role == 'student'
 && docUserInMyClass()
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['attendanceNumber'])
-&& optEncAttendanceNumber(request.resource.data)))
-));
+&& optEncAttendanceNumber(request.resource.data))));
 // delete: super_admin、または同テナントの tenant_admin（super_admin 文書は除く）。自己削除は不可。
 // ※ Firestore 文書の削除だけでは Auth アカウントは消えない。退会処理は別途 Auth 側の削除が必要。
 // v3.7: school_admin (自校の student / teacher のみ。update の条件と揃える) を追加。
