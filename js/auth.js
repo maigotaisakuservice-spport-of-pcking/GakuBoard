@@ -450,6 +450,34 @@ var PARENT_ACCOUNT_CLOSED_MESSAGE = '保護者アカウントは終了しまし�
 // 各画面（ログイン後の振り分け・GAKU-Talk・プレビュー等）はこの判定を共用し、
 // 画面ごとに条件を書き分けないこと。
 var GB_ALLOWED_ROLES = ['super_admin', 'tenant_admin', 'school_admin', 'teacher', 'student'];
+var GB_ADMIN_ROLES = ['super_admin', 'tenant_admin', 'school_admin'];
+
+// 管理者 MFA を保証する。admin-mfa.js を読み込んでいない画面でも
+// 素通りしないよう、未読込なら動的に読み込んでから判定する
+// (2026-12-18: HTML 側の script タグ未push で MFA が出なかった)。
+// 読み込み自体に失敗したら管理画面へ進ませない (false)。
+var _adminMfaLoadPromise = null;
+function ensureAdminMfa(user, profile) {
+    if (!profile || GB_ADMIN_ROLES.indexOf(profile.role) === -1) {
+        return Promise.resolve(true);
+    }
+    if (window.AdminMfa) return window.AdminMfa.ensure(user, profile);
+    if (!_adminMfaLoadPromise) {
+        _adminMfaLoadPromise = new Promise(function (resolve, reject) {
+            var s = document.createElement('script');
+            s.src = 'js/admin-mfa.js';
+            s.onload = resolve;
+            s.onerror = reject;
+            document.head.appendChild(s);
+        });
+    }
+    return _adminMfaLoadPromise.then(function () {
+        return window.AdminMfa ? window.AdminMfa.ensure(user, profile) : false;
+    }).catch(function (e) {
+        console.error('admin-mfa.js load failed:', e);
+        return false;
+    });
+}
 function checkProfileAccess(profile) {
     if (!profile) return 'プロフィールが見つかりませんでした。学校の管理者に連絡してください。';
     if (profile.locked === true) return LOCKED_MESSAGE;
@@ -897,8 +925,8 @@ async function redirectBasedOnRole(deleteUninvited) {
         }
 
         // 管理者 MFA: メール確認コード通過前は管理画面へ進ませない
-        if (window.AdminMfa && window.AdminMfa.isAdminRole(userData.role)) {
-            var mfaOk = await window.AdminMfa.ensure(user, userData);
+        if (GB_ADMIN_ROLES.indexOf(userData.role) !== -1) {
+            var mfaOk = await ensureAdminMfa(user, userData);
             if (!mfaOk) {
                 await forceSignOutWithCleanup('管理者ログイン確認をキャンセルしました。');
                 return;
@@ -1111,6 +1139,15 @@ async function handleLogout() {
                     await forceSignOutWithCleanup(blockReason);
                     return;
                 }
+                // 管理画面への直接アクセスでも MFA を必須にする
+                // (鍵キャッシュがあると下の鍵取得経路を通らず素通りするため)
+                if (profile && /(tenant-admin|school-admin|super-admin)\.html$/.test(window.location.pathname)) {
+                    var mfaOk2 = await ensureAdminMfa(user, profile);
+                    if (!mfaOk2) {
+                        await forceSignOutWithCleanup('管理者ログイン確認をキャンセルしました。');
+                        return;
+                    }
+                }
                 // 暗号化プロフィールなのに鍵が無い場合 (ログイン画面を経由しない
                 // 直接アクセス・別タブ・セッション復元では sessionStorage に鍵が無い)
                 // 鍵を取り直し、取れたら1回だけ再読み込みして全画面を復号表示にする。
@@ -1122,9 +1159,7 @@ async function handleLogout() {
                         ((Array.isArray(profile.affiliations) && profile.affiliations[0]) || {}).tenantId;
                     if (tid) window.FieldCrypto.setCurrentTenant(tid);
                     if (!window.FieldCrypto.hasKey(tid)) {
-                        if (window.AdminMfa && window.AdminMfa.isAdminRole(profile.role)) {
-                            await window.AdminMfa.ensure(user, profile);
-                        }
+                        await ensureAdminMfa(user, profile);
                         var got = await window.FieldCrypto.ensureKey(user, tid);
                         if (got && !sessionStorage.getItem(reloadFlag)) {
                             sessionStorage.setItem(reloadFlag, '1');

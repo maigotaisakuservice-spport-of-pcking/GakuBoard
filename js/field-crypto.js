@@ -417,7 +417,12 @@
         createKey: createKey,
         setKey: setKey,
         clearKeys: clearKeys,
-        hasKey: function (tenantId) { return !!(keys[tenantId] || (currentTenantId && keys[currentTenantId])); },
+        hasKey: function (tenantId) {
+            // tenantId 指定時はそのテナントの鍵があるかだけを見る
+            // (現在テナントの鍵で代用すると他テナント分を取りに行かなくなる)
+            return tenantId ? !!keys[tenantId]
+                : !!(currentTenantId && keys[currentTenantId]);
+        },
         hasAnyKey: function () { return Object.keys(keys).length > 0; },
         lastKeyError: function () { return lastKeyError; },
         setCurrentTenant: function (tenantId) { currentTenantId = tenantId; },

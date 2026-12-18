@@ -14,7 +14,8 @@
     <script src="js/firebase-config.js"></script>
     <script src="js/field-crypto.js"></script>
     <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js"></script> <!-- For logout -->
+    <script src="js/auth.js"></script>
+    <script src="js/admin-mfa.js"></script> <!-- For logout -->
     <script src="js/admin-utils.js"></script> <!-- Admin Utils -->
 
 </head>
@@ -714,6 +715,23 @@
                 return;
             }
             if (gen !== supportTicketsLoadGen) return;
+            // チケット本文は送信元テナントの鍵で暗号化されている。
+            // super_admin は所属テナントが無いため、鍵未取得だと enc:v2 のまま出る。
+            // 表示前に各テナントの鍵を取得し、取れたら読み直して復号表示にする。
+            if (window.FieldCrypto && auth.currentUser && !snap.empty) {
+                const tenantIds = [...new Set(snap.docs.map(d => (d.data() || {}).tenantId).filter(Boolean))];
+                const missing = tenantIds.filter(tid => !window.FieldCrypto.hasKey(tid));
+                if (missing.length) {
+                    const results = await Promise.all(missing.map(tid =>
+                        window.FieldCrypto.ensureKey(auth.currentUser, tid).catch(() => false)));
+                    if (gen !== supportTicketsLoadGen) return;
+                    if (results.some(Boolean)) {
+                        snap = await db.collection('supportTickets')
+                            .orderBy('createdAt', 'desc').limit(50).get();
+                        if (gen !== supportTicketsLoadGen) return;
+                    }
+                }
+            }
             list.innerHTML = '';
             if (snap.empty) {
                 list.innerHTML = '<p class="text-gray-500">チケットはありません。</p>';
