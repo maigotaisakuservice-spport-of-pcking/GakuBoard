@@ -528,9 +528,25 @@ function buildProfileData(user, invite, name) {
     return profile;
 }
 
-// プロフィールを作成し、招待を消費（削除）する
+// プロフィールを作成し、招待を消費（削除）する。
+// 作成前に招待先テナントの鍵を取得する (GAS はプロフィール作成前でも
+// メール確認済み招待本人に鍵を渡す)。鍵が取れなければ平文プロフィールを
+// 作らずに失敗させる (fail-closed。招待は消費しないので再試行できる)。
 async function createProfileFromInvite(user, invite, name) {
     var profile = buildProfileData(user, invite, name);
+    if (!window.FieldCrypto) {
+        throw new Error('暗号化モジュールを読み込めないため登録できません。再読み込みしてください。');
+    }
+    if (GB_ADMIN_ROLES.indexOf(invite.role) !== -1) {
+        var mfaOk = await ensureAdminMfa(user, { role: invite.role });
+        if (!mfaOk) throw new Error('管理者ログイン確認をキャンセルしました。');
+    }
+    if (profile.tenantId) window.FieldCrypto.setCurrentTenant(profile.tenantId);
+    var gotKey = await window.FieldCrypto.ensureKey(user, profile.tenantId);
+    if (!gotKey) {
+        throw new Error('暗号化キーを取得できないため登録できません。' +
+            '管理者にテナント鍵の発行を依頼してから、再度ログインしてください。');
+    }
     await db.collection('users').doc(user.uid).set(profile);
     try {
         await db.collection('whitelist').doc(user.email).delete();
@@ -606,6 +622,10 @@ async function syncPublicProfile(user, profile, schoolIdOverride) {
         if (!user || !profile || !profile.role) return;
         var aff0 = (Array.isArray(profile.affiliations) && profile.affiliations[0]) || {};
         var schoolId = schoolIdOverride || profile.schoolId || aff0.schoolId || null;
+        // publicProfiles 文書自体は tenantId を持たないため、暗号化に使う
+        // テナントを明示する (鍵なし平文保存を防ぐ)。
+        var tenantId = profile.tenantId || aff0.tenantId || null;
+        if (tenantId && window.FieldCrypto) window.FieldCrypto.setCurrentTenant(tenantId);
         await db.collection('publicProfiles').doc(user.uid).set({
             name: profile.name || user.displayName || '',
             role: profile.role,
@@ -939,12 +959,18 @@ async function redirectBasedOnRole(deleteUninvited) {
                 var tenantIdForKey = userData.tenantId ||
                     ((Array.isArray(userData.affiliations) && userData.affiliations[0]) || {}).tenantId;
                 if (tenantIdForKey) window.FieldCrypto.setCurrentTenant(tenantIdForKey);
-                var gotKey = await window.FieldCrypto.ensureKey(user, tenantIdForKey);
+                // super_admin は所属テナントが無いため全テナント鍵を一括取得する
+                // (横断閲覧で enc:v2 のまま表示されるのを防ぐ)。
+                var gotKey = userData.role === 'super_admin'
+                    ? (await window.FieldCrypto.ensureAllKeys(user)).ok
+                    : await window.FieldCrypto.ensureKey(user, tenantIdForKey);
                 if (!gotKey && window.FieldCrypto.isEncryptedValue(userData.name)) {
                     // 暗号化済みプロフィールなのに鍵が取れないと表示名が enc:v2 のままになる。
                     // GAS の一時的な失敗に備えて1回だけ再試行する。
                     await new Promise(function (r) { setTimeout(r, 1000); });
-                    gotKey = await window.FieldCrypto.ensureKey(user, tenantIdForKey);
+                    gotKey = userData.role === 'super_admin'
+                        ? (await window.FieldCrypto.ensureAllKeys(user)).ok
+                        : await window.FieldCrypto.ensureKey(user, tenantIdForKey);
                     if (!gotKey) console.warn('FieldCrypto: encrypted profile but no key:', window.FieldCrypto.lastKeyError());
                 }
                 if (gotKey) {
@@ -1145,6 +1171,18 @@ async function handleLogout() {
                     var mfaOk2 = await ensureAdminMfa(user, profile);
                     if (!mfaOk2) {
                         await forceSignOutWithCleanup('管理者ログイン確認をキャンセルしました。');
+                        return;
+                    }
+                }
+                // super_admin 直接アクセス: 全テナント鍵を取り、描画済みの
+                // enc:v2 表示を直すため新規取得時のみ1回だけ再読み込みする。
+                if (profile && profile.role === 'super_admin' && window.FieldCrypto) {
+                    await ensureAdminMfa(user, profile);
+                    var allRes = await window.FieldCrypto.ensureAllKeys(user);
+                    var allFlag = 'gb-allkeys-reload:' + user.uid;
+                    if (allRes.ok && allRes.newly > 0 && !sessionStorage.getItem(allFlag)) {
+                        sessionStorage.setItem(allFlag, '1');
+                        window.location.reload();
                         return;
                     }
                 }

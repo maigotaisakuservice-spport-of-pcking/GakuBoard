@@ -281,8 +281,13 @@
                             var tid = p.tenantId ||
                                 ((Array.isArray(p.affiliations) && p.affiliations[0]) || {}).tenantId;
                             if (tid) window.FieldCrypto.setCurrentTenant(tid);
-                            var wasEncrypted = window.FieldCrypto.isEncryptedValue(p.name);
-                            return window.FieldCrypto.ensureKey(user, tid).then(function (got) {
+                            var wasEncrypted = window.FieldCrypto.isEncryptedValue(p.name) ||
+                                p.role === 'super_admin';
+                            var keyPromise = p.role === 'super_admin'
+                                ? window.FieldCrypto.ensureAllKeys(user)
+                                    .then(function (r) { return r.ok && r.newly > 0; })
+                                : window.FieldCrypto.ensureKey(user, tid);
+                            return keyPromise.then(function (got) {
                                 // 鍵取得前に描画された enc:v2 表示を直すため1回だけ再読み込み
                                 var flag = 'gb-key-reload:' + user.uid;
                                 if (got && wasEncrypted && !sessionStorage.getItem(flag)) {

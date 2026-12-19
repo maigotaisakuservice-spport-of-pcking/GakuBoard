@@ -10,8 +10,9 @@
 // 鍵は GAS (tenant-key) が保管し、ログイン後に ID トークン検証のうえ
 // 所属テナントの鍵だけを受け取る。鍵は sessionStorage にキャッシュし
 // (タブを閉じれば消える)、ログアウト時に消去する。
-// 鍵が未作成のテナント (super_admin が未発行) では平文のまま動作する
-// (移行期間。発行後は書き込みから順次暗号化される)。
+// 鍵が未作成・取得できない場合は、暗号化対象フィールドを含む書き込みを
+// 拒否する (fail-closed)。平文で保存して後から暗号化する運用はしない。
+// 対象フィールドを含まない更新・削除・既に暗号文の値の再保存は止めない。
 //
 // Firestore ファサード (js/firebase-init.js) が読み書き時に自動で
 // 暗号化/復号するため、各画面のコードは平文のまま扱える。
@@ -32,18 +33,46 @@
     // サブコレクションは末尾のコレクション名で判定する。
     // ---------------------------------------------------------------
     var ENCRYPTED_FIELDS = {
-        users: ['name', 'kana', 'email', 'attendanceNumber'],
-        publicProfiles: ['name'],
-        daily_records: ['studentName', 'mood', 'temperature', 'comment', 'handlingNote'],
-        attendance: ['studentName', 'reason'],
-        messages: ['text', 'senderName', 'replyTo', 'mentionNames'],
-        submissions: ['studentName', 'comment', 'feedback'],
-        scores: ['studentName', 'comment'],
+        users: ['name', 'displayName', 'kana', 'email', 'attendanceNumber', 'gakutalkBookmarks'],
+        publicProfiles: ['name', 'displayName', 'email'],
+        daily_records: ['studentName', 'mood', 'temperature', 'comment', 'handlingNote', 'handledByName', 'symptoms', 'note'],
+        attendance: ['studentName', 'reason', 'note', 'comment'],
+        messages: ['text', 'senderName', 'senderEmail', 'replyTo', 'mentionNames', 'attachments', 'audioData', 'pollOptions', 'pollVotes'],
+        submissions: ['studentName', 'comment', 'feedback', 'url', 'fileName', 'content', 'answer'],
+        scores: ['studentName', 'comment', 'feedback', 'score', 'maxScore', 'answers'],
         quizAnswers: ['studentName', 'answers', 'comment'],
-        supportTickets: ['subject', 'body', 'email'],
-        channels: ['memberNames'],
-        dmIndex: ['partnerName'],
-        channelIndex: ['partnerName']
+        supportTickets: ['subject', 'body', 'email', 'name', 'senderName'],
+        channels: ['name', 'topic', 'description', 'memberNames'],
+        dmIndex: ['partnerName', 'lastMessage'],
+        channelIndex: ['partnerName', 'channelName', 'lastMessage'],
+        announcements: ['title', 'body', 'content', 'authorName', 'createdByName', 'senderName'],
+        emergencyAnnouncements: ['title', 'body', 'content', 'authorName', 'createdByName'],
+        auditLogs: ['actorName', 'targetName', 'targetId', 'detail', 'details', 'description', 'email'],
+        whitelist: ['email', 'name', 'displayName'],
+        assignments: ['title', 'description', 'instructions', 'content', 'authorName', 'createdByName'],
+        quizzes: ['title', 'description', 'questions', 'publishedAnswers', 'authorName', 'createdByName'],
+        key: ['answers'],
+        quizKeys: ['answers', 'correctAnswers', 'explanations'],
+        surveys: ['title', 'description', 'questions', 'options', 'authorName'],
+        responses: ['answers', 'choice', 'comment', 'name', 'studentName', 'respondentName'],
+        materials: ['title', 'description', 'url', 'fileName', 'authorName'],
+        schoolEvents: ['title', 'description', 'location', 'note'],
+        events: ['title', 'description', 'location', 'note'],
+        meetings: ['title', 'hostName', 'endedByName', 'createdByName', 'description'],
+        participants: ['name', 'displayName', 'caption', 'email'],
+        classes: ['homeroomTeacherName'],
+        schools: ['address', 'phone'],
+        tenants: ['contactName', 'contactEmail'],
+        portal_links: ['title', 'url', 'description'],
+        active_boards: ['title', 'name', 'boardName', 'ownerName', 'content'],
+        activities: ['title', 'description', 'studentName', 'comment', 'content'],
+        confirmations: ['name', 'studentName', 'comment'],
+        reads: ['name', 'userName', 'studentName'],
+        parentMessages: ['body', 'text', 'senderName', 'fromName', 'studentName'],
+        class_posts: ['title', 'body', 'content', 'authorName', 'createdByName'],
+        posts: ['title', 'body', 'content', 'authorName', 'createdByName'],
+        scheduleOverrides: ['title', 'note', 'description', 'subjectName', 'periods'],
+        timetable: ['subjectName', 'note', 'teacherName']
     };
 
     function fieldsForPath(path) {
@@ -309,6 +338,45 @@
         });
     }
 
+    // super_admin 用: 全テナントの鍵を一括取得する (GAS getAllKeys)。
+    // 横断閲覧 (サポートチケット・テナント管理者一覧等) で enc:v2 のまま
+    // 表示されるのを防ぐ。戻り値 { ok, count, newly, missing, corrupt }。
+    var allKeysPromise = null;
+    function ensureAllKeys(user) {
+        if (allKeysPromise) return allKeysPromise;
+        if (!GAS_URL || !user || typeof user.getIdToken !== 'function') {
+            return Promise.resolve({ ok: false, count: 0, newly: 0, missing: [], corrupt: [] });
+        }
+        allKeysPromise = user.getIdToken().then(function (idToken) {
+            return fetch(GAS_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({ action: 'getAllKeys', idToken: idToken,
+                    mfaToken: (window.AdminMfa && window.AdminMfa.token()) || undefined })
+            });
+        }).then(function (res) { return res.json(); }).then(function (data) {
+            if (!data || !data.ok || !data.keys || typeof data.keys !== 'object') {
+                lastKeyError = (data && (data.reason || data.detail)) || 'unknown';
+                console.warn('FieldCrypto getAllKeys failed:', lastKeyError);
+                allKeysPromise = null; // MFA 通過後などに再試行できるようにする
+                return { ok: false, count: 0, newly: 0, missing: [], corrupt: [] };
+            }
+            var newly = 0;
+            Object.keys(data.keys).forEach(function (tid) {
+                if (!keys[tid]) newly++;
+                try { setKey(tid, data.keys[tid]); } catch (e) { /* 壊れた鍵は GAS 側で除外済み */ }
+            });
+            return { ok: true, count: Object.keys(data.keys).length, newly: newly,
+                missing: data.missing || [], corrupt: data.corrupt || [] };
+        }).catch(function (e) {
+            lastKeyError = String(e && e.message || e);
+            console.warn('FieldCrypto getAllKeys error:', lastKeyError);
+            allKeysPromise = null;
+            return { ok: false, count: 0, newly: 0, missing: [], corrupt: [] };
+        });
+        return allKeysPromise;
+    }
+
     // super_admin 用: テナント鍵を新規発行する
     function createKey(user, tenantId) {
         if (!GAS_URL) return Promise.reject(new Error('tenant-key GAS URL 未設定'));
@@ -326,6 +394,7 @@
 
     function clearKeys() {
         keys = {};
+        allKeysPromise = null;
         currentTenantId = null;
         try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
     }
@@ -336,8 +405,14 @@
     function encryptValue(tenantId, path, field, value) {
         if (value === null || value === undefined) return value;
         if (isEncryptedValue(value)) return value;
-        var key = keys[tenantId] || (currentTenantId && keys[currentTenantId]);
-        if (!key) return value; // 鍵未発行テナントは平文 (移行期間)
+        var key = tenantId ? keys[tenantId] : (currentTenantId && keys[currentTenantId]);
+        if (!key) {
+            // fail-closed: 平文のまま保存しない。呼び出し側の書き込みを失敗させる。
+            var err = new Error('暗号化キーを取得できないため保存できません。' +
+                '再ログインするか、管理者にテナント鍵の発行を依頼してください。');
+            err.code = 'field-crypto/no-key';
+            throw err;
+        }
         var isString = typeof value === 'string';
         var plain = encoder.encode(isString ? value : JSON.stringify(value));
         var iv = new Uint8Array(12);
@@ -394,7 +469,7 @@
             var f = fields[i];
             if (!(f in data)) continue;
             var v = data[f];
-            if (v === null || v === undefined) continue;
+            if (v === null || v === undefined || v === '') continue;
             // Firestore センチネル (serverTimestamp 等) は触らない
             if (typeof v === 'object' && v !== null && !Array.isArray(v) &&
                 Object.prototype.toString.call(v) !== '[object Object]') continue;
@@ -414,6 +489,7 @@
         ENCRYPTED_FIELDS: ENCRYPTED_FIELDS,
         isEncryptedValue: isEncryptedValue,
         ensureKey: ensureKey,
+        ensureAllKeys: ensureAllKeys,
         createKey: createKey,
         setKey: setKey,
         clearKeys: clearKeys,

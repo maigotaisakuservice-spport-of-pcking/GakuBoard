@@ -79,6 +79,24 @@ function generatePassword(length = 12) {
  * @param {object} additionalData - { tenantId, schoolId, classId, etc. }
  */
 async function createAccountDirectly(primaryDb, email, password, displayName, role, additionalData) {
+    // プロフィールを平文で作らないため、Auth アカウント作成前に
+    // 対象テナントの鍵を取得する。取れなければ何も作らずに失敗させる。
+    const targetTenantId = additionalData && additionalData.tenantId;
+    if (!targetTenantId) {
+        throw new Error('所属テナントが指定されていないためアカウントを作成できません。');
+    }
+    if (!window.FieldCrypto) {
+        throw new Error('暗号化モジュールを読み込めないためアカウントを作成できません。再読み込みしてください。');
+    }
+    window.FieldCrypto.setCurrentTenant(targetTenantId);
+    const currentAdmin = (typeof auth !== 'undefined' && auth.currentUser) || null;
+    const gotKey = currentAdmin
+        ? await window.FieldCrypto.ensureKey(currentAdmin, targetTenantId)
+        : window.FieldCrypto.hasKey(targetTenantId);
+    if (!gotKey) {
+        throw new Error('暗号化キーを取得できないためアカウントを作成できません。' +
+            'テナント鍵が発行されているか確認してください。');
+    }
     // 1. Initialize Secondary App
     const secondaryAppName = "secondaryApp-" + new Date().getTime();
     const secondaryApp = firebase.initializeApp(firebaseConfig, secondaryAppName);

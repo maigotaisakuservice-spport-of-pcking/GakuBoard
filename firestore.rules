@@ -1318,7 +1318,7 @@ return amTeacherOfClass(classId)
 // 文字列フィールドが存在する場合は上限内か
 function optStrMax(data, name, maxLen) {
 return !(name in data) || data[name] == null
-|| ((data[name] is string) && data[name].size() <= maxLen);
+|| ((data[name] is string) && (isEncValue(data[name]) ? data[name].size() <= maxLen * 4 + 256 : data[name].size() <= maxLen));
 }
 
 // createdBy が本人か (なりすまし・編集権限移転防止)
@@ -2438,11 +2438,11 @@ allow read: if isSuperAdmin() || (!isBlocked() && ((docTenantIsMine()
 || docClassReadable()));
 allow create: if isSuperAdmin() || (!isBlocked() && (contentAffiliationValid()
 && (!('title' in request.resource.data)
-|| (request.resource.data.title is string && request.resource.data.title.size() <= 500))
+|| (request.resource.data.title is string && request.resource.data.title.size() <= 500 * 4 + 256))
 && (!('body' in request.resource.data)
-|| (request.resource.data.body is string && request.resource.data.body.size() <= 10000))
+|| (request.resource.data.body is string && request.resource.data.body.size() <= 10000 * 4 + 256))
 && (!('description' in request.resource.data)
-|| (request.resource.data.description is string && request.resource.data.description.size() <= 10000))));
+|| (request.resource.data.description is string && request.resource.data.description.size() <= 10000 * 4 + 256))));
 // v3.18 (H-3/M-7): 所属不変、作成者本人か学校管理者以上のみ
 allow update: if isSuperAdmin() || (!isBlocked() && (affiliationFieldsUnchanged()
 && creatorFieldsUnchanged() && contentTextValid(request.resource.data) && creatorOrAdmin()
@@ -2457,11 +2457,11 @@ match /materials/{materialId} {
 allow read: if isSuperAdmin() || (!isBlocked() && (docClassReadable() || (hasRole('tenant_admin') && docTenantIsMine())));
 allow create: if isSuperAdmin() || (!isBlocked() && (contentAffiliationValid()
 && (!('title' in request.resource.data)
-|| (request.resource.data.title is string && request.resource.data.title.size() <= 500))
+|| (request.resource.data.title is string && request.resource.data.title.size() <= 500 * 4 + 256))
 && (!('body' in request.resource.data)
-|| (request.resource.data.body is string && request.resource.data.body.size() <= 10000))
+|| (request.resource.data.body is string && request.resource.data.body.size() <= 10000 * 4 + 256))
 && (!('description' in request.resource.data)
-|| (request.resource.data.description is string && request.resource.data.description.size() <= 10000))));
+|| (request.resource.data.description is string && request.resource.data.description.size() <= 10000 * 4 + 256))));
 // v3.18 (H-3/M-7): 所属不変、作成者本人か学校管理者以上のみ
 allow update: if isSuperAdmin() || (!isBlocked() && (affiliationFieldsUnchanged()
 && creatorFieldsUnchanged() && contentTextValid(request.resource.data) && creatorOrAdmin()
@@ -2478,11 +2478,11 @@ match /assignments/{assignmentId} {
 allow read: if isSuperAdmin() || (!isBlocked() && (docClassReadable() || (hasRole('tenant_admin') && docTenantIsMine())));
 allow create: if isSuperAdmin() || (!isBlocked() && (contentAffiliationValid()
 && (!('title' in request.resource.data)
-|| (request.resource.data.title is string && request.resource.data.title.size() <= 500))
+|| (request.resource.data.title is string && request.resource.data.title.size() <= 500 * 4 + 256))
 && (!('body' in request.resource.data)
-|| (request.resource.data.body is string && request.resource.data.body.size() <= 10000))
+|| (request.resource.data.body is string && request.resource.data.body.size() <= 10000 * 4 + 256))
 && (!('description' in request.resource.data)
-|| (request.resource.data.description is string && request.resource.data.description.size() <= 10000))));
+|| (request.resource.data.description is string && request.resource.data.description.size() <= 10000 * 4 + 256))));
 // v3.18 (H-3/M-7): 所属不変、作成者本人か学校管理者以上のみ
 allow update: if isSuperAdmin() || (!isBlocked() && (affiliationFieldsUnchanged()
 && creatorFieldsUnchanged() && contentTextValid(request.resource.data) && creatorOrAdmin()
@@ -2553,11 +2553,11 @@ match /surveys/{surveyId} {
 allow read: if isSuperAdmin() || (!isBlocked() && (docClassReadable() || (hasRole('tenant_admin') && docTenantIsMine())));
 allow create: if isSuperAdmin() || (!isBlocked() && (contentAffiliationValid()
 && (!('title' in request.resource.data)
-|| (request.resource.data.title is string && request.resource.data.title.size() <= 500))
+|| (request.resource.data.title is string && request.resource.data.title.size() <= 500 * 4 + 256))
 && (!('body' in request.resource.data)
-|| (request.resource.data.body is string && request.resource.data.body.size() <= 10000))
+|| (request.resource.data.body is string && request.resource.data.body.size() <= 10000 * 4 + 256))
 && (!('description' in request.resource.data)
-|| (request.resource.data.description is string && request.resource.data.description.size() <= 10000))));
+|| (request.resource.data.description is string && request.resource.data.description.size() <= 10000 * 4 + 256))));
 // v3.18 (H-3/M-7): 所属不変、作成者本人か学校管理者以上のみ
 allow update: if isSuperAdmin() || (!isBlocked() && (affiliationFieldsUnchanged()
 && creatorFieldsUnchanged() && contentTextValid(request.resource.data) && creatorOrAdmin()
@@ -2618,8 +2618,8 @@ allow create: if isSuperAdmin() || (!isBlocked() && (((hasRole('teacher') || has
 && ('classId' in request.resource.data) && classSchoolIsMine(request.resource.data.classId)
 && (!hasRole('teacher') || amMemberOfClass(request.resource.data.classId))
 && creatorFieldsValidOnCreate()
-&& ('title' in request.resource.data) && (request.resource.data.title is string) && request.resource.data.title.size() <= 500
-&& ('questions' in request.resource.data) && (request.resource.data.questions is list) && request.resource.data.questions.size() > 0 && request.resource.data.questions.size() <= 200
+&& ('title' in request.resource.data) && (request.resource.data.title is string) && request.resource.data.title.size() <= 2256
+&& ('questions' in request.resource.data) && ((((request.resource.data.questions is list) && request.resource.data.questions.size() > 0 && request.resource.data.questions.size() <= 200) || (isEncValue(request.resource.data.questions) && request.resource.data.questions.size() <= 200000)) || (isEncValue(request.resource.data.questions) && request.resource.data.questions.size() <= 200000))
 && request.resource.data.keys().size() <= 40
 && (!('status' in request.resource.data) || request.resource.data.status == 'open')
 && (!('resultsPublished' in request.resource.data) || request.resource.data.resultsPublished == false)
@@ -2631,7 +2631,7 @@ allow update: if isSuperAdmin() || (!isBlocked() && (((docStaffClassScope() || c
 // publishedAnswers / resultsPublished / status 変更は従来どおり可)
 && contentTextValid(request.resource.data)
 && (!('questions' in request.resource.data)
-|| ((request.resource.data.questions is list) && request.resource.data.questions.size() > 0 && request.resource.data.questions.size() <= 200))
+|| (((request.resource.data.questions is list) && request.resource.data.questions.size() > 0 && request.resource.data.questions.size() <= 200) || (isEncValue(request.resource.data.questions) && request.resource.data.questions.size() <= 200000)))
 && (!('status' in request.resource.data) || request.resource.data.status in ['open', 'closed'])
 && (!('resultsPublished' in request.resource.data) || (request.resource.data.resultsPublished is bool))
 && (!('publishedAnswers' in request.resource.data)
@@ -2782,7 +2782,7 @@ allow create: if isSuperAdmin() || (!isBlocked() && (
 || ((request.resource.data.memberUids is list) && request.resource.data.memberUids.size() <= 200))
 && optEncMemberNames(request.resource.data, 200)))
 // GAKU-Talk 強化 (iii): DM の作成（メンバー2名・相手は同校）
-|| dmCreateIsValid(channelId));
+|| dmCreateIsValid(channelId)));
 // v3.18 (H-3/M-7): 所属と type は不変、作成者本人か学校管理者以上のみ
 // (memberRoles 等の表示情報更新は先生のまま可能。作成者フィールドの無い
 // 既存チャンネルは移行措置で自校の先生を許容)。
@@ -3080,9 +3080,9 @@ allow read: if isSuperAdmin() || (!isBlocked() && !hasRole('parent') && ((hasRol
 || docClassReadable()));
 allow create: if isSuperAdmin() || (!isBlocked() && (contentAffiliationValid()
 && (!('body' in request.resource.data)
-|| (request.resource.data.body is string && request.resource.data.body.size() <= 10000))
+|| (request.resource.data.body is string && request.resource.data.body.size() <= 10000 * 4 + 256))
 && (!('title' in request.resource.data)
-|| (request.resource.data.title is string && request.resource.data.title.size() <= 500))));
+|| (request.resource.data.title is string && request.resource.data.title.size() <= 500 * 4 + 256))));
 // v3.18 (H-3/M-7): 所属不変、作成者本人か学校管理者以上のみ
 allow update: if isSuperAdmin() || (!isBlocked() && (affiliationFieldsUnchanged()
 && creatorFieldsUnchanged() && contentTextValid(request.resource.data) && creatorOrAdmin()
@@ -3119,7 +3119,7 @@ allow create: if isSuperAdmin() || (!isBlocked() && (((hasRole('teacher') || has
 && creatorFieldsValidOnCreate()
 && ('createdBy' in request.resource.data) && request.resource.data.createdBy == request.auth.uid
 && optStrMax(request.resource.data, 'note', 10000)
-&& (request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 200)
+&& (request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 1056)
 && (request.resource.data.date is string && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
 && request.resource.data.keys().size() <= 30
 && (!('classId' in request.resource.data) || request.resource.data.classId == null || classSchoolIsMine(request.resource.data.classId))
@@ -3234,11 +3234,11 @@ match /mexcbt_assignments/{assignmentId} {
 allow read: if isSuperAdmin() || (!isBlocked() && (docClassReadable() || (hasRole('tenant_admin') && docTenantIsMine())));
 allow create: if isSuperAdmin() || (!isBlocked() && (affiliationValidNoCreator()
 && (!('title' in request.resource.data)
-|| (request.resource.data.title is string && request.resource.data.title.size() <= 500))
+|| (request.resource.data.title is string && request.resource.data.title.size() <= 500 * 4 + 256))
 && (!('body' in request.resource.data)
-|| (request.resource.data.body is string && request.resource.data.body.size() <= 10000))
+|| (request.resource.data.body is string && request.resource.data.body.size() <= 10000 * 4 + 256))
 && (!('description' in request.resource.data)
-|| (request.resource.data.description is string && request.resource.data.description.size() <= 10000))));
+|| (request.resource.data.description is string && request.resource.data.description.size() <= 10000 * 4 + 256))));
 // v3.18 (H-3/M-7): 所属不変、作成者本人か学校管理者以上のみ
 allow update: if isSuperAdmin() || (!isBlocked() && (affiliationFieldsUnchanged()
 && creatorFieldsUnchanged() && contentTextValid(request.resource.data) && creatorOrAdmin()

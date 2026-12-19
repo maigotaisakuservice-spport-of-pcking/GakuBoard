@@ -2846,8 +2846,8 @@ async function gtInviteByEmail(rawEmail) {
         return;
     }
     try {
-        const update = { memberUids: firebase.firestore.FieldValue.arrayUnion(target.uid) };
-        update['memberNames.' + target.uid] = target.name;
+        const update = { memberUids: firebase.firestore.FieldValue.arrayUnion(target.uid),
+            memberNames: Object.assign({}, (data.memberNames && typeof data.memberNames === 'object') ? data.memberNames : {}, { [target.uid]: target.name }) };
         await db.collection('channels').doc(currentChannelId).update(update);
         gtSetChannelIndex(target.uid, currentChannelId, data);
         data.memberUids = [...memberUids, target.uid];
@@ -2864,8 +2864,8 @@ async function gtRemoveMember(uid, name) {
     if (!data || !currentChannelId) return;
     if (!(await showConfirm(`${name} さんをこのチャネルの招待メンバーから外しますか？`))) return;
     try {
-        const update = { memberUids: firebase.firestore.FieldValue.arrayRemove(uid) };
-        update['memberNames.' + uid] = firebase.firestore.FieldValue.delete();
+        const mn = Object.assign({}, (data.memberNames && typeof data.memberNames === 'object') ? data.memberNames : {}); delete mn[uid];
+        const update = { memberUids: firebase.firestore.FieldValue.arrayRemove(uid), memberNames: mn };
         await db.collection('channels').doc(currentChannelId).update(update);
         gtDeleteChannelIndex(uid, currentChannelId);
         data.memberUids = (data.memberUids || []).filter(u => u !== uid);
@@ -2883,8 +2883,8 @@ async function gtLeaveChannel() {
     if (!(await showConfirm('このチャネルから退出しますか？再度参加するには招待が必要です。'))) return;
     const chanId = currentChannelId;
     try {
-        const update = { memberUids: firebase.firestore.FieldValue.arrayRemove(currentUser.uid) };
-        update['memberNames.' + currentUser.uid] = firebase.firestore.FieldValue.delete();
+        const mn2 = Object.assign({}, (data.memberNames && typeof data.memberNames === 'object') ? data.memberNames : {}); delete mn2[currentUser.uid];
+        const update = { memberUids: firebase.firestore.FieldValue.arrayRemove(currentUser.uid), memberNames: mn2 };
         await db.collection('channels').doc(chanId).update(update);
     } catch (e) {
         console.error(e);

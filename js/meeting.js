@@ -368,6 +368,8 @@ function syncOwnPublicProfile(schoolIdOverride) {
     try {
         if (!currentUser || !userData || !userData.role) return;
         const aff0 = (Array.isArray(userData.affiliations) && userData.affiliations[0]) || {};
+        const tenantId = userData.tenantId || aff0.tenantId || null;
+        if (tenantId && window.FieldCrypto) window.FieldCrypto.setCurrentTenant(tenantId);
         db.collection('publicProfiles').doc(currentUser.uid).set({
             name: userData.name || currentUser.displayName || '',
             role: userData.role,

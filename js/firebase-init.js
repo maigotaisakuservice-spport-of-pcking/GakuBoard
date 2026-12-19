@@ -108,7 +108,7 @@ function wrapDocSnapshot(modSnap, dbFacade) {
         ref: wrapDocRef(modSnap.ref, dbFacade),
         metadata: modSnap.metadata,
         data: (options) => fcDecrypt(modSnap.ref.path, modSnap.data(options)),
-        get: (fieldPath) => modSnap.get(fieldPath)
+        get: (fieldPath) => { const d = fcDecrypt(modSnap.ref.path, modSnap.data()); return d ? d[fieldPath] : modSnap.get(fieldPath); }
     };
 }
 
@@ -194,9 +194,14 @@ function wrapCollectionRef(modRef, dbFacade) {
     facade.doc = (id) =>
         wrapDocRef(id === undefined ? modDoc(modRef) : modDoc(modRef, id), dbFacade);
     facade.add = (data) => {
-        // 暗号化 AAD に文書パスを使うため ID を先に決めて set する
+        // 暗号化 AAD に文書パスを使うため ID を先に決めて set する。
+        // 鍵なし fail-closed の例外は同期 throw でなく rejected Promise にする
+        // (呼び出し側の await / .catch で通常の保存失敗として扱えるように)。
         const ref = modDoc(modRef);
-        return setDoc(ref, fcEncrypt(ref.path, data)).then(() => wrapDocRef(ref, dbFacade));
+        let encrypted;
+        try { encrypted = fcEncrypt(ref.path, data); }
+        catch (e) { return Promise.reject(e); }
+        return setDoc(ref, encrypted).then(() => wrapDocRef(ref, dbFacade));
     };
     return facade;
 }
@@ -215,9 +220,18 @@ function wrapDocRef(modRef, dbFacade) {
         collection: (name) => wrapCollectionRef(modCollection(modRef, name), dbFacade),
         get: (options) =>
             getDoc(modRef).then((snap) => wrapDocSnapshot(snap, dbFacade)),
-        set: (data, options) =>
-            options ? setDoc(modRef, fcEncrypt(modRef.path, data), options) : setDoc(modRef, fcEncrypt(modRef.path, data)),
-        update: (data) => updateDoc(modRef, fcEncrypt(modRef.path, data)),
+        set: (data, options) => {
+            let encrypted;
+            try { encrypted = fcEncrypt(modRef.path, data); }
+            catch (e) { return Promise.reject(e); }
+            return options ? setDoc(modRef, encrypted, options) : setDoc(modRef, encrypted);
+        },
+        update: (data) => {
+            let encrypted;
+            try { encrypted = fcEncrypt(modRef.path, data); }
+            catch (e) { return Promise.reject(e); }
+            return updateDoc(modRef, encrypted);
+        },
         delete: () => deleteDoc(modRef),
         onSnapshot: (...args) => {
             const { options, next, error } = normalizeSnapshotArgs(args);

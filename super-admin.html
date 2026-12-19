@@ -223,6 +223,30 @@
                         await showDialog('権限がありません');
                         window.location.href = 'login.html';
                     } else {
+                        // 横断閲覧の前に全テナント鍵を取得する (enc:v2 表示防止)。
+                        // MFA 未通過なら GAS が拒否するが、その場合は MFA ゲート側の
+                        // 通過後再読み込みで取り直す。
+                        if (window.FieldCrypto) {
+                            const allRes = await window.FieldCrypto.ensureAllKeys(user)
+                                .catch(() => null);
+                            // 鍵未発行テナントはここで発行する (平文運用を残さない)。
+                            if (allRes && allRes.ok && allRes.missing.length) {
+                                for (const tid of allRes.missing) {
+                                    const created = await window.FieldCrypto
+                                        .createKey(user, tid).catch(() => null);
+                                    if (created && created.ok) {
+                                        await window.FieldCrypto.ensureKey(user, tid)
+                                            .catch(() => false);
+                                    } else {
+                                        console.warn('tenant key issue failed:', tid,
+                                            created && created.reason);
+                                    }
+                                }
+                            }
+                            if (allRes && allRes.corrupt && allRes.corrupt.length) {
+                                console.warn('corrupt tenant keys:', allRes.corrupt);
+                            }
+                        }
                         loadTenants();
                         loadTenantAdmins();
                         loadSupportTickets();
@@ -326,6 +350,26 @@
                     name: tenantName,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
+
+                // 1.5 テナント鍵を発行してから管理者プロフィールを作る
+                // (鍵なしだとプロフィールが平文になるため fail-closed)。
+                // 発行に失敗したらテナント文書も戻して孤立させない。
+                try {
+                    if (!window.FieldCrypto || !auth.currentUser) {
+                        throw new Error('暗号化モジュールを読み込めません。再読み込みしてください。');
+                    }
+                    const created = await window.FieldCrypto.createKey(auth.currentUser, tenantRef.id);
+                    if (!created || !created.ok) {
+                        throw new Error('テナント鍵の発行に失敗しました (' +
+                            ((created && created.reason) || 'unknown') + ')。');
+                    }
+                    window.FieldCrypto.setCurrentTenant(tenantRef.id);
+                    const gotKey = await window.FieldCrypto.ensureKey(auth.currentUser, tenantRef.id);
+                    if (!gotKey) throw new Error('発行したテナント鍵を取得できませんでした。');
+                } catch (keyError) {
+                    try { await db.collection('tenants').doc(tenantRef.id).delete(); } catch (e) { /* 戻せなくても鍵発行失敗を優先して知らせる */ }
+                    throw keyError;
+                }
 
                 // 2. Create Admin User Directly
                 await createAccountDirectly(
@@ -719,17 +763,13 @@
             // super_admin は所属テナントが無いため、鍵未取得だと enc:v2 のまま出る。
             // 表示前に各テナントの鍵を取得し、取れたら読み直して復号表示にする。
             if (window.FieldCrypto && auth.currentUser && !snap.empty) {
-                const tenantIds = [...new Set(snap.docs.map(d => (d.data() || {}).tenantId).filter(Boolean))];
-                const missing = tenantIds.filter(tid => !window.FieldCrypto.hasKey(tid));
-                if (missing.length) {
-                    const results = await Promise.all(missing.map(tid =>
-                        window.FieldCrypto.ensureKey(auth.currentUser, tid).catch(() => false)));
+                const allRes = await window.FieldCrypto.ensureAllKeys(auth.currentUser)
+                    .catch(() => null);
+                if (gen !== supportTicketsLoadGen) return;
+                if (allRes && allRes.ok && allRes.newly > 0) {
+                    snap = await db.collection('supportTickets')
+                        .orderBy('createdAt', 'desc').limit(50).get();
                     if (gen !== supportTicketsLoadGen) return;
-                    if (results.some(Boolean)) {
-                        snap = await db.collection('supportTickets')
-                            .orderBy('createdAt', 'desc').limit(50).get();
-                        if (gen !== supportTicketsLoadGen) return;
-                    }
                 }
             }
             list.innerHTML = '';
