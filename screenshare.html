@@ -14,6 +14,8 @@
     <script src="js/firebase-config.js"></script>
     <script src="js/field-crypto.js"></script>
     <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/admin-mfa.js"></script>
+    <script src="js/key-guard.js"></script>
     <script src="js/escape.js"></script>
     <style>
         #fullscreen-viewer {
@@ -136,6 +138,17 @@
                 if (!['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin'].includes(profile.role)) {
                     await rejectScreenshareProfile('不明なロールです。管理者にお問い合わせください。');
                     return;
+                }
+                if (window.gbEnsureKey) {
+                    const keyOk = await window.gbEnsureKey(user, profile);
+                    if (!keyOk) {
+                        await rejectScreenshareProfile('暗号化キーを取得できないため入室できません。再ログインしてください。');
+                        return;
+                    }
+                    if (window.FieldCrypto && window.FieldCrypto.isEncryptedValue(profile.name)) {
+                        const freshDoc = await db.collection('users').doc(user.uid).get();
+                        if (freshDoc.exists) profile = freshDoc.data() || profile;
+                    }
                 }
                 userProfile = profile;
                 mode = (profile.role === 'teacher') ? 'teacher' : 'student';

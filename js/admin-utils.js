@@ -335,6 +335,15 @@ function gbCsvCell(v) {
 }
 
 function gbDownloadCsv(filename, rows) {
+    // 復号できていない暗号文をそのまま CSV に出さない
+    const hasEnc = rows.some(r => r.some(c =>
+        window.FieldCrypto && window.FieldCrypto.isEncryptedValue(c)));
+    if (hasEnc) {
+        const msg = '暗号化データを読み取れない項目があるため、CSV出力を中止しました。再ログインしてからお試しください。';
+        if (typeof window.showDialog === 'function') window.showDialog(msg);
+        else alert(msg);
+        return;
+    }
     const csv = '\uFEFF' + rows.map(r => r.map(gbCsvCell).join(',')).join('\r\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);

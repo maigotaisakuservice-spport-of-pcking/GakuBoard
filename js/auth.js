@@ -620,6 +620,9 @@ async function handleResendVerificationInner() {
 async function syncPublicProfile(user, profile, schoolIdOverride) {
     try {
         if (!user || !profile || !profile.role) return;
+        // 復号できていない氏名を別文書へコピーすると AAD 不一致で永久に
+        // 復号不能になるため、暗号文のままでは同期しない。
+        if (window.FieldCrypto && window.FieldCrypto.isEncryptedValue(profile.name)) return;
         var aff0 = (Array.isArray(profile.affiliations) && profile.affiliations[0]) || {};
         var schoolId = schoolIdOverride || profile.schoolId || aff0.schoolId || null;
         // publicProfiles 文書自体は tenantId を持たないため、暗号化に使う
@@ -971,7 +974,11 @@ async function redirectBasedOnRole(deleteUninvited) {
                     gotKey = userData.role === 'super_admin'
                         ? (await window.FieldCrypto.ensureAllKeys(user)).ok
                         : await window.FieldCrypto.ensureKey(user, tenantIdForKey);
-                    if (!gotKey) console.warn('FieldCrypto: encrypted profile but no key:', window.FieldCrypto.lastKeyError());
+                    if (!gotKey) {
+                        console.warn('FieldCrypto: encrypted profile but no key:', window.FieldCrypto.lastKeyError());
+                        await forceSignOutWithCleanup('暗号化キーを取得できないためログインできません。時間をおいて再度お試しください。解決しない場合は管理者に連絡してください。');
+                        return;
+                    }
                 }
                 if (gotKey) {
                     // 鍵取得前に読んだプロフィールは暗号文のままの可能性があるため読み直す
@@ -1050,8 +1057,8 @@ function deleteIndexedDbByName(name) {
 // （キー・IndexedDB の消去は行う）。
 async function clearLocalUserData(options) {
     var opts = options || {};
-    var userDataKeyPrefixes = ['gakutalk:', 'gtdraft:', 'gb-sos-last-sent:'];
-    var userDataExactKeys = ['gb-qa-role', 'gb-role', 'gb_role', 'gakuboard-role', 'userRole', 'role', '_gb_tk_v1', '_gb_mfa_v1'];
+    var userDataKeyPrefixes = ['gakutalk:', 'gtdraft:', 'gb-sos-last-sent:', 'gb-key-reload:', 'gb-allkeys-reload:'];
+    var userDataExactKeys = ['gb-qa-role', 'gb-role', 'gb_role', 'gakuboard-role', 'userRole', 'role', '_gb_tk_v1', '_gb_tk_tenant_v1', '_gb_mfa_v1'];
     if (window.FieldCrypto) window.FieldCrypto.clearKeys();
     if (window.AdminMfa) window.AdminMfa.clear();
     var isUserDataKey = function (k) {
@@ -1174,40 +1181,60 @@ async function handleLogout() {
                         return;
                     }
                 }
-                // super_admin 直接アクセス: 全テナント鍵を取り、描画済みの
-                // enc:v2 表示を直すため新規取得時のみ1回だけ再読み込みする。
-                if (profile && profile.role === 'super_admin' && window.FieldCrypto) {
-                    await ensureAdminMfa(user, profile);
-                    var allRes = await window.FieldCrypto.ensureAllKeys(user);
-                    var allFlag = 'gb-allkeys-reload:' + user.uid;
-                    if (allRes.ok && allRes.newly > 0 && !sessionStorage.getItem(allFlag)) {
-                        sessionStorage.setItem(allFlag, '1');
-                        window.location.reload();
-                        return;
-                    }
-                }
-                // 暗号化プロフィールなのに鍵が無い場合 (ログイン画面を経由しない
-                // 直接アクセス・別タブ・セッション復元では sessionStorage に鍵が無い)
-                // 鍵を取り直し、取れたら1回だけ再読み込みして全画面を復号表示にする。
-                // 管理者は MFA 通過後でないと GAS が鍵を渡さないため先に MFA を通す。
-                if (profile && window.FieldCrypto &&
-                    window.FieldCrypto.isEncryptedValue(profile.name)) {
-                    var reloadFlag = 'gb-key-reload:' + user.uid;
+                // 暗号化鍵の常時確保: 直接アクセス・別タブ・セッション復元では
+                // sessionStorage に鍵が無い。自分の氏名が平文でも他人の氏名・
+                // お知らせ・課題等は暗号化されているため、氏名の暗号化有無に
+                // かかわらず所属テナントの鍵を取り直す。管理者は MFA 通過後で
+                // ないと GAS が鍵を渡さないため先に MFA を通す (監査・年度更新・
+                // 行事・時間割など管理系画面でも同じ)。
+                if (profile && window.FieldCrypto) {
                     var tid = profile.tenantId ||
                         ((Array.isArray(profile.affiliations) && profile.affiliations[0]) || {}).tenantId;
                     if (tid) window.FieldCrypto.setCurrentTenant(tid);
-                    if (!window.FieldCrypto.hasKey(tid)) {
-                        await ensureAdminMfa(user, profile);
-                        var got = await window.FieldCrypto.ensureKey(user, tid);
-                        if (got && !sessionStorage.getItem(reloadFlag)) {
+                    var isAdmin = GB_ADMIN_ROLES.indexOf(profile.role) !== -1;
+                    if (isAdmin) {
+                        var mfaOk3 = await ensureAdminMfa(user, profile);
+                        if (!mfaOk3) {
+                            await forceSignOutWithCleanup('管理者ログイン確認をキャンセルしました。');
+                            return;
+                        }
+                    }
+                    var reloadFlag = 'gb-key-reload:' + user.uid;
+                    if (profile.role === 'super_admin') {
+                        var allRes = await window.FieldCrypto.ensureAllKeys(user);
+                        if (allRes.ok && allRes.newly > 0 && !sessionStorage.getItem(reloadFlag)) {
                             sessionStorage.setItem(reloadFlag, '1');
                             window.location.reload();
                             return;
                         }
-                        if (!got) console.warn('FieldCrypto: encrypted profile but no key:', window.FieldCrypto.lastKeyError());
+                        if (allRes.ok && allRes.newly === 0) {
+                            try { sessionStorage.removeItem(reloadFlag); } catch (e) { /* ignore */ }
+                        }
+                        if (!allRes.ok || (allRes.missing && allRes.missing.length) ||
+                            (allRes.corrupt && allRes.corrupt.length)) {
+                            console.warn('FieldCrypto: some tenant keys unavailable:',
+                                allRes.missing, allRes.corrupt, window.FieldCrypto.lastKeyError());
+                        }
+                    } else if (tid) {
+                        var hadKey = window.FieldCrypto.hasKey(tid);
+                        var got = hadKey || await window.FieldCrypto.ensureKey(user, tid);
+                        if (got && !hadKey && !sessionStorage.getItem(reloadFlag)) {
+                            // 鍵取得前に描画された enc:v2 表示を直すため1回だけ再読み込み
+                            sessionStorage.setItem(reloadFlag, '1');
+                            window.location.reload();
+                            return;
+                        }
+                        if (got && hadKey) {
+                            try { sessionStorage.removeItem(reloadFlag); } catch (e) { /* ignore */ }
+                        }
+                        if (!got) {
+                            console.warn('FieldCrypto: no key for tenant:', window.FieldCrypto.lastKeyError());
+                            if (window.FieldCrypto.isEncryptedValue(profile.name)) {
+                                await forceSignOutWithCleanup('暗号化キーを取得できないため表示できません。時間をおいて再度ログインしてください。');
+                                return;
+                            }
+                        }
                     }
-                } else {
-                    try { sessionStorage.removeItem('gb-key-reload:' + user.uid); } catch (e) { /* ignore */ }
                 }
             } catch (e) {
                 // 判定に失敗しても画面は止めない（通信復旧後の再読み込みで再判定される）

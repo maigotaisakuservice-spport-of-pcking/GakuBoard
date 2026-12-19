@@ -1451,7 +1451,7 @@
             const existingInvites = new Map();
             try {
                 const snap = await db.collection('whitelist').where('tenantId', '==', currentTenantId).get();
-                snap.forEach(doc => existingInvites.set((doc.data().email || doc.id || '').toLowerCase(), doc.data()));
+                snap.forEach(doc => existingInvites.set((doc.id || '').toLowerCase(), doc.data()));
             } catch (e) {
                 console.error(e);
                 showTenantCsvMessage('招待済み一覧の確認に失敗しました', false);
@@ -1648,10 +1648,8 @@
         async function hasOwnTenantInvite(email) {
             const snap = await db.collection('whitelist')
                 .where('tenantId', '==', currentTenantId)
-                .where('email', '==', email)
-                .limit(1)
                 .get();
-            return !snap.empty;
+            return snap.docs.some(doc => doc.id.toLowerCase() === email);
         }
 
         async function executeTenantCsvRows() {

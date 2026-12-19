@@ -74,7 +74,7 @@ h3{margin-top:0;color:var(--ink);font-size:1.12rem}
 .card:hover{transform:translateY(-4px);box-shadow:var(--shadow-md);border-color:#bfdbfe}
 .card:hover::before{opacity:1}
 .card p:last-child{margin-bottom:0}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:18px}
 .grid .card{margin:0}
 .grid .card h3{display:flex;align-items:center;gap:10px}
 .grid .card h3::before{content:"◆";display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:11px;font-size:.8rem;color:#fff;background:linear-gradient(135deg,var(--sky),var(--blue) 60%,var(--indigo));box-shadow:0 8px 18px rgba(29,78,216,.30)}
@@ -127,3 +127,6 @@ small{color:var(--muted)}
   *,*::before,*::after{animation:none!important;transition:none!important}
   html{scroll-behavior:auto}
 }
+
+input,select{max-width:100%;box-sizing:border-box}
+@media (forced-colors:active){.logo{background:none;color:CanvasText;-webkit-text-fill-color:CanvasText}}

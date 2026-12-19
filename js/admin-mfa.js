@@ -233,11 +233,22 @@
 
     // 管理者ロールなら MFA 通過を保証する。通過/対象外で true、
     // ログアウト選択で false。GAS 未設定時は塞がず true (移行期間)。
+    var ensurePromise = null;
     function ensure(user, profile) {
         if (!user || !profile || ADMIN_ROLES.indexOf(profile.role) === -1) {
             return Promise.resolve(true);
         }
         if (!GAS_URL) return Promise.resolve(true);
+        // auth.js 共通ブロックと本ファイルの直接アクセスゲートが同時に呼んでも
+        // オーバーレイとコード送信が二重にならないよう実行中Promiseを共有する。
+        if (ensurePromise) return ensurePromise;
+        ensurePromise = ensureInner(user, profile).then(function (ok) {
+            if (!ok) ensurePromise = null;
+            return ok;
+        }, function (e) { ensurePromise = null; throw e; });
+        return ensurePromise;
+    }
+    function ensureInner(user, profile) {
         var existing = loadSession(user.uid);
         var check = existing
             ? callGas(user, { action: 'mfaStatus', mfaToken: existing.token })

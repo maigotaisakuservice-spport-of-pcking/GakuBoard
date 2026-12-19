@@ -1956,7 +1956,8 @@ allow create, update: if isSuperAdmin() || (!isBlocked()
 && request.resource.data.keys().size() <= 20
 && optStrMax(request.resource.data, 'note', 5000)
 && (!('periods' in request.resource.data)
-|| ((request.resource.data.periods is list) && request.resource.data.periods.size() <= 20))
+|| ((request.resource.data.periods is list) && request.resource.data.periods.size() <= 20)
+|| (isEncValue(request.resource.data.periods) && request.resource.data.periods.size() <= 200000))
 && ((classDocExists(classId) && ('schoolId' in get(/databases/$(database)/documents/classes/$(classId)).data) && isSchoolAdminOf(get(/databases/$(database)/documents/classes/$(classId)).data.schoolId))
 || (hasRole('tenant_admin') && classTenantIsMine(classId))
 || amTeacherOfClass(classId)));
@@ -2032,7 +2033,7 @@ isSuperAdmin()
 || (request.auth.uid == userId
 && emailIsVerified()
 && hasInvite()
-&& ('email' in inviteData()) && inviteData().email == request.auth.token.email
+&& ('email' in inviteData()) && (inviteData().email == request.auth.token.email || isEncValue(inviteData().email))
 && ('role' in inviteData()) && inviteData().role in ['student', 'teacher']
 && ('tenantId' in inviteData()) && ('schoolId' in inviteData())
 // v3.21: expiresAt 付き招待は期限内のみ登録可 (無しの既存招待は従来どおり)
@@ -2312,7 +2313,7 @@ match /whitelist/{inviteId} {
 allow get: if isAuthenticated() && emailIsVerified() && ('email' in request.auth.token)
 && inviteId == request.auth.token.email;
 allow list: if !isBlocked() && (isAuthenticated() && (
-(emailIsVerified() && ('email' in resource.data) && ('email' in request.auth.token) && resource.data.email == request.auth.token.email)
+(emailIsVerified() && ('email' in resource.data) && ('email' in request.auth.token) && (resource.data.email == request.auth.token.email || isEncValue(resource.data.email)))
 || isSuperAdmin()
 || (hasRole('tenant_admin') && docTenantIsMine())
 || (hasRole('school_admin') && docSchoolIsMine())
@@ -2321,7 +2322,7 @@ allow list: if !isBlocked() && (isAuthenticated() && (
 // v3.18 (H-2/M-6): 招待対象は student / teacher のみ (保護者は廃止)。
 // schoolId の学校が自テナントであることを学校文書で照合する。
 allow create: if !isBlocked() && (hasUserDoc()
-&& ('email' in request.resource.data) && request.resource.data.email == inviteId
+&& ('email' in request.resource.data) && (request.resource.data.email == inviteId || isEncValue(request.resource.data.email))
 && ('role' in request.resource.data) && request.resource.data.role in ['student', 'teacher']
 && ('schoolId' in request.resource.data) && ('tenantId' in request.resource.data)
 && schoolTenantMatches(request.resource.data.schoolId, request.resource.data.tenantId)
@@ -2341,7 +2342,7 @@ isSuperAdmin()
 ));
 // v3.5 (A-3): update にも作成時と同じ書き込み側検証を課す。
 allow update: if !isBlocked() && (hasUserDoc()
-&& ('email' in request.resource.data) && request.resource.data.email == inviteId
+&& ('email' in request.resource.data) && (request.resource.data.email == inviteId || isEncValue(request.resource.data.email))
 && ('role' in request.resource.data) && request.resource.data.role in ['student', 'teacher']
 && ('schoolId' in request.resource.data) && ('tenantId' in request.resource.data)
 && schoolTenantMatches(request.resource.data.schoolId, request.resource.data.tenantId)
@@ -2364,7 +2365,7 @@ allow delete: if isSuperAdmin() || (!isBlocked() && ((hasRole('tenant_admin') &&
 || (hasRole('school_admin') && docSchoolIsMine())
 || (isAuthenticated() && emailIsVerified() && hasUserDoc()
 && ('email' in resource.data) && ('email' in request.auth.token)
-&& resource.data.email == request.auth.token.email)));
+&& (resource.data.email == request.auth.token.email || isEncValue(resource.data.email))));
 }
 
 // --- Daily Records（健康記録）---
@@ -2515,7 +2516,7 @@ allow create: if !isBlocked() && (hasUserDoc()
 && request.resource.data.keys().size() <= 30
 && optEncStrMax(request.resource.data, 'studentName', 200)
 && optEncStrMax(request.resource.data, 'comment', 10000)
-&& (!('url' in request.resource.data) || (request.resource.data.url is string && request.resource.data.url.size() <= 2000 && request.resource.data.url.matches('^https://.*'))));
+&& (!('url' in request.resource.data) || ((request.resource.data.url is string && ((isEncValue(request.resource.data.url) && request.resource.data.url.size() <= encCap(2000)) || (request.resource.data.url.size() <= 2000 && request.resource.data.url.matches('^https://.*')))))));
 allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && fieldUnchanged('studentId') && (
 // v3.21: 生徒本人の update は url / studentName / updatedAt のみ。
 // feedback / score / gradedBy / gradedAt 等の採点系フィールドは、
@@ -2526,7 +2527,7 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && fieldUnch
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['url', 'studentName', 'comment', 'updatedAt'])
 && optEncStrMax(request.resource.data, 'studentName', 200)
 && optEncStrMax(request.resource.data, 'comment', 10000)
-&& (!('url' in request.resource.data) || (request.resource.data.url is string && request.resource.data.url.size() <= 2000 && request.resource.data.url.matches('^https://.*'))))
+&& (!('url' in request.resource.data) || ((request.resource.data.url is string && ((isEncValue(request.resource.data.url) && request.resource.data.url.size() <= encCap(2000)) || (request.resource.data.url.size() <= 2000 && request.resource.data.url.matches('^https://.*')))))))
 || isSuperAdmin()
 // v3.21: 先生・管理者の採点更新は feedback / score / gradedBy / gradedAt /
 // updatedAt のみ、型・長さも検証する (正規フローは feedback のみ更新)。
@@ -2535,7 +2536,8 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && fieldUnch
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['feedback', 'score', 'gradedBy', 'gradedAt', 'updatedAt'])
 && optEncStrMax(request.resource.data, 'feedback', 2000)
 && (!('score' in request.resource.data) || request.resource.data.score == null
-|| ((request.resource.data.score is number) && request.resource.data.score >= 0 && request.resource.data.score <= 10000))
+|| ((request.resource.data.score is number) && request.resource.data.score >= 0 && request.resource.data.score <= 10000)
+|| (isEncValue(request.resource.data.score) && request.resource.data.score.size() <= 512))
 && (!('gradedBy' in request.resource.data) || request.resource.data.gradedBy == null
 || request.resource.data.gradedBy == request.auth.uid))
 ));
@@ -2635,7 +2637,8 @@ allow update: if isSuperAdmin() || (!isBlocked() && (((docStaffClassScope() || c
 && (!('status' in request.resource.data) || request.resource.data.status in ['open', 'closed'])
 && (!('resultsPublished' in request.resource.data) || (request.resource.data.resultsPublished is bool))
 && (!('publishedAnswers' in request.resource.data)
-|| ((request.resource.data.publishedAnswers is list) && request.resource.data.publishedAnswers.size() <= 200)))));
+|| ((request.resource.data.publishedAnswers is list) && request.resource.data.publishedAnswers.size() <= 200)
+|| (isEncValue(request.resource.data.publishedAnswers) && request.resource.data.publishedAnswers.size() <= 200000)))));
 allow delete: if isSuperAdmin() || (!isBlocked() && (((docStaffClassScope() || contentTeacherAllowed()) && creatorOrAdmin())));
 
 // 正解（answerKey）。read / write とも先生・学校管理者（所属校）と super_admin のみ。
@@ -2653,7 +2656,8 @@ allow create, update: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quiz
 || quizData(quizId).createdBy == request.auth.uid)
 && request.resource.data.keys().size() <= 10
 && (!('answers' in request.resource.data)
-|| ((request.resource.data.answers is list) && request.resource.data.answers.size() <= 200)))));
+|| ((request.resource.data.answers is list) && request.resource.data.answers.size() <= 200)
+|| (isEncValue(request.resource.data.answers) && request.resource.data.answers.size() <= 200000)))));
 allow delete: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quizId)
 && (staffClassScope(quizData(quizId))
 || quizCreatorInScope(quizData(quizId)))
@@ -2690,8 +2694,13 @@ allow create, update: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quiz
 && request.resource.data.keys().hasOnly(['score', 'gradedAt', 'studentId', 'maxScore', 'answers', 'updatedAt', 'comment', 'studentName'])
 && optEncStrMax(request.resource.data, 'comment', 2000)
 && optEncStrMax(request.resource.data, 'studentName', 200)
-&& ('score' in request.resource.data) && (request.resource.data.score is int)
-&& request.resource.data.score >= 0 && request.resource.data.score <= 10000)));
+&& ('score' in request.resource.data)
+&& (((request.resource.data.score is int) && request.resource.data.score >= 0 && request.resource.data.score <= 10000)
+|| (isEncValue(request.resource.data.score) && request.resource.data.score.size() <= 512))
+&& (!('maxScore' in request.resource.data) || request.resource.data.maxScore == null
+|| (request.resource.data.maxScore is number)
+|| (isEncValue(request.resource.data.maxScore) && request.resource.data.maxScore.size() <= 512))
+&& (!('answers' in request.resource.data) || reqEncAnswers(request.resource.data)))));
 allow delete: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quizId)
 && (staffClassScope(quizData(quizId))
 || quizCreatorInScope(quizData(quizId)))
@@ -2853,10 +2862,12 @@ allow create: if !isBlocked() && (hasUserDoc() && hasValidRole()
 && (!('reactions' in request.resource.data)
 || ((request.resource.data.reactions is map) && request.resource.data.reactions.size() == 0))
 && (!('pollVotes' in request.resource.data)
-|| ((request.resource.data.pollVotes is map) && request.resource.data.pollVotes.size() == 0))
+|| ((request.resource.data.pollVotes is map) && request.resource.data.pollVotes.size() == 0)
+|| (isEncValue(request.resource.data.pollVotes) && request.resource.data.pollVotes.size() <= 100000))
 && (!('type' in request.resource.data) || request.resource.data.type in ['poll', 'text', 'audio'])
 && (!('pollOptions' in request.resource.data)
-|| ((request.resource.data.pollOptions is list) && request.resource.data.pollOptions.size() <= 10))
+|| ((request.resource.data.pollOptions is list) && request.resource.data.pollOptions.size() <= 10)
+|| (isEncValue(request.resource.data.pollOptions) && request.resource.data.pollOptions.size() <= 20000))
 && (!('mentions' in request.resource.data)
 || ((request.resource.data.mentions is list) && request.resource.data.mentions.size() <= 50))
 && ('createdAt' in request.resource.data) && request.resource.data.createdAt == request.time
@@ -2868,7 +2879,7 @@ allow create: if !isBlocked() && (hasUserDoc() && hasValidRole()
 && (!('pinned' in request.resource.data) || request.resource.data.pinned != true
 || hasRole('teacher') || hasRole('school_admin') || isSuperAdmin())
 && (!('audioData' in request.resource.data)
-|| (request.resource.data.audioData is string && request.resource.data.audioData.size() < 800000))
+|| (request.resource.data.audioData is string && request.resource.data.audioData.size() < 1100000))
 && (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
 // v3.10: クラスをまたぐ招待メンバーも送信できる（senderId 本人限定等の
 // ガードは上の条件で従来どおり全員に効く）
@@ -2907,10 +2918,12 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc()
 && (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
 || channelInvitedMember(channelId))
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pollVotes'])
-&& ('pollVotes' in request.resource.data) && (request.resource.data.pollVotes is map)
+&& ('pollVotes' in request.resource.data)
+&& (((request.resource.data.pollVotes is map)
 && request.resource.data.pollVotes.diff(
 ('pollVotes' in resource.data) && (resource.data.pollVotes is map) ? resource.data.pollVotes : {}
-).affectedKeys().hasOnly([request.auth.uid]));
+).affectedKeys().hasOnly([request.auth.uid]))
+|| (isEncValue(request.resource.data.pollVotes) && request.resource.data.pollVotes.size() <= 100000)));
 allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc()
 && (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
 || channelInvitedMember(channelId))

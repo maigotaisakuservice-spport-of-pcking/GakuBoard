@@ -193,3 +193,29 @@ html.gb-font-xlarge .gb-dialog-message { font-size: 18px; }
         box-shadow: 0 0 40px rgba(0, 0, 0, 0.35);
     }
 }
+
+/* 2026-12-19 UI総点検: 長い文字列 (暗号文が残った場合含む) で崩れないように */
+body { overflow-wrap: anywhere; }
+td, th { overflow-wrap: anywhere; }
+.gb-header { flex-wrap: wrap; }
+.gb-header nav { flex-wrap: wrap; }
+.gb-dialog { max-height: 90vh; overflow-y: auto; }
+
+/* Tailwind 2.2.19 には任意値クラスが無いため、使用箇所分をここで定義する */
+.min-w-\[900px\] { min-width: 900px; }
+.min-w-\[600px\] { min-width: 600px; }
+.min-w-\[560px\] { min-width: 560px; }
+.min-w-\[12rem\] { min-width: 12rem; }
+.max-w-\[90vw\] { max-width: 90vw; }
+.max-h-\[90vh\] { max-height: 90vh; }
+.min-h-\[5\.5rem\] { min-height: 5.5rem; }
+.text-\[10px\] { font-size: 10px; }
+.text-\[11px\] { font-size: 11px; }
+.whitespace-no-wrap { white-space: nowrap; }
+
+/* モバイルで固定幅パネル/モーダルが画面を潰さないように */
+.w-96 { max-width: calc(100vw - 2rem); }
+@media (max-width: 640px) {
+    #chat-screen > aside { width: 10.5rem; flex: none; }
+    #participant-panel, #chat-panel { max-width: 85vw; }
+}

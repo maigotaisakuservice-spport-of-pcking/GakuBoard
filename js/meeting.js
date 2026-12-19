@@ -127,6 +127,18 @@ auth.onAuthStateChanged(async user => {
             await rejectMeetingProfile('不明なロールです。管理者にお問い合わせください。');
             return;
         }
+        // 別タブでは鍵キャッシュが無いため、描画・参加前に鍵を確保する
+        if (window.gbEnsureKey) {
+            var keyOk = await window.gbEnsureKey(user, userData);
+            if (!keyOk) {
+                await rejectMeetingProfile('暗号化キーを取得できないため入室できません。再ログインしてください。');
+                return;
+            }
+            if (window.FieldCrypto && window.FieldCrypto.isEncryptedValue(userData.name)) {
+                var fresh = await db.collection('users').doc(user.uid).get();
+                if (fresh.exists) userData = fresh.data() || userData;
+            }
+        }
         if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
         isTeacher = userData.role === 'teacher' || userData.role === 'school_admin' || userData.role === 'tenant_admin' || userData.role === 'super_admin';
         isCamOn = isTeacher;

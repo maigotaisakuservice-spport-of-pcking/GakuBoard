@@ -819,7 +819,7 @@ function qzDetailRow(quiz, student, answer, scoreEntry, keyAnswers) {
     if (answer && keyAnswers) {
         const reviewWrap = document.createElement('div');
         reviewWrap.className = 'hidden mt-3 space-y-3';
-        (quiz.questions || []).forEach((q, qi) => {
+        (Array.isArray(quiz.questions) ? quiz.questions : []).forEach((q, qi) => {
             reviewWrap.appendChild(qzReviewQuestion(q, qi, answer.answers ? answer.answers[qi] : null, keyAnswers[qi], true));
         });
         const toggle = document.createElement('button');
@@ -873,18 +873,22 @@ async function qzGrade() {
     if (!qzBeginBusy(busyKey, btn)) return;
     try {
         if (!keyAnswers) { await showDialog('正解データが無いため採点できません'); return; }
+        if (!Array.isArray(quiz.questions)) { await showDialog('問題データを読み取れないため採点できません。再ログインしてからお試しください。'); return; }
         if (!await showConfirm('全員の回答を採点しますか？（採点済みの回答も再計算します）')) return;
         try {
             const snap = await qzAnswersQuery(quiz).get();
             const updates = [];
+            let undecryptable = false;
             snap.forEach(d => {
                 const a = d.data();
+                if (!Array.isArray(a.answers)) { undecryptable = true; return; }
                 let score = 0;
-                (quiz.questions || []).forEach((q, qi) => {
+                (Array.isArray(quiz.questions) ? quiz.questions : []).forEach((q, qi) => {
                     if (a.answers && a.answers[qi] != null && a.answers[qi] === keyAnswers[qi]) score++;
                 });
                 updates.push({ studentId: a.studentId, score: score });
             });
+            if (undecryptable) { await showDialog('回答データを読み取れない生徒がいるため採点を中止しました（点数は上書きしていません）。再ログインしてからお試しください。'); return; }
             if (!updates.length) { await showDialog('回答がありません'); return; }
             // 点数は回答文書ではなく quizzes/{quizId}/scores/{studentUid} に書く
             // (生徒は結果公開まで自分の scores 文書を読めない)
@@ -1135,7 +1139,7 @@ async function qzOpenTake(quizId) {
     document.getElementById('qz-take-title').textContent = quiz.title || '(タイトルなし)';
     const body = document.getElementById('qz-take-body');
     body.innerHTML = '';
-    (quiz.questions || []).forEach((q, qi) => {
+    (Array.isArray(quiz.questions) ? quiz.questions : []).forEach((q, qi) => {
         const block = document.createElement('div');
         block.className = 'border border-gray-100 rounded-lg p-3 bg-gray-50';
         const title = document.createElement('p');
@@ -1183,7 +1187,7 @@ async function qzSubmitAnswers() {
             return;
         }
         const answers = [];
-        for (let qi = 0; qi < (quiz.questions || []).length; qi++) {
+        for (let qi = 0; qi < (Array.isArray(quiz.questions) ? quiz.questions.length : 0); qi++) {
             const checked = document.querySelector('input[name="qz-take-' + qi + '"]:checked');
             if (!checked) { await showDialog('問題 ' + (qi + 1) + ' が未回答です。すべて回答してください。'); return; }
             answers.push(parseInt(checked.value, 10));
@@ -1262,7 +1266,7 @@ function qzOpenReview(quizId) {
         note.textContent = '正解データが公開されていないため、自分の回答だけを表示します。';
         body.appendChild(note);
     }
-    (quiz.questions || []).forEach((q, qi) => {
+    (Array.isArray(quiz.questions) ? quiz.questions : []).forEach((q, qi) => {
         body.appendChild(qzReviewQuestion(q, qi, my.answers ? my.answers[qi] : null, correct ? correct[qi] : null, !!correct));
     });
     document.getElementById('qz-student-list-section').classList.add('hidden');

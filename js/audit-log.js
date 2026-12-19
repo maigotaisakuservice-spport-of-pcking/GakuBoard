@@ -5,7 +5,9 @@
 
 let auditUser = null;
 let auditProfile = null;
-let auditRows = []; // { createdAt(Date|null), action, targetType, targetId, targetName, actorName, actorRole, detail }
+let auditRows = [];
+let auditLoaded = false;
+// auditRows: { createdAt(Date|null), action, targetType, targetId, targetName, actorName, actorRole, detail }
 
 const AUDIT_MAX_DAYS = 366;   // 期間の上限 (読み取り範囲の上限)
 const AUDIT_LIMIT = 500;      // 1回の表示件数の上限
@@ -158,7 +160,7 @@ async function auditRun() {
         snap.forEach(doc => {
             const d = doc.data();
             auditRows.push({
-                createdAt: d.createdAt ? d.createdAt.toDate() : null,
+                createdAt: (d.createdAt && typeof d.createdAt.toDate === 'function') ? d.createdAt.toDate() : null,
                 action: d.action || '',
                 targetType: d.targetType || '',
                 targetId: d.targetId || '',
@@ -168,6 +170,7 @@ async function auditRun() {
                 detail: d.detail || ''
             });
         });
+        auditLoaded = true;
         auditRender();
         status.textContent = snap.size >= AUDIT_LIMIT
             ? `表示上限 (${AUDIT_LIMIT}件) に達しています。期間を短くすると、それ以外も確認できます。`
@@ -191,7 +194,7 @@ function auditRender() {
         const td = document.createElement('td');
         td.colSpan = 5;
         td.className = 'p-4 text-center text-gray-400';
-        td.textContent = 'この期間の記録はありません';
+        td.textContent = auditLoaded ? 'この期間の記録はありません' : '「表示する」を押すと記録を読み込みます';
         tr.appendChild(td);
         tbody.appendChild(tr);
     }

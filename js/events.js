@@ -150,8 +150,15 @@ function evMoveMonth(delta) {
     if (delta === 0) {
         const now = new Date();
         evMonthDate = new Date(now.getFullYear(), now.getMonth(), 1);
+        evSelectedDate = evLocalDateStr();
     } else {
         evMonthDate = new Date(evMonthDate.getFullYear(), evMonthDate.getMonth() + delta, 1);
+        // 選択日も表示月に合わせる (前月の選択日のまま日パネルが空になる防止)
+        const now = new Date();
+        evSelectedDate = (evMonthDate.getFullYear() === now.getFullYear() &&
+            evMonthDate.getMonth() === now.getMonth())
+            ? evLocalDateStr()
+            : evLocalDateStr(evMonthDate);
     }
     evLoadMonth();
 }

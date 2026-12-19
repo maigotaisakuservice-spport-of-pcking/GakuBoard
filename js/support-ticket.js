@@ -114,8 +114,17 @@ if (!user) return null;
 var doc = await window.db.collection('users').doc(user.uid).get();
 if (!doc.exists) return null;
 var profile = doc.data() || {};
+if (window.FieldCrypto && profile.tenantId) {
+window.FieldCrypto.setCurrentTenant(profile.tenantId);
+if (await window.FieldCrypto.ensureKey(user, profile.tenantId)) {
+var fresh = await window.db.collection('users').doc(user.uid).get();
+if (fresh.exists) profile = fresh.data() || profile;
+}
+}
 profile.uid = user.uid;
-if (!profile.email) profile.email = user.email || '';
+if (!profile.email || (window.FieldCrypto && window.FieldCrypto.isEncryptedValue(profile.email))) {
+profile.email = user.email || '';
+}
 return profile;
 }
 
@@ -312,7 +321,9 @@ showError(result.message);
 }
 } catch (e) {
 console.error('support ticket submit error:', e);
-showError('送信に失敗しました。通信環境を確認してお試しください。\nお急ぎの場合は、直接メールでお問い合わせください: ' + SUPPORT_CONTACT_EMAIL);
+showError((e && e.code && String(e.code).indexOf('field-crypto/') === 0)
+? '暗号化キーを取得できないため送信できません。再ログインしてからお試しください。'
+: '送信に失敗しました。通信環境を確認してお試しください。\nお急ぎの場合は、直接メールでお問い合わせください: ' + SUPPORT_CONTACT_EMAIL);
 } finally {
 if (!settled) {
 submitBtn.disabled = false;

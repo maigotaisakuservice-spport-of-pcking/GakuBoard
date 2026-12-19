@@ -21,7 +21,7 @@
             var box = document.createElement('div');
             box.className = 'gb-dialog';
             box.setAttribute('role', isConfirm ? 'alertdialog' : 'alert');
-            box.setAttribute('style', 'background:#fff;color:#1f2937;border-radius:0.75rem;box-shadow:0 20px 40px rgba(0,0,0,0.25);width:100%;max-width:28rem;padding:1.5rem;font-family:sans-serif;');
+            box.setAttribute('style', 'background:#fff;color:#1f2937;border-radius:0.75rem;box-shadow:0 20px 40px rgba(0,0,0,0.25);width:100%;max-width:28rem;max-height:90vh;overflow-y:auto;padding:1.5rem;font-family:sans-serif;');
 
             if (opts.title) {
                 var titleEl = document.createElement('div');
@@ -33,7 +33,7 @@
 
             var msgEl = document.createElement('div');
             msgEl.className = 'gb-dialog-message';
-            msgEl.setAttribute('style', 'font-size:14px;line-height:1.6;white-space:pre-wrap;word-break:break-word;');
+            msgEl.setAttribute('style', 'line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;');
             msgEl.textContent = message == null ? '' : String(message);
             box.appendChild(msgEl);
 
@@ -44,7 +44,7 @@
                 inputEl = document.createElement('input');
                 inputEl.type = 'text';
                 inputEl.className = 'gb-dialog-input';
-                inputEl.setAttribute('style', 'width:100%;margin-top:0.75rem;padding:0.5rem 0.75rem;border:1px solid #cbd5e1;border-radius:0.5rem;font-size:14px;box-sizing:border-box;');
+                inputEl.setAttribute('style', 'width:100%;margin-top:0.75rem;padding:0.5rem 0.75rem;border:1px solid #cbd5e1;border-radius:0.5rem;font-size:16px;box-sizing:border-box;');
                 if (opts.placeholder) inputEl.placeholder = opts.placeholder;
                 inputEl.maxLength = opts.maxLength || 1000; // 既定の上限 (呼び出し側で指定可)
                 if (opts.defaultValue != null) inputEl.value = String(opts.defaultValue);
@@ -82,7 +82,13 @@
                 // 1回の Enter/Esc で「承認」として解決されるのを防ぐ)。
                 if (openDialogs.length === 0 || openDialogs[openDialogs.length - 1] !== entry) return;
                 if (e.key === 'Escape') { e.preventDefault(); closeWithCancel(); }
-                if (e.key === 'Enter') { e.preventDefault(); closeWithOk(); }
+                if (e.key === 'Enter') {
+                    if (e.isComposing) return; // 日本語変換確定のEnterで送信しない
+                    // ボタンにフォーカスがある場合はそのボタンの動作を優先する
+                    if (document.activeElement && document.activeElement.tagName === 'BUTTON' &&
+                        document.activeElement !== okBtn) return;
+                    e.preventDefault(); closeWithOk();
+                }
             }
             entry.onKeydown = onKeydown;
 

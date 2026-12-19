@@ -398,6 +398,19 @@ auth.onAuthStateChanged(async user => {
     }
 
     userData = profile;
+    // 別タブでは鍵キャッシュが無いため、描画・購読前に鍵を確保する
+    if (window.gbEnsureKey) {
+        var gtKeyOk = await window.gbEnsureKey(user, userData);
+        if (!gtKeyOk) {
+            await showDialog('暗号化キーを取得できないため表示できません。再ログインしてください。');
+            window.location.href = 'login.html';
+            return;
+        }
+        if (window.FieldCrypto && window.FieldCrypto.isEncryptedValue(userData.name)) {
+            var gtFresh = await db.collection('users').doc(user.uid).get();
+            if (gtFresh.exists) userData = gtFresh.data() || userData;
+        }
+    }
     if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
     gtNormalizeSchoolId(userData);
     gtLoadPrefs();
@@ -416,8 +429,10 @@ auth.onAuthStateChanged(async user => {
 
 // 本人の個人設定 (ブックマーク/ミュート) を userData から取り込む
 function gtLoadPrefs() {
-    gtBookmarks = (userData && userData.gakutalkBookmarks) || {};
-    gtMuted = (userData && userData.gakutalkMuted) || {};
+    gtBookmarks = (userData && userData.gakutalkBookmarks &&
+        typeof userData.gakutalkBookmarks === 'object') ? userData.gakutalkBookmarks : {};
+    gtMuted = (userData && userData.gakutalkMuted &&
+        typeof userData.gakutalkMuted === 'object') ? userData.gakutalkMuted : {};
 }
 
 // users 文書の個人設定マップを部分更新する (role 等は変えない。本人 update の既存分岐で可)
@@ -2026,10 +2041,10 @@ function buildPollElement(id, data) {
     question.innerHTML = gtFormatTextHtml(data);
     box.appendChild(question);
 
-    const votes = data.pollVotes || {};
+    const votes = (data.pollVotes && typeof data.pollVotes === 'object') ? data.pollVotes : {};
     const total = Object.keys(votes).length;
     const myVote = votes[currentUser.uid];
-    (data.pollOptions || []).forEach(opt => {
+    (Array.isArray(data.pollOptions) ? data.pollOptions : []).forEach(opt => {
         const count = Object.values(votes).filter(v => v === opt.id).length;
         const pct = total > 0 ? Math.round(count * 100 / total) : 0;
         const btn = document.createElement('button');
@@ -2173,7 +2188,7 @@ async function gtToggleBookmark(msgId, data) {
     if (gtBookmarks[key]) {
         delete gtBookmarks[key];
         if (userData) userData.gakutalkBookmarks = gtBookmarks;
-        await gtUpdateMyPref('gakutalkBookmarks.' + key, firebase.firestore.FieldValue.delete());
+        await gtUpdateMyPref('gakutalkBookmarks', gtBookmarks);
     } else {
         gtBookmarks[key] = {
             channelId: currentChannelId,
@@ -2188,7 +2203,7 @@ async function gtToggleBookmark(msgId, data) {
             savedAtMs: Date.now()
         };
         if (userData) userData.gakutalkBookmarks = gtBookmarks;
-        await gtUpdateMyPref('gakutalkBookmarks.' + key, gtBookmarks[key]);
+        await gtUpdateMyPref('gakutalkBookmarks', gtBookmarks);
     }
     if (currentUser) gtWriteCache('profile', currentUser.uid, userData);
     renderMessages();
@@ -2288,6 +2303,7 @@ async function sendMessage() {
         gtClearTyping();
     } catch (e) {
         console.error(e);
+        if (!input.value) input.value = text; // 送信失敗で本文を失わない
         if (await gtDmSendDeniedBySetting(e)) {
             await showDialog('学校の設定で、この会話への送信は停止中です');
         } else {
@@ -2566,7 +2582,7 @@ function renderBookmarksPanel() {
             e.stopPropagation();
             delete gtBookmarks[key];
             if (userData) userData.gakutalkBookmarks = gtBookmarks;
-            await gtUpdateMyPref('gakutalkBookmarks.' + key, firebase.firestore.FieldValue.delete());
+            await gtUpdateMyPref('gakutalkBookmarks', gtBookmarks);
             renderBookmarksPanel();
             if (currentChannelId) renderMessages();
         };

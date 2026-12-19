@@ -27,6 +27,7 @@
 
     var GAS_URL = 'https://script.google.com/macros/s/AKfycbyWN9GRb74jFfxdSt14eEJJ1EF5a_sgLwBZRyVWFgaa3toyzBl6wcNzg_CcaIUSec8o/exec'; // デプロイ後に tenant-key GAS の URL を設定する
     var STORAGE_KEY = '_gb_tk_v1';
+    var TENANT_STORAGE_KEY = '_gb_tk_tenant_v1';
 
     // ---------------------------------------------------------------
     // 暗号化対象フィールド (コレクション名 -> フィールド名リスト)
@@ -48,7 +49,8 @@
         announcements: ['title', 'body', 'content', 'authorName', 'createdByName', 'senderName'],
         emergencyAnnouncements: ['title', 'body', 'content', 'authorName', 'createdByName'],
         auditLogs: ['actorName', 'targetName', 'targetId', 'detail', 'details', 'description', 'email'],
-        whitelist: ['email', 'name', 'displayName'],
+        // whitelist は対象外: 文書ID自体がメールアドレスで、email フィールドを
+        // 暗号化するとルールの email==文書ID 照合と重複確認クエリが壊れる。
         assignments: ['title', 'description', 'instructions', 'content', 'authorName', 'createdByName'],
         quizzes: ['title', 'description', 'questions', 'publishedAnswers', 'authorName', 'createdByName'],
         key: ['answers'],
@@ -271,6 +273,7 @@
     // ---------------------------------------------------------------
     var keys = {};
     var currentTenantId = null;
+    try { currentTenantId = sessionStorage.getItem(TENANT_STORAGE_KEY) || null; } catch (e) { /* ignore */ }
     var noKeyTenants = {};
 
     function loadCache() {
@@ -396,7 +399,7 @@
         keys = {};
         allKeysPromise = null;
         currentTenantId = null;
-        try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
+        try { sessionStorage.removeItem(STORAGE_KEY); sessionStorage.removeItem(TENANT_STORAGE_KEY); } catch (e) { /* ignore */ }
     }
 
     // ---------------------------------------------------------------
@@ -463,7 +466,24 @@
         if (!data || typeof data !== 'object') return data;
         var fields = fieldsForPath(path);
         if (!fields) return data;
+        if (mode === 'encrypt') {
+            // 'memberNames.<uid>' のようなドット記法は暗号化を迂回して平文が
+            // 漏れる/文字列化した暗号文への部分更新で失敗するため禁止する。
+            // 対象フィールドは全体オブジェクトで更新すること。
+            for (var dk in data) {
+                var dot = dk.indexOf('.');
+                if (dot > 0 && fields.indexOf(dk.slice(0, dot)) !== -1) {
+                    var err3 = new Error('暗号化フィールドの部分更新はできません: ' + dk);
+                    err3.code = 'field-crypto/dotted-update';
+                    throw err3;
+                }
+            }
+        }
         var tenantId = typeof data.tenantId === 'string' ? data.tenantId : currentTenantId;
+        if (!tenantId) {
+            var tids = Object.keys(keys);
+            if (tids.length === 1) tenantId = tids[0];
+        }
         var out = null;
         for (var i = 0; i < fields.length; i++) {
             var f = fields[i];
@@ -473,6 +493,19 @@
             // Firestore センチネル (serverTimestamp 等) は触らない
             if (typeof v === 'object' && v !== null && !Array.isArray(v) &&
                 Object.prototype.toString.call(v) !== '[object Object]') continue;
+            if (mode === 'encrypt' && isEncryptedValue(v)) {
+                // 暗号文の再保存は、同じ文書・同じフィールドで復号できる場合だけ許す。
+                // 別文書へコピーされた暗号文 (AAD不一致) や鍵なし状態での再保存は
+                // 永久に復号不能なデータを生むため、保存を止める。
+                var probe = decryptValue(tenantId, path, f, v);
+                if (isEncryptedValue(probe)) {
+                    var err2 = new Error('暗号化データを読み取れないため保存できません。' +
+                        '再ログインしてから、もう一度お試しください。');
+                    err2.code = 'field-crypto/undecryptable';
+                    throw err2;
+                }
+                continue;
+            }
             var converted = mode === 'encrypt'
                 ? encryptValue(tenantId, path, f, v)
                 : decryptValue(tenantId, path, f, v);
@@ -501,7 +534,13 @@
         },
         hasAnyKey: function () { return Object.keys(keys).length > 0; },
         lastKeyError: function () { return lastKeyError; },
-        setCurrentTenant: function (tenantId) { currentTenantId = tenantId; },
+        setCurrentTenant: function (tenantId) {
+            currentTenantId = tenantId || null;
+            try {
+                if (currentTenantId) sessionStorage.setItem(TENANT_STORAGE_KEY, currentTenantId);
+                else sessionStorage.removeItem(TENANT_STORAGE_KEY);
+            } catch (e) { /* ignore */ }
+        },
         encryptDoc: function (path, data) { return transformDoc(path, data, 'encrypt'); },
         decryptDoc: function (path, data) { return transformDoc(path, data, 'decrypt'); },
         // テスト用

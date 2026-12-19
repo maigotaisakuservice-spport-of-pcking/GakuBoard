@@ -1916,12 +1916,12 @@
         // 見えないが、その場合 set() は update としてルール (既存文書が自校である
         // こと) で拒否されるため上書きは起きない。拒否時はその旨を表示する。
         async function hasOwnSchoolInvite(email) {
+            // email フィールドは暗号化され得るため where では照合できない。
+            // 自校分を list して文書ID (=メールアドレス) で照合する。
             const snap = await db.collection('whitelist')
                 .where('schoolId', '==', currentSchoolId)
-                .where('email', '==', email)
-                .limit(1)
                 .get();
-            return !snap.empty;
+            return snap.docs.some(doc => doc.id.toLowerCase() === email);
         }
 
         async function createInvite() {
@@ -2013,7 +2013,7 @@
 
                     const tdEmail = document.createElement('td');
                     tdEmail.className = 'p-2 font-mono text-xs';
-                    tdEmail.textContent = data.email || id;
+                    tdEmail.textContent = id; // 文書ID=メール (emailフィールドは暗号文の場合がある)
 
                     const tdRole = document.createElement('td');
                     tdRole.className = 'p-2 text-sm';
@@ -2235,7 +2235,7 @@
             const existingEmails = new Set();
             try {
                 const snap = await db.collection('whitelist').where('schoolId', '==', currentSchoolId).get();
-                snap.forEach(doc => existingEmails.add((doc.data().email || doc.id || '').toLowerCase()));
+                snap.forEach(doc => existingEmails.add((doc.id || '').toLowerCase()));
             } catch (e) {
                 console.error(e);
                 showCsvInviteMessage('招待済み一覧の確認に失敗しました', false);
