@@ -304,6 +304,26 @@
         saveCache();
     }
 
+    // GAS 呼び出し共通: 応答が返らない場合に Promise が永久に解決せず
+    // 画面が「読み込み中」のまま止まるのを防ぐため、20秒で打ち切る。
+    function fetchGas(payload) {
+        var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+        var timer = controller ? setTimeout(function () { controller.abort(); }, 20000) : null;
+        var opts = {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify(payload)
+        };
+        if (controller) opts.signal = controller.signal;
+        return fetch(GAS_URL, opts).then(function (res) {
+            if (timer) clearTimeout(timer);
+            return res.json();
+        }, function (e) {
+            if (timer) clearTimeout(timer);
+            throw e;
+        });
+    }
+
     // GAS から鍵を取得する。user は Firebase User (getIdToken 必須)。
     // tenantId 省略時は所属テナント。戻り値: true=鍵あり false=未発行/取得不可
     var lastKeyError = null;
@@ -314,12 +334,8 @@
             return Promise.resolve(false);
         }
         return user.getIdToken().then(function (idToken) {
-            return fetch(GAS_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify({ action: 'getKey', idToken: idToken, tenantId: tenantId || undefined, mfaToken: (window.AdminMfa && window.AdminMfa.token()) || undefined })
-            });
-        }).then(function (res) { return res.json(); }).then(function (data) {
+            return fetchGas({ action: 'getKey', idToken: idToken, tenantId: tenantId || undefined, mfaToken: (window.AdminMfa && window.AdminMfa.token()) || undefined });
+        }).then(function (data) {
             var keyB64 = data && (data.keyBase64 || data.key);
             if (data && data.ok && keyB64 && data.tenantId) {
                 setKey(data.tenantId, keyB64);
@@ -351,13 +367,9 @@
             return Promise.resolve({ ok: false, count: 0, newly: 0, missing: [], corrupt: [] });
         }
         allKeysPromise = user.getIdToken().then(function (idToken) {
-            return fetch(GAS_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify({ action: 'getAllKeys', idToken: idToken,
-                    mfaToken: (window.AdminMfa && window.AdminMfa.token()) || undefined })
-            });
-        }).then(function (res) { return res.json(); }).then(function (data) {
+            return fetchGas({ action: 'getAllKeys', idToken: idToken,
+                mfaToken: (window.AdminMfa && window.AdminMfa.token()) || undefined });
+        }).then(function (data) {
             if (!data || !data.ok || !data.keys || typeof data.keys !== 'object') {
                 lastKeyError = (data && (data.reason || data.detail)) || 'unknown';
                 console.warn('FieldCrypto getAllKeys failed:', lastKeyError);
@@ -384,12 +396,8 @@
     function createKey(user, tenantId) {
         if (!GAS_URL) return Promise.reject(new Error('tenant-key GAS URL 未設定'));
         return user.getIdToken().then(function (idToken) {
-            return fetch(GAS_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify({ action: 'createKey', idToken: idToken, tenantId: tenantId, mfaToken: (window.AdminMfa && window.AdminMfa.token()) || undefined })
-            });
-        }).then(function (res) { return res.json(); }).then(function (data) {
+            return fetchGas({ action: 'createKey', idToken: idToken, tenantId: tenantId, mfaToken: (window.AdminMfa && window.AdminMfa.token()) || undefined });
+        }).then(function (data) {
             if (data && data.ok) return ensureKey(user, tenantId).then(function () { return data; });
             return data;
         });

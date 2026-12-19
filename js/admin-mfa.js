@@ -45,12 +45,24 @@
     function callGas(user, payload) {
         return user.getIdToken().then(function (idToken) {
             payload.idToken = idToken;
-            return fetch(GAS_URL, {
+            // 応答が返らない場合にオーバーレイが「処理中…」のまま
+            // 永久に止まるのを防ぐため、20秒で打ち切って再送可能にする。
+            var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+            var timer = controller ? setTimeout(function () { controller.abort(); }, 20000) : null;
+            var opts = {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                 body: JSON.stringify(payload)
+            };
+            if (controller) opts.signal = controller.signal;
+            return fetch(GAS_URL, opts).then(function (res) {
+                if (timer) clearTimeout(timer);
+                return res.json();
+            }, function (e) {
+                if (timer) clearTimeout(timer);
+                throw e;
             });
-        }).then(function (res) { return res.json(); });
+        });
     }
 
     var REASON_MESSAGES = {

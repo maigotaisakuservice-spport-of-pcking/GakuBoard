@@ -729,6 +729,62 @@
           }
         }
 
+        // 対象学校未確定・所属未設定のときに「読み込み中...」を残さないための表示。
+        function showSchoolScopeMessage(heading, listText) {
+            const h2 = document.querySelector('#school-info h2');
+            if (h2) h2.textContent = heading;
+            const status = document.getElementById('student-dm-setting-status');
+            if (status) status.textContent = '現在の設定: 学校が選択されていないため表示できません';
+            const dmBtn = document.getElementById('btn-student-dm-toggle');
+            if (dmBtn) { dmBtn.textContent = '学校未選択'; dmBtn.disabled = true; }
+            const classList = document.getElementById('class-list');
+            if (classList) classList.innerHTML = '<li class="py-2 text-gray-500">' + listText + '</li>';
+            const usersList = document.getElementById('users-list');
+            if (usersList) usersList.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-gray-500">' + listText + '</td></tr>';
+        }
+
+        // super_admin / tenant_admin は所属学校を持たないため、対象学校を選んでから開く。
+        // (従来は schoolId / tenantId が null/undefined のままクエリが走り、
+        //  読み込み失敗・「読み込み中...」のまま止まっていた。2026-12-19 確認)
+        // tenant_admin には自テナントの学校だけを出す。
+        async function showSchoolPicker(profile) {
+            showSchoolScopeMessage('表示する学校を選択してください', '学校が選択されていません');
+            const info = document.getElementById('school-info');
+            if (!info || document.getElementById('school-picker')) return;
+            const wrap = document.createElement('div');
+            wrap.id = 'school-picker';
+            wrap.className = 'flex gap-2 items-center mt-3';
+            const select = document.createElement('select');
+            select.className = 'border p-2 rounded text-sm';
+            select.innerHTML = '<option value="">学校を選択</option>';
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 text-sm font-bold';
+            btn.textContent = 'この学校を開く';
+            btn.addEventListener('click', () => {
+                if (!select.value) return;
+                window.location.href = 'school-admin.html?schoolId=' + encodeURIComponent(select.value);
+            });
+            wrap.appendChild(select);
+            wrap.appendChild(btn);
+            info.appendChild(wrap);
+            try {
+                let query = db.collection('schools');
+                if (profile.role === 'tenant_admin') query = query.where('tenantId', '==', profile.tenantId);
+                const snap = await query.limit(200).get();
+                snap.forEach(doc => {
+                    const opt = document.createElement('option');
+                    opt.value = doc.id;
+                    opt.textContent = doc.data().name || doc.id;
+                    select.appendChild(opt);
+                });
+                if (snap.empty) select.innerHTML = '<option value="">学校がありません</option>';
+            } catch (e) {
+                console.error('School picker load error:', e);
+                select.innerHTML = '<option value="">学校一覧の読み込みに失敗しました</option>';
+            }
+        }
+
         // Phase C: Firebase 初期化 (モジュール) の完了後に登録する
         window.__firebaseReady.then(() => {
         auth.onAuthStateChanged(async user => {
@@ -742,20 +798,88 @@
                     window.location.href = 'login.html';
                     return;
                 }
-                if (userDoc.exists) {
-                    const data = userDoc.data();
-                    if (data.role !== 'school_admin' && data.role !== 'tenant_admin' && data.role !== 'super_admin') {
-                         await showDialog('権限がありません');
-                         window.location.href = 'login.html';
-                         return;
+                if (!userDoc.exists) {
+                    showSchoolScopeMessage('プロフィールが見つかりませんでした', 'プロフィールが見つかりませんでした');
+                    return;
+                }
+                const data = userDoc.data();
+                if (data.role !== 'school_admin' && data.role !== 'tenant_admin' && data.role !== 'super_admin') {
+                     await showDialog('権限がありません');
+                     window.location.href = 'login.html';
+                     return;
+                }
+                currentAdminProfile = data;
+                // データ読み込みは MFA 通過後・鍵取得後に始める (従来は並行して走り、
+                // 暗号文表示や読み込み失敗が MFA 後も残ることがあった)。
+                // auth.js / admin-mfa.js のゲートと同じ Promise を共有するため
+                // オーバーレイやコード送信は二重にならない。
+                const mfaOk = await ensureAdminMfa(user, data);
+                if (!mfaOk) return; // ログアウト処理は auth.js 側のゲートが行う
+                const aff0 = (Array.isArray(data.affiliations) && data.affiliations[0]) || {};
+                if (data.role === 'school_admin') {
+                    currentSchoolId = data.schoolId || aff0.schoolId || null;
+                    currentTenantId = data.tenantId || aff0.tenantId || null;
+                    if (!currentSchoolId) {
+                        showSchoolScopeMessage('所属学校が設定されていません', '所属学校が設定されていないため表示できません');
+                        await showDialog('このアカウントには所属学校が設定されていません。テナント管理者に連絡してください。');
+                        return;
                     }
-                    currentSchoolId = data.schoolId;
-                    currentTenantId = data.tenantId;
-                    currentAdminProfile = data;
+                } else {
+                    // super_admin / tenant_admin: ?schoolId= で対象学校を指定する
+                    const paramSchoolId = new URLSearchParams(window.location.search).get('schoolId');
+                    if (!paramSchoolId || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(paramSchoolId)) {
+                        if (data.role === 'tenant_admin' && !data.tenantId) {
+                            showSchoolScopeMessage('所属テナントが設定されていません', '所属テナントが設定されていないため表示できません');
+                            await showDialog('このアカウントには所属テナントが設定されていません。スーパー管理者に連絡してください。');
+                            return;
+                        }
+                        await showSchoolPicker(data);
+                        return;
+                    }
+                    currentSchoolId = paramSchoolId;
+                    currentTenantId = data.tenantId || null; // super_admin は学校文書から補う
+                }
+                // テナント未確定 (super_admin / affiliations のみの school_admin) は
+                // 学校文書から補い、tenant_admin の他テナント学校指定は弾く。
+                if (!currentTenantId || data.role === 'tenant_admin') {
+                    try {
+                        const schoolDoc = await db.collection('schools').doc(currentSchoolId).get();
+                        if (!schoolDoc.exists) {
+                            showSchoolScopeMessage('学校情報が見つかりませんでした', '指定された学校が見つかりませんでした');
+                            return;
+                        }
+                        const schoolTenantId = schoolDoc.data().tenantId || null;
+                        if (data.role === 'tenant_admin' && schoolTenantId !== data.tenantId) {
+                            showSchoolScopeMessage('権限がありません', '他テナントの学校は表示できません');
+                            await showDialog('他テナントの学校は表示できません。');
+                            return;
+                        }
+                        if (!currentTenantId) currentTenantId = schoolTenantId;
+                    } catch (e) {
+                        console.error('School tenant resolve error:', e);
+                        showSchoolScopeMessage('学校情報の読み込みに失敗しました', '学校情報の読み込みに失敗しました。再読み込みしてください');
+                        return;
+                    }
+                }
+                if (!currentTenantId) {
+                    showSchoolScopeMessage('所属テナントが設定されていません', '所属テナントが設定されていないため表示できません');
+                    await showDialog('所属テナントを確認できませんでした。管理者に連絡してください。');
+                    return;
+                }
+                if (window.FieldCrypto) {
+                    window.FieldCrypto.setCurrentTenant(currentTenantId);
+                    try {
+                        if (data.role === 'super_admin') await window.FieldCrypto.ensureAllKeys(user);
+                        else await window.FieldCrypto.ensureKey(user, currentTenantId);
+                    } catch (e) { console.warn('FieldCrypto key fetch failed:', e); }
+                }
 
-                    // Check AI Config
-                    // AI が使えない場合もボタンは隠さず、無効化して理由を表示する
-                    // （隠すと「ボタンが無い」ように見えて原因が分からないため）。
+                // Check AI Config
+                // AI が使えない場合もボタンは隠さず、無効化して理由を表示する
+                // （隠すと「ボタンが無い」ように見えて原因が分からないため）。
+                // AI 設定確認は本体の読み込みを塞がないよう待たずに走らせる
+                // (応答が返らない場合にクラス・ユーザー一覧まで止まるのを防ぐ)。
+                (async () => {
                     try {
                         // 有効判定だけなので平文キーを取得しない checkAvailability を使う (M-11)
                         const aiConfig = await AIService.checkAvailability(currentTenantId);
@@ -763,11 +887,11 @@
                     } catch(e) {
                         setAiAnalyzeAvailability({ enabled: false, message: 'AIの設定を確認できませんでした。通信環境を確認してください。' });
                     }
+                })();
 
-                    loadSchoolInfo();
-                    loadClasses();
-                    loadUsers();
-                }
+                loadSchoolInfo();
+                loadClasses();
+                loadUsers();
             } else {
                 window.location.href = 'login.html';
             }
@@ -802,6 +926,7 @@
                     currentAllowStudentDm = doc.data().allowStudentDm === true;
                     studentDmSettingLoaded = true;
                 } else {
+                    document.querySelector('#school-info h2').textContent = '学校情報が見つかりませんでした';
                     currentAllowStudentDm = false;
                     studentDmSettingLoaded = false;
                 }

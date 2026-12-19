@@ -371,6 +371,57 @@
             if(tabId === 'portal') loadTenantPortalLinks();
         }
 
+        // 対象テナント未確定・所属未設定のときに「読み込み中...」を残さないための表示。
+        function showTenantScopeMessage(heading, listText) {
+            const h2 = document.querySelector('#tenant-info h2');
+            if (h2) h2.textContent = heading;
+            const schoolList = document.getElementById('school-list');
+            if (schoolList) schoolList.innerHTML = '<tr><td colspan="6" class="px-5 py-5 text-center text-gray-500">' + listText + '</td></tr>';
+            const userList = document.getElementById('tenant-users-list');
+            if (userList) userList.innerHTML = '<tr><td colspan="6" class="px-5 py-5 text-center text-gray-500">' + listText + '</td></tr>';
+            const portalList = document.getElementById('portal-list');
+            if (portalList) portalList.innerHTML = '<p class="text-sm text-gray-500">' + listText + '</p>';
+        }
+
+        // super_admin は所属テナントを持たないため、対象テナントを選んでから開く。
+        // (従来は tenantId が null/undefined のままクエリが走り、読み込み失敗・
+        //  「読み込み中...」のまま止まっていた。2026-12-19 確認)
+        async function showTenantPicker() {
+            showTenantScopeMessage('表示するテナントを選択してください', 'テナントが選択されていません');
+            const info = document.getElementById('tenant-info');
+            if (!info || document.getElementById('tenant-picker')) return;
+            const wrap = document.createElement('div');
+            wrap.id = 'tenant-picker';
+            wrap.className = 'flex gap-2 items-center';
+            const select = document.createElement('select');
+            select.className = 'border p-2 rounded text-sm';
+            select.innerHTML = '<option value="">テナントを選択</option>';
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700 text-sm font-bold';
+            btn.textContent = 'このテナントを開く';
+            btn.addEventListener('click', () => {
+                if (!select.value) return;
+                window.location.href = 'tenant-admin.html?tenantId=' + encodeURIComponent(select.value);
+            });
+            wrap.appendChild(select);
+            wrap.appendChild(btn);
+            info.appendChild(wrap);
+            try {
+                const snap = await db.collection('tenants').limit(200).get();
+                snap.forEach(doc => {
+                    const opt = document.createElement('option');
+                    opt.value = doc.id;
+                    opt.textContent = doc.data().name || doc.id;
+                    select.appendChild(opt);
+                });
+                if (snap.empty) select.innerHTML = '<option value="">テナントがありません</option>';
+            } catch (e) {
+                console.error('Tenant picker load error:', e);
+                select.innerHTML = '<option value="">テナント一覧の読み込みに失敗しました</option>';
+            }
+        }
+
         // Phase C: Firebase 初期化 (モジュール) の完了後に登録する
         window.__firebaseReady.then(() => {
         auth.onAuthStateChanged(async user => {
@@ -384,19 +435,50 @@
                     window.location.href = 'login.html';
                     return;
                 }
-                if (userDoc.exists) {
-                    if (userDoc.data().role !== 'tenant_admin' && userDoc.data().role !== 'super_admin') {
-                         await showDialog('権限がありません');
-                         window.location.href = 'login.html';
-                         return;
-                    }
-                    currentTenantId = userDoc.data().tenantId;
-                    // 認証完了前にポータルタブを開いていた場合は、テナント確定後に読み直す
-                    if (currentTab === 'portal') loadTenantPortalLinks();
-                    loadTenantInfo();
-                    loadSchools();
-                    loadTenantUsers();
+                if (!userDoc.exists) {
+                    showTenantScopeMessage('プロフィールが見つかりませんでした', 'プロフィールが見つかりませんでした');
+                    return;
                 }
+                const profile = userDoc.data();
+                if (profile.role !== 'tenant_admin' && profile.role !== 'super_admin') {
+                     await showDialog('権限がありません');
+                     window.location.href = 'login.html';
+                     return;
+                }
+                // データ読み込みは MFA 通過後・鍵取得後に始める (従来は並行して走り、
+                // 暗号文表示や読み込み失敗が MFA 後も残ることがあった)。
+                // auth.js / admin-mfa.js のゲートと同じ Promise を共有するため
+                // オーバーレイやコード送信は二重にならない。
+                const mfaOk = await ensureAdminMfa(user, profile);
+                if (!mfaOk) return; // ログアウト処理は auth.js 側のゲートが行う
+                if (profile.role === 'super_admin') {
+                    const paramTenantId = new URLSearchParams(window.location.search).get('tenantId');
+                    if (!paramTenantId || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(paramTenantId)) {
+                        await showTenantPicker();
+                        return;
+                    }
+                    currentTenantId = paramTenantId;
+                } else {
+                    currentTenantId = profile.tenantId ||
+                        ((Array.isArray(profile.affiliations) && profile.affiliations[0]) || {}).tenantId || null;
+                    if (!currentTenantId) {
+                        showTenantScopeMessage('所属テナントが設定されていません', '所属テナントが設定されていないため表示できません');
+                        await showDialog('このアカウントには所属テナントが設定されていません。スーパー管理者に連絡してください。');
+                        return;
+                    }
+                }
+                if (window.FieldCrypto) {
+                    window.FieldCrypto.setCurrentTenant(currentTenantId);
+                    try {
+                        if (profile.role === 'super_admin') await window.FieldCrypto.ensureAllKeys(user);
+                        else await window.FieldCrypto.ensureKey(user, currentTenantId);
+                    } catch (e) { console.warn('FieldCrypto key fetch failed:', e); }
+                }
+                // 認証完了前にポータルタブを開いていた場合は、テナント確定後に読み直す
+                if (currentTab === 'portal') loadTenantPortalLinks();
+                loadTenantInfo();
+                loadSchools();
+                loadTenantUsers();
             } else {
                 window.location.href = 'login.html';
             }
@@ -506,6 +588,8 @@
                 // GAKU-Talk Settings check
                 const isGakuTalkOn = data.gakutalkEnabled === true;
                 updateGakuTalkToggleUI(isGakuTalkOn);
+            } else {
+                document.querySelector('#tenant-info h2').textContent = 'テナント情報が見つかりませんでした';
             }
           } catch (e) {
             console.error('Tenant info load error:', e);
@@ -610,6 +694,7 @@
                     </td>
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                         <button data-gb-action="viewSchoolAdmins" data-gb-arg="${escapeHtml(doc.id)}" class="bg-blue-500 text-white px-3 py-1 rounded text-xs hover:bg-blue-600">確認</button>
+                        <a href="school-admin.html?schoolId=${encodeURIComponent(doc.id)}" class="inline-block bg-green-600 text-white px-3 py-1 rounded text-xs hover:bg-green-700 mt-2">学校管理画面</a>
                     </td>
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm flex gap-2">
                         <button data-gb-action="renameSchool" data-gb-arg="${escapeHtml(doc.id)}" class="bg-gray-500 text-white px-3 py-1 rounded text-xs hover:opacity-80">名前変更</button>
