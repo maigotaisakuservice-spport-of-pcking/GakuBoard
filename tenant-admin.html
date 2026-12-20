@@ -194,6 +194,19 @@
                     <button onclick="loadTenantUsers()" class="text-blue-500 underline text-sm">更新</button>
                 </div>
                 <p class="text-sm text-gray-500 mb-4">「パスワードリセット」を押すと、そのユーザー宛にパスワード再設定メールが送信されます。再設定は本人がメール内のリンクから行います (管理者がパスワードを直接決めることはできません)。</p>
+                <div class="flex flex-wrap items-center gap-2 mb-3">
+                    <input type="search" id="tenant-user-search" placeholder="名前・メールで検索" class="border p-2 rounded text-sm flex-grow" oninput="applyTenantUserFilter()">
+                    <select id="tenant-user-role-filter" class="border p-2 rounded text-sm" onchange="applyTenantUserFilter()">
+                        <option value="">すべての役割</option>
+                        <option value="student">生徒</option>
+                        <option value="teacher">先生</option>
+                        <option value="school_admin">学校管理者</option>
+                        <option value="tenant_admin">テナント管理者</option>
+                        <option value="super_admin">スーパー管理者</option>
+                    </select>
+                    <span id="tenant-user-filter-count" class="text-xs text-gray-500"></span>
+                </div>
+                <p id="tenant-user-filter-empty" class="hidden text-sm text-gray-500 py-2">検索・絞り込みに一致するユーザーはいません</p>
                 <p class="text-sm text-red-600 mb-4">「削除」は Firestore 上のユーザーデータ (プロフィール文書と毎日の記録) を削除します。Firebase Authentication のログインアカウント自体はブラウザから他のユーザーのものを削除できないため、ログインを止めるには Firebase Console でそのアカウントを無効化/削除してください。</p>
                 <div class="overflow-x-auto">
                     <table class="min-w-full leading-normal">
@@ -733,6 +746,26 @@
         // (初期化と「更新」ボタンの同時実行などで、同一人物が2行に見えるのを防ぐ)
         let tenantUsersLoadGen = 0;
 
+        // ユーザー一覧の検索・役割絞り込み (取得済み行だけ対象、追加読み取りなし)
+        function applyTenantUserFilter() {
+            const input = document.getElementById('tenant-user-search');
+            const roleSel = document.getElementById('tenant-user-role-filter');
+            const q = input ? input.value.trim().toLowerCase() : '';
+            const role = roleSel ? roleSel.value : '';
+            let shown = 0, total = 0;
+            document.querySelectorAll('#tenant-users-list tr').forEach(row => {
+                if (!row.dataset.search) return;
+                total++;
+                const hit = (!q || row.dataset.search.indexOf(q) >= 0) && (!role || row.dataset.role === role);
+                row.style.display = hit ? '' : 'none';
+                if (hit) shown++;
+            });
+            const empty = document.getElementById('tenant-user-filter-empty');
+            if (empty) empty.classList.toggle('hidden', !((q || role) && total && !shown));
+            const count = document.getElementById('tenant-user-filter-count');
+            if (count) count.textContent = (q || role) ? (shown + ' / ' + total + ' 件') : '';
+        }
+
         async function loadTenantUsers() {
             const tbody = document.getElementById('tenant-users-list');
             if (!tbody) return;
@@ -781,6 +814,8 @@
                     const createdAtText = data.createdAt ? data.createdAt.toDate().toLocaleString('ja-JP') : '-';
 
                     const tr = document.createElement('tr');
+                    tr.dataset.search = ((data.name || data.displayName || '') + ' ' + (data.email || '') + ' ' + id).toLowerCase();
+                    tr.dataset.role = data.role || '';
                     tr.innerHTML = `
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                             <p class="text-gray-900 whitespace-no-wrap">${escapeHtml(data.name || data.displayName || '-')}</p>
@@ -811,6 +846,7 @@
                     noteTr.innerHTML = '<td colspan="6" class="px-5 py-5 text-center text-xs text-gray-500">表示上限 (200件) に達しています。これより後のユーザーは表示されていません。</td>';
                     tbody.appendChild(noteTr);
                 }
+                applyTenantUserFilter();
             } catch (e) {
                 console.error('Tenant user list load error:', e);
                 showLoadError(tbody, 'ユーザー一覧の読み込みに失敗しました', loadTenantUsers, 6);

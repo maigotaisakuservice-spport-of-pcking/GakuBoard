@@ -204,7 +204,7 @@
                         </div>
                     </div>
                     <div class="col-span-1 md:col-span-2">
-                        <button onclick="createInvite()" class="bg-green-600 text-white px-6 py-2 rounded hover:bg-green-700 w-full">招待を作成</button>
+                        <button id="btn-create-invite" onclick="createInvite()" class="bg-green-600 text-white px-6 py-2 rounded hover:bg-green-700 w-full">招待を作成</button>
                     </div>
                 </div>
                 <p id="invite-message" class="text-sm mt-4 hidden"></p>
@@ -593,14 +593,17 @@
                     .get();
                 const docs = [];
                 snap.forEach(d => { docs.push(d); emergencyDataMap[d.id] = d.data(); });
-                docs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
+                // 新しい順。serverTimestamp 反映前 (null) の新規は最上位に置く
+                const tsMs = d => { const v = d.data().createdAt; if (v == null) return Number.MAX_SAFE_INTEGER; if (typeof v.toMillis === 'function') return v.toMillis(); if (typeof v.seconds === 'number') return v.seconds * 1000; const t = Date.parse(v); return isNaN(t) ? 0 : t; };
+                docs.sort((a, b) => tsMs(b) - tsMs(a));
                 list.innerHTML = '';
                 if (!docs.length) { list.innerHTML = '<p class="text-gray-400">送信済みの緊急連絡はありません</p>'; return; }
                 docs.slice(0, 20).forEach(doc => {
                     const d = doc.data();
-                    const date = d.createdAt ? d.createdAt.toDate().toLocaleString('ja-JP') : '';
+                    const date = (d.createdAt && d.createdAt.toDate) ? d.createdAt.toDate().toLocaleString('ja-JP') : '';
                     const card = document.createElement('div');
                     card.className = 'border p-4 rounded-xl bg-white shadow-sm';
+                    card.dataset.announceId = doc.id;
                     card.innerHTML = `<div class="flex justify-between items-start mb-2"><span class="font-bold text-lg">${escapeHtml(d.title || '')}<span class="bg-red-600 text-white text-xs px-2 py-0.5 rounded-full font-bold ml-2 align-middle">緊急</span></span><span class="flex-none"><button data-gb-action="showEmergencyConfirmations" data-gb-arg="${escapeHtml(doc.id)}" class="text-xs bg-red-50 text-red-700 border border-red-200 px-2 py-1 rounded hover:bg-red-100 mr-2">確認状況</button><button data-gb-action="deleteEmergencyAnnouncement" data-gb-arg="${escapeHtml(doc.id)}" class="text-xs bg-gray-100 text-gray-500 border border-gray-200 px-2 py-1 rounded hover:bg-red-50 hover:text-red-600 mr-2">削除</button><span class="text-xs text-gray-500">${escapeHtml(date)}</span></span></div><p class="text-xs text-gray-500 mb-1">宛先: ${escapeHtml(emergencyTargetLabel(d.classId || null))}</p><p class="text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(d.body || '')}</p>`;
                     list.appendChild(card);
                 });
@@ -700,7 +703,14 @@
                 if (!confSnap.empty) { const batch = db.batch(); confSnap.forEach(c => batch.delete(c.ref)); await batch.commit(); }
                 await db.collection('announcements').doc(announceId).delete();
                 await gbAudit('emergency_announcement_delete', 'announcement', announceId, d.title || '', '', { schoolId: currentSchoolId, tenantId: currentTenantId });
-                await showDialog('削除しました'); loadEmergencyAnnouncements();
+                // 再取得 (キャッシュが古い場合がある) を待たず、一覧から即時に消す
+                delete emergencyDataMap[announceId];
+                const cardEl = document.querySelector('#emergency-list [data-announce-id="' + announceId + '"]');
+                if (cardEl) cardEl.remove();
+                const listEl = document.getElementById('emergency-list');
+                if (listEl && !listEl.querySelector('[data-announce-id]')) listEl.innerHTML = '<p class="text-gray-400">送信済みの緊急連絡はありません</p>';
+                await showDialog('削除しました');
+                await loadEmergencyAnnouncements();
             } catch (e) { console.error(e); await showDialog('削除に失敗しました（権限がない可能性があります）'); }
         }
 
@@ -2000,6 +2010,7 @@
             msg.textContent = text;
             msg.className = 'text-sm mt-4 ' + (isSuccess ? 'text-green-600' : 'text-red-500');
             msg.classList.remove('hidden');
+            msg.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
 
         async function loadInviteClasses() {
@@ -2050,32 +2061,37 @@
         }
 
         async function createInvite() {
-            const emailInput = document.getElementById('invite-email');
-            // メールアドレスは小文字に正規化する (Firebase Auth のメールアドレス照合に合わせる)
-            const email = emailInput.value.trim().toLowerCase();
-            const role = document.getElementById('invite-role').value;
-            const classId = document.getElementById('invite-class').value;
-
-            if (!email) return showInviteMessage('メールアドレスを入力してください', false);
-            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return showInviteMessage('メールアドレスの形式が正しくありません', false);
-            if (role !== 'student' && role !== 'teacher') return showInviteMessage('役割を選択してください', false);
-            if (!currentSchoolId || !currentTenantId || !auth.currentUser) return showInviteMessage('学校情報の読み込みが終わっていません。少し待ってから再度お試しください', false);
-
-            const inviteData = {
-                email: email,
-                role: role,
-                tenantId: currentTenantId,
-                schoolId: currentSchoolId,
-                createdBy: auth.currentUser.uid,
-                createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-                // v3.21: 招待期限30日 (ルールで expiresAt 必須・期限切れ登録拒否)
-                expiresAt: firebase.firestore.Timestamp.fromMillis(Date.now() + 30*24*60*60*1000)
-            };
-            if (classId) {
-                inviteData.classId = classId;
-            }
-
+            // 例外がどこで起きても無言失敗にしない: 全体を try/catch し、
+            // 失敗時はインライン表示＋ダイアログの両方で必ず知らせる。
+            const btn = document.getElementById('btn-create-invite');
+            const origText = btn ? btn.textContent : '';
+            if (btn) { btn.disabled = true; btn.textContent = '作成中...'; }
             try {
+                const emailInput = document.getElementById('invite-email');
+                // メールアドレスは小文字に正規化する (Firebase Auth のメールアドレス照合に合わせる)
+                const email = emailInput.value.trim().toLowerCase();
+                const role = document.getElementById('invite-role').value;
+                const classId = document.getElementById('invite-class').value;
+
+                if (!email) return showInviteMessage('メールアドレスを入力してください', false);
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return showInviteMessage('メールアドレスの形式が正しくありません', false);
+                if (role !== 'student' && role !== 'teacher') return showInviteMessage('役割を選択してください', false);
+                if (!currentSchoolId || !currentTenantId || !auth.currentUser) return showInviteMessage('学校情報の読み込みが終わっていません。少し待ってから再度お試しください', false);
+
+                const inviteData = {
+                    email: email,
+                    role: role,
+                    tenantId: currentTenantId,
+                    schoolId: currentSchoolId,
+                    createdBy: auth.currentUser.uid,
+                    createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                    // v3.21: 招待期限30日 (ルールで expiresAt 必須・期限切れ登録拒否)
+                    expiresAt: firebase.firestore.Timestamp.fromMillis(Date.now() + 30*24*60*60*1000)
+                };
+                if (classId) {
+                    inviteData.classId = classId;
+                }
+
                 // 既存招待がある場合は上書きせずエラーにする (内容変更は削除→再作成)
                 if (await hasOwnSchoolInvite(email)) {
                     showInviteMessage(`既にこの学校への招待があります: ${email}（内容を変える場合は、一覧から削除してから作成し直してください）`, false);
@@ -2083,17 +2099,23 @@
                     return;
                 }
                 await db.collection('whitelist').doc(email).set(inviteData);
+                // 作成できたことを一覧側でも確認する (書けたつもりの無言失敗防止)
+                if (!await hasOwnSchoolInvite(email)) {
+                    throw new Error('招待を作成したはずが一覧で確認できませんでした。再読み込みして招待一覧を確認してください。');
+                }
                 await gbAudit('invite_create', 'invite', email, email, `役割: ${role === 'teacher' ? '先生' : '生徒'}`);
                 showInviteMessage(`招待を作成しました: ${email}`, true);
                 emailInput.value = '';
                 loadInvites();
             } catch (e) {
                 console.error(e);
-                if (e && e.code === 'permission-denied') {
-                    showInviteMessage('招待を作成できませんでした。このメールアドレスには、他の学校・組織の招待が既に存在する可能性があります', false);
-                } else {
-                    showInviteMessage('招待の作成に失敗しました: ' + e.message, false);
-                }
+                const msg = (e && e.code === 'permission-denied')
+                    ? '招待を作成できませんでした。このメールアドレスには、他の学校・組織の招待が既に存在する可能性があります'
+                    : '招待の作成に失敗しました: ' + (e && e.message ? e.message : e);
+                showInviteMessage(msg, false);
+                await showDialog(msg);
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = origText; }
             }
         }
 

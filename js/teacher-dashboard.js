@@ -291,7 +291,7 @@ async function loadTodayAssignments(force) {
     try {
         const snap = await db.collection('assignments').where('classId', '==', classId).where('schoolId', '==', currentProfile.schoolId).get();
         const docs = []; snap.forEach(d => docs.push(d));
-        docs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
+        sortAnnouncementsNewestFirst(docs);
         if (classId !== currentClassId) return; // 取得中にクラスが切り替わっていたら破棄する
         if (!docs.length) { todayState.assign = { skip: true }; renderTodayCard(); return; }
         const newest = docs[0];
@@ -304,6 +304,25 @@ async function loadTodayAssignments(force) {
         todayState.assign = { error: true };
     }
     renderTodayCard();
+}
+
+
+// お知らせの並び替え用時刻。serverTimestamp 反映前 (null) の新規文書は
+// 「今作成されたもの」として最上位に置く (0 扱いだと新規が一番下になる)。
+// Timestamp / Date / 数値 / 文字列 / {seconds} のどれでも読めるようにする。
+function announceTsMs(doc) {
+    const v = doc && doc.data ? doc.data().createdAt : null;
+    if (v == null) return Number.MAX_SAFE_INTEGER;
+    if (typeof v.toMillis === 'function') return v.toMillis();
+    if (v instanceof Date) return v.getTime();
+    if (typeof v === 'number') return v;
+    if (typeof v.seconds === 'number') return v.seconds * 1000;
+    const t = Date.parse(v);
+    return isNaN(t) ? 0 : t;
+}
+function sortAnnouncementsNewestFirst(docs) {
+    docs.sort((a, b) => announceTsMs(b) - announceTsMs(a));
+    return docs;
 }
 
 // お知らせサマリ: お知らせ画面と同じクエリで件数と最新1件だけ出す
@@ -320,7 +339,7 @@ async function loadTodayAnnouncements(force) {
         ]);
         const docs = []; const seenIds = new Set();
         [classSnap, schoolSnap].forEach(s => s.forEach(d => { if (!seenIds.has(d.id)) { seenIds.add(d.id); docs.push(d); } }));
-        docs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
+        sortAnnouncementsNewestFirst(docs);
         if (classId !== currentClassId) return; // 取得中にクラスが切り替わっていたら破棄する
         todayState.announce = { count: docs.length, latestTitle: docs.length ? (docs[0].data().title || '') : '' };
         // 緊急連絡バナー: 同じ取得結果に相乗りし、未確認の緊急お知らせだけを拾う
@@ -1448,15 +1467,15 @@ async function loadAnnouncements() {
     const announceDocs = []; const announceSeenIds = new Set();
     [classSnap, schoolSnap].forEach(s => s.forEach(d => { if (!announceSeenIds.has(d.id)) { announceSeenIds.add(d.id); announceDocs.push(d); } }));
     announceDocs.forEach(d => { announceDataMap[d.id] = d.data(); });
-    announceDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
+    sortAnnouncementsNewestFirst(announceDocs);
     if (announceDocs.length === 0) { div.innerHTML = '<p class="gb-empty">お知らせはありません</p>'; return; }
     announceDocs.slice(0, 10).forEach(doc => {
-        const d = doc.data(); const date = d.createdAt ? d.createdAt.toDate().toLocaleDateString() : '';
+        const d = doc.data(); const date = (d.createdAt && d.createdAt.toDate) ? d.createdAt.toDate().toLocaleDateString() : '';
         const urgentBadge = d.urgent ? '<span class="bg-red-600 text-white text-xs px-2 py-0.5 rounded-full font-bold ml-2 align-middle">緊急</span>' : '';
         const confBtn = d.urgent ? `<button data-gb-action="showAnnouncementConfirmations" data-gb-arg="${escapeHtml(doc.id)}" class="text-xs bg-red-50 text-red-700 border border-red-200 px-2 py-1 rounded hover:bg-red-100 mr-2">確認状況</button>` : '';
         // 削除できるのは作成者本人 (作成者不明の旧文書は担当クラス分のみ。ルール準拠)
         const delBtn = (!d.createdBy || d.createdBy === currentUser.uid) ? `<button data-gb-action="deleteAnnouncement" data-gb-arg="${escapeHtml(doc.id)}" class="text-xs bg-gray-100 text-gray-500 border border-gray-200 px-2 py-1 rounded hover:bg-red-50 hover:text-red-600 mr-2">削除</button>` : '';
-        const card = document.createElement('div'); card.className = "border p-4 rounded-xl bg-white shadow-sm";
+        const card = document.createElement('div'); card.className = "border p-4 rounded-xl bg-white shadow-sm"; card.dataset.announceId = doc.id;
         card.innerHTML = `<div class="flex justify-between items-start mb-2"><span class="font-bold text-lg">${escapeHtml(d.title)}${urgentBadge}</span><span class="flex-none">${confBtn}${delBtn}<span class="text-xs text-gray-500">${escapeHtml(date)}</span></span></div><p class="text-sm text-gray-700 whitespace-pre-wrap">${escapeHtml(d.body)}</p>`;
         div.appendChild(card);
     });
@@ -1470,7 +1489,14 @@ async function deleteAnnouncement(id) {
         const confSnap = await db.collection('announcements').doc(id).collection('confirmations').get();
         if (!confSnap.empty) { const batch = db.batch(); confSnap.forEach(c => batch.delete(c.ref)); await batch.commit(); }
         await db.collection('announcements').doc(id).delete();
-        await showDialog('削除しました'); loadAnnouncements(); loadTodayAnnouncements(true);
+        // 再取得 (キャッシュが古い場合がある) を待たず、一覧から即時に消す
+        delete announceDataMap[id];
+        const cardEl = document.querySelector('#announce-history [data-announce-id="' + id + '"]');
+        if (cardEl) cardEl.remove();
+        const histEl = document.getElementById('announce-history');
+        if (histEl && !histEl.querySelector('[data-announce-id]')) histEl.innerHTML = '<p class="gb-empty">お知らせはありません</p>';
+        await showDialog('削除しました');
+        await loadAnnouncements(); loadTodayAnnouncements(true);
     } catch (e) { console.error(e); await showDialog('削除に失敗しました（権限がない可能性があります）'); }
 }
 async function draftAnnouncementWithAI() {

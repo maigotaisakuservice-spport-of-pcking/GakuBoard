@@ -504,7 +504,7 @@ function qzAddQuestion() {
 
     const hint = document.createElement('p');
     hint.className = 'text-xs text-gray-400';
-    hint.textContent = '正解の選択肢にチェックを入れてください。';
+    hint.textContent = '正解の選択肢にチェックを入れてください。空の選択肢があると作成できません（使わない選択肢は「削除」で消してください）。';
     block.appendChild(hint);
 
     wrap.appendChild(block);
@@ -570,14 +570,18 @@ async function qzSaveQuiz() {
             if (!text) { await showDialog('問題 ' + (i + 1) + ' の問題文を入力してください'); return; }
             const choices = [];
             let correct = -1;
+            let emptyChoiceNo = 0;
             block.querySelectorAll('.qz-choices > div').forEach((row, ci) => {
                 const v = row.querySelector('.qz-choice-text').value.trim();
-                if (v) {
-                    if (row.querySelector('.qz-choice-correct').checked) correct = choices.length;
-                    choices.push(v);
-                }
+                if (!v) { if (!emptyChoiceNo) emptyChoiceNo = ci + 1; return; }
+                if (row.querySelector('.qz-choice-correct').checked) correct = choices.length;
+                choices.push(v);
             });
+            // 空の選択肢行を黙って落とさない (選択肢3・4が空のまま作成できてしまうため)。
+            // 使わない選択肢は行の「削除」で消してから作成する。
+            if (emptyChoiceNo) { await showDialog('問題 ' + (i + 1) + ' の選択肢 ' + emptyChoiceNo + ' が空です。入力するか、使わない選択肢は「削除」で消してください'); return; }
             if (choices.length < 2) { await showDialog('問題 ' + (i + 1) + ' の選択肢は2つ以上入力してください'); return; }
+            if (new Set(choices).size !== choices.length) { await showDialog('問題 ' + (i + 1) + ' に同じ選択肢が重複しています'); return; }
             if (correct < 0) { await showDialog('問題 ' + (i + 1) + ' の正解を選んでください'); return; }
             questions.push({ text: text, choices: choices });
             answers.push(correct);

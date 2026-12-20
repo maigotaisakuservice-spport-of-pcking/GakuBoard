@@ -62,6 +62,7 @@ import {
     writeBatch as modWriteBatch,
     runTransaction as modRunTransaction,
     serverTimestamp,
+    Timestamp,
     increment,
     arrayUnion,
     arrayRemove,
@@ -422,6 +423,10 @@ if (typeof firebaseConfig === 'undefined') {
         (appArg && appArg._mod ? makeDbFacade(getFirestore(appArg._mod)) : dbFacade);
     firestoreNamespace.FieldValue = facadeFieldValue;
     firestoreNamespace.FieldPath = facadeFieldPath;
+    // compat の firebase.firestore.Timestamp (招待の expiresAt 等で使う)。
+    // これが無いと Timestamp.fromMillis が TypeError になり、招待作成が
+    // 無言で失敗していた (2026-12-20 操作検証)。
+    firestoreNamespace.Timestamp = Timestamp;
 
     const authNamespace = (appArg) =>
         (appArg && appArg._mod ? makeAuthFacade(getAuth(appArg._mod)) : authFacade);

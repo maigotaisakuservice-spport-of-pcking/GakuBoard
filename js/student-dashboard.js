@@ -907,6 +907,7 @@ async function loadAssignments() {
         const feedback = isSubmitted ? subSnap.docs[0].data().feedback : null;
 
         const div = document.createElement('div');
+        div.dataset.assignmentId = doc.id;
         div.className = `bg-white p-6 rounded-2xl shadow-sm border-2 ${isSubmitted ? 'border-green-100' : 'border-blue-100'}`;
         div.innerHTML = `
             <div class="flex justify-between items-start mb-4">
@@ -914,7 +915,7 @@ async function loadAssignments() {
                     <h3 class="font-bold text-lg">${escapeHtml(d.title)}</h3>
                     <p class="text-sm text-gray-500">${escapeHtml(d.description || '')}</p>
                 </div>
-                <span class="text-xs px-3 py-1 rounded-full font-bold ${isSubmitted ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-600'}">${isSubmitted ? '提出済み' : '未提出'}</span>
+                <span data-submit-badge class="text-xs px-3 py-1 rounded-full font-bold ${isSubmitted ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-600'}">${isSubmitted ? '提出済み' : '未提出'}</span>
             </div>
             <div class="text-xs text-gray-400 mb-4">期限: ${escapeHtml(d.dueDate ? new Date(d.dueDate).toLocaleString() : 'なし')}</div>
             ${isSubmitted ?
@@ -956,9 +957,24 @@ async function performSubmitAssignment() {
         });
     });
     if (!ok) return;
-    await showDialog("提出しました");
     document.getElementById('submit-modal').classList.add('hidden');
-    loadAssignments();
+    // 再取得 (キャッシュが古く提出がまだ見えない場合がある) を待たず、
+    // カードのバッジを即時に「提出済み」へ切り替える
+    const cardEl = document.querySelector('#assignment-list [data-assignment-id="' + activeAssignId + '"]');
+    if (cardEl) {
+        cardEl.classList.remove('border-blue-100');
+        cardEl.classList.add('border-green-100');
+        const badge = cardEl.querySelector('[data-submit-badge]');
+        if (badge) {
+            badge.textContent = '提出済み';
+            badge.classList.remove('bg-red-100', 'text-red-600');
+            badge.classList.add('bg-green-100', 'text-green-700');
+        }
+        const submitBtn = cardEl.querySelector('[data-gb-action="openSubmitModal"]');
+        if (submitBtn) submitBtn.remove();
+    }
+    await showDialog("提出しました");
+    await loadAssignments();
     // 「今日やること」の未提出集計は二重取得防止でキャッシュされるため、
     // 提出直後だけは強制再計算する (これをしないとホームに戻っても「未提出」のまま残る)
     loadTodayAssignments(true);
@@ -1046,6 +1062,25 @@ async function performSubmitSurvey() {
     loadSurveys();
 }
 
+
+// お知らせの並び替え用時刻。serverTimestamp 反映前 (null) の新規文書は
+// 「今作成されたもの」として最上位に置く (0 扱いだと新規が一番下になる)。
+// Timestamp / Date / 数値 / 文字列 / {seconds} のどれでも読めるようにする。
+function studentAnnounceTsMs(doc) {
+    const v = doc && doc.data ? doc.data().createdAt : null;
+    if (v == null) return Number.MAX_SAFE_INTEGER;
+    if (typeof v.toMillis === 'function') return v.toMillis();
+    if (v instanceof Date) return v.getTime();
+    if (typeof v === 'number') return v;
+    if (typeof v.seconds === 'number') return v.seconds * 1000;
+    const t = Date.parse(v);
+    return isNaN(t) ? 0 : t;
+}
+function sortStudentAnnouncementsNewestFirst(docs) {
+    docs.sort((a, b) => studentAnnounceTsMs(b) - studentAnnounceTsMs(a));
+    return docs;
+}
+
 async function loadHomeAnnouncements() {
     const classId = primaryClassId;
     const list = document.getElementById('announce-list-home');
@@ -1059,7 +1094,7 @@ async function loadHomeAnnouncements() {
     if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     const homeAnnounceDocs = []; const homeSeenIds = new Set();
     [classSnap, schoolSnap].forEach(s => s.forEach(d => { if (!homeSeenIds.has(d.id)) { homeSeenIds.add(d.id); homeAnnounceDocs.push(d); } }));
-    homeAnnounceDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
+    sortStudentAnnouncementsNewestFirst(homeAnnounceDocs);
     // 「今日やること」カードにも同じ取得結果を渡す (追加クエリなし)
     todayState.announce = { count: homeAnnounceDocs.length, latestTitle: homeAnnounceDocs.length ? (homeAnnounceDocs[0].data().title || '') : '' };
     renderTodayCard();
@@ -1069,7 +1104,7 @@ async function loadHomeAnnouncements() {
     if(homeAnnounceDocs.length === 0) { list.innerHTML = '<p class="text-gray-400 text-sm">お知らせはありません</p>'; return; }
     homeAnnounceDocs.slice(0, 3).forEach(doc => {
         const d = doc.data();
-        const date = d.createdAt ? d.createdAt.toDate().toLocaleDateString() : '';
+        const date = (d.createdAt && d.createdAt.toDate) ? d.createdAt.toDate().toLocaleDateString() : '';
         const div = document.createElement('div');
         div.className = "bg-gray-50 p-4 rounded-xl border-l-4 border-blue-400";
         div.innerHTML = `<div class="flex justify-between mb-1"><span class="font-bold text-gray-800 text-sm">${escapeHtml(d.title)}</span><span class="text-xs text-gray-400">${escapeHtml(date)}</span></div><p class="text-xs text-gray-600 truncate">${escapeHtml(d.body)}</p>`;
@@ -1092,12 +1127,12 @@ async function loadAnnouncementsList() {
     if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     const fullAnnounceDocs = []; const fullSeenIds = new Set();
     [classSnap, schoolSnap].forEach(s => s.forEach(d => { if (!fullSeenIds.has(d.id)) { fullSeenIds.add(d.id); fullAnnounceDocs.push(d); } }));
-    fullAnnounceDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
+    sortStudentAnnouncementsNewestFirst(fullAnnounceDocs);
     list.innerHTML = '';
     if(fullAnnounceDocs.length === 0) { list.innerHTML = '<p class="text-gray-400">お知らせはありません</p>'; return; }
     fullAnnounceDocs.forEach(doc => {
         const d = doc.data();
-        const date = d.createdAt ? d.createdAt.toDate().toLocaleDateString() : '';
+        const date = (d.createdAt && d.createdAt.toDate) ? d.createdAt.toDate().toLocaleDateString() : '';
         const div = document.createElement('div');
         div.className = "bg-white p-6 rounded-2xl shadow-sm border border-blue-50";
         div.innerHTML = `<div class="flex justify-between mb-2"><span class="font-bold text-lg">${escapeHtml(d.title)}</span><span class="text-xs text-gray-400">${escapeHtml(date)}</span></div><p class="text-sm text-gray-700 whitespace-pre-wrap leading-relaxed">${escapeHtml(d.body)}</p>`;
