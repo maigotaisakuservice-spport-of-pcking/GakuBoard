@@ -222,8 +222,10 @@ function ttRenderWeek(dates) {
     const todayStr = ttLocalDateStr();
     document.getElementById('tt-week-range').textContent =
         dates.length ? `${dates[0].date.getMonth() + 1}/${dates[0].date.getDate()} 〜 ${dates[4].date.getMonth() + 1}/${dates[4].date.getDate()}` : '';
+    let anyEntries = false;
     dates.forEach(({ dateStr, date }) => {
         const eff = ttEffectiveFor(dateStr);
+        if (eff.entries && eff.entries.length) anyEntries = true;
         const col = document.createElement('div');
         col.className = 'border rounded-lg p-3 ' + (dateStr === todayStr ? 'border-indigo-400 bg-indigo-50' : 'border-gray-200 bg-gray-50');
         const head = document.createElement('div');
@@ -272,6 +274,8 @@ function ttRenderWeek(dates) {
         col.appendChild(openBtn);
         wrap.appendChild(col);
     });
+    const emptyEl = document.getElementById('tt-week-empty');
+    if (emptyEl) emptyEl.classList.toggle('hidden', anyEntries);
 }
 
 async function ttSelectDate(dateStr) {

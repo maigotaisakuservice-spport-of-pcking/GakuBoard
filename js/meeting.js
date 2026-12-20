@@ -160,7 +160,10 @@ auth.onAuthStateChanged(async user => {
 // auth.js を読み込まないため、拒否時サインアウト用に最小限を持つ)。
 function clearLocalUserKeys() {
     var prefixes = ['gakutalk:', 'gtdraft:', 'gb-sos-last-sent:'];
-    var exact = ['gb-qa-role', 'gb-role', 'gb_role', 'gakuboard-role', 'userRole', 'role'];
+    var exact = ['gb-qa-role', 'gb-role', 'gb_role', 'gakuboard-role', 'userRole', 'role',
+            '_gb_tk_v1', '_gb_tk_tenant_v1', '_gb_mfa_v1'];
+    try { if (window.FieldCrypto) window.FieldCrypto.clearKeys(); } catch (e) {}
+    try { if (window.AdminMfa) window.AdminMfa.clear(); } catch (e) {}
     [window.sessionStorage, window.localStorage].forEach(function (storage) {
         try {
             Object.keys(storage).forEach(function (k) {
@@ -392,13 +395,44 @@ function syncOwnPublicProfile(schoolIdOverride) {
 }
 
 async function joinMeetingRoom() {
+    // URL の groupId/channelId を信頼しない: チャンネル文書を読み、
+    // クラス・学校・テナントが自分の所属と一致する場合のみ会議を開始する
+    // (他クラス channelId の先取り・学校全体化による乗っ取り防止)。
+    let channelData = null;
+    try {
+        const chSnap = await db.collection('channels').doc(channelId).get();
+        channelData = chSnap && chSnap.exists ? chSnap.data() : null;
+    } catch (e) {
+        console.warn('Channel verification failed:', e);
+    }
+    const affCheck = (userData && Array.isArray(userData.affiliations) && userData.affiliations[0]) || {};
+    const myClassIds = [userData && userData.classId]
+        .concat((userData && Array.isArray(userData.affiliations) ? userData.affiliations : [])
+            .map(a => a && a.classId))
+        .filter(Boolean);
+    const mySchoolIds = [userData && userData.schoolId, affCheck.schoolId].filter(Boolean);
+    const myTenantIds = [userData && userData.tenantId, affCheck.tenantId].filter(Boolean);
+    const isAdminRole = ['school_admin', 'tenant_admin', 'super_admin'].includes(userData && userData.role);
+    const channelOk = !!channelData && channelData.type !== 'dm'
+        && (!channelData.classId || myClassIds.includes(channelData.classId) || isAdminRole)
+        && (!groupId || !channelData.classId || groupId === channelData.classId)
+        && (!channelData.schoolId || mySchoolIds.includes(channelData.schoolId)
+            || userData.role === 'tenant_admin' || userData.role === 'super_admin')
+        && (!channelData.tenantId || myTenantIds.includes(channelData.tenantId)
+            || userData.role === 'super_admin');
+    if (!channelOk) {
+        if (typeof showDialog === 'function') {
+            await showDialog('この会議のチャンネルを確認できないため入室できません。GAKU-Talk から開き直してください。');
+        }
+        return;
+    }
     const meetingRef = db.collection('meetings').doc(channelId);
     // ルールは参加者の読み取りを「親 meetings 文書の schoolId」で判定するため、親文書を必ず用意する。
     // 作成・更新できるのは先生・管理者のみ (ルール)。生徒の場合は失敗しても参加処理は続行する。
     // 親文書の確定を待ってから参加登録と購読を始める (同時に走らせると親が無い
     // 状態で読み取りが拒否されることがあるため)。
     const parentData = {
-        classId: groupId,
+        classId: channelData.classId || null,
         channelId: channelId,
         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     };
@@ -408,12 +442,13 @@ async function joinMeetingRoom() {
     const aff0 = (userData && Array.isArray(userData.affiliations) && userData.affiliations[0]) || {};
     const mySchoolId = (userData && userData.schoolId) || aff0.schoolId;
     const myTenantId = (userData && userData.tenantId) || aff0.tenantId;
-    if (mySchoolId) parentData.schoolId = mySchoolId;
+    if (channelData.schoolId) parentData.schoolId = channelData.schoolId;
+    else if (mySchoolId) parentData.schoolId = mySchoolId;
     // tenantId は作成時に必ず送る (所属不明な管理者等は null)。
     // 既存文書がある場合はその値をそのまま送り、所属の付け替えをしない。
     // 既存文書に tenantId が無い旧文書へ後付けすると update の所属不変
     // ルールで拒否されるため、その場合だけ送らない。
-    parentData.tenantId = myTenantId || null;
+    parentData.tenantId = channelData.tenantId || myTenantId || null;
     // 会議の開始/再開の記録: 文書が無い、または前回が終了済みのときだけ
     // 終了フラグを解除し、開始者 (ホスト) を記録する。開催中の会議に途中
     // 参加した場合は既存の開始記録に触れない。

@@ -3,7 +3,15 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3.23（v3.20 / v3.21 / v3.22 / v3.23 は要デプロイ）
+// GakuBoard 修正版 Firestore ルール v3.24（要デプロイ）
+// v3.24 (2026-12-20, 脆弱性点検対応): whitelist 本人 list/delete を文書ID
+// 一致に変更 (暗号文招待の第三者削除防止)、所属ヘルパーへ hasValidRole
+// 組み込み (旧parent/不明ロール除外)、users email は暗号文でも不変必須、
+// pollVotes は平文マップのみ (本人キー限定検証。旧暗号文は平文への
+// 移行更新のみ許容)、会議参加者は親文書存在+所属必須、会議作成は対応
+// チャンネルと所属一致必須、健康・出欠は担当クラス先生のみ+classId必須
+// (クラス所属の無い生徒のみ classId 無し可)。channels create の余分な
+// 括弧1個も除去 (コンパイルエラー要因)。
 // v3.23 (2026-12-18, 個人情報フィールド暗号化・平文両対応移行期間):
 // クライアント / バックフィル (tools/backfill/encrypt-backfill.mjs) が
 // 個人情報フィールドを AES-256-GCM 暗号文文字列
@@ -680,23 +688,23 @@ return hasRole('school_admin') && ('schoolId' in userData()) && userData().schoo
 
 // 文書の所属が自分の所属と一致するか（フィールドが無い文書は不一致＝読めない。fail-closed）
 function docTenantIsMine() {
-return hasUserDoc() && ('tenantId' in resource.data) && ('tenantId' in userData()) && resource.data.tenantId == userData().tenantId;
+return hasValidRole() && ('tenantId' in resource.data) && ('tenantId' in userData()) && resource.data.tenantId == userData().tenantId;
 }
 
 function docSchoolIsMine() {
-return hasUserDoc() && ('schoolId' in resource.data) && ('schoolId' in userData()) && resource.data.schoolId == userData().schoolId;
+return hasValidRole() && ('schoolId' in resource.data) && ('schoolId' in userData()) && resource.data.schoolId == userData().schoolId;
 }
 
 function docClassIsMine() {
-return hasUserDoc() && ('classId' in resource.data) && ('classId' in userData()) && resource.data.classId == userData().classId;
+return hasValidRole() && ('classId' in resource.data) && ('classId' in userData()) && resource.data.classId == userData().classId;
 }
 
 function newDocTenantIsMine() {
-return hasUserDoc() && ('tenantId' in request.resource.data) && ('tenantId' in userData()) && request.resource.data.tenantId == userData().tenantId;
+return hasValidRole() && ('tenantId' in request.resource.data) && ('tenantId' in userData()) && request.resource.data.tenantId == userData().tenantId;
 }
 
 function newDocSchoolIsMine() {
-return hasUserDoc() && ('schoolId' in request.resource.data) && ('schoolId' in userData()) && request.resource.data.schoolId == userData().schoolId;
+return hasValidRole() && ('schoolId' in request.resource.data) && ('schoolId' in userData()) && request.resource.data.schoolId == userData().schoolId;
 }
 
 // 自分がその学校の先生・管理者か
@@ -716,14 +724,14 @@ return exists(/databases/$(database)/documents/classes/$(classId));
 }
 
 function classTenantIsMine(classId) {
-return hasUserDoc() && classDocExists(classId)
+return hasValidRole() && classDocExists(classId)
 && ('tenantId' in get(/databases/$(database)/documents/classes/$(classId)).data)
 && ('tenantId' in userData())
 && get(/databases/$(database)/documents/classes/$(classId)).data.tenantId == userData().tenantId;
 }
 
 function classSchoolIsMine(classId) {
-return hasUserDoc() && classDocExists(classId)
+return hasValidRole() && classDocExists(classId)
 && ('schoolId' in get(/databases/$(database)/documents/classes/$(classId)).data)
 && ('schoolId' in userData())
 && get(/databases/$(database)/documents/classes/$(classId)).data.schoolId == userData().schoolId;
@@ -738,7 +746,7 @@ return hasUserDoc() && classDocExists(classId)
 function classBoardIsMine(classId) {
 // v3.18 (M-2): 学校一致だけでは生徒に他クラスのボード・投稿・会議を開かない。
 // 先生・管理者は学校単位、生徒は自クラス一致の場合のみ。
-return (classSchoolIsMine(classId)
+return hasValidRole() && ((classSchoolIsMine(classId)
 && (hasRole('school_admin') || hasRole('tenant_admin') || amMemberOfClass(classId)))
 || (hasUserDoc() && ('classId' in userData()) && userData().classId == classId)
 || (hasUserDoc() && ('affiliations' in userData()) && (userData().affiliations is list)
@@ -748,7 +756,7 @@ return (classSchoolIsMine(classId)
 && ('schoolId' in userData().affiliations[0]) && classDocExists(classId)
 && ('schoolId' in get(/databases/$(database)/documents/classes/$(classId)).data)
 && userData().affiliations[0].schoolId
-== get(/databases/$(database)/documents/classes/$(classId)).data.schoolId)));
+== get(/databases/$(database)/documents/classes/$(classId)).data.schoolId))));
 }
 
 // v3.6 (第3波-a): announcements 親文書経由の所属判定（ガード付き。confirmations 用）。
@@ -757,14 +765,14 @@ return exists(/databases/$(database)/documents/announcements/$(announceId));
 }
 
 function announceSchoolIsMine(announceId) {
-return hasUserDoc() && announceDocExists(announceId)
+return hasValidRole() && announceDocExists(announceId)
 && ('schoolId' in get(/databases/$(database)/documents/announcements/$(announceId)).data)
 && ('schoolId' in userData())
 && get(/databases/$(database)/documents/announcements/$(announceId)).data.schoolId == userData().schoolId;
 }
 
 function announceTenantIsMine(announceId) {
-return hasUserDoc() && announceDocExists(announceId)
+return hasValidRole() && announceDocExists(announceId)
 && ('tenantId' in get(/databases/$(database)/documents/announcements/$(announceId)).data)
 && ('tenantId' in userData())
 && get(/databases/$(database)/documents/announcements/$(announceId)).data.tenantId == userData().tenantId;
@@ -782,7 +790,7 @@ return ('classId' in resource.data) && classSchoolIsMine(resource.data.classId);
 // v3.5: channels read 用。affiliations 先頭要素の classId がチャンネル文書の classId と
 // 一致するか（channelIsMine の messages 用分岐と揃える。全参照に 'in' ガード付き）。
 function channelAffiliationClassIsMine() {
-return hasUserDoc() && ('classId' in resource.data)
+return hasValidRole() && ('classId' in resource.data)
 && ('affiliations' in userData()) && (userData().affiliations is list) && userData().affiliations.size() > 0
 && (userData().affiliations[0] is map) && ('classId' in userData().affiliations[0])
 && resource.data.classId == userData().affiliations[0].classId;
@@ -799,20 +807,17 @@ return get(/databases/$(database)/documents/meetings/$(meetingId)).data;
 
 // v3.5 (A-6): 参加登録の所属照合。親会議の schoolId / classId と、自分のトップレベル所属・
 // affiliations 先頭のいずれかが一致すればよい。割り切り（正規フローを壊さないため）:
-// ・親文書が存在しない場合は通す。親文書を作れるのは先生・管理者だけで、生徒が先生より先に
-//   会議ページを開いた場合は親がまだ無い。その状態の参加登録まで拒否すると、ハートビート
-//   （participants への set）も含めて生徒の presence が一切登録できなくなる。親の無い会議 ID
-//   配下の文書は read 側の所属照合でも読めないため、残るリスクは到達不能なスパム文書の
-//   蓄積のみ（Low/Info 相当として許容）。
-// ・親文書はあるが schoolId / classId の両方を欠く場合も、比較材料が無いため通す。
+// v3.24: 親文書が存在し schoolId/classId を持ち、所属が一致する場合のみ通す
+// (参加者の事前登録=スクワッティング防止)。クライアントは参加登録前に
+// 親文書を作成するため正規フローは壊れない。
 function meetingParentIsMine(meetingId) {
 // v3.20 (Q1=B): 親会議がある場合は meetingAffiliationIsMine に統一し、
 // 先生・生徒は担当/所属クラス (または学校全体) の会議のみ参加登録可。
-return !exists(/databases/$(database)/documents/meetings/$(meetingId))
-|| (!('schoolId' in meetingData(meetingId)) && !('classId' in meetingData(meetingId)))
-|| meetingAffiliationIsMine(meetingData(meetingId))
+return exists(/databases/$(database)/documents/meetings/$(meetingId))
+&& (('schoolId' in meetingData(meetingId)) || ('classId' in meetingData(meetingId)))
+&& (meetingAffiliationIsMine(meetingData(meetingId))
 || (hasRole('tenant_admin') && ('tenantId' in meetingData(meetingId))
-&& ('tenantId' in userData()) && meetingData(meetingId).tenantId == userData().tenantId);
+&& ('tenantId' in userData()) && meetingData(meetingId).tenantId == userData().tenantId));
 }
 
 // v3.15: 会議文書 (または作成・更新後の会議文書) の所属が自分の所属と
@@ -820,9 +825,10 @@ return !exists(/databases/$(database)/documents/meetings/$(meetingId))
 // affiliations 先頭のいずれかが一致すればよい (全参照に 'in' ガード付き)。
 // 所属フィールドを欠く文書は不一致に倒す (fail-closed)。
 function meetingAffiliationIsMine(data) {
+// v3.24: 有効ロール必須 (旧parent/不明ロール除外)
 // v3.18 (M-2): 生徒は学校一致だけでは他クラスの会議に入れない
 // (classId の無い学校全体の会議は従来どおり学校一致で可)。
-return hasUserDoc() && (
+return hasValidRole() && (
 (('schoolId' in data) && ('schoolId' in userData()) && data.schoolId == userData().schoolId
 && (!(hasRole('student') || hasRole('teacher')) || !('classId' in data) || data.classId == null || amMemberOfClass(data.classId)))
 || (('classId' in data) && ('classId' in userData()) && data.classId == userData().classId)
@@ -844,7 +850,7 @@ return get(/databases/$(database)/documents/surveys/$(surveyId)).data;
 // アプリの正規フロー（自校・自クラスのアンケートへの回答）とは両立する: 生徒のアンケート
 // 一覧は schoolId + classId で引かれており、回答できるのはその範囲だけのため。
 function surveyIsMine(surveyId) {
-return exists(/databases/$(database)/documents/surveys/$(surveyId)) && (
+return hasValidRole() && exists(/databases/$(database)/documents/surveys/$(surveyId)) && (
 (('schoolId' in surveyData(surveyId)) && ('schoolId' in userData()) && surveyData(surveyId).schoolId == userData().schoolId
 && (!(hasRole('student') || hasRole('teacher')) || !('classId' in surveyData(surveyId))
 || surveyData(surveyId).classId == null || amMemberOfClass(surveyData(surveyId).classId)))
@@ -920,6 +926,47 @@ function docStaffClassScope() {
 return staffClassScope(resource.data);
 }
 
+// v3.24: 健康・出欠記録専用スコープ。classId 無し文書を自校の全先生に
+// 開かない (学校管理者は自校全体、先生は担当クラスのみ)。
+function healthStaffScope() {
+return (hasRole('school_admin') && ('schoolId' in resource.data)
+&& (resource.data.schoolId is string) && mySchoolIdMatches(resource.data.schoolId))
+|| (hasRole('teacher') && ('classId' in resource.data)
+&& (resource.data.classId is string) && amMemberOfClass(resource.data.classId)
+&& (!('schoolId' in resource.data) || resource.data.schoolId == null
+|| mySchoolIdMatches(resource.data.schoolId)));
+}
+
+// 自分にクラス所属があるか (健康記録 create の classId 必須判定用)
+function myHasClassAffiliation() {
+return hasUserDoc() && (
+(('classId' in userData()) && (userData().classId is string) && userData().classId != '')
+|| (('affiliations' in userData()) && (userData().affiliations is list)
+&& userData().affiliations.size() > 0 && (userData().affiliations[0] is map)
+&& ('classId' in userData().affiliations[0])
+&& (userData().affiliations[0].classId is string)
+&& userData().affiliations[0].classId != ''));
+}
+
+// v3.24: 会議親文書の作成は対応チャンネルと所属が一致する場合のみ
+// (他クラス channelId の先取り・学校全体化による乗っ取り防止)。
+// チャンネルがクラス所属なら classId 完全一致、学校全体チャンネルなら
+// classId 無しのみ。schoolId / tenantId もチャンネルと一致必須。
+function meetingChannelMatches(meetingId) {
+return channelDocExists(meetingId)
+&& (!('type' in channelData(meetingId)) || channelData(meetingId).type != 'dm')
+&& (('classId' in channelData(meetingId)) && (channelData(meetingId).classId is string)
+? (('classId' in request.resource.data)
+&& request.resource.data.classId == channelData(meetingId).classId)
+: (!('classId' in request.resource.data) || request.resource.data.classId == null))
+&& (!('schoolId' in channelData(meetingId)) || channelData(meetingId).schoolId == null
+|| (('schoolId' in request.resource.data)
+&& request.resource.data.schoolId == channelData(meetingId).schoolId))
+&& (!('tenantId' in channelData(meetingId)) || channelData(meetingId).tenantId == null
+|| (('tenantId' in request.resource.data)
+&& request.resource.data.tenantId == channelData(meetingId).tenantId));
+}
+
 // v3.20: コンテンツ編集・削除の先生分岐。作成者本人は担当外でも維持し、
 // 作成者フィールドの無い旧文書は担当クラス (または学校全体) の先生のみ。
 function contentTeacherAllowed() {
@@ -955,12 +1002,13 @@ return get(/databases/$(database)/documents/channels/$(channelId)).data;
 // 先頭要素との一致と「クラス所属校 == affiliations 先頭の schoolId」で代替する
 // （amTeacherOfClass と同じ方針）。全ての参照に 'in' ガードを付け、欠落時は不一致に倒す。
 function channelIsMine(channelId) {
+// v3.24: 旧parent/不明ロールに所属分岐を開かない
 // v3.19 (H-4): DM は所属分岐で開かない (注入済み旧DM対策)
 
 // v3.18 (L-5/M-2): classSchoolId() の未ガード参照を classSchoolIsMine() に
 // 置き換え、生徒は学校一致だけでは他クラスのチャンネルに入れないようにする
 // (classId の無い学校全体チャンネルは従来どおり)。
-return hasUserDoc() && channelDocExists(channelId)
+return hasValidRole() && channelDocExists(channelId)
 && (!('type' in channelData(channelId)) || channelData(channelId).type != 'dm') && (
 (('schoolId' in channelData(channelId)) && ('schoolId' in userData()) && channelData(channelId).schoolId == userData().schoolId
 && (!(hasRole('student') || hasRole('teacher')) || !('classId' in channelData(channelId)) || channelData(channelId).classId == null
@@ -988,7 +1036,7 @@ return hasUserDoc() && channelDocExists(channelId)
 // tenantId を持たないため 'in' ガードで自動的に不一致に倒れるが、
 // 意図を明確にするため type == 'dm' の除外も明示する。全参照にガード付き。
 function channelInvitedMember(channelId) {
-return hasUserDoc() && channelDocExists(channelId)
+return hasValidRole() && channelDocExists(channelId)
 && (!('type' in channelData(channelId)) || channelData(channelId).type != 'dm')
 && ('tenantId' in channelData(channelId)) && ('tenantId' in userData())
 && channelData(channelId).tenantId == userData().tenantId
@@ -998,7 +1046,7 @@ return hasUserDoc() && channelDocExists(channelId)
 
 // v3.10: 同じ判定の channels 本体 read 用（resource = チャネル文書）。
 function channelInvitedMemberDoc() {
-return hasUserDoc()
+return hasValidRole()
 && (!('type' in resource.data) || resource.data.type != 'dm')
 && ('tenantId' in resource.data) && ('tenantId' in userData())
 && resource.data.tenantId == userData().tenantId
@@ -1013,7 +1061,7 @@ return hasUserDoc()
 // （従来分岐が別途評価される）。DM は type で除外する（DM のメンバー構成は
 // 従来どおり変更不可）。
 function channelMembersUpdateAllowed() {
-return hasUserDoc()
+return hasValidRole()
 && (!('type' in resource.data) || resource.data.type != 'dm')
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'memberNames'])
 && ('memberUids' in request.resource.data) && (request.resource.data.memberUids is list)
@@ -2078,7 +2126,7 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 // 自校内クラス選択を維持しつつ、他校への越境を塞ぐ)。
 || (request.auth.uid == userId
 && ('role' in resource.data) && ('role' in request.resource.data) && request.resource.data.role == resource.data.role
-&& fieldUnchanged('tenantId') && fieldUnchanged('schoolId') && encFieldUnchanged('email')
+&& fieldUnchanged('tenantId') && fieldUnchanged('schoolId') && fieldUnchanged('email')
 && lockedFieldsUnchanged() && fieldUnchanged('suspended')
 // v3.21: 氏名は初回 (未設定・空・仮名 'No Name') のみ本人変更可
 // (profile-setup の初回入力を維持し、登録後の改名によるなりすましを防ぐ)。
@@ -2113,7 +2161,7 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 && resource.data.tenantId == userData().tenantId
 && ('role' in resource.data) && resource.data.role != 'super_admin'
 && ('role' in request.resource.data) && request.resource.data.role in ['student', 'teacher', 'school_admin', 'tenant_admin']
-&& fieldUnchanged('tenantId') && lockedFieldsUnchanged() && encFieldUnchanged('email')
+&& fieldUnchanged('tenantId') && lockedFieldsUnchanged() && fieldUnchanged('email')
 && (!('schoolId' in request.resource.data) || request.resource.data.schoolId == null
 || schoolTenantMatches(request.resource.data.schoolId, userData().tenantId))
 // v3.19 (H-3): classId は所属校のクラスであること (他校侵入防止)
@@ -2128,7 +2176,7 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 && ('role' in resource.data) && resource.data.role in ['student', 'teacher']
 && ('role' in request.resource.data) && request.resource.data.role in ['student', 'teacher']
 && fieldUnchanged('tenantId') && fieldUnchanged('schoolId') && lockedFieldsUnchanged()
-&& encFieldUnchanged('email')
+&& fieldUnchanged('email')
 && (!('classId' in request.resource.data) || request.resource.data.classId == null
 || classSchoolMatches(request.resource.data.classId, resource.data.schoolId))
 && affiliationsWithinSchool(request.resource.data, resource.data.schoolId)
@@ -2313,7 +2361,7 @@ match /whitelist/{inviteId} {
 allow get: if isAuthenticated() && emailIsVerified() && ('email' in request.auth.token)
 && inviteId == request.auth.token.email;
 allow list: if !isBlocked() && (isAuthenticated() && (
-(emailIsVerified() && ('email' in resource.data) && ('email' in request.auth.token) && (resource.data.email == request.auth.token.email || isEncValue(resource.data.email)))
+(emailIsVerified() && ('email' in request.auth.token) && inviteId == request.auth.token.email)
 || isSuperAdmin()
 || (hasRole('tenant_admin') && docTenantIsMine())
 || (hasRole('school_admin') && docSchoolIsMine())
@@ -2364,17 +2412,16 @@ isSuperAdmin()
 allow delete: if isSuperAdmin() || (!isBlocked() && ((hasRole('tenant_admin') && docTenantIsMine())
 || (hasRole('school_admin') && docSchoolIsMine())
 || (isAuthenticated() && emailIsVerified() && hasUserDoc()
-&& ('email' in resource.data) && ('email' in request.auth.token)
-&& (resource.data.email == request.auth.token.email || isEncValue(resource.data.email))));
+&& ('email' in request.auth.token) && inviteId == request.auth.token.email)));
 }
 
 // --- Daily Records（健康記録）---
 
 match /daily_records/{recordId} {
-allow read: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
+allow read: if !isBlocked() && (isAuthenticated() && hasValidRole() && (
 (('studentId' in resource.data) && resource.data.studentId == request.auth.uid)
 || isSuperAdmin()
-|| docStaffClassScope()
+|| healthStaffScope()
 || (hasRole('tenant_admin') && docTenantIsMine())
 ));
 // create: 本人のみ。schoolId / classId は自分の所属と一致必須（他校への付け替えを防ぐ）。
@@ -2382,13 +2429,15 @@ allow read: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 // v3.13: SOS対応フローのフィールドを作成時に持たせることも禁止する (status 等の先回り
 // 設定による検知すり抜け防止)。sos / mood / temperature の型も検証する (SOS は
 // sos: true + mood: 'bad' + temperature: null で作成される)。
-allow create: if !isBlocked() && (hasUserDoc()
+allow create: if !isBlocked() && (hasValidRole()
 && ('studentId' in request.resource.data) && request.resource.data.studentId == request.auth.uid
 && ('schoolId' in request.resource.data) && mySchoolIdMatches(request.resource.data.schoolId)
 && ('tenantId' in request.resource.data) && ('tenantId' in userData())
 && request.resource.data.tenantId == userData().tenantId
-&& (!('classId' in request.resource.data) || request.resource.data.classId == null
-|| amMemberOfClass(request.resource.data.classId))
+&& ((('classId' in request.resource.data) && (request.resource.data.classId is string)
+&& amMemberOfClass(request.resource.data.classId))
+|| (!myHasClassAffiliation()
+&& (!('classId' in request.resource.data) || request.resource.data.classId == null)))
 && (!('adminNotified' in request.resource.data) || request.resource.data.adminNotified == false)
 && !('status' in request.resource.data)
 && !('handledBy' in request.resource.data)
@@ -2413,7 +2462,7 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 && optEncStrMax(request.resource.data, 'studentName', 500)
 && optEncStrMax(request.resource.data, 'comment', 2000))
 || isSuperAdmin()
-|| (docStaffClassScope()
+|| (healthStaffScope()
 && affiliationFieldsUnchanged() && fieldUnchanged('studentId')
 && creatorFieldsUnchanged()
 // v3.21: 先生・管理者の対応更新にも型・長さ検証 (create と同等)
@@ -2506,7 +2555,7 @@ allow read: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 // 生徒は feedback（先生コメント欄）を書けない。提出 URL は https のみ。
 // v3.18 (M-3): 親課題が自校・自クラスのものであることを照合し、
 // score の自己付与も禁止する。
-allow create: if !isBlocked() && (hasUserDoc()
+allow create: if !isBlocked() && (hasValidRole()
 && ('studentId' in request.resource.data) && request.resource.data.studentId == request.auth.uid
 && !('feedback' in request.resource.data) && !('score' in request.resource.data)
 && !('gradedBy' in request.resource.data) && !('gradedAt' in request.resource.data)
@@ -2584,7 +2633,7 @@ allow read: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 ));
 // 複数回回答の防止はルールだけではできない。文書IDを uid にする運用（responseId == uid）と対で使うこと。
 // v3.5 (A-6): 親アンケートの所属照合を追加（他校アンケートへの回答作成を防止）
-allow create: if !isBlocked() && (hasUserDoc() && ('studentId' in request.resource.data) && request.resource.data.studentId == request.auth.uid && surveyIsMine(surveyId) && request.resource.data.keys().size() <= 30
+allow create: if !isBlocked() && (hasValidRole() && ('studentId' in request.resource.data) && request.resource.data.studentId == request.auth.uid && surveyIsMine(surveyId) && request.resource.data.keys().size() <= 30
 && optEncStrMax(request.resource.data, 'studentName', 200)
 && (!('answers' in request.resource.data) || reqEncAnswers(request.resource.data)));
 allow update: if isSuperAdmin();
@@ -2791,7 +2840,7 @@ allow create: if isSuperAdmin() || (!isBlocked() && (
 || ((request.resource.data.memberUids is list) && request.resource.data.memberUids.size() <= 200))
 && optEncMemberNames(request.resource.data, 200)))
 // GAKU-Talk 強化 (iii): DM の作成（メンバー2名・相手は同校）
-|| dmCreateIsValid(channelId)));
+|| dmCreateIsValid(channelId));
 // v3.18 (H-3/M-7): 所属と type は不変、作成者本人か学校管理者以上のみ
 // (memberRoles 等の表示情報更新は先生のまま可能。作成者フィールドの無い
 // 既存チャンネルは移行措置で自校の先生を許容)。
@@ -2862,8 +2911,7 @@ allow create: if !isBlocked() && (hasUserDoc() && hasValidRole()
 && (!('reactions' in request.resource.data)
 || ((request.resource.data.reactions is map) && request.resource.data.reactions.size() == 0))
 && (!('pollVotes' in request.resource.data)
-|| ((request.resource.data.pollVotes is map) && request.resource.data.pollVotes.size() == 0)
-|| (isEncValue(request.resource.data.pollVotes) && request.resource.data.pollVotes.size() <= 100000))
+|| ((request.resource.data.pollVotes is map) && request.resource.data.pollVotes.size() == 0))
 && (!('type' in request.resource.data) || request.resource.data.type in ['poll', 'text', 'audio'])
 && (!('pollOptions' in request.resource.data)
 || ((request.resource.data.pollOptions is list) && request.resource.data.pollOptions.size() <= 10)
@@ -2923,7 +2971,8 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc()
 && request.resource.data.pollVotes.diff(
 ('pollVotes' in resource.data) && (resource.data.pollVotes is map) ? resource.data.pollVotes : {}
 ).affectedKeys().hasOnly([request.auth.uid]))
-|| (isEncValue(request.resource.data.pollVotes) && request.resource.data.pollVotes.size() <= 100000)));
+|| ((request.resource.data.pollVotes is map) && request.resource.data.pollVotes.size() <= 200
+&& ('pollVotes' in resource.data) && isEncValue(resource.data.pollVotes))));
 allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc()
 && (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
 || channelInvitedMember(channelId))
@@ -3005,6 +3054,7 @@ allow read: if isSuperAdmin() || (!isBlocked() && (resource == null || meetingAf
 // トップレベル tenantId (無ければ affiliations 先頭) がある場合に送る。
 // createdBy / authorId を持つ場合は本人一致も要求する。
 allow create: if isSuperAdmin() || (!isBlocked()
+&& meetingChannelMatches(meetingId)
 && ('tenantId' in request.resource.data) && myTenantIdMatches(request.resource.data.tenantId)
 && creatorFieldsValidOnCreate()
 && request.resource.data.keys().size() <= 40
@@ -3112,7 +3162,7 @@ allow read: if isSuperAdmin() || (!isBlocked() && (request.auth.uid == uid
 || (announceDocExists(announceId)
 && staffClassScope(get(/databases/$(database)/documents/announcements/$(announceId)).data))
 || (hasRole('tenant_admin') && announceTenantIsMine(announceId))));
-allow create, update: if !isBlocked() && (hasUserDoc()
+allow create, update: if !isBlocked() && (hasValidRole()
 && request.auth.uid == uid
 && announceSchoolIsMine(announceId)
 && request.resource.data.keys().hasOnly(['confirmedAt']));
@@ -3177,23 +3227,25 @@ allow delete: if isSuperAdmin() || (!isBlocked() && ((hasRole('tenant_admin') &&
 // --- Attendance（本番版で全員に丸見え＋改ざん可だった穴を塞ぐ）---
 
 match /attendance/{attendId} {
-allow read: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
+allow read: if !isBlocked() && (isAuthenticated() && hasValidRole() && (
 (('studentId' in resource.data) && resource.data.studentId == request.auth.uid)
 || isSuperAdmin()
-|| docStaffClassScope()
+|| healthStaffScope()
 // v3.10 追補3: テナント管理者の read 分岐を追加 (delete には既にあった分岐。
 // CSV 一括削除は get() で列挙してから消すため、read が無いとテナント管理者の
 // 削除手順が読み取り段階で失敗していた。出欠文書は tenantId を保持する)
 || (hasRole('tenant_admin') && docTenantIsMine())
 ));
 // v3.18 (L-1): 所属一致と種別許可リストを強制する
-allow create: if !isBlocked() && (hasUserDoc()
+allow create: if !isBlocked() && (hasValidRole()
 && ('studentId' in request.resource.data) && request.resource.data.studentId == request.auth.uid
 && ('schoolId' in request.resource.data) && mySchoolIdMatches(request.resource.data.schoolId)
 && ('tenantId' in request.resource.data) && ('tenantId' in userData())
 && request.resource.data.tenantId == userData().tenantId
-&& (!('classId' in request.resource.data) || request.resource.data.classId == null
-|| amMemberOfClass(request.resource.data.classId))
+&& ((('classId' in request.resource.data) && (request.resource.data.classId is string)
+&& amMemberOfClass(request.resource.data.classId))
+|| (!myHasClassAffiliation()
+&& (!('classId' in request.resource.data) || request.resource.data.classId == null)))
 && (!('type' in request.resource.data) || request.resource.data.type in ['absent', 'late', 'suspend', 'early', 'present'])
 && (!('status' in request.resource.data) || request.resource.data.status in ['absent', 'late', 'suspend', 'early', 'present'])
 // v3.23: studentName / reason は平文・暗号文の両対応
@@ -3205,7 +3257,7 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reason'])
 && optEncStrMax(request.resource.data, 'reason', 2000))
 || isSuperAdmin()
-|| (docStaffClassScope()
+|| (healthStaffScope()
 && affiliationFieldsUnchanged() && fieldUnchanged('studentId')
 && creatorFieldsUnchanged() && request.resource.data.keys().size() <= 30
 && optEncStrMax(request.resource.data, 'reason', 2000)

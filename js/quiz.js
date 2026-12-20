@@ -660,7 +660,7 @@ async function qzLoadRoster(quiz) {
         snap.forEach(addDoc);
     }
     const students = Array.from(byId.values());
-    students.sort((a, b) => (a.attendanceNumber || 999) - (b.attendanceNumber || 999));
+    students.sort((a, b) => { const na = parseInt(a.attendanceNumber, 10), nb = parseInt(b.attendanceNumber, 10); if (isNaN(na) && isNaN(nb)) return String(a.name || '').localeCompare(String(b.name || ''), 'ja'); if (isNaN(na)) return 1; if (isNaN(nb)) return -1; return na - nb; });
     return students;
 }
 

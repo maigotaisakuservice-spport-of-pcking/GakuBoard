@@ -32,14 +32,14 @@ async function checkAndShowProfileSetup(user, db, force = false) {
         }
 
         // If not complete or forced, show modal
-        showProfileModal(userDocRef, data, db);
+        showProfileModal(userDocRef, data, db, force || data.isProfileComplete === true);
 
     } catch (e) {
         console.error("Error checking profile:", e);
     }
 }
 
-function showProfileModal(userDocRef, userData, db) {
+function showProfileModal(userDocRef, userData, db, closeable) {
     const modalId = 'profile-setup-modal';
     if (document.getElementById(modalId)) return; // Already showing
 
@@ -58,7 +58,10 @@ function showProfileModal(userDocRef, userData, db) {
     modal.className = "fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center z-50 overflow-y-auto";
     modal.innerHTML = `
         <div class="bg-white rounded-lg shadow-xl w-full max-w-2xl m-4 p-6">
-            <h2 class="text-2xl font-bold text-blue-800 mb-2">あなたについて教えてください</h2>
+            <div class="flex items-start justify-between gap-3">
+                <h2 class="text-2xl font-bold text-blue-800 mb-2">あなたについて教えてください</h2>
+                ${closeable ? '<button type="button" id="close-profile-btn" aria-label="閉じる" class="text-2xl leading-none text-gray-500 hover:text-gray-800 px-2">&times;</button>' : ''}
+            </div>
             <p class="text-gray-600 mb-6 text-sm">システムを利用するために必要な情報を登録します。</p>
 
             <div class="space-y-4">
@@ -101,7 +104,8 @@ function showProfileModal(userDocRef, userData, db) {
                 <div id="setup-error" class="text-red-500 text-sm hidden"></div>
 
                 <!-- Footer -->
-                <div class="flex justify-end pt-4 border-t mt-4">
+                <div class="flex justify-end gap-2 pt-4 border-t mt-4">
+                    ${closeable ? '<button type="button" id="cancel-profile-btn" class="bg-gray-200 text-gray-700 font-bold py-2 px-6 rounded hover:bg-gray-300">閉じる</button>' : ''}
                     <button id="save-profile-btn" class="bg-blue-600 text-white font-bold py-2 px-6 rounded hover:bg-blue-700">保存する</button>
                 </div>
             </div>
@@ -109,6 +113,17 @@ function showProfileModal(userDocRef, userData, db) {
     `;
 
     document.body.appendChild(modal);
+
+    if (closeable) {
+        const closeModal = () => { document.removeEventListener('keydown', onEsc); modal.remove(); };
+        const onEsc = (e) => { if (e.key === 'Escape') closeModal(); };
+        document.addEventListener('keydown', onEsc);
+        modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+        const closeBtn = document.getElementById('close-profile-btn');
+        if (closeBtn) closeBtn.addEventListener('click', closeModal);
+        const cancelBtn = document.getElementById('cancel-profile-btn');
+        if (cancelBtn) cancelBtn.addEventListener('click', closeModal);
+    }
 
     // 表示設定 (文字の大きさ) のボタン配線: js/display-settings.js が無いページでは何もしない
     if (typeof window.gbSetFontSize === 'function' && typeof window.gbGetFontSize === 'function') {

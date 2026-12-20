@@ -146,7 +146,7 @@
         const params = new URLSearchParams(window.location.search);
         const classId = params.get('classId');
         const boardId = params.get('boardId');
-        const boardName = params.get('name') || 'ホワイトボード'; // URLSearchParams.get はデコード済み。再度 decodeURIComponent すると '%' を含む名前で例外になる
+        let boardName = params.get('name') || 'ホワイトボード'; // URLSearchParams.get はデコード済み。再度 decodeURIComponent すると '%' を含む名前で例外になる
         // SECURITY (A5): ?mode=teacher is NOT trusted. Role is derived from the
         // signed-in user's Firestore profile (users/{uid}.role) inside
         // onAuthStateChanged below. Until/unless that profile says 'teacher',
@@ -406,7 +406,10 @@
         // js/auth.js の clearLocalUserData と同じ利用者キーの消去 (auth.js 未読込画面用)
         function clearLocalUserKeys() {
             var prefixes = ['gakutalk:', 'gtdraft:', 'gb-sos-last-sent:'];
-            var exact = ['gb-qa-role', 'gb-role', 'gb_role', 'gakuboard-role', 'userRole', 'role'];
+            var exact = ['gb-qa-role', 'gb-role', 'gb_role', 'gakuboard-role', 'userRole', 'role',
+            '_gb_tk_v1', '_gb_tk_tenant_v1', '_gb_mfa_v1'];
+            try { if (window.FieldCrypto) window.FieldCrypto.clearKeys(); } catch (e) {}
+            try { if (window.AdminMfa) window.AdminMfa.clear(); } catch (e) {}
             [window.sessionStorage, window.localStorage].forEach(function (storage) {
                 try {
                     Object.keys(storage).forEach(function (k) {
@@ -618,7 +621,7 @@
                 return;
             }
             list.innerHTML = '';
-            cachedStudents.sort((a,b) => (a.attendanceNumber || 999) - (b.attendanceNumber || 999));
+            cachedStudents.sort((a, b) => { const na = parseInt(a.attendanceNumber, 10), nb = parseInt(b.attendanceNumber, 10); if (isNaN(na) && isNaN(nb)) return String(a.name || '').localeCompare(String(b.name || ''), 'ja'); if (isNaN(na)) return 1; if (isNaN(nb)) return -1; return na - nb; });
 
             cachedStudents.forEach(s => {
                 const div = document.createElement('div');
@@ -801,7 +804,7 @@
             });
 
             peer.on('open', (id) => {
-                document.getElementById('statusDisplay').textContent = '接続中（生徒の参加を待っています）';
+                document.getElementById('statusDisplay').textContent = '接続済み（生徒の参加を待っています）';
 
                 // Register Board (merge: 開き直しで allowedStudents / forceProject /
                 // studentCanDraw / studentCount 等の既存設定を初期化しない)
@@ -824,6 +827,7 @@
                     const el = document.getElementById('studentCountDisplay');
                     if (el && doc.exists) el.textContent = `参加中: ${doc.data().studentCount || 0}名`;
                     if (doc.exists) {
+                        if (doc.data().name && doc.data().name !== boardName) { boardName = doc.data().name; document.getElementById('boardNameDisplay').textContent = boardName; }
                         // H-2: 生徒発データの受理判定に使う先生側の現在値
                         boardState = {
                             known: true,
@@ -1018,6 +1022,7 @@
                     }
 
                     const data = doc.data();
+                    if (data.name && data.name !== boardName) { boardName = data.name; document.getElementById('boardNameDisplay').textContent = boardName; }
 
                     boardState = {
                         known: true,
@@ -1048,8 +1053,10 @@
 
                     if (data.studentCanDraw !== undefined) {
                         canDraw = data.studentCanDraw;
-                        document.getElementById('statusDisplay').textContent =
-                            canDraw ? '書き込み可能' : '閲覧のみ';
+                        if (!(teacherConn && teacherConn.open)) {
+                            document.getElementById('statusDisplay').textContent =
+                                canDraw ? '書き込み可能' : '閲覧のみ';
+                        }
                         updateDrawToolVisibility();
                     }
 
@@ -1105,7 +1112,7 @@
             teacherConn = conn;
 
             conn.on('open', () => {
-                document.getElementById('statusDisplay').textContent = '接続しました';
+                document.getElementById('statusDisplay').textContent = canDraw ? '接続済み（書き込み可能）' : '接続済み（閲覧のみ）';
                 connections = [conn];
                 if (connectingHostId === hostId) connectingHostId = null;
                 // 再接続回数は先生側認証後に届くデータ (スナップショット等) で

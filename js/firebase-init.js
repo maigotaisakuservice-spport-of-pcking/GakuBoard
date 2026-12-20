@@ -92,8 +92,13 @@ const facadeFieldPath = {
 // ---------------------------------------------------------------
 // 個人情報フィールド暗号化 (js/field-crypto.js)。未読込ページでは素通し。
 function fcEncrypt(path, data) {
-    return (typeof window !== 'undefined' && window.FieldCrypto)
-        ? window.FieldCrypto.encryptDoc(path, data) : data;
+    // field-crypto 未読込で平文書き込みに落ちないよう fail-closed。
+    if (typeof window === 'undefined' || !window.FieldCrypto) {
+        var err = new Error('暗号化モジュールを読み込めないため保存できません。再読み込みしてください。');
+        err.code = 'field-crypto/module-missing';
+        throw err;
+    }
+    return window.FieldCrypto.encryptDoc(path, data);
 }
 function fcDecrypt(path, data) {
     return (typeof window !== 'undefined' && window.FieldCrypto)

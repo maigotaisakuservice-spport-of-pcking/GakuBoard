@@ -223,9 +223,17 @@
                         await showDialog('権限がありません');
                         window.location.href = 'login.html';
                     } else {
+                        // MFA 通過前は鍵取得もデータ読み込みも開始しない
+                        // (オーバーレイ除去で描画済みデータが見えるのを防ぐ)。
+                        var profile = doc.data();
+                        var mfaOk = window.AdminMfa
+                            ? await window.AdminMfa.ensure(user, profile) : false;
+                        if (!mfaOk) {
+                            await showDialog('管理者ログイン確認が必要です。ログイン画面に戻ります。');
+                            window.location.href = 'login.html';
+                            return;
+                        }
                         // 横断閲覧の前に全テナント鍵を取得する (enc:v2 表示防止)。
-                        // MFA 未通過なら GAS が拒否するが、その場合は MFA ゲート側の
-                        // 通過後再読み込みで取り直す。
                         if (window.FieldCrypto) {
                             const allRes = await window.FieldCrypto.ensureAllKeys(user)
                                 .catch(() => null);
@@ -948,6 +956,9 @@
             const user = auth.currentUser;
             if (!user) throw new Error('ログイン状態を確認できませんでした');
             payload.idToken = await user.getIdToken();
+            // lockout GAS は TENANT_KEY_GAS_URL 設定後に MFA 必須化されるため、
+            // judge / direct-lock 送信時に AdminMfa の mfaToken を添付する。
+            payload.mfaToken = (window.AdminMfa && window.AdminMfa.token(user.uid)) || undefined;
             const res = await fetch(LOCKOUT_GAS_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },

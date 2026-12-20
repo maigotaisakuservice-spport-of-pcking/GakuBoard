@@ -38,7 +38,7 @@
         publicProfiles: ['name', 'displayName', 'email'],
         daily_records: ['studentName', 'mood', 'temperature', 'comment', 'handlingNote', 'handledByName', 'symptoms', 'note'],
         attendance: ['studentName', 'reason', 'note', 'comment'],
-        messages: ['text', 'senderName', 'senderEmail', 'replyTo', 'mentionNames', 'attachments', 'audioData', 'pollOptions', 'pollVotes'],
+        messages: ['text', 'senderName', 'senderEmail', 'replyTo', 'mentionNames', 'attachments', 'audioData', 'pollOptions'],
         submissions: ['studentName', 'comment', 'feedback', 'url', 'fileName', 'content', 'answer'],
         scores: ['studentName', 'comment', 'feedback', 'score', 'maxScore', 'answers'],
         quizAnswers: ['studentName', 'answers', 'comment'],
@@ -77,12 +77,20 @@
         timetable: ['subjectName', 'note', 'teacherName']
     };
 
-    function fieldsForPath(path) {
+    // 旧形式で暗号化済みの pollVotes を読めるようにする復号専用対象。
+    // 新規書き込みは平文マップ (ルールが本人キーだけの変更を検証する)。
+    var LEGACY_DECRYPT_FIELDS = { messages: ['pollVotes'] };
+
+    function fieldsForPath(path, mode) {
         if (!path) return null;
         var parts = String(path).split('/');
         // 文書パス (偶数要素) のコレクション名は末尾-1
         var coll = parts.length >= 2 ? parts[parts.length - 2] : parts[0];
-        return ENCRYPTED_FIELDS[coll] || null;
+        var fields = ENCRYPTED_FIELDS[coll] || null;
+        if (mode === 'decrypt' && LEGACY_DECRYPT_FIELDS[coll]) {
+            fields = (fields || []).concat(LEGACY_DECRYPT_FIELDS[coll]);
+        }
+        return fields;
     }
 
     // ---------------------------------------------------------------
@@ -272,6 +280,9 @@
     // 鍵管理: tenantId -> Uint8Array(32)
     // ---------------------------------------------------------------
     var keys = {};
+    var cacheUid = null;      // 鍵キャッシュの所有者 uid
+    var cacheExp = 0;         // 鍵キャッシュの期限 (ms epoch)
+    var KEY_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // MFA トークン期限以下
     var currentTenantId = null;
     try { currentTenantId = sessionStorage.getItem(TENANT_STORAGE_KEY) || null; } catch (e) { /* ignore */ }
     var noKeyTenants = {};
@@ -281,18 +292,41 @@
             var raw = sessionStorage.getItem(STORAGE_KEY);
             if (!raw) return;
             var obj = JSON.parse(raw);
-            Object.keys(obj).forEach(function (tid) {
-                var k = b64decode(obj[tid]);
+            // uid・期限の無い旧形式キャッシュは破棄する (所有者不明の鍵を使わない)
+            if (!obj || typeof obj.uid !== 'string' || !obj.exp || obj.exp <= Date.now()
+                || !obj.keys || typeof obj.keys !== 'object') {
+                sessionStorage.removeItem(STORAGE_KEY);
+                return;
+            }
+            cacheUid = obj.uid;
+            cacheExp = obj.exp;
+            Object.keys(obj.keys).forEach(function (tid) {
+                var k = b64decode(obj.keys[tid]);
                 if (k.length === 32) keys[tid] = k;
             });
         } catch (e) { /* ignore */ }
     }
     function saveCache() {
         try {
-            var obj = {};
-            Object.keys(keys).forEach(function (tid) { obj[tid] = b64encode(keys[tid]); });
+            if (!cacheUid) return;
+            var obj = { uid: cacheUid, exp: cacheExp, keys: {} };
+            Object.keys(keys).forEach(function (tid) { obj.keys[tid] = b64encode(keys[tid]); });
             sessionStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
         } catch (e) { /* ignore */ }
+    }
+    // 鍵の所有者を確定する。別ユーザー・期限切れなら既存鍵を全て消す。
+    function bindUser(uid) {
+        if (!uid) return;
+        if (cacheUid && cacheUid !== uid) clearKeys();
+        if (cacheExp && cacheExp <= Date.now()) clearKeys();
+        cacheUid = uid;
+        if (!cacheExp || cacheExp <= Date.now()) cacheExp = Date.now() + KEY_CACHE_TTL_MS;
+    }
+    function cacheValidFor(uid) {
+        return !!uid && cacheUid === uid && cacheExp > Date.now();
+    }
+    function expireCacheIfNeeded() {
+        if (cacheExp && cacheExp <= Date.now() && Object.keys(keys).length) clearKeys();
     }
     loadCache();
 
@@ -328,13 +362,14 @@
     // tenantId 省略時は所属テナント。戻り値: true=鍵あり false=未発行/取得不可
     var lastKeyError = null;
     function ensureKey(user, tenantId) {
-        if (tenantId && keys[tenantId]) { currentTenantId = tenantId; return Promise.resolve(true); }
-        if (!tenantId && currentTenantId && keys[currentTenantId]) return Promise.resolve(true);
+        if (user && user.uid) bindUser(user.uid);
+        if (tenantId && keys[tenantId] && cacheValidFor(user && user.uid)) { currentTenantId = tenantId; return Promise.resolve(true); }
+        if (!tenantId && currentTenantId && keys[currentTenantId] && cacheValidFor(user && user.uid)) return Promise.resolve(true);
         if (!GAS_URL || !user || typeof user.getIdToken !== 'function') {
             return Promise.resolve(false);
         }
         return user.getIdToken().then(function (idToken) {
-            return fetchGas({ action: 'getKey', idToken: idToken, tenantId: tenantId || undefined, mfaToken: (window.AdminMfa && window.AdminMfa.token()) || undefined });
+            return fetchGas({ action: 'getKey', idToken: idToken, tenantId: tenantId || undefined, mfaToken: (window.AdminMfa && window.AdminMfa.token(user.uid)) || undefined });
         }).then(function (data) {
             var keyB64 = data && (data.keyBase64 || data.key);
             if (data && data.ok && keyB64 && data.tenantId) {
@@ -361,14 +396,17 @@
     // 横断閲覧 (サポートチケット・テナント管理者一覧等) で enc:v2 のまま
     // 表示されるのを防ぐ。戻り値 { ok, count, newly, missing, corrupt }。
     var allKeysPromise = null;
+    var allKeysUid = null;
     function ensureAllKeys(user) {
-        if (allKeysPromise) return allKeysPromise;
+        if (user && user.uid) bindUser(user.uid);
+        if (allKeysPromise && allKeysUid === (user && user.uid)) return allKeysPromise;
+        allKeysUid = user && user.uid;
         if (!GAS_URL || !user || typeof user.getIdToken !== 'function') {
             return Promise.resolve({ ok: false, count: 0, newly: 0, missing: [], corrupt: [] });
         }
         allKeysPromise = user.getIdToken().then(function (idToken) {
             return fetchGas({ action: 'getAllKeys', idToken: idToken,
-                mfaToken: (window.AdminMfa && window.AdminMfa.token()) || undefined });
+                mfaToken: (window.AdminMfa && window.AdminMfa.token(user.uid)) || undefined });
         }).then(function (data) {
             if (!data || !data.ok || !data.keys || typeof data.keys !== 'object') {
                 lastKeyError = (data && (data.reason || data.detail)) || 'unknown';
@@ -394,9 +432,10 @@
 
     // super_admin 用: テナント鍵を新規発行する
     function createKey(user, tenantId) {
+        if (user && user.uid) bindUser(user.uid);
         if (!GAS_URL) return Promise.reject(new Error('tenant-key GAS URL 未設定'));
         return user.getIdToken().then(function (idToken) {
-            return fetchGas({ action: 'createKey', idToken: idToken, tenantId: tenantId, mfaToken: (window.AdminMfa && window.AdminMfa.token()) || undefined });
+            return fetchGas({ action: 'createKey', idToken: idToken, tenantId: tenantId, mfaToken: (window.AdminMfa && window.AdminMfa.token(user.uid)) || undefined });
         }).then(function (data) {
             if (data && data.ok) return ensureKey(user, tenantId).then(function () { return data; });
             return data;
@@ -405,6 +444,8 @@
 
     function clearKeys() {
         keys = {};
+        cacheUid = null;
+        cacheExp = 0;
         allKeysPromise = null;
         currentTenantId = null;
         try { sessionStorage.removeItem(STORAGE_KEY); sessionStorage.removeItem(TENANT_STORAGE_KEY); } catch (e) { /* ignore */ }
@@ -471,8 +512,9 @@
 
     // 文書データ全体の変換 (ファサードから呼ばれる)
     function transformDoc(path, data, mode) {
+        expireCacheIfNeeded();
         if (!data || typeof data !== 'object') return data;
-        var fields = fieldsForPath(path);
+        var fields = fieldsForPath(path, mode);
         if (!fields) return data;
         if (mode === 'encrypt') {
             // 'memberNames.<uid>' のようなドット記法は暗号化を迂回して平文が
@@ -534,6 +576,7 @@
         createKey: createKey,
         setKey: setKey,
         clearKeys: clearKeys,
+        bindUser: bindUser,
         hasKey: function (tenantId) {
             // tenantId 指定時はそのテナントの鍵があるかだけを見る
             // (現在テナントの鍵で代用すると他テナント分を取りに行かなくなる)

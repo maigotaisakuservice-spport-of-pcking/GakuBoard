@@ -380,7 +380,7 @@
             const userList = document.getElementById('tenant-users-list');
             if (userList) userList.innerHTML = '<tr><td colspan="6" class="px-5 py-5 text-center text-gray-500">' + listText + '</td></tr>';
             const portalList = document.getElementById('portal-list');
-            if (portalList) portalList.innerHTML = '<p class="text-sm text-gray-500">' + listText + '</p>';
+            if (portalList) portalList.innerHTML = '<p class="text-sm text-gray-500 col-span-full">' + listText + '</p>';
         }
 
         // super_admin は所属テナントを持たないため、対象テナントを選んでから開く。
@@ -917,7 +917,7 @@
             document.getElementById('modal-school-name').textContent = `${schoolName} の管理者`;
             document.getElementById('admin-modal').classList.remove('hidden');
             const container = document.getElementById('admin-list-container');
-            container.innerHTML = '<p class="text-sm text-gray-500">読み込み中...</p>';
+            container.innerHTML = '<p class="text-sm text-gray-500 col-span-full">読み込み中...</p>';
 
             try {
                 const snap = await db.collection('users')
@@ -1242,7 +1242,7 @@
                     roster.push({ id: doc.id, ...d });
                 }
             });
-            roster.sort((a, b) => (a.attendanceNumber || 999) - (b.attendanceNumber || 999));
+            roster.sort((a, b) => { const na = parseInt(a.attendanceNumber, 10), nb = parseInt(b.attendanceNumber, 10); if (isNaN(na) && isNaN(nb)) return String(a.name || '').localeCompare(String(b.name || ''), 'ja'); if (isNaN(na)) return 1; if (isNaN(nb)) return -1; return na - nb; });
 
             const byStudent = new Map();
             roster.forEach(s => byStudent.set(s.id, {
@@ -1290,7 +1290,7 @@
             // 認証完了前 (currentTenantId 未確定) に呼ばれたら、空の一覧で
             // 上書きせず読み込み中のままにする。認証完了時に読み直される。
             if (!currentTenantId) {
-                container.innerHTML = '<p class="text-sm text-gray-500">読み込み中...</p>';
+                container.innerHTML = '<p class="text-sm text-gray-500 col-span-full">読み込み中...</p>';
                 return;
             }
             container.innerHTML = '読み込み中...';
@@ -1307,7 +1307,7 @@
 
             container.innerHTML = '';
             if (snap.empty) {
-                container.innerHTML = '<p class="text-sm text-gray-500">テナント共通アプリはまだ登録されていません。上のフォームから追加できます。</p>';
+                container.innerHTML = '<p class="text-sm text-gray-500 col-span-full">テナント共通アプリはまだ登録されていません。上のフォームから追加できます。</p>';
                 return;
             }
             snap.forEach(doc => {

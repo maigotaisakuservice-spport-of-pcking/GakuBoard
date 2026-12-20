@@ -32,13 +32,19 @@
     }
 
     function clear() {
+        ensurePromise = null;
+        ensureUid = null;
+        ensureExp = 0;
         try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
     }
 
-    function token() {
+    // uid 指定時はそのユーザーのトークンのみ返す (前任者の流用防止)
+    function token(uid) {
         try {
             var rec = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null');
-            return (rec && rec.token && rec.exp > Date.now()) ? rec.token : null;
+            if (!rec || !rec.token || !(rec.exp > Date.now())) return null;
+            if (uid && rec.uid !== uid) return null;
+            return rec.token;
         } catch (e) { return null; }
     }
 
@@ -164,7 +170,7 @@
                 // 送信中はエラー色にせず、状態だけを中立に示す。
                 msg.style.color = '#4b5563';
                 msg.textContent = '確認コードを送信中…';
-                callGas(user, { action: 'mfaRequest', mfaToken: token() || undefined })
+                callGas(user, { action: 'mfaRequest', mfaToken: token(user.uid) || undefined })
                     .then(function (data) {
                         if (data && data.ok) {
                             desc.textContent = '登録メールアドレスに6桁の確認コードを' +
@@ -246,18 +252,32 @@
     // 管理者ロールなら MFA 通過を保証する。通過/対象外で true、
     // ログアウト選択で false。GAS 未設定時は塞がず true (移行期間)。
     var ensurePromise = null;
+    var ensureUid = null;
+    var ensureExp = 0;
     function ensure(user, profile) {
         if (!user || !profile || ADMIN_ROLES.indexOf(profile.role) === -1) {
             return Promise.resolve(true);
         }
-        if (!GAS_URL) return Promise.resolve(true);
+        if (!GAS_URL) return Promise.resolve(false); // 設定不在時は fail-closed
         // auth.js 共通ブロックと本ファイルの直接アクセスゲートが同時に呼んでも
         // オーバーレイとコード送信が二重にならないよう実行中Promiseを共有する。
-        if (ensurePromise) return ensurePromise;
+        // ただし同一 uid・期限内の通過状態だけを共有し、ユーザー切替・期限切れ
+        // では再確認する。
+        var sess = loadSession(user.uid);
+        var exp = sess ? sess.exp : 0;
+        if (ensurePromise && ensureUid === user.uid && ensureExp > Date.now()) {
+            return ensurePromise;
+        }
+        ensureUid = user.uid;
+        ensureExp = exp > Date.now() ? exp : Date.now() + 10 * 60 * 1000;
         ensurePromise = ensureInner(user, profile).then(function (ok) {
-            if (!ok) ensurePromise = null;
+            if (!ok) { ensurePromise = null; ensureUid = null; ensureExp = 0; }
+            else {
+                var s2 = loadSession(user.uid);
+                ensureExp = s2 ? s2.exp : Date.now() + 10 * 60 * 1000;
+            }
             return ok;
-        }, function (e) { ensurePromise = null; throw e; });
+        }, function (e) { ensurePromise = null; ensureUid = null; ensureExp = 0; throw e; });
         return ensurePromise;
     }
     function ensureInner(user, profile) {

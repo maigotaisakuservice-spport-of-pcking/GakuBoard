@@ -15,8 +15,10 @@
 // - 暗号化の鍵はワークフロー内に残さない。生成直後に GAS の Script Properties へ
 //   預け (escrow-store)、預け入れに失敗したら1件も暗号化せずに中止する
 //   (鍵の無い暗号化は復元不能になるため)。
-// - encrypt / restore は冪等: 暗号化済み (enc:v1*) は再暗号化せず、平文は復号で
-//   素通りする。途中失敗時は state='failed' + 進捗を残し、再実行で続きから処理する。
+// - encrypt / restore は冪等: 案件暗号化済み (enc:lk1* / 旧 enc:v1*) は再暗号化せず、
+//   平文は復号で素通りする。テナント鍵暗号文 (enc:v2*) は案件暗号化で外側から包み、
+//   復元で包みだけ解いて元の暗号文に戻す (接頭辞衝突で解除不能にしない)。
+//   途中失敗時は state='failed' + 進捗を残し、再実行で続きから処理する。
 // - ログには鍵・個人情報を出さない (件数と ID のみ)。
 //
 // 認証: Application Default Credentials (GitHub Actions では Workload Identity
@@ -35,6 +37,7 @@ import {
   keyToBase64,
   keyFromBase64,
   isEncryptedValue,
+  isLockoutEncryptedValue,
   encryptValue,
   decryptValue,
 } from './crypto.mjs';
@@ -51,6 +54,7 @@ const TENANT_ID = (process.env.LOCKOUT_TENANT_ID ?? '').trim();
 const SCHOOL_ID = (process.env.LOCKOUT_SCHOOL_ID ?? '').trim();
 const SCOPE = (process.env.LOCKOUT_SCOPE ?? '').trim();
 const APPLICANT_EMAIL = (process.env.LOCKOUT_APPLICANT_EMAIL ?? '').trim().toLowerCase();
+const APPLICANT_UID = (process.env.LOCKOUT_APPLICANT_UID ?? '').trim();
 const APPLICANT_ROLE = (process.env.LOCKOUT_APPLICANT_ROLE ?? '').trim();
 const REASON = (process.env.LOCKOUT_REASON ?? '').trim();
 const GAS_LOCKOUT_URL = (process.env.GAS_LOCKOUT_URL ?? '').trim();
@@ -196,22 +200,31 @@ async function escrowFetch(incidentId) {
 async function verifyApplicant(db) {
   // 戻り値: { ok: true } または { ok: false, note }
   if (APPLICANT_ROLE === 'super_admin') return { ok: true }; // 照合免除 (GAS 側で本人確認済み前提)
-  if (!APPLICANT_EMAIL) return { ok: false, note: '申請者メールがありません' };
   if (APPLICANT_ROLE !== 'tenant_admin' && APPLICANT_ROLE !== 'school_admin') {
     return { ok: false, note: `申請者役割が不正です: ${APPLICANT_ROLE || '(空)'}` };
   }
   if (APPLICANT_ROLE === 'school_admin' && SCOPE !== 'school') {
     return { ok: false, note: '学校管理者は自校 (scope=school) のみ申請できます' };
   }
-  const snap = await db.collection('users').where('email', '==', APPLICANT_EMAIL).get();
+  // users.email はテナント鍵で暗号化されているため、メール等値クエリでは
+  // 照合できない。GAS が ID トークンで認証した uid で users/{uid} を引く。
+  if (!APPLICANT_UID) {
+    return { ok: false, note: '申請者UIDがありません (IDトークン認証経由の申請のみ受け付けます)' };
+  }
+  const snap = await db.doc(`users/${APPLICANT_UID}`).get();
+  if (!snap.exists) return { ok: false, note: '申請者のプロフィールが見つかりません' };
+  const profile = snap.data();
   // 遮断中・利用停止中の管理者は申請者として認めない (運営者の直接遮断で対応)。
-  const profiles = snap.docs.map((d) => d.data())
-    .filter((p) => p.locked !== true && p.suspended !== true);
+  if (profile.locked === true || profile.suspended === true) {
+    return { ok: false, note: '遮断中・利用停止中の管理者は申請できません' };
+  }
+  if (profile.role !== APPLICANT_ROLE) {
+    return { ok: false, note: '申請者の役割がプロフィールと一致しません' };
+  }
   if (APPLICANT_ROLE === 'tenant_admin') {
-    const mine = profiles.some(
-      (p) => p.role === 'tenant_admin' && belongsToTenant(p, TENANT_ID),
-    );
-    if (!mine) return { ok: false, note: 'テナント管理者として照合できませんでした' };
+    if (!belongsToTenant(profile, TENANT_ID)) {
+      return { ok: false, note: 'テナント管理者として照合できませんでした' };
+    }
     if (SCOPE === 'school') {
       const schoolSnap = await db.doc(`schools/${SCHOOL_ID}`).get();
       if (!schoolSnap.exists || schoolSnap.data().tenantId !== TENANT_ID) {
@@ -221,10 +234,9 @@ async function verifyApplicant(db) {
     return { ok: true };
   }
   // school_admin
-  const mine = profiles.some(
-    (p) => p.role === 'school_admin' && belongsToSchool(p, TENANT_ID, SCHOOL_ID),
-  );
-  if (!mine) return { ok: false, note: '学校管理者として照合できませんでした' };
+  if (!belongsToSchool(profile, TENANT_ID, SCHOOL_ID)) {
+    return { ok: false, note: '学校管理者として照合できませんでした' };
+  }
   return { ok: true };
 }
 
@@ -249,6 +261,7 @@ async function createIncident(db, state, note) {
     schoolId: SCOPE === 'school' ? SCHOOL_ID : null,
     scope: SCOPE,
     applicantEmail: APPLICANT_EMAIL,
+    applicantUid: APPLICANT_UID || null,
     applicantRole: APPLICANT_ROLE,
     reason: REASON,
     state,
@@ -664,14 +677,39 @@ function transformDoc(data, fields, key, mode, incidentId, docPath) {
     if (!(field in data)) continue;
     const value = data[field];
     if (value === null || value === undefined) continue;
+    const aad = aadFor(incidentId, docPath, field);
     if (mode === 'encrypt') {
-      if (isEncryptedValue(value)) continue;
+      // 案件暗号文 (enc:lk1* / 旧 enc:v1*) は再暗号化しない。
+      // テナント鍵暗号文 (enc:v2*) は案件暗号文ではないため外側から包む。
+      // 旧案件暗号文 enc:v2* (案件AADで復号できるもの) も包んでよい:
+      // 復元時に包み→旧暗号文→平文と順に解く。
+      if (isLockoutEncryptedValue(value)) continue;
       // 空文字は暗号化しても情報量が無いのでそのまま (音声メッセージの text:'' 等)
       if (value === '') continue;
-      updates[field] = encryptValue(key, value, aadFor(incidentId, docPath, field));
+      updates[field] = encryptValue(key, value, aad);
     } else {
       if (!isEncryptedValue(value)) continue;
-      updates[field] = decryptValue(key, value, aadFor(incidentId, docPath, field));
+      // 案件暗号文だけを解く。包み (lk1) の中身が旧案件暗号文 (v1/v2) なら
+      // 続けて解き、テナント鍵暗号文 (案件AADで復号できない v2) に当たったら
+      // そこで止めて元の暗号文のまま残す。
+      let current = value;
+      let unwrapped = false;
+      for (let depth = 0; depth < 4; depth++) {
+        if (!isEncryptedValue(current)) break;
+        if (isLockoutEncryptedValue(current)) {
+          current = decryptValue(key, current, aad); // 鍵違いは例外 (失敗として記録)
+          unwrapped = true;
+          continue;
+        }
+        // enc:v2* : 旧案件暗号文かテナント鍵暗号文かは復号可否でしか分からない。
+        try {
+          current = decryptValue(key, current, aad);
+          unwrapped = true;
+        } catch {
+          break; // テナント鍵暗号文。触らない。
+        }
+      }
+      if (unwrapped && current !== value) updates[field] = current;
     }
   }
   return Object.keys(updates).length > 0 ? updates : null;
@@ -814,7 +852,10 @@ async function verifyKeyMatchesExisting(db, incident, key) {
   const probe = (data, fields, docPath) => {
     for (const field of fields) {
       const value = data?.[field];
-      if (!isEncryptedValue(value)) continue;
+      // 照合対象は案件暗号文と断定できるもの (enc:lk1* / 旧 enc:v1*) のみ。
+      // enc:v2* はテナント鍵暗号文の可能性があり、復号失敗を「鍵不一致」と
+      // 誤判定すると解除不能になるため照合材料にしない。
+      if (!isLockoutEncryptedValue(value)) continue;
       try {
         decryptValue(key, value, aadFor(incident.id, docPath, field));
         return true; // 1件でも復号できれば鍵は合っている
@@ -822,7 +863,7 @@ async function verifyKeyMatchesExisting(db, incident, key) {
         return false;
       }
     }
-    return null; // この文書には暗号化済み値なし
+    return null; // この文書には案件暗号化済み値なし
   };
   for (const target of ENCRYPT_TARGETS) {
     if (target.tenantScopeOnly && incident.scope !== 'tenant') continue;

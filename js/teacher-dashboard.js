@@ -1556,11 +1556,12 @@ async function loadStudentList() {
     const clubMap = {}; clubSnap.forEach(c => clubMap[c.id] = c.data().name);
     const students = Array.from(studentById.values());
     tbody.innerHTML = ''; if(students.length === 0) { tbody.innerHTML = '<tr><td colspan="5" class="text-center p-4">生徒がいません</td></tr>'; return; }
-    students.sort((a,b) => (a.attendanceNumber || 999) - (b.attendanceNumber || 999));
-    students.forEach(s => {
+    const gbNum = s => { const aff = Array.isArray(s.affiliations) ? s.affiliations.find(a => a && a.classId === classId) : null; const v = (s.attendanceNumber != null && s.attendanceNumber !== '') ? s.attendanceNumber : (aff ? aff.attendanceNumber : null); const n = parseInt(v, 10); return isNaN(n) ? null : n; };
+    students.sort((a,b) => { const na = gbNum(a), nb = gbNum(b); if (na === null && nb === null) return String(a.name || '').localeCompare(String(b.name || ''), 'ja'); if (na === null) return 1; if (nb === null) return -1; return na - nb || String(a.name || '').localeCompare(String(b.name || ''), 'ja'); });
+    students.forEach(s => { const dispNum = gbNum(s);
         const count = absentCounts[s.id] || 0; const clubs = s.affiliations ? s.affiliations.map(a => clubMap[a.classId]).filter(n => n).join(', ') : '-';
         const tr = document.createElement('tr'); tr.className = "border-b hover:bg-gray-50 transition";
-        tr.innerHTML = `<td class="p-3 text-center">${escapeHtml(s.attendanceNumber || '-')}</td><td class="p-3 font-bold">${escapeHtml(s.name || s.displayName || '')}</td><td class="p-3 text-sm text-gray-600">${escapeHtml(clubs)}</td><td class="p-3 text-center text-xs text-gray-400 font-bold">${count > 0 ? count + '回' : '-'}</td><td class="p-3 text-center"><button data-gb-action="editStudent" data-gb-arg="${escapeHtml(s.id)}" class="bg-gray-100 px-3 py-1 rounded text-xs hover:bg-gray-200 transition">編集</button></td>`;
+        tr.innerHTML = `<td class="p-3 text-center">${escapeHtml(dispNum != null ? dispNum : '-')}</td><td class="p-3 font-bold">${escapeHtml(s.name || s.displayName || '')}</td><td class="p-3 text-sm text-gray-600">${escapeHtml(clubs)}</td><td class="p-3 text-center text-xs text-gray-400 font-bold">${count > 0 ? count + '回' : '-'}</td><td class="p-3 text-center"><button data-gb-action="editStudent" data-gb-arg="${escapeHtml(s.id)}" class="bg-gray-100 px-3 py-1 rounded text-xs hover:bg-gray-200 transition">編集</button></td>`;
         tbody.appendChild(tr);
     });
     if (absenceCountFailed) {

@@ -174,7 +174,10 @@
         // js/auth.js の clearLocalUserData と同じ利用者キーの消去 (auth.js 未読込画面用)
         function clearLocalUserKeys() {
             var prefixes = ['gakutalk:', 'gtdraft:', 'gb-sos-last-sent:'];
-            var exact = ['gb-qa-role', 'gb-role', 'gb_role', 'gakuboard-role', 'userRole', 'role'];
+            var exact = ['gb-qa-role', 'gb-role', 'gb_role', 'gakuboard-role', 'userRole', 'role',
+            '_gb_tk_v1', '_gb_tk_tenant_v1', '_gb_mfa_v1'];
+            try { if (window.FieldCrypto) window.FieldCrypto.clearKeys(); } catch (e) {}
+            try { if (window.AdminMfa) window.AdminMfa.clear(); } catch (e) {}
             [window.sessionStorage, window.localStorage].forEach(function (storage) {
                 try {
                     Object.keys(storage).forEach(function (k) {

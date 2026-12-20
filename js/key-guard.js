@@ -9,15 +9,15 @@
     var ADMIN_ROLES = ['super_admin', 'tenant_admin', 'school_admin'];
 
     window.gbEnsureKey = async function (user, profile) {
-        if (!user || !profile || !window.FieldCrypto) return true;
+        if (!user || !profile) return true;
+        if (!window.FieldCrypto) return false; // モジュール不在時は fail-closed
         var tid = profile.tenantId ||
             ((Array.isArray(profile.affiliations) && profile.affiliations[0]) || {}).tenantId;
         if (tid) window.FieldCrypto.setCurrentTenant(tid);
         if (ADMIN_ROLES.indexOf(profile.role) !== -1) {
-            if (window.AdminMfa) {
-                var ok = await window.AdminMfa.ensure(user, profile);
-                if (!ok) return false;
-            }
+            if (!window.AdminMfa) return false; // MFA モジュール不在時は fail-closed
+            var ok = await window.AdminMfa.ensure(user, profile);
+            if (!ok) return false;
             if (profile.role === 'super_admin') {
                 var all = await window.FieldCrypto.ensureAllKeys(user);
                 return !!all.ok;
