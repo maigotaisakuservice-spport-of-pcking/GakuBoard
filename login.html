@@ -32,7 +32,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css">
+    <link rel="stylesheet" href="css/common.css?v=20261221">
     <script src="js/display-settings.js"></script>
     <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
     <script src="js/firebase-ready.js"></script>
@@ -42,8 +42,8 @@
          before that waits on window.__firebaseReady (js/firebase-ready.js).
          login.html / js/auth.js use auth/db/firebase only inside functions
          and event handlers, so no page code changes were needed here. -->
-    <script src="js/field-crypto.js"></script>
-    <script type="module" src="js/firebase-init.js" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/field-crypto.js?v=20261221"></script>
+    <script type="module" src="js/firebase-init.js?v=20261221" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
 </head>
 <body class="bg-blue-50 flex items-center justify-center min-h-screen py-8">
     <header class="gb-header" style="position:absolute;top:0;left:0;right:0;">
@@ -266,6 +266,6 @@
     </script>
     <script src="js/dialog.js"></script>
     <script src="js/auth.js"></script>
-    <script src="js/admin-mfa.js"></script>
+    <script src="js/admin-mfa.js?v=20261221"></script>
 </body>
 </html>
