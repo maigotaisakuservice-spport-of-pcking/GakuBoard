@@ -51,6 +51,10 @@ on:
         options:
           - tenant
           - school
+applicant_uid:
+        description: '申請者UID (lock のみ)'
+        required: false
+        type: string
       applicant_email:
         description: '申請者メールアドレス (lock のみ)'
         required: false
@@ -109,6 +113,7 @@ jobs:
           LOCKOUT_SCHOOL_ID: ${{ inputs.school_id }}
           LOCKOUT_SCOPE: ${{ inputs.scope }}
           LOCKOUT_APPLICANT_EMAIL: ${{ inputs.applicant_email }}
+          LOCKOUT_APPLICANT_UID: ${{ inputs.applicant_uid }}
           LOCKOUT_APPLICANT_ROLE: ${{ inputs.applicant_role }}
           LOCKOUT_REASON: ${{ inputs.reason }}
           GAS_LOCKOUT_URL: ${{ secrets.GAS_LOCKOUT_URL }}
