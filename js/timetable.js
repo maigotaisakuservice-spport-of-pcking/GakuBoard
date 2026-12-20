@@ -132,7 +132,14 @@ window.__firebaseReady.then(() => {
         select.onchange = e => ttSelectClass(e.target.value);
 
         const paramClassId = new URLSearchParams(window.location.search).get('classId');
-        const initial = (paramClassId && ttClasses.some(c => c.id === paramClassId)) ? paramClassId : ttClasses[0].id;
+        // 初期表示は本人の主クラス (yearType:'current' の所属 → profile.classId) に合わせる。
+        // 名前順の先頭 (部活・別クラス) を出すと、ダッシュボードの対象クラスと
+        // 食い違い「時間割未設定」に見えるため。
+        const affs = Array.isArray(ttProfile.affiliations) ? ttProfile.affiliations.filter(a => a && a.classId) : [];
+        const primaryAff = affs.find(a => a.yearType === 'current');
+        const preferred = [paramClassId, primaryAff && primaryAff.classId, ttProfile.classId, affs[0] && affs[0].classId]
+            .find(id => id && ttClasses.some(c => c.id === id));
+        const initial = preferred || ttClasses[0].id;
         select.value = initial;
         ttSelectedDate = ttLocalDateStr();
         document.getElementById('tt-date').value = ttSelectedDate;

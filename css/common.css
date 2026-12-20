@@ -213,6 +213,11 @@ td, th { overflow-wrap: anywhere; }
 .text-\[11px\] { font-size: 11px; }
 .whitespace-no-wrap { white-space: nowrap; }
 
+/* 選択中サブタブのコントラスト確保 (先生ピル hover / 生徒タブ) */
+.gb-subtab.gb-subtab-active:hover, .gb-subtab.gb-subtab-active:focus { background:#4338ca; color:#fff; }
+.subtab-btn { background:#fff; color:#4b5563; }
+.subtab-btn.text-blue-600 { background:#eff6ff; color:#1d4ed8; }
+
 /* モバイルで固定幅パネル/モーダルが画面を潰さないように */
 .w-96 { max-width: calc(100vw - 2rem); }
 @media (max-width: 640px) {

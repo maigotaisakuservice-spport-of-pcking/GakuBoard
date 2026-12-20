@@ -43,7 +43,7 @@
 <body class="bg-gray-100 min-h-screen">
     <nav class="gb-header bg-green-700 text-white p-4 flex justify-between items-center">
         <span class="font-bold text-lg">GakuBoard</span>
-        <h1 class="text-xl font-bold">学校管理 (クラス・ユーザー)</h1>
+        <h1 id="gb-school-heading" class="text-xl font-bold">学校管理 (ホーム)</h1>
         <div class="flex items-center gap-3">
             <details class="gb-other"><summary class="text-sm underline hover:text-gray-200">その他</summary><div class="gb-other-body">
             <a href="stats.html" target="_blank" rel="noopener">出欠・健康の集計</a>
@@ -2737,7 +2737,8 @@ function menuify(containerId,keepTexts){
     if(d.parentNode)d.parentNode.insertBefore(keep,d);
    }
    var cells=row.querySelectorAll('td');
-   var anchor=(keep&&keep.parentNode)?keep.parentNode:(d.parentNode||origParent||(cells.length?cells[cells.length-1]:row));
+   // メニューは行末の「操作」列に置く。keep ボタンの列に寄せると操作列が空になる。
+   var anchor=cells.length?cells[cells.length-1]:((keep&&keep.parentNode)?keep.parentNode:(d.parentNode||origParent||row));
    // 既に正しい場所にある場合は DOM を触らない（observer の無限発火防止）
    if(d.parentNode!==anchor)anchor.appendChild(d);
    row.dataset.gbMenu='1';
@@ -2858,6 +2859,8 @@ var subOf={manage:'members',invite:'members',clubs:'members',alerts:'home',emerg
 var currentSub='manage';
 window.switchTab=function(tabId){
  var main=subOf[tabId]||tabId;
+ var heading=document.getElementById('gb-school-heading');
+ if(heading){var label=(mains.find(function(m){return m[0]===main;})||[])[1];heading.textContent='学校管理'+(label?' ('+label+')':'');}
  if(subOf[tabId])currentSub=tabId;
  mains.forEach(function(m){
   panels[m[0]].classList.toggle('hidden',m[0]!==main);

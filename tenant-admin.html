@@ -1940,7 +1940,8 @@ function menuify(containerId,keepTexts){
     if(d.parentNode)d.parentNode.insertBefore(keep,d);
    }
    var cells=row.querySelectorAll('td');
-   var anchor=(keep&&keep.parentNode)?keep.parentNode:(d.parentNode||origParent||(cells.length?cells[cells.length-1]:row));
+   // メニューは行末の「操作」列に置く。keep ボタンの列に寄せると操作列が空になる。
+   var anchor=cells.length?cells[cells.length-1]:((keep&&keep.parentNode)?keep.parentNode:(d.parentNode||origParent||row));
    // 既に正しい場所にある場合は DOM を触らない（observer の無限発火防止）
    if(d.parentNode!==anchor)anchor.appendChild(d);
    row.dataset.gbMenu='1';

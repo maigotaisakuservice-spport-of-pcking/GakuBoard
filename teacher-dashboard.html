@@ -18,6 +18,8 @@
         .gb-subtab { padding:0.45rem 1rem; border-radius:9999px; background:#eef2ff; color:#4338ca; font-weight:bold; font-size:0.875rem; }
         .gb-subtab:hover { background:#e0e7ff; }
         .gb-subtab-active { background:#4f46e5; color:#fff; }
+        /* hover の薄背景 (#e0e7ff) が詳細度で勝ち白文字が読めなくなるのを防ぐ */
+        .gb-subtab.gb-subtab-active:hover, .gb-subtab.gb-subtab-active:focus { background:#4338ca; color:#fff; }
         .gb-name-menu { position:relative; }
         .gb-name-menu-list { position:absolute; right:0; top:calc(100% + 0.25rem); min-width:12rem; background:#fff; color:#1f2937; border:1px solid #e5e7eb; border-radius:0.75rem; box-shadow:0 10px 25px rgba(0,0,0,0.15); padding:0.5rem; z-index:60; }
         .gb-name-menu-list button, .gb-name-menu-list a { display:block; width:100%; text-align:left; padding:0.5rem 0.75rem; border-radius:0.5rem; font-size:0.875rem; }

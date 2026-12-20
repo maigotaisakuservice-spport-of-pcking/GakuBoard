@@ -1499,6 +1499,11 @@ window.switchAttendTab = function(tab) {
         absentTab.classList.toggle('border-blue-500', tab==='absent');
         absentTab.classList.toggle('text-blue-600', tab==='absent');
     }
+    // 欠席・遅刻連絡の日付は当日を初期表示する (空欄のまま送信エラーにしない)
+    if (tab === 'absent') {
+        const dateEl = document.getElementById('attend-date');
+        if (dateEl && !dateEl.value) dateEl.value = gbLocalDateStr();
+    }
 }
 
 // 出席停止を選んだときだけ終了日入力 (#suspend-container) を表示する
