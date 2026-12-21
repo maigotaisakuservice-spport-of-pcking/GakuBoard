@@ -3,7 +3,22 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3.24（要デプロイ）
+// GakuBoard 修正版 Firestore ルール v3.25（要デプロイ）
+// v3.25 (2026-12-21, 生徒送信系の改善): (1) assignments/*/submissions の
+// 平文 url 検証を https のみから http / https 両対応に変更 (create / update
+// の2箇所。クライアントのURL形式チェックと揃える。暗号文 url は従来どおり)。
+// 課題の再提出自体は既存ルールで可能 (生徒本人 update は url / studentName /
+// comment / updatedAt のみ許可済み) のため、その点の変更は無い。期限内判定は
+// クライアント側のみで、ルールでは親課題 dueDate との照合をしていない
+// (改変クライアントによる期限後再提出は防げない残存リスク)。
+// (2) トップレベル attendance の delete に「生徒本人が、date が当日 (UTC) 以降
+// の自分の連絡を取り消す」分岐を追加 (従来は tenant_admin / school_admin
+// のみで、生徒の取消が不可能だった)。過去日付の連絡は生徒では消せない
+// (request.time は UTC のため、JST では翌朝9時頃まで取消可能な猶予になる)。
+// classes 配下 attendance の delete は従来どおり (生徒UIはトップレベルのみ使用)。
+// 【デプロイ順序】本ルールをクライアント公開より先か同時にデプロイすること。
+// 先にクライアントだけ出すと、欠席・遅刻連絡の取消が permission-denied になる
+// (クライアントはその場合、先生へ直接連絡するよう案内する)。
 // v3.24 (2026-12-20, 脆弱性点検対応): whitelist 本人 list/delete を文書ID
 // 一致に変更 (暗号文招待の第三者削除防止)、所属ヘルパーへ hasValidRole
 // 組み込み (旧parent/不明ロール除外)、users email は暗号文でも不変必須、
@@ -2552,7 +2567,7 @@ allow read: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 || (hasRole('tenant_admin') && ('tenantId' in userData()) && ('tenantId' in get(/databases/$(database)/documents/assignments/$(assignmentId)).data)
 && userData().tenantId == get(/databases/$(database)/documents/assignments/$(assignmentId)).data.tenantId)
 ));
-// 生徒は feedback（先生コメント欄）を書けない。提出 URL は https のみ。
+// 生徒は feedback（先生コメント欄）を書けない。提出 URL は http / https のみ (v3.25)。
 // v3.18 (M-3): 親課題が自校・自クラスのものであることを照合し、
 // score の自己付与も禁止する。
 allow create: if !isBlocked() && (hasValidRole()
@@ -2565,7 +2580,7 @@ allow create: if !isBlocked() && (hasValidRole()
 && request.resource.data.keys().size() <= 30
 && optEncStrMax(request.resource.data, 'studentName', 200)
 && optEncStrMax(request.resource.data, 'comment', 10000)
-&& (!('url' in request.resource.data) || ((request.resource.data.url is string && ((isEncValue(request.resource.data.url) && request.resource.data.url.size() <= encCap(2000)) || (request.resource.data.url.size() <= 2000 && request.resource.data.url.matches('^https://.*')))))));
+&& (!('url' in request.resource.data) || ((request.resource.data.url is string && ((isEncValue(request.resource.data.url) && request.resource.data.url.size() <= encCap(2000)) || (request.resource.data.url.size() <= 2000 && request.resource.data.url.matches('^https?://.*')))))));
 allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && fieldUnchanged('studentId') && (
 // v3.21: 生徒本人の update は url / studentName / updatedAt のみ。
 // feedback / score / gradedBy / gradedAt 等の採点系フィールドは、
@@ -2576,7 +2591,7 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && fieldUnch
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['url', 'studentName', 'comment', 'updatedAt'])
 && optEncStrMax(request.resource.data, 'studentName', 200)
 && optEncStrMax(request.resource.data, 'comment', 10000)
-&& (!('url' in request.resource.data) || ((request.resource.data.url is string && ((isEncValue(request.resource.data.url) && request.resource.data.url.size() <= encCap(2000)) || (request.resource.data.url.size() <= 2000 && request.resource.data.url.matches('^https://.*')))))))
+&& (!('url' in request.resource.data) || ((request.resource.data.url is string && ((isEncValue(request.resource.data.url) && request.resource.data.url.size() <= encCap(2000)) || (request.resource.data.url.size() <= 2000 && request.resource.data.url.matches('^https?://.*')))))))
 || isSuperAdmin()
 // v3.21: 先生・管理者の採点更新は feedback / score / gradedBy / gradedAt /
 // updatedAt のみ、型・長さも検証する (正規フローは feedback のみ更新)。
@@ -3264,7 +3279,15 @@ allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 && (!('type' in request.resource.data) || request.resource.data.type in ['absent', 'late', 'suspend', 'early', 'present'])
 && (!('status' in request.resource.data) || request.resource.data.status in ['absent', 'late', 'suspend', 'early', 'present']))
 ));
-allow delete: if isSuperAdmin() || (!isBlocked() && ((hasRole('tenant_admin') && docTenantIsMine()) || (hasRole('school_admin') && docSchoolIsMine())));
+// v3.25: 生徒本人が当日 (UTC) 以降の日付の自分の連絡を取り消せるようにした。
+// 過去日付の連絡は生徒では消せない (出欠履歴の改ざん防止)。
+allow delete: if isSuperAdmin() || (!isBlocked() && ((hasRole('tenant_admin') && docTenantIsMine()) || (hasRole('school_admin') && docSchoolIsMine())
+|| (('studentId' in resource.data) && resource.data.studentId == request.auth.uid
+&& ('date' in resource.data) && (resource.data.date is string)
+&& resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+&& resource.data.date >= (string(request.time.year()) + '-'
++ (request.time.month() < 10 ? '0' + string(request.time.month()) : string(request.time.month())) + '-'
++ (request.time.day() < 10 ? '0' + string(request.time.day()) : string(request.time.day()))))));
 }
 
 // --- ルールが無かった保存先（削除処理が対象にしているもの）---
