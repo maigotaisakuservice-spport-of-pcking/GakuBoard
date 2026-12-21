@@ -6,12 +6,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20261221">
-    <script src="js/display-settings.js"></script>
-    <script src="js/firebase-ready.js"></script>
-    <script src="js/firebase-config.js"></script>
-    <script src="js/field-crypto.js?v=20261221"></script>
-    <script type="module" src="js/firebase-init.js?v=20261221" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <link rel="stylesheet" href="css/common.css?v=20261221b">
+    <script src="js/display-settings.js?v=20261221b"></script>
+    <script src="js/firebase-ready.js?v=20261221b"></script>
+    <script src="js/firebase-config.js?v=20261221b"></script>
+    <script src="js/field-crypto.js?v=20261221b"></script>
+    <script type="module" src="js/firebase-init.js?v=20261221b" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
     <style>
         .chat-container { height: calc(100vh - 180px); }
         .group-card:hover { transform: translateY(-2px); }
@@ -20,7 +20,29 @@
         /* .gt-badge の display:inline-flex が Tailwind .hidden より後にあり勝つため、0件バッジが赤い「0」で残っていた */
         .gt-badge.hidden { display:none; }
         .gt-msg-actions { opacity:0; transition:opacity .15s; }
-        .gt-msg:hover .gt-msg-actions { opacity:1; }
+        .gt-msg:hover .gt-msg-actions, .gt-msg:focus-within .gt-msg-actions { opacity:1; }
+        /* タッチ端末には hover が無いため、編集・削除などは常時表示し押しやすくする */
+        @media (hover: none) {
+            .gt-msg-actions { opacity:1; }
+            .gt-msg-actions button { font-size:0.75rem; padding:0.35rem 0.6rem; min-height:2rem; }
+        }
+        /* モバイル: チャンネル一覧は画面を圧迫しないよう開閉式ドロワーにする */
+        .gt-chan-toggle { display:none; }
+        .gt-chan-backdrop { display:none; }
+        @media (max-width: 767.98px) {
+            #chat-screen > aside#channel-sidebar {
+                position:fixed; top:0; left:0; bottom:0; z-index:60;
+                width:min(18rem, 85vw) !important;
+                transform:translateX(-105%); transition:transform .2s ease;
+                box-shadow:0 0 40px rgba(0,0,0,0.35);
+            }
+            #chat-screen > aside#channel-sidebar.gt-chan-open { transform:translateX(0); }
+            .gt-chan-toggle { display:inline-flex; align-items:center; }
+            .gt-chan-backdrop.gt-chan-open {
+                display:block; position:fixed; inset:0; z-index:55;
+                background:rgba(0,0,0,0.4);
+            }
+        }
         .gt-msg-actions button { font-size:0.65rem; padding:0.1rem 0.4rem; border-radius:0.375rem; color:#6b7280; background:rgba(255,255,255,.85); border:1px solid #e5e7eb; }
         .gt-msg-actions button:hover { color:#4f46e5; border-color:#c7d2fe; }
         .gt-highlight { animation: gtHighlight 2.2s ease-out; }
@@ -119,12 +141,12 @@
 
             </section>
 
-            <!-- Invited Channels Section (v3.10: クラスをまたぐチャネル招待) -->
+            <!-- Invited Channels Section (v3.10: クラスをまたぐチャンネル招待) -->
             <section id="gt-panel-invited" role="tabpanel" aria-labelledby="gt-tab-invited" class="hidden">
-            <p id="gt-invited-empty" class="text-gray-400 text-sm">招待されたチャネルはありません。</p>
+            <p id="gt-invited-empty" class="text-gray-400 text-sm">招待されたチャンネルはありません。招待されるとここに表示されます。</p>
             <div id="invited-section" class="hidden">
                 <div class="flex items-center justify-between mb-4">
-                    <h2 class="text-xl font-bold text-gray-800">招待されたチャネル</h2>
+                    <h2 class="text-xl font-bold text-gray-800">招待されたチャンネル</h2>
                 </div>
                 <div id="invited-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     <p class="text-gray-400 text-sm">読み込み中...</p>
@@ -136,13 +158,15 @@
         <!-- Group Detailed View (Hidden initially) -->
         <div id="chat-screen" class="hidden w-full flex overflow-hidden">
             <!-- Channel Sidebar -->
-            <aside class="w-64 bg-white border-r flex flex-col shadow-sm">
-                <div class="p-4 border-b bg-gray-50 flex justify-between items-center">
+            <div id="channel-backdrop" class="gt-chan-backdrop" aria-hidden="true"></div>
+            <aside id="channel-sidebar" class="w-64 bg-white border-r flex flex-col shadow-sm">
+                <div class="p-4 border-b bg-gray-50 flex justify-between items-center gap-2">
                     <h3 id="selected-group-name" class="font-bold truncate">グループ名</h3>
+                    <button type="button" id="btn-close-channels" class="gt-chan-toggle text-gray-500 hover:text-gray-700 text-xl leading-none px-2 py-1" aria-label="チャンネル一覧を閉じる" title="閉じる">×</button>
                 </div>
                 <div class="p-4 flex-grow overflow-y-auto space-y-2">
                     <div class="flex justify-between items-center mb-2">
-                        <span class="text-xs font-bold text-gray-400 uppercase tracking-wider">チャネル</span>
+                        <span class="text-xs font-bold text-gray-400 uppercase tracking-wider">チャンネル</span>
                         <button id="btn-add-channel" onclick="createNewChannel()" class="text-indigo-600 hover:text-indigo-800 text-xl font-bold hidden" aria-label="チャンネルを追加" title="チャンネルを追加">＋</button>
                     </div>
                     <div id="channel-list" class="space-y-1">
@@ -165,6 +189,7 @@
                     <div class="flex justify-between items-start gap-2">
                         <div class="flex items-start gap-2 min-w-0">
                             <button type="button" onclick="exitGroup()" class="text-sm border rounded-lg px-3 py-2 text-gray-600 hover:bg-gray-50 flex-shrink-0" aria-label="一覧に戻る" title="一覧に戻る">← 戻る</button>
+                            <button type="button" id="btn-open-channels" class="gt-chan-toggle text-sm border rounded-lg px-3 py-2 text-gray-600 hover:bg-gray-50 flex-shrink-0 font-bold" aria-label="チャンネル一覧を開く" aria-expanded="false" title="チャンネル一覧">チャンネル</button>
                             <div class="min-w-0">
                                 <h2 id="current-channel-name" class="font-bold text-lg text-gray-800"># 一般</h2>
                                 <p id="channel-topic" class="text-xs text-gray-500 truncate" title="チャンネルの説明"></p>
@@ -186,7 +211,7 @@
                     <!-- Search bar -->
                     <div id="search-bar" class="hidden mt-3">
                         <div class="flex gap-2">
-                            <input type="text" maxlength="100" id="search-input" placeholder="このチャンネルのメッセージを検索..." class="flex-grow border rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                            <input type="text" maxlength="100" id="search-input" data-gb-no-count placeholder="このチャンネルのメッセージを検索..." class="flex-grow border rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                             <button id="btn-do-search" class="bg-indigo-600 text-white text-sm px-4 py-1.5 rounded-lg font-bold hover:bg-indigo-700">検索</button>
                             <button id="btn-clear-search" class="text-sm border rounded-lg px-3 py-1.5 text-gray-500 hover:bg-gray-50">閉じる</button>
                         </div>
@@ -206,7 +231,7 @@
 
                 <div id="chat-messages" class="flex-grow overflow-y-auto p-4 space-y-4 bg-gray-50">
                     <!-- Messages -->
-                    <div class="text-center text-gray-400 mt-10">チャネルを選択してください</div>
+                    <div class="text-center text-gray-400 mt-10">チャンネルを選択してください</div>
                 </div>
 
                 <!-- Typing indicator -->
@@ -252,6 +277,7 @@
                     <!-- Mention popup -->
                     <div id="mention-popup" class="hidden absolute bottom-full left-4 mb-1 bg-white border rounded-xl shadow-lg z-30 min-w-[12rem] max-h-56 overflow-y-auto"></div>
 
+                    <p id="gt-send-target" class="text-xs font-bold text-indigo-700 mb-2 truncate">送信先：チャンネルを選択してください</p>
                     <div class="flex gap-2 items-end">
                         <div class="gt-menu-wrap">
                             <button type="button" id="btn-composer-plus" data-gt-menu-btn="composer-menu" class="border rounded-xl px-3 py-2 text-lg leading-none hover:bg-gray-50" aria-haspopup="menu" aria-expanded="false" aria-label="絵文字・音声録音・投票などの操作" title="その他の操作">＋</button>
@@ -261,9 +287,10 @@
                                 <button id="btn-poll" role="menuitem" title="投票を作成" aria-label="投票を作成"><i class="fa-solid fa-chart-bar text-gray-600" aria-hidden="true"></i> 投票作成</button>
                             </div>
                         </div>
-                        <input type="text" maxlength="4000" id="msg-input" placeholder="メッセージを入力..." class="flex-grow border rounded-xl px-4 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-inner">
-                        <button onclick="sendMessage()" id="btn-send-message" class="bg-indigo-600 text-white px-6 py-2 rounded-xl font-bold hover:bg-indigo-700 shadow-md transition">送信</button>
+                        <textarea maxlength="4000" id="msg-input" data-gb-no-count rows="1" placeholder="メッセージを入力..." aria-label="メッセージ入力欄（Shift+Enterで改行）" class="flex-grow border rounded-xl px-4 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-inner resize-none" style="min-height:2.75rem;max-height:8rem;overflow-y:auto"></textarea>
+                        <button onclick="sendMessage()" id="btn-send-message" aria-label="メッセージを送信" class="bg-indigo-600 text-white px-6 py-2 rounded-xl font-bold hover:bg-indigo-700 shadow-md transition" style="min-height:2.75rem">送信</button>
                     </div>
+                    <p class="text-xs text-gray-400 mt-1">Enterで送信 ／ Shift+Enterで改行（スマホでは改行キーで改行し、「送信」ボタンで送ります）</p>
                     <!-- お知らせ送信は先生・管理者のみ: 初期非表示で、js/gakutalk.js の
                          selectChannel が gtIsStaffRole(teacher/school_admin) または
                          super_admin かつ DM でないときだけ表示し、送信時も再判定する。
@@ -290,11 +317,12 @@
          描画前に gakutalk.js 側で同じチェックを行うため、auth.js の全画面
          ブロックは二重実行を避けて止める -->
     <script>window.__gbOwnAccessCheck = true;</script>
-    <script src="js/auth.js"></script>
-    <script src="js/dialog.js"></script>
-    <script src="js/admin-mfa.js?v=20261221"></script>
-    <script src="js/key-guard.js?v=20261221"></script>
-    <script src="js/gakutalk.js"></script>
+    <script src="js/auth.js?v=20261221b"></script>
+    <script src="js/dialog.js?v=20261221b"></script>
+    <script src="js/common-ui.js?v=20261221b"></script>
+    <script src="js/admin-mfa.js?v=20261221b"></script>
+    <script src="js/key-guard.js?v=20261221b"></script>
+    <script src="js/gakutalk.js?v=20261221b"></script>
     <script>
         function goBack() {
             // Check role to redirect
@@ -393,7 +421,7 @@
                 sync();
             });
 
-            // チャネル行の編集・削除・ミュートを「…」へ。
+            // チャンネル行の編集・削除・ミュートを「…」へ。
             // 行は js/gakutalk.js が生成するため、生成された既存ボタン
             // (onclick 付き) をそのままメニューへ移動する。削除の確認
             // (deleteChannel 内の showConfirm) もそのまま残る。
@@ -475,6 +503,28 @@
             document.addEventListener('scroll', function () { closeMenus(null); }, true);
             window.addEventListener('resize', function () { closeMenus(null); });
             transformChannelRows();
+
+            // モバイル用チャンネル一覧ドロワー (デスクトップでは常時表示のまま)
+            var chanSidebar = document.getElementById('channel-sidebar');
+            var chanBackdrop = document.getElementById('channel-backdrop');
+            var openChanBtn = document.getElementById('btn-open-channels');
+            var closeChanBtn = document.getElementById('btn-close-channels');
+            function setChannelDrawer(open) {
+                if (chanSidebar) chanSidebar.classList.toggle('gt-chan-open', open);
+                if (chanBackdrop) chanBackdrop.classList.toggle('gt-chan-open', open);
+                if (openChanBtn) openChanBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            }
+            if (openChanBtn) openChanBtn.addEventListener('click', function () { setChannelDrawer(true); });
+            if (closeChanBtn) closeChanBtn.addEventListener('click', function () { setChannelDrawer(false); });
+            if (chanBackdrop) chanBackdrop.addEventListener('click', function () { setChannelDrawer(false); });
+            document.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape') setChannelDrawer(false);
+            });
+            // チャンネルを選んだらドロワーを閉じて本文を見せる (…メニュー操作では閉じない)
+            if (chanList) chanList.addEventListener('click', function (e) {
+                if (e.target.closest && e.target.closest('.gt-chan-menu-btn, .gt-menu')) return;
+                if (e.target.closest && e.target.closest('[data-chan-id]')) setChannelDrawer(false);
+            });
         })();
     </script>
 </body>

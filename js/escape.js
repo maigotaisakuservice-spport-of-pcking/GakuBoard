@@ -58,7 +58,8 @@
     var GB_ACTIONS = {
         openSubmitModal: true, openSurveyModal: true,
         deleteMaterial: true, deletePortalLink: true, viewSubmissions: true,
-        deleteAssignment: true, saveFeedback: true, viewSurveyResults: true,
+        deleteAssignment: true, saveFeedback: true, duplicateAssignment: true,
+        distributeAssignment: true, viewSurveyResults: true,
         deleteSurvey: true, notifyAdmin: true, setRecordHandling: true,
         assignRecordHandler: true, editRecordNote: true,
         showAnnouncementConfirmations: true, editStudent: true, deleteAnnouncement: true, deleteEmergencyAnnouncement: true,

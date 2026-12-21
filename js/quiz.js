@@ -84,6 +84,122 @@ function qzStatusBadge(quiz) {
     return badge;
 }
 
+
+// 最後に選択したクラス (先生ダッシュボードと共通キー。本人分のみ・
+// ログアウト時に js/auth.js が gb-last-class: を消去する)。
+// 採用時は必ず読み込み済みクラス一覧に含まれるか確認する。
+function qzSavedClassId() {
+    if (!qzUser || !qzUser.uid) return null;
+    try { return localStorage.getItem('gb-last-class:' + qzUser.uid); } catch (e) { return null; }
+}
+function qzSaveClassId(classId) {
+    if (!qzUser || !qzUser.uid || !classId) return;
+    try { localStorage.setItem('gb-last-class:' + qzUser.uid, classId); } catch (e) { /* 保存できなくても表示は続ける */ }
+}
+function qzShortName(name, fallback) {
+    const s = String(name || '').trim() || fallback || '';
+    return s.length > 30 ? s.slice(0, 30) + '…' : s;
+}
+
+// --- 端末内自動保存 (下書き・回答途中) ---
+// サーバー側の下書きはルール上作れない (作成時 status は 'open' のみ許可) ため、
+// 作成前の下書きと回答途中はこの端末にだけ自動保存する。キーはログアウト時に
+// js/auth.js が消去する 'gtdraft:' プレフィックスに揃え、共有端末に残さない。
+let qzEditorDirty = false;   // 作成フォームに未作成の入力があるか
+let qzEditorClassId = null;  // 編集中の下書きが属するクラス
+let qzDraftSaveTimer = null;
+function qzEditorDraftKey(classId) {
+    return (qzUser && qzUser.uid && classId) ? 'gtdraft:quiz-editor:' + qzUser.uid + ':' + classId : null;
+}
+function qzAnswerDraftKey(quizId) {
+    return (qzUser && qzUser.uid && quizId) ? 'gtdraft:quiz-answer:' + qzUser.uid + ':' + quizId : null;
+}
+function qzReadLocalDraft(key) {
+    if (!key) return null;
+    try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return null;
+        const v = JSON.parse(raw);
+        return (v && typeof v === 'object' && !Array.isArray(v)) ? v : null;
+    } catch (e) { return null; }
+}
+function qzWriteLocalDraft(key, value) {
+    if (!key) return false;
+    try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch (e) { return false; }
+}
+function qzRemoveLocalDraft(key) {
+    if (!key) return;
+    try { localStorage.removeItem(key); } catch (e) { /* 無視 */ }
+}
+function qzFmtTime(ms) {
+    return ms ? new Date(ms).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '';
+}
+// 作成フォームの現在内容を読み取る (検証なし・下書き保存用)
+function qzCollectEditor() {
+    const questions = [];
+    document.querySelectorAll('#qz-questions .qz-q').forEach(block => {
+        const choices = [];
+        let correct = -1;
+        block.querySelectorAll('.qz-choices > div').forEach((row, ci) => {
+            choices.push(row.querySelector('.qz-choice-text').value);
+            if (row.querySelector('.qz-choice-correct').checked) correct = ci;
+        });
+        questions.push({ text: block.querySelector('.qz-q-text').value, choices: choices, correct: correct });
+    });
+    return { title: document.getElementById('qz-title').value, questions: questions };
+}
+function qzEditorHasContent(data) {
+    if (!data) return false;
+    if (String(data.title || '').trim()) return true;
+    return (data.questions || []).some(q => String(q.text || '').trim()
+        || (q.choices || []).some(c => String(c || '').trim()) || q.correct >= 0);
+}
+function qzSetDraftStatus(text) {
+    const el = document.getElementById('qz-draft-status');
+    if (el) el.textContent = text || '';
+    const btn = document.getElementById('qz-discard-draft-btn');
+    if (btn) btn.classList.toggle('hidden', !qzEditorDirty);
+}
+function qzSaveEditorDraft() {
+    if (!qzEditorClassId) return;
+    const data = qzCollectEditor();
+    qzEditorDirty = qzEditorHasContent(data);
+    const key = qzEditorDraftKey(qzEditorClassId);
+    if (!qzEditorDirty) {
+        qzRemoveLocalDraft(key);
+        qzSetDraftStatus('');
+        return;
+    }
+    const savedAt = Date.now();
+    if (qzWriteLocalDraft(key, { ...data, savedAt: savedAt })) {
+        qzSetDraftStatus('下書きをこの端末に自動保存しました（' + qzFmtTime(savedAt) + '）。作成するまで生徒には見えません。');
+    } else {
+        qzSetDraftStatus('下書きを自動保存できませんでした。この画面を離れると入力内容が消えます。');
+    }
+}
+function qzScheduleEditorDraftSave() {
+    if (qzDraftSaveTimer) clearTimeout(qzDraftSaveTimer);
+    qzDraftSaveTimer = setTimeout(qzSaveEditorDraft, 300);
+}
+// 離脱警告: 未作成の下書き / 未送信の回答があるまま画面を離れようとした時だけ
+window.addEventListener('beforeunload', e => {
+    const editorOpen = !document.getElementById('qz-editor').classList.contains('hidden');
+    const takingAnswered = qzTaking && qzCollectTakeAnswers().some(a => a !== null);
+    if ((editorOpen && qzEditorDirty) || takingAnswered) {
+        e.preventDefault();
+        e.returnValue = '';
+    }
+});
+document.addEventListener('DOMContentLoaded', () => {
+    const editor = document.getElementById('qz-editor');
+    if (editor) {
+        editor.addEventListener('input', qzScheduleEditorDraftSave);
+        editor.addEventListener('change', qzScheduleEditorDraftSave);
+    }
+    const take = document.getElementById('qz-take');
+    if (take) take.addEventListener('change', () => { qzSaveTakeDraft(); qzRenderTakeProgress(); });
+});
+
 window.__firebaseReady.then(() => {
     auth.onAuthStateChanged(async user => {
         if (!user) { window.location.href = 'login.html'; return; }
@@ -150,7 +266,10 @@ window.__firebaseReady.then(() => {
             select.classList.toggle('hidden', qzClasses.length <= 1);
             select.onchange = e => qzSelectClass(e.target.value);
             const paramClassId = new URLSearchParams(window.location.search).get('classId');
-            const initial = (paramClassId && qzClasses.some(c => c.id === paramClassId)) ? paramClassId : qzClasses[0].id;
+            const savedClassId = qzSavedClassId();
+            const initial = (paramClassId && qzClasses.some(c => c.id === paramClassId)) ? paramClassId
+                : (savedClassId && qzClasses.some(c => c.id === savedClassId)) ? savedClassId
+                : qzClasses[0].id;
             select.value = initial;
             await qzSelectClass(initial);
         } else {
@@ -189,7 +308,9 @@ async function qzLoadClasses() {
 // ============================================================
 
 async function qzSelectClass(classId) {
+    qzSaveEditorDraft(); // クラス切替前に編集中の下書きを旧クラス分として保存する
     qzClassId = classId;
+    qzSaveClassId(classId);
     qzCloseEditor();
     qzCloseDetail();
     await qzLoadQuizzes();
@@ -322,6 +443,7 @@ function qzRowMenu(quiz) {
     const reopenBlocked = quiz.status !== 'open' && !!quiz.resultsPublished;
     addItem(quiz.status === 'open' ? '締め切る' : reopenBlocked ? '受付を再開（結果公開済みのため不可）' : '受付を再開',
         item => qzToggleStatus(quiz, item), false, reopenBlocked);
+    addItem('複製して新規作成', () => qzDuplicateQuiz(quiz), false, false);
     addItem('削除', item => qzDeleteQuiz(quiz, item), true, false);
 
     btn.addEventListener('click', () => {
@@ -403,7 +525,7 @@ async function qzToggleStatus(quiz, btn) {
             await db.collection('quizzes').doc(quiz.id).update({ status: next });
             quiz.status = next;
             qzRenderList();
-            if (qzDetail && qzDetail.quiz.id === quiz.id) qzDetail.quiz.status = next;
+            if (qzDetail && qzDetail.quiz.id === quiz.id) { qzDetail.quiz.status = next; qzRenderDetail(); }
         } catch (e) {
             console.error(e);
             await showDialog('状態の変更に失敗しました: ' + (e && e.message ? e.message : e));
@@ -417,7 +539,8 @@ async function qzDeleteQuiz(quiz, btn) {
     const busyKey = 'delete:' + quiz.id;
     if (!qzBeginBusy(busyKey, btn)) return;
     try {
-        if (!await showConfirm('「' + (quiz.title || '') + '」を削除しますか？生徒の回答もすべて消えます。')) return;
+        const quizName = qzShortName(quiz.title, 'この小テスト');
+        if (!await showConfirm('小テスト「' + quizName + '」を削除しますか？生徒の回答もすべて消えます。', { danger: true, okText: '「' + quizName + '」を削除' })) return;
         try {
             const snap = await qzAnswersQuery(quiz).get();
             const refs = [];
@@ -445,15 +568,50 @@ async function qzDeleteQuiz(quiz, btn) {
 
 // --- テスト作成 ---
 
-function qzOpenEditor() {
+// prefill を渡すとその内容で開く (複製)。渡さない場合は端末内の下書きを復元する。
+function qzOpenEditor(prefill) {
     const cls = qzCurrentClass();
     if (!cls) { showDialog('クラスが選択されていません'); return; }
+    qzEditorClassId = cls.id;
     document.getElementById('qz-editor-class').textContent = cls.name || '(名称未設定)';
-    document.getElementById('qz-title').value = '';
+    qzHideEditorErrors();
+    const draft = prefill || qzReadLocalDraft(qzEditorDraftKey(cls.id));
+    document.getElementById('qz-title').value = (draft && draft.title) || '';
     document.getElementById('qz-questions').innerHTML = '';
-    qzAddQuestion();
+    const questions = (draft && Array.isArray(draft.questions) && draft.questions.length)
+        ? draft.questions.slice(0, 20) : [null];
+    questions.forEach(q => qzAddQuestion(q));
+    qzEditorDirty = qzEditorHasContent(qzCollectEditor());
+    if (prefill) {
+        qzSaveEditorDraft();
+        qzSetDraftStatus('複製した内容を下書きとしてこの端末に保存しました。確認して「作成する（受付を開始）」を押してください。');
+    } else if (draft && qzEditorDirty) {
+        qzSetDraftStatus('この端末に自動保存されていた下書きを復元しました'
+            + (draft.savedAt ? '（' + qzFmtTime(draft.savedAt) + ' 保存）' : '') + '。');
+    } else {
+        qzSetDraftStatus('');
+    }
     document.getElementById('qz-editor').classList.remove('hidden');
     document.getElementById('qz-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// 既存テストを複製して作成フォームを開く (正解も含めて引き継ぐ)。
+// 現在の下書きがある場合は上書き確認をしてから差し替える。
+async function qzDuplicateQuiz(quiz) {
+    const cls = qzCurrentClass();
+    if (!cls || quiz.classId !== cls.id) { await showDialog('複製先のクラスが選択されていません'); return; }
+    qzSaveEditorDraft(); // 編集中の最新入力も下書きに反映してから上書き判定する
+    const existing = qzReadLocalDraft(qzEditorDraftKey(cls.id));
+    if (existing && qzEditorHasContent(existing)
+        && !await showConfirm('このクラスには保存中の下書きがあります。複製した内容で下書きを上書きしますか？')) return;
+    const keyAnswers = await qzFetchKeyAnswers(quiz.id);
+    const questions = (Array.isArray(quiz.questions) ? quiz.questions : []).map((q, qi) => ({
+        text: q.text || '',
+        choices: Array.isArray(q.choices) ? q.choices.slice(0, 6) : [],
+        correct: (keyAnswers && typeof keyAnswers[qi] === 'number') ? keyAnswers[qi] : -1
+    }));
+    qzOpenEditor({ title: (quiz.title || '') + '（コピー）', questions: questions.length ? questions : [null] });
+    if (!keyAnswers) await showDialog('正解データを読み込めなかったため、正解のチェックは引き継げていません。各問題で正解を選び直してください。');
 }
 
 function qzCloseEditor() {
@@ -461,7 +619,25 @@ function qzCloseEditor() {
     if (ed) ed.classList.add('hidden');
 }
 
-function qzAddQuestion() {
+// 一覧へ戻るボタン用: 下書きがある時は確認する (下書き自体は端末に残る)
+async function qzRequestCloseEditor() {
+    qzSaveEditorDraft();
+    if (qzEditorDirty && !await showConfirm('作成途中の下書きがあります。下書きはこの端末に保存され、次に「新しいテストを作る」を開いた時に続きから編集できます。一覧へ戻りますか？')) return;
+    qzCloseEditor();
+}
+
+async function qzDiscardDraft() {
+    if (!await showConfirm('下書きを破棄しますか？入力内容は消えます。', { danger: true, okText: '下書きを破棄' })) return;
+    qzRemoveLocalDraft(qzEditorDraftKey(qzEditorClassId));
+    document.getElementById('qz-title').value = '';
+    document.getElementById('qz-questions').innerHTML = '';
+    qzAddQuestion();
+    qzEditorDirty = false;
+    qzHideEditorErrors();
+    qzSetDraftStatus('');
+}
+
+function qzAddQuestion(prefill) {
     const wrap = document.getElementById('qz-questions');
     if (wrap.children.length >= 20) { showDialog('問題は20問までにしてください'); return; }
     const seq = ++qzQuestionSeq;
@@ -480,7 +656,7 @@ function qzAddQuestion() {
     delBtn.type = 'button';
     delBtn.className = 'text-sm text-red-500 hover:text-red-700';
     delBtn.textContent = 'この問題を削除';
-    delBtn.addEventListener('click', () => { block.remove(); qzRenumberQuestions(); });
+    delBtn.addEventListener('click', () => { block.remove(); qzRenumberQuestions(); qzScheduleEditorDraftSave(); });
     head.appendChild(delBtn);
     block.appendChild(head);
 
@@ -507,15 +683,17 @@ function qzAddQuestion() {
     hint.textContent = '正解の選択肢にチェックを入れてください。空の選択肢があると作成できません（使わない選択肢は「削除」で消してください）。';
     block.appendChild(hint);
 
+    if (prefill && prefill.text) text.value = prefill.text;
     wrap.appendChild(block);
-    qzAddChoice(block, seq, '');
-    qzAddChoice(block, seq, '');
-    qzAddChoice(block, seq, '');
-    qzAddChoice(block, seq, '');
+    const prefillChoices = (prefill && Array.isArray(prefill.choices) && prefill.choices.length)
+        ? prefill.choices.slice(0, 6) : ['', '', '', ''];
+    while (prefillChoices.length < 2) prefillChoices.push('');
+    prefillChoices.forEach((c, ci) => qzAddChoice(block, seq, c, prefill && prefill.correct === ci));
     qzRenumberQuestions();
+    if (!prefill) qzScheduleEditorDraftSave();
 }
 
-function qzAddChoice(block, seq, value) {
+function qzAddChoice(block, seq, value, isCorrect) {
     const choices = block.querySelector('.qz-choices');
     if (choices.children.length >= 6) { showDialog('選択肢は6つまでにしてください'); return; }
     const row = document.createElement('div');
@@ -524,6 +702,7 @@ function qzAddChoice(block, seq, value) {
     radio.type = 'radio';
     radio.name = 'qz-correct-' + seq;
     radio.className = 'qz-choice-correct flex-none';
+    radio.checked = !!isCorrect;
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'qz-choice-text flex-grow border p-2 rounded text-sm bg-white';
@@ -537,6 +716,7 @@ function qzAddChoice(block, seq, value) {
     del.addEventListener('click', () => {
         if (choices.children.length <= 2) { showDialog('選択肢は2つ以上必要です'); return; }
         row.remove();
+        qzScheduleEditorDraftSave();
     });
     row.appendChild(radio);
     row.appendChild(input);
@@ -551,42 +731,96 @@ function qzRenumberQuestions() {
     });
 }
 
+// 作成フォームの検証。最初の1件で止めず、全ての不備を集めて返す。
+// errors: [{ msg, el }] (el は該当箇所への移動・フォーカス先)
+function qzValidateEditor() {
+    const errors = [];
+    const titleEl = document.getElementById('qz-title');
+    const title = titleEl.value.trim();
+    if (!title) errors.push({ msg: 'タイトルを入力してください', el: titleEl });
+    const questions = [];
+    const answers = [];
+    const blocks = document.querySelectorAll('#qz-questions .qz-q');
+    if (!blocks.length) errors.push({ msg: '問題を1つ以上追加してください', el: document.getElementById('qz-questions') });
+    blocks.forEach((block, i) => {
+        const textEl = block.querySelector('.qz-q-text');
+        const text = textEl.value.trim();
+        if (!text) errors.push({ msg: '問題 ' + (i + 1) + ' の問題文を入力してください', el: textEl });
+        const choices = [];
+        let correct = -1;
+        block.querySelectorAll('.qz-choices > div').forEach((row, ci) => {
+            const input = row.querySelector('.qz-choice-text');
+            const v = input.value.trim();
+            // 空の選択肢行を黙って落とさない (選択肢3・4が空のまま作成できてしまうため)
+            if (!v) {
+                errors.push({ msg: '問題 ' + (i + 1) + ' の選択肢 ' + (ci + 1) + ' が空です。入力するか、使わない選択肢は「削除」で消してください', el: input });
+                return;
+            }
+            if (row.querySelector('.qz-choice-correct').checked) correct = choices.length;
+            choices.push(v);
+        });
+        if (choices.length < 2) errors.push({ msg: '問題 ' + (i + 1) + ' の選択肢は2つ以上入力してください', el: block });
+        if (new Set(choices).size !== choices.length) errors.push({ msg: '問題 ' + (i + 1) + ' に同じ選択肢が重複しています', el: block });
+        if (correct < 0) errors.push({ msg: '問題 ' + (i + 1) + ' の正解を選んでください', el: block.querySelector('.qz-choice-correct') || block });
+        questions.push({ text: text, choices: choices });
+        answers.push(correct);
+    });
+    return { errors: errors, title: title, questions: questions, answers: answers };
+}
+
+function qzHideEditorErrors() {
+    const box = document.getElementById('qz-editor-errors');
+    if (box) { box.classList.add('hidden'); box.innerHTML = ''; }
+}
+
+// 不備を全件一覧表示し、各行を押すと該当箇所へ移動して強調する
+function qzShowEditorErrors(errors) {
+    const box = document.getElementById('qz-editor-errors');
+    if (!box) return;
+    box.innerHTML = '';
+    const head = document.createElement('p');
+    head.className = 'font-bold mb-1';
+    head.textContent = '作成できない箇所が ' + errors.length + ' 件あります。行を押すと該当箇所へ移動します。';
+    box.appendChild(head);
+    const list = document.createElement('ul');
+    list.className = 'list-disc pl-5 space-y-1';
+    errors.forEach(err => {
+        const li = document.createElement('li');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'text-left underline hover:text-red-900';
+        btn.textContent = err.msg;
+        btn.addEventListener('click', () => qzFocusEditorError(err.el));
+        li.appendChild(btn);
+        list.appendChild(li);
+    });
+    box.appendChild(list);
+    box.classList.remove('hidden');
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function qzFocusEditorError(el) {
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (typeof el.focus === 'function') setTimeout(() => el.focus({ preventScroll: true }), 350);
+    const prev = el.style.outline;
+    el.style.outline = '3px solid #f87171';
+    setTimeout(() => { el.style.outline = prev; }, 2000);
+}
+
 async function qzSaveQuiz() {
     const btn = document.getElementById('qz-save-btn');
     if (!qzBeginBusy('save', btn)) return;
     try {
         const cls = qzCurrentClass();
         if (!cls) { await showDialog('クラスが選択されていません'); return; }
-        const title = document.getElementById('qz-title').value.trim();
-        if (!title) { await showDialog('タイトルを入力してください'); return; }
-
-        const questions = [];
-        const answers = [];
-        const blocks = document.querySelectorAll('#qz-questions .qz-q');
-        if (!blocks.length) { await showDialog('問題を1つ以上追加してください'); return; }
-        for (let i = 0; i < blocks.length; i++) {
-            const block = blocks[i];
-            const text = block.querySelector('.qz-q-text').value.trim();
-            if (!text) { await showDialog('問題 ' + (i + 1) + ' の問題文を入力してください'); return; }
-            const choices = [];
-            let correct = -1;
-            let emptyChoiceNo = 0;
-            block.querySelectorAll('.qz-choices > div').forEach((row, ci) => {
-                const v = row.querySelector('.qz-choice-text').value.trim();
-                if (!v) { if (!emptyChoiceNo) emptyChoiceNo = ci + 1; return; }
-                if (row.querySelector('.qz-choice-correct').checked) correct = choices.length;
-                choices.push(v);
-            });
-            // 空の選択肢行を黙って落とさない (選択肢3・4が空のまま作成できてしまうため)。
-            // 使わない選択肢は行の「削除」で消してから作成する。
-            if (emptyChoiceNo) { await showDialog('問題 ' + (i + 1) + ' の選択肢 ' + emptyChoiceNo + ' が空です。入力するか、使わない選択肢は「削除」で消してください'); return; }
-            if (choices.length < 2) { await showDialog('問題 ' + (i + 1) + ' の選択肢は2つ以上入力してください'); return; }
-            if (new Set(choices).size !== choices.length) { await showDialog('問題 ' + (i + 1) + ' に同じ選択肢が重複しています'); return; }
-            if (correct < 0) { await showDialog('問題 ' + (i + 1) + ' の正解を選んでください'); return; }
-            questions.push({ text: text, choices: choices });
-            answers.push(correct);
+        const { errors, title, questions, answers } = qzValidateEditor();
+        if (errors.length) {
+            qzShowEditorErrors(errors);
+            qzSaveEditorDraft();
+            return;
         }
-
+        qzHideEditorErrors();
         try {
             const ref = db.collection('quizzes').doc();
             await ref.set({
@@ -607,11 +841,16 @@ async function qzSaveQuiz() {
                 try { await ref.delete(); } catch (_) { /* 掃除の失敗は無視 */ }
                 throw e;
             }
+            // 作成できたら端末内の下書きは消す
+            qzRemoveLocalDraft(qzEditorDraftKey(cls.id));
+            qzEditorDirty = false;
+            qzSetDraftStatus('');
             qzCloseEditor();
             await qzLoadQuizzes();
             await showDialog('テストを作成しました。受付中です。');
         } catch (e) {
             console.error(e);
+            qzSaveEditorDraft(); // 失敗時も入力を失わない
             await showDialog('作成に失敗しました: ' + (e && e.message ? e.message : e));
         }
     } finally {
@@ -715,6 +954,51 @@ function qzCloseDetail() {
     qzDetail = null;
 }
 
+// 「締め切る → 採点 → 公開」の進行ステップ。次にやることを1行で示す。
+function qzBuildSteps(quiz, answeredCount, gradedCount) {
+    const closed = quiz.status !== 'open';
+    const graded = answeredCount > 0 && gradedCount >= answeredCount;
+    const published = !!quiz.resultsPublished;
+    const steps = [
+        { label: '1. 受付を締め切る', done: closed },
+        { label: '2. 採点する', done: graded || published },
+        { label: '3. 結果を公開する', done: published }
+    ];
+    const currentIdx = steps.findIndex(st => !st.done);
+    const wrap = document.createElement('div');
+    wrap.className = 'mb-4';
+    const bar = document.createElement('div');
+    bar.className = 'flex flex-wrap items-center gap-2';
+    steps.forEach((st, i) => {
+        if (i > 0) {
+            const arrow = document.createElement('span');
+            arrow.className = 'text-gray-300';
+            arrow.textContent = '→';
+            bar.appendChild(arrow);
+        }
+        const badge = document.createElement('span');
+        badge.className = 'text-xs px-2 py-1 rounded-full font-bold ' + (st.done
+            ? 'bg-green-100 text-green-700'
+            : i === currentIdx ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-400');
+        badge.textContent = (st.done ? '✓ ' : '') + st.label;
+        bar.appendChild(badge);
+    });
+    wrap.appendChild(bar);
+    const next = document.createElement('p');
+    next.className = 'text-xs text-gray-500 mt-1';
+    next.textContent = published
+        ? '結果は公開済みです。生徒は自分の点数と正解を見られます。'
+        : !closed
+            ? '次にやること: 回答がそろったら「締め切る」で受付を終了してください（受付中は結果を公開できません）。'
+            : answeredCount === 0
+                ? '次にやること: 回答がまだありません。回答が来たら採点できます。'
+                : !graded
+                    ? '次にやること: 「採点する」で全員の回答を採点してください（採点済み ' + gradedCount + ' / 回答 ' + answeredCount + ' 件）。'
+                    : '次にやること: 「結果を公開する」で生徒に点数と正解を見せられます。';
+    wrap.appendChild(next);
+    return wrap;
+}
+
 function qzRenderDetail() {
     if (!qzDetail) return;
     const { quiz, roster, answersByStudent, scoresByStudent, keyAnswers } = qzDetail;
@@ -742,6 +1026,17 @@ function qzRenderDetail() {
     spacer.className = 'flex-grow';
     summary.appendChild(spacer);
 
+    const reopenBlocked = quiz.status !== 'open' && !!quiz.resultsPublished;
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = reopenBlocked
+        ? 'bg-gray-300 text-gray-500 px-4 py-2 rounded text-sm'
+        : 'bg-amber-500 text-white px-4 py-2 rounded text-sm hover:bg-amber-600';
+    toggleBtn.textContent = quiz.status === 'open' ? '締め切る' : reopenBlocked ? '受付を再開（公開済みのため不可）' : '受付を再開';
+    toggleBtn.disabled = reopenBlocked;
+    toggleBtn.addEventListener('click', () => qzToggleStatus(quiz, toggleBtn));
+    summary.appendChild(toggleBtn);
+
     const gradeBtn = document.createElement('button');
     gradeBtn.type = 'button';
     gradeBtn.id = 'qz-grade-btn';
@@ -763,6 +1058,7 @@ function qzRenderDetail() {
         summary.appendChild(pubBtn);
     }
     body.appendChild(summary);
+    body.appendChild(qzBuildSteps(quiz, answeredCount, gradedCount));
 
     if (!keyAnswers) {
         const warn = document.createElement('p');
@@ -1103,10 +1399,17 @@ function qzRenderStudentList() {
                 card.appendChild(wait);
             }
         } else if (quiz.status === 'open' && !quiz.resultsPublished) {
+            const draft = qzReadLocalDraft(qzAnswerDraftKey(quiz.id));
+            if (draft && Array.isArray(draft.answers) && draft.answers.some(a => a !== null && a !== undefined)) {
+                const badge = document.createElement('span');
+                badge.className = 'text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full';
+                badge.textContent = '回答途中（端末に保存済み）';
+                card.appendChild(badge);
+            }
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700';
-            btn.textContent = '回答する';
+            btn.textContent = (draft && Array.isArray(draft.answers) && draft.answers.some(a => a !== null && a !== undefined)) ? '続きから回答する' : '回答する';
             btn.addEventListener('click', () => qzOpenTake(quiz.id));
             card.appendChild(btn);
         } else if (quiz.resultsPublished) {
@@ -1122,6 +1425,48 @@ function qzRenderStudentList() {
             card.appendChild(closed);
         }
         wrap.appendChild(card);
+    });
+}
+
+// 回答画面の現在選択 (未回答は null)
+function qzCollectTakeAnswers() {
+    if (!qzTaking) return [];
+    const total = Array.isArray(qzTaking.questions) ? qzTaking.questions.length : 0;
+    const answers = [];
+    for (let qi = 0; qi < total; qi++) {
+        const checked = document.querySelector('input[name="qz-take-' + qi + '"]:checked');
+        answers.push(checked ? parseInt(checked.value, 10) : null);
+    }
+    return answers;
+}
+function qzSaveTakeDraft() {
+    if (!qzTaking) return;
+    const answers = qzCollectTakeAnswers();
+    const key = qzAnswerDraftKey(qzTaking.id);
+    const note = document.getElementById('qz-take-autosave');
+    if (!answers.some(a => a !== null)) {
+        qzRemoveLocalDraft(key);
+        if (note) note.textContent = '';
+        return;
+    }
+    const savedAt = Date.now();
+    const ok = qzWriteLocalDraft(key, { answers: answers, savedAt: savedAt });
+    if (note) note.textContent = ok
+        ? '回答をこの端末に自動保存しました（' + qzFmtTime(savedAt) + '）。送信するまで先生には見えません。'
+        : '自動保存できませんでした。この画面を離れると回答が消えます。';
+}
+function qzRenderTakeProgress() {
+    if (!qzTaking) return;
+    const answers = qzCollectTakeAnswers();
+    const done = answers.filter(a => a !== null).length;
+    const total = answers.length;
+    const label = document.getElementById('qz-take-progress');
+    if (label) label.textContent = '回答済み ' + done + ' / ' + total + ' 問' + (done < total ? '（残り ' + (total - done) + ' 問）' : '（全問回答済み）');
+    const bar = document.getElementById('qz-take-progress-bar');
+    if (bar) bar.style.width = (total ? Math.round(done / total * 100) : 0) + '%';
+    // 未回答の問題ブロックを薄く目立たせる
+    document.querySelectorAll('#qz-take-body .qz-take-block').forEach((block, qi) => {
+        block.style.borderColor = answers[qi] === null ? '#fcd34d' : '';
     });
 }
 
@@ -1145,7 +1490,7 @@ async function qzOpenTake(quizId) {
     body.innerHTML = '';
     (Array.isArray(quiz.questions) ? quiz.questions : []).forEach((q, qi) => {
         const block = document.createElement('div');
-        block.className = 'border border-gray-100 rounded-lg p-3 bg-gray-50';
+        block.className = 'qz-take-block border border-gray-100 rounded-lg p-3 bg-gray-50';
         const title = document.createElement('p');
         title.className = 'font-bold text-sm text-gray-800 mb-2';
         title.textContent = '問題 ' + (qi + 1) + ': ' + (q.text || '');
@@ -1165,6 +1510,21 @@ async function qzOpenTake(quizId) {
         });
         body.appendChild(block);
     });
+    // 端末内の自動保存があれば復元する
+    const draft = qzReadLocalDraft(qzAnswerDraftKey(quiz.id));
+    let restored = false;
+    if (draft && Array.isArray(draft.answers)) {
+        draft.answers.forEach((a, qi) => {
+            if (typeof a !== 'number') return;
+            const radio = document.querySelector('input[name="qz-take-' + qi + '"][value="' + a + '"]');
+            if (radio) { radio.checked = true; restored = true; }
+        });
+    }
+    const note = document.getElementById('qz-take-autosave');
+    if (note) note.textContent = restored
+        ? 'この端末に自動保存されていた回答を復元しました' + (draft.savedAt ? '（' + qzFmtTime(draft.savedAt) + ' 保存）' : '') + '。'
+        : '';
+    qzRenderTakeProgress();
     document.getElementById('qz-student-list-section').classList.add('hidden');
     document.getElementById('qz-review').classList.add('hidden');
     document.getElementById('qz-take').classList.remove('hidden');
@@ -1175,6 +1535,15 @@ function qzCloseTake() {
     qzTaking = null;
     document.getElementById('qz-take').classList.add('hidden');
     document.getElementById('qz-student-list-section').classList.remove('hidden');
+    qzRenderStudentList(); // 「回答途中」バッジを最新にする
+}
+
+// 一覧へ戻るボタン用: 回答途中なら確認する (自動保存は端末に残る)
+async function qzRequestCloseTake() {
+    qzSaveTakeDraft();
+    const answered = qzCollectTakeAnswers().filter(a => a !== null).length;
+    if (answered > 0 && !await showConfirm('回答途中の内容はこの端末に自動保存されています。テスト一覧へ戻りますか？')) return;
+    qzCloseTake();
 }
 
 async function qzSubmitAnswers() {
@@ -1190,12 +1559,20 @@ async function qzSubmitAnswers() {
             await qzLoadStudentData();
             return;
         }
-        const answers = [];
-        for (let qi = 0; qi < (Array.isArray(quiz.questions) ? quiz.questions.length : 0); qi++) {
-            const checked = document.querySelector('input[name="qz-take-' + qi + '"]:checked');
-            if (!checked) { await showDialog('問題 ' + (qi + 1) + ' が未回答です。すべて回答してください。'); return; }
-            answers.push(parseInt(checked.value, 10));
+        const collected = qzCollectTakeAnswers();
+        const unanswered = collected.map((a, qi) => a === null ? qi + 1 : null).filter(Boolean);
+        if (unanswered.length) {
+            qzSaveTakeDraft();
+            await showDialog('未回答の問題があります: 問題 ' + unanswered.join('、') + '\nすべて回答してから送信してください。');
+            const block = document.querySelectorAll('#qz-take-body .qz-take-block')[unanswered[0] - 1];
+            if (block) {
+                block.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                block.style.outline = '3px solid #f87171';
+                setTimeout(() => { block.style.outline = ''; }, 2000);
+            }
+            return;
         }
+        const answers = collected;
         if (!await showConfirm('回答を送信しますか？送信は1回だけで、あとから変更できません。')) return;
         try {
             // 二重送信の最終確認 (受付状態・結果公開も合わせて再確認する)
@@ -1213,6 +1590,7 @@ async function qzSubmitAnswers() {
                 .where('studentId', '==', qzUser.uid)
                 .limit(1).get();
             if (!dup.empty) {
+                qzRemoveLocalDraft(qzAnswerDraftKey(quiz.id));
                 await showDialog('すでに回答済みです。');
                 qzCloseTake();
                 await qzLoadStudentData();
@@ -1230,6 +1608,7 @@ async function qzSubmitAnswers() {
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
             });
             qzMyAnswers[quiz.id] = { id: ref.id, quizId: quiz.id, answers: answers };
+            qzRemoveLocalDraft(qzAnswerDraftKey(quiz.id)); // 送信できたら自動保存は消す
             qzCloseTake();
             qzRenderStudentList();
             await showDialog('回答を送信しました');

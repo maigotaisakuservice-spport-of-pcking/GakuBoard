@@ -222,7 +222,7 @@ function evRenderDay() {
     list.innerHTML = '';
     const items = evEvents.filter(ev => ev.date === evSelectedDate && evVisible(ev));
     if (!items.length) {
-        list.innerHTML = '<p class="text-gray-400 text-sm">この日の行事はありません</p>';
+        list.innerHTML = '<p class="text-gray-400 text-sm">この日の行事はありません' + (evCanCreate() ? '。「＋ 行事を追加」から登録できます。' : '。') + '</p>';
         return;
     }
     items.forEach(ev => {
@@ -309,8 +309,8 @@ async function evSaveEvent() {
     const date = document.getElementById('ev-f-date').value;
     const classId = document.getElementById('ev-f-class').value;
     const note = document.getElementById('ev-f-note').value.trim();
-    if (!title) return showDialog('タイトルを入力してください');
-    if (!date) return showDialog('日付を選んでください');
+    if (!title) { if (window.gbFieldError) gbFieldError('ev-f-title', 'タイトルを入力してください'); else showDialog('タイトルを入力してください'); return; }
+    if (!date) { if (window.gbFieldError) gbFieldError('ev-f-date', '日付を選んでください'); else showDialog('日付を選んでください'); return; }
     const btn = document.getElementById('ev-f-save');
     btn.disabled = true;
     try {
@@ -346,7 +346,10 @@ async function evSaveEvent() {
 
 async function evDeleteEvent() {
     if (!evEditingId) return;
-    if (!(await showConfirm('この行事を削除しますか？'))) return;
+    const evTitleEl = document.getElementById('ev-f-title');
+    const evNameRaw = evTitleEl ? evTitleEl.value.trim() : '';
+    const evName = evNameRaw.length > 30 ? evNameRaw.slice(0, 30) + '…' : (evNameRaw || 'この行事');
+    if (!(await showConfirm(`行事「${evName}」を削除しますか？\n元に戻せません。`, { danger: true, okText: `「${evName}」を削除` }))) return;
     try {
         await db.collection('schoolEvents').doc(evEditingId).delete();
         evCloseModal();

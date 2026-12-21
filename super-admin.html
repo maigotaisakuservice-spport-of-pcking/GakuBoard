@@ -6,17 +6,18 @@
     <title>スーパー管理 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20261221">
-    <script src="js/display-settings.js"></script>
-    <script src="js/dialog.js"></script>
-    <script src="js/escape.js"></script>
-    <script src="js/firebase-ready.js"></script>
-    <script src="js/firebase-config.js"></script>
-    <script src="js/field-crypto.js?v=20261221"></script>
-    <script type="module" src="js/firebase-init.js?v=20261221" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js"></script>
-    <script src="js/admin-mfa.js?v=20261221"></script> <!-- For logout -->
-    <script src="js/admin-utils.js"></script> <!-- Admin Utils -->
+    <link rel="stylesheet" href="css/common.css?v=20261221b">
+    <script src="js/display-settings.js?v=20261221b"></script>
+    <script src="js/dialog.js?v=20261221b"></script>
+    <script src="js/common-ui.js?v=20261221b"></script>
+    <script src="js/escape.js?v=20261221b"></script>
+    <script src="js/firebase-ready.js?v=20261221b"></script>
+    <script src="js/firebase-config.js?v=20261221b"></script>
+    <script src="js/field-crypto.js?v=20261221b"></script>
+    <script type="module" src="js/firebase-init.js?v=20261221b" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/auth.js?v=20261221b"></script>
+    <script src="js/admin-mfa.js?v=20261221b"></script> <!-- For logout -->
+    <script src="js/admin-utils.js?v=20261221b"></script> <!-- Admin Utils -->
 
 </head>
 <body class="bg-gray-100 min-h-screen">
@@ -32,6 +33,17 @@
             <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
         </div>
     </nav>
+    <!-- 対象バー (UX第2波): 現在地・対象を常時表示し、対象変更と戻るを置く -->
+    <div id="gb-target-bar" class="sticky top-0 z-40 bg-white border-b border-gray-300 shadow-sm">
+        <div class="container mx-auto px-8 py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+            <span class="text-gray-500">現在地: <strong id="gb-target-location" class="text-gray-800">要対応</strong></span>
+            <span class="text-gray-500">対象: <strong id="gb-target-name" class="text-gray-800">全テナント（スーパー管理）</strong></span>
+            <span class="ml-auto flex gap-2">
+                <button type="button" id="gb-target-change" class="border border-blue-600 text-blue-700 px-3 py-1 rounded font-bold hover:bg-blue-50">対象を変更</button>
+                <button type="button" id="gb-target-back" class="border border-gray-400 text-gray-700 px-3 py-1 rounded font-bold hover:bg-gray-100">← 戻る</button>
+            </span>
+        </div>
+    </div>
 
     <div class="container mx-auto p-8">
         <!-- Create Tenant Section -->
@@ -107,13 +119,14 @@
                 <span id="admin-filter-count" class="text-xs text-gray-500"></span>
                 <button onclick="loadTenantAdmins()" class="text-blue-500 underline text-sm">更新</button>
             </div>
-            <p id="admin-filter-empty" class="hidden text-sm text-gray-500 py-2">検索に一致する管理者はいません</p>
+            <p class="text-xs text-gray-500 mb-2">テナント管理者を最大50件まで表示します。検索は表示中の最大50件の中だけが対象で、全件検索ではありません。</p>
+            <p id="admin-filter-empty" class="hidden text-sm text-gray-500 py-2">表示中の管理者の中に、検索に一致する人はいません（表示上限の外にいる可能性もあります）</p>
             <div class="overflow-x-auto">
-                <table class="min-w-full leading-normal">
+                <table class="gb-sticky-actions min-w-full leading-normal">
                     <thead>
                         <tr>
                             <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">名前</th>
-                            <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Email</th>
+                            <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">メールアドレス</th>
                             <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">テナントID</th>
                             <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">作成日時</th>
                             <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">操作</th>
@@ -130,7 +143,7 @@
                 <h2 class="text-2xl font-bold">要確認（緊急ロックアウト） <span id="incident-open-count" class="text-base text-red-600"></span></h2>
                 <button onclick="loadIncidents()" class="text-blue-500 underline text-sm">更新</button>
             </div>
-            <p class="text-sm text-gray-500 mb-4">攻撃時の非常停止の案件です。申請があると対象は自動で遮断され、ここで解除・暗号化・復元・却下を判断します（新しい順・最大50件）。</p>
+            <p class="text-sm text-gray-500 mb-4">攻撃時の非常停止の案件です。申請があると対象は自動で遮断され、ここで解除・暗号化・復元・却下を判断します（要対応を先に、新しい順で最大50件まで表示）。</p>
             <details class="text-sm text-gray-600 bg-gray-50 border border-gray-200 rounded p-3 mb-4">
                 <summary class="cursor-pointer font-bold text-gray-700">ボタンの説明と状態の意味</summary>
                 <ul class="list-disc pl-5 mt-2 space-y-1">
@@ -138,7 +151,7 @@
                     <li><strong>暗号化を実行</strong>: 氏名・メール・メッセージ本文などの個人情報の項目を暗号化して読めなくします。遮断は続きます。鍵は GAS の環境変数に保管され、復号できるのは「復元（復号）」を判断したときだけです。途中で失敗したら、もう一度押すと続きから処理できます。</li>
                     <li><strong>却下（解除して終了）</strong>: 申請を却下し、遮断を解除して案件を終了します。誤申請・いたずら申請のときに使います。</li>
                     <li><strong>復元（復号）</strong>: 暗号化したデータを元に戻します。遮断自体は続くので、通常に戻すには続けて「解除」を押してください。</li>
-                    <li><strong>緊急停止</strong>（テナント一覧のボタン）: 申請なしでスーパー管理者が直接遮断します。学校IDを指定すれば学校単位でも止められます。</li>
+                    <li><strong>緊急停止</strong>（テナント一覧のボタン）: 申請なしでスーパー管理者が直接遮断します。押すと範囲の選択画面が開き、「テナント全体」か、一覧から選んだ学校だけの「学校単位」かを選んで止められます（学校IDの手入力は不要です）。</li>
                 </ul>
                 <p class="mt-2"><strong>状態の意味</strong>: 遮断中＝止まっていて判断待ち／暗号化中・復元中＝処理中（完了後に「更新」）／暗号化済み＝データは読めない状態で判断待ち／失敗＝処理が途中で止まった状態（再実行・復元・解除から選ぶ）／解除済み・却下＝終了した案件。</p>
             </details>
@@ -154,7 +167,17 @@
                 <h2 class="text-2xl font-bold">サポートチケット <span id="support-ticket-open-count" class="text-base text-red-600"></span></h2>
                 <button onclick="loadSupportTickets()" class="text-blue-500 underline text-sm">更新</button>
             </div>
-            <p class="text-sm text-gray-500 mb-4">テナント管理者・学校管理者からの問い合わせです。返信はメールで行い、対応が終わったら「対応済みにする」を押してください（新しい順・最大50件）。</p>
+            <p class="text-sm text-gray-500 mb-4">テナント管理者・学校管理者からの問い合わせです。返信はメールで行い、対応が終わったら「対応済みにする」を押してください。未対応を先に、新しい順で最大50件まで表示します。検索は表示中の最大50件の中だけが対象です。</p>
+            <div class="flex flex-wrap items-center gap-2 mb-3">
+                <input type="search" id="support-ticket-search" placeholder="件名・本文・メールアドレスで検索" class="border p-2 rounded text-sm flex-grow" oninput="applySupportTicketFilter()">
+                <select id="support-ticket-status-filter" class="border p-2 rounded text-sm" onchange="applySupportTicketFilter()">
+                    <option value="">すべての状態</option>
+                    <option value="open">未対応のみ</option>
+                    <option value="closed">対応済みのみ</option>
+                </select>
+                <span id="support-ticket-filter-count" class="text-xs text-gray-500"></span>
+            </div>
+            <p id="support-ticket-filter-empty" class="hidden text-sm text-gray-500 py-2">表示中のチケットの中に、検索・絞り込みに一致するものはありません（表示上限の外にある可能性もあります）</p>
             <div id="support-ticket-list" class="space-y-3">
                 <p class="text-gray-500">読み込み中...</p>
             </div>
@@ -184,13 +207,14 @@
 
             <div class="mb-4 border-t pt-4">
                 <h4 class="font-bold text-gray-700 mb-2">AI利用の付与</h4>
-                <p class="text-xs text-gray-500 mb-2">付与されたユーザーのみが、このテナントで AI（健康観察のリスク分析・AI下書き・図形認識）を使えます。</p>
+                <p class="text-xs text-gray-500 mb-2">付与されたユーザーのみが、このテナントで AI（健康観察のリスク分析・AI下書き・図形認識）を使えます。付与・取り消しの変更は、下の「保存する」を押したときにまとめて反映されます。「キャンセル」で閉じると、変更は反映されません。</p>
                 <div id="ai-grant-list" class="text-sm text-gray-500">読み込み中...</div>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 border-t pt-4">
                 <h4 class="col-span-2 font-bold text-gray-700">使用モデル設定</h4>
 
+                <p class="col-span-2 text-xs text-gray-500">モデル名は「gemini-」で始まる名前を入力してください（例: gemini-3.5-flash-lite）。空白や記号を含む名前は保存できません。</p>
                 <div>
                     <label class="block text-xs font-bold mb-1">毎日の記録 (分析)</label>
                     <input type="text" maxlength="100" id="model-daily" value="gemini-3-pro-preview" class="w-full border p-2 rounded text-sm">
@@ -289,6 +313,93 @@
             }
         }
 
+        // 作成完了時のパスワード表示: この画面で一度だけ表示し、コピーできる。
+        // 閉じると再表示できない旨を明示する (入力欄は呼び出し側で消す)。
+        function showCreatedPasswordOnce(title, email, pass) {
+            return new Promise(resolve => {
+                const overlay = document.createElement('div');
+                overlay.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;');
+                const box = document.createElement('div');
+                box.setAttribute('role', 'dialog');
+                box.setAttribute('aria-modal', 'true');
+                box.setAttribute('style', 'background:#fff;color:#1f2937;border-radius:0.75rem;box-shadow:0 20px 40px rgba(0,0,0,0.25);width:100%;max-width:28rem;padding:1.5rem;font-family:sans-serif;');
+                const h = document.createElement('div');
+                h.setAttribute('style', 'font-weight:bold;font-size:1.125rem;margin-bottom:0.75rem;');
+                h.textContent = title;
+                const note = document.createElement('p');
+                note.setAttribute('style', 'font-size:0.875rem;margin-bottom:0.75rem;');
+                note.textContent = 'ログイン情報はこの画面で一度だけ表示します。閉じると再表示できないので、本人へ安全な方法で伝えてください。';
+                const mkRow = (label, value) => {
+                    const wrap = document.createElement('div');
+                    wrap.setAttribute('style', 'margin-bottom:0.75rem;');
+                    const lab = document.createElement('div');
+                    lab.setAttribute('style', 'font-size:0.75rem;font-weight:bold;color:#4b5563;');
+                    lab.textContent = label;
+                    const row = document.createElement('div');
+                    row.setAttribute('style', 'display:flex;gap:0.5rem;align-items:center;');
+                    const input = document.createElement('input');
+                    input.type = 'text';
+                    input.readOnly = true;
+                    input.value = value;
+                    input.setAttribute('style', 'flex:1;border:1px solid #d1d5db;border-radius:0.375rem;padding:0.5rem;font-family:monospace;font-size:0.875rem;');
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.textContent = 'コピー';
+                    btn.setAttribute('style', 'border:1px solid #2563eb;color:#1d4ed8;border-radius:0.375rem;padding:0.5rem 0.75rem;font-weight:bold;background:#fff;');
+                    btn.addEventListener('click', async () => {
+                        try {
+                            await navigator.clipboard.writeText(value);
+                            btn.textContent = 'コピーしました';
+                        } catch (e) {
+                            input.select();
+                            btn.textContent = '選択しました（手動でコピー）';
+                        }
+                    });
+                    row.appendChild(input);
+                    row.appendChild(btn);
+                    wrap.appendChild(lab);
+                    wrap.appendChild(row);
+                    return wrap;
+                };
+                const closeBtn = document.createElement('button');
+                closeBtn.type = 'button';
+                closeBtn.textContent = '閉じる（再表示できません）';
+                closeBtn.setAttribute('style', 'background:#2563eb;color:#fff;border-radius:0.375rem;padding:0.5rem 1rem;font-weight:bold;width:100%;margin-top:0.5rem;');
+                const close = () => { overlay.remove(); resolve(); };
+                closeBtn.addEventListener('click', close);
+                // 一度だけ表示のため、背景クリックでは閉じない (閉じるボタンでのみ閉じる)
+                box.appendChild(h);
+                box.appendChild(note);
+                box.appendChild(mkRow('メールアドレス', email));
+                box.appendChild(mkRow('パスワード', pass));
+                box.appendChild(closeBtn);
+                overlay.appendChild(box);
+                document.body.appendChild(overlay);
+                closeBtn.focus();
+            });
+        }
+
+        // 同名チェック用の正規化 (前後・連続空白と大文字小文字の違いを同一視)
+        function normalizeNameForDup(name) {
+            return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+        }
+
+        // アカウント作成失敗時の復旧案内 (既存アカウント等)
+        function accountCreateFailureHint(e) {
+            const code = (e && e.code) || '';
+            const msg = (e && e.message) || String(e || '');
+            if (code === 'auth/email-already-in-use' || /already-in-use|already in use/i.test(msg)) {
+                return 'このメールアドレスのアカウントが既にあります。作り直す前に、一覧で既存アカウントを確認してください。本人がパスワードを忘れている場合は、ログイン画面の再設定から手続きしてください。';
+            }
+            if (code === 'auth/weak-password' || /weak-password/i.test(msg)) {
+                return 'パスワードが短すぎます。6文字以上で入力し直してください。';
+            }
+            if (code === 'auth/invalid-email' || /invalid-email/i.test(msg)) {
+                return 'メールアドレスの形式を確認して、入力し直してください。';
+            }
+            return '入力内容はそのまま残してあります。通信環境を確認して、もう一度お試しください。';
+        }
+
         // 一覧の二重描画防止: 同時実行された古い読み込みの描画は捨てる。
         let tenantsLoadGen = 0;
         // テナント名は onclick の文字列に埋め込まず、ここから参照する (引用符で壊れるため)
@@ -360,7 +471,7 @@
                 select.appendChild(opt);
             });
             if (snap.empty) {
-                list.innerHTML = '<li class="gb-empty py-4 text-gray-500">テナントがありません</li>';
+                list.innerHTML = '<li class="gb-empty py-4 text-gray-500">テナントがありません。上の「新規テナント作成」から作成してください。</li>';
             }
             list.querySelectorAll('.lockout-direct-btn').forEach(btn => {
                 btn.addEventListener('click', () => directLockTenant(btn.getAttribute('data-lockout-tenant-id')));
@@ -381,14 +492,21 @@
                 return await showDialog('テナント名・管理者名は100文字以内、メールアドレスは254文字以内、パスワードは128文字以内で入力してください');
             }
 
+            // 同名テナントの重複作成を防ぐ (一覧取得済みの名前で照合、追加読み取りなし)
+            const dupTenant = Object.values(tenantsCache).some(n => normalizeNameForDup(n) === normalizeNameForDup(tenantName));
+            if (dupTenant && !await showConfirm(`同じ名前のテナント「${tenantName}」が既にあります。\n別の組織として新たに作成しますか？\n（既存テナントに管理者を追加する場合はキャンセルし、「既存テナントへの管理者追加」を使ってください）`, { okText: '同名でも新規作成する' })) return;
+
             if(!await showConfirm(`テナント: ${tenantName}\n管理者: ${adminEmail}\n\n作成しますか？`)) return;
 
+            let createdTenantId = null;
+            let adminCreated = false;
             try {
                 // 1. Create Tenant Doc
                 const tenantRef = await db.collection('tenants').add({
                     name: tenantName,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
+                createdTenantId = tenantRef.id;
 
                 // 1.5 テナント鍵を発行してから管理者プロフィールを作る
                 // (鍵なしだとプロフィールが平文になるため fail-closed)。
@@ -406,7 +524,10 @@
                     const gotKey = await window.FieldCrypto.ensureKey(auth.currentUser, tenantRef.id);
                     if (!gotKey) throw new Error('発行したテナント鍵を取得できませんでした。');
                 } catch (keyError) {
-                    try { await db.collection('tenants').doc(tenantRef.id).delete(); } catch (e) { /* 戻せなくても鍵発行失敗を優先して知らせる */ }
+                    try {
+                        await db.collection('tenants').doc(tenantRef.id).delete();
+                        createdTenantId = null; // 取り消し済み。再試行で作り直せる
+                    } catch (e) { /* 戻せなくても鍵発行失敗を優先して知らせる */ }
                     throw keyError;
                 }
 
@@ -420,9 +541,10 @@
                     { tenantId: tenantRef.id }
                 );
 
+                adminCreated = true;
                 await gbAudit('tenant_create', 'tenant', tenantRef.id, tenantName, `管理者: ${adminEmail}`, { tenantId: tenantRef.id });
 
-                await showDialog(`テナントと管理者を作成しました。\nEmail: ${adminEmail}\nPass: ${adminPass}`);
+                await showCreatedPasswordOnce('テナントと管理者を作成しました', adminEmail, adminPass);
 
                 // Reset form
                 document.getElementById('new-tenant-name').value = '';
@@ -436,7 +558,16 @@
 
             } catch (e) {
                 console.error(e);
-                await showDialog('作成失敗: ' + e.message);
+                if (createdTenantId && !adminCreated) {
+                    // 途中失敗: テナントだけ残っている。復旧手順を具体的に案内する。
+                    loadTenants();
+                    loadTenantAdmins();
+                    await showDialog('テナント「' + tenantName + '」は作成できましたが、管理者の作成に失敗しました。\n\n復旧方法: 「既存テナントへの管理者追加」でこのテナントを選んで、管理者だけ作り直してください（テナントをもう1つ作らないでください）。不要なテナントであれば、テナント一覧から完全削除できます。\n\n' + accountCreateFailureHint(e), { detail: e });
+                } else if (!createdTenantId) {
+                    await showDialog('テナントを作成できませんでした。作成は取り消し済み（または未作成）なので、内容を確認してもう一度お試しください。\n\n' + accountCreateFailureHint(e), { detail: e });
+                } else {
+                    await showDialog('作成の途中で失敗しました。一覧を再読み込みして、テナントと管理者ができているか確認してください。\n\n' + accountCreateFailureHint(e), { detail: e });
+                }
             }
         }
 
@@ -451,6 +582,8 @@
             if (!trimmed) return await showDialog('名前を入力してください');
             if (trimmed.length > 100) return await showDialog('テナント名は100文字以内で入力してください');
             if (trimmed === currentName) return;
+            const dupRename = Object.entries(tenantsCache).some(([tid, n]) => tid !== id && normalizeNameForDup(n) === normalizeNameForDup(trimmed));
+            if (dupRename && !await showConfirm(`同じ名前のテナント「${trimmed}」が既にあります。同名に変更すると見分けにくくなります。このまま変更しますか？`, { okText: '同名でも変更する' })) return;
             try {
                 await db.collection('tenants').doc(id).update({ name: trimmed });
                 await gbAudit('tenant_rename', 'tenant', id, trimmed, `変更前: ${currentName}`, { tenantId: id });
@@ -464,9 +597,9 @@
 
         async function deleteTenantFull(id) {
             const tenantName = tenantsCache[id] || '';
-            if(!await showConfirm("警告: テナント「" + tenantName + "」を完全削除すると、紐づく学校・クラス・ユーザー（プロフィール）と、その毎日の記録・出欠記録・招待が削除され、元に戻せません。\nお知らせ・課題・GAKU-Talkの発言など一部のデータと、ログインアカウント自体は削除されずに残ります。\n\n止めるだけなら「緊急停止（復旧可能）」を使ってください。本当に完全削除しますか？")) return;
+            if(!await showConfirm("警告: テナント「" + tenantName + "」を完全削除すると、紐づく学校・クラス・ユーザー（プロフィール）と、その毎日の記録・出欠記録・招待が削除され、元に戻せません。\nお知らせ・課題・GAKU-Talkの発言など一部のデータと、ログインアカウント自体は削除されずに残ります。\n\n止めるだけなら「緊急停止（復旧可能）」を使ってください。本当に完全削除しますか？", { danger: true, okText: `「${tenantName || id}」を完全削除する` })) return;
             // 誤操作防止: テナント名の入力一致を必須にする
-            const typed = await showInputDialog('完全削除を実行するには、テナント名「' + tenantName + '」をそのまま入力してください。', { title: '完全削除の最終確認', placeholder: tenantName, okText: '完全削除する' });
+            const typed = await showInputDialog('完全削除を実行するには、テナント名「' + tenantName + '」をそのまま入力し、赤いボタンを押してください（Enterでは実行されません）。', { title: '完全削除の最終確認', placeholder: tenantName, danger: true, okText: `「${tenantName || id}」を完全削除する` });
             if (typed === null) return;
             if ((typed || '').trim() !== tenantName) { await showDialog('テナント名が一致しないため、完全削除を中止しました。'); return; }
             try {
@@ -499,14 +632,14 @@
                     'tenant_admin',
                     { tenantId: tenantId }
                 );
-                await showDialog(`管理者を追加しました。\nEmail: ${email}\nPass: ${pass}`);
+                await showCreatedPasswordOnce('管理者を追加しました', email, pass);
                 document.getElementById('direct-admin-name').value = '';
                 document.getElementById('direct-admin-email').value = '';
                 document.getElementById('direct-admin-password').value = '';
                 loadTenantAdmins();
             } catch (e) {
                 console.error(e);
-                await showDialog('追加失敗: ' + e.message);
+                await showDialog('管理者を追加できませんでした。テナント自体はそのまま残っています。\n\n' + accountCreateFailureHint(e), { detail: e });
             }
         }
 
@@ -559,7 +692,7 @@
                 if (snap.size >= 50) {
                     // 上限に達した場合は無言で打ち切らず、その旨を表示する
                     const noteTr = document.createElement('tr');
-                    noteTr.innerHTML = '<td colspan="5" class="p-4 text-center text-xs text-gray-500">表示上限 (50件) に達しています。これより古い管理者は表示されていません。</td>';
+                    noteTr.innerHTML = '<td colspan="5" class="p-4 text-center text-xs text-gray-500">表示上限 (50件) に達しています。これより後の管理者は表示されておらず、検索の対象にもなりません。</td>';
                     list.appendChild(noteTr);
                 }
                 applyAdminFilter();
@@ -574,22 +707,43 @@
              // 同じ名前・同じメールアドレスのアカウントが複数ある場合でも、取り違えを防ぐため。
              const target = tenantAdminsCache[uid] || {};
              const detail = target.name && target.email ? `${target.name} (${target.email})` : (target.name || target.email || uid);
-             if(!await showConfirm(`管理者「${detail}」を完全削除しますか？\nユーザーID: ${uid}\n(アカウント無効化・データ削除。元に戻せません)`)) return;
+             if(!await showConfirm(`管理者「${detail}」を完全削除しますか？\nユーザーID: ${uid}\n\n消えるもの: プロフィールと、その人の記録・提出物・発言などの関連データすべて。元に戻せません。\nログイン用アカウントは、プロフィールが無いアカウントとして自動巡回で削除される対象になります。\n止めるだけなら、削除せず利用停止（CSV一括処理の状態2など）を使ってください。`, { danger: true, okText: `「${target.name || target.email || uid}」を完全削除する` })) return;
              if (target.email) {
-                 const typed = await showInputDialog('完全削除を実行するには、対象のメールアドレス「' + target.email + '」をそのまま入力してください。', { title: '完全削除の最終確認', placeholder: target.email, okText: '完全削除する' });
+                 const typed = await showInputDialog('完全削除を実行するには、対象のメールアドレス「' + target.email + '」をそのまま入力し、赤いボタンを押してください（Enterでは実行されません）。', { title: '完全削除の最終確認', placeholder: target.email, danger: true, okText: `「${target.name || target.email || uid}」を完全削除する` });
                  if (typed === null) return;
                  if ((typed || '').trim().toLowerCase() !== target.email.toLowerCase()) { await showDialog('メールアドレスが一致しないため、完全削除を中止しました。'); return; }
              }
              try {
-                // 監査ログ用に、削除前に所属テナントを引いておく (ベストエフォート)
+                // 削除前に所属を引いておく (全データ削除のスコープと監査ログ用)
                 let targetTenantId = null;
-                try { const d = await db.collection('users').doc(uid).get(); if (d.exists) targetTenantId = d.data().tenantId || null; } catch (e) { /* 取得できなくても削除は続行 */ }
-                await deleteUserAndData(db, uid);
-                await gbAudit('user_delete', 'user', uid, target.name || '', target.email || '', targetTenantId ? { tenantId: targetTenantId } : null);
+                let targetSchoolId = null;
+                let targetEmail = target.email || '';
+                try {
+                    const d = await db.collection('users').doc(uid).get();
+                    if (d.exists) {
+                        targetTenantId = d.data().tenantId || null;
+                        targetSchoolId = d.data().schoolId || null;
+                        targetEmail = targetEmail || d.data().email || '';
+                    }
+                } catch (e) { /* 取得できなくても削除は続行 */ }
+                // 個別削除もCSV一括削除（状態0）と同じ「全データ削除」に統一する
+                const report = await gbCsvDeleteAllUserData(db, uid, {
+                    schoolId: targetSchoolId, tenantId: targetTenantId,
+                    targetSchoolId: targetSchoolId, executorRole: 'super_admin'
+                });
+                if (targetEmail) {
+                    try { await db.collection('whitelist').doc(targetEmail).delete(); } catch (e) { /* 招待が無い場合も含め続行 */ }
+                }
+                await db.collection('users').doc(uid).delete();
+                await gbAudit('user_delete', 'user', uid, target.name || '', targetEmail || '', targetTenantId ? { tenantId: targetTenantId } : null);
                 delete tenantAdminsCache[uid];
                 loadTenantAdmins();
+                const deletedText = report.deleted.length ? report.deleted.map(x => `${x.label} ${x.count}件`).join('、') : '関連データなし';
+                const failedText = report.failed.length ? `\n※一部削除できませんでした: ${report.failed.map(x => x.label).join('、')}` : '';
+                await showDialog(`完全削除しました: ${detail}\n削除したデータ: ${deletedText}\nログイン用アカウントは自動巡回で削除される対象になります。${failedText}`);
              } catch(e) {
-                 await showDialog("削除失敗: " + e.message);
+                 await showDialog('完全削除に失敗しました。途中まで削除されている可能性があるため、一覧を再読み込みして残っているか確認してください。', { detail: e });
+                 loadTenantAdmins();
              }
         }
 
@@ -599,7 +753,10 @@
         // 付与 = grantedUids への追加、取り消し = 除去。鍵ペアは使わない
         // （旧ハイブリッド暗号化は端末に縛られる問題のため廃止）。
         let currentAIHasKey = false;
-        let currentAIGrantedUids = [];
+        let currentAIGrantedUids = []; // 保存済みの付与
+        let pendingAIGrantedUids = []; // 編集中の付与 (「保存する」で初めて反映、キャンセルで破棄)
+        let aiGrantCandidates = []; // 付与対象一覧のキャッシュ (再描画で読み直さない)
+        let aiGrantListTruncated = false;
 
         function aiPrivateDoc() {
             return db.collection('tenants').doc(currentEditingTenantId).collection('private_config').doc('ai');
@@ -609,6 +766,9 @@
             currentEditingTenantId = tenantId;
             currentAIHasKey = false;
             currentAIGrantedUids = [];
+            pendingAIGrantedUids = [];
+            aiGrantCandidates = [];
+            aiGrantListTruncated = false;
             document.getElementById('ai-modal').classList.remove('hidden');
             // テナント名は文字列引数で受け取らず、Firestore から取得して textContent で表示する (onclick 文字列埋め込み廃止)
             document.getElementById('ai-modal-title').textContent = name ? `AI設定: ${name}` : 'AI設定';
@@ -638,6 +798,7 @@
                 if (privDoc.exists) {
                     const d = privDoc.data();
                     currentAIGrantedUids = Array.isArray(d.grantedUids) ? d.grantedUids.slice() : [];
+                    pendingAIGrantedUids = currentAIGrantedUids.slice();
                     if (d.apiKey) {
                         currentAIHasKey = true;
                         document.getElementById('ai-key-status').textContent = '保存状態: APIキー設定済み。付与されたユーザーのみ利用できます。';
@@ -664,69 +825,67 @@
         }
 
         // 付与対象ユーザー一覧（同テナントの teacher / school_admin / tenant_admin）
+        // 一覧は最大100件まで。付与・取り消しは編集中の状態だけを変え、
+        // 「保存する」で他の設定とまとめて保存する (キャンセルで残らない)。
+        function renderGrantList() {
+            const box = document.getElementById('ai-grant-list');
+            if (!box) return;
+            const rows = aiGrantCandidates.map(c => {
+                const isGranted = pendingAIGrantedUids.includes(c.id);
+                const wasGranted = currentAIGrantedUids.includes(c.id);
+                const changed = isGranted !== wasGranted;
+                const btn = isGranted
+                    ? `<button data-gb-action="revokeAIUser" data-gb-arg="${escapeHtml(c.id)}" class="text-red-600 border border-red-600 px-2 py-1 rounded text-xs hover:bg-red-50">取り消し</button>`
+                    : `<button data-gb-action="grantAIUser" data-gb-arg="${escapeHtml(c.id)}" class="text-blue-600 border border-blue-600 px-2 py-1 rounded text-xs hover:bg-blue-50">付与</button>`;
+                return `<div class="flex items-center justify-between border-b py-2 gap-2"><div><span class="font-bold">${escapeHtml(c.name)}</span> <span class="text-gray-500 text-xs">${escapeHtml(c.roleLabel)} / ${isGranted ? '付与済み' : '未付与'}${changed ? '（未保存の変更）' : ''}</span></div>${btn}</div>`;
+            });
+            box.innerHTML = (rows.length ? rows.join('') : '<p>対象ユーザーがいません。</p>') +
+                (aiGrantListTruncated ? '<p class="text-xs text-gray-500 py-2">表示上限 (100件) に達しているため、対象ユーザーが全員表示されていない可能性があります。</p>' : '');
+        }
+
         async function loadGrantList() {
             const box = document.getElementById('ai-grant-list');
             try {
                 const snap = await db.collection('users')
                     .where('tenantId', '==', currentEditingTenantId).limit(100).get();
-                const rows = [];
+                aiGrantListTruncated = snap.size >= 100;
+                aiGrantCandidates = [];
                 snap.forEach(docSnap => {
                     const u = docSnap.data();
                     if (!['teacher', 'school_admin', 'tenant_admin'].includes(u.role)) return;
-                    const isGranted = currentAIGrantedUids.includes(docSnap.id);
-                    const name = escapeHtml(u.name || u.displayName || u.email || docSnap.id);
-                    const roleLabel = { teacher: '先生', school_admin: '学校管理者', tenant_admin: 'テナント管理者' }[u.role] || u.role;
-                    const btn = isGranted
-                        ? `<button data-gb-action="revokeAIUser" data-gb-arg="${escapeHtml(docSnap.id)}" class="text-red-600 border border-red-600 px-2 py-1 rounded text-xs hover:bg-red-50">取り消し</button>`
-                        : `<button data-gb-action="grantAIUser" data-gb-arg="${escapeHtml(docSnap.id)}" class="text-blue-600 border border-blue-600 px-2 py-1 rounded text-xs hover:bg-blue-50">付与</button>`;
-                    rows.push(`<div class="flex items-center justify-between border-b py-2 gap-2"><div><span class="font-bold">${name}</span> <span class="text-gray-500 text-xs">${roleLabel} / ${isGranted ? '付与済み' : '未付与'}</span></div>${btn}</div>`);
+                    aiGrantCandidates.push({
+                        id: docSnap.id,
+                        name: u.name || u.displayName || u.email || docSnap.id,
+                        roleLabel: { teacher: '先生', school_admin: '学校管理者', tenant_admin: 'テナント管理者' }[u.role] || u.role
+                    });
                 });
-                box.innerHTML = rows.length ? rows.join('') : '<p>対象ユーザーがいません。</p>';
+                renderGrantList();
             } catch (e) {
                 showLoadError(box, '一覧の読み込みに失敗しました。', loadGrantList);
             }
         }
 
-        // 付与: grantedUids に uid を追加するだけ（ルールが読み取り可否を判定）。
-        // 文書がまだ無い場合は set + merge で作る（キー未保存でも付与だけ先にできる）。
-        async function grantAIUser(uid) {
-            try {
-                await aiPrivateDoc().set({
-                    grantedUids: firebase.firestore.FieldValue.arrayUnion(uid),
-                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-                }, { merge: true });
-                if (!currentAIGrantedUids.includes(uid)) currentAIGrantedUids.push(uid);
-                const userDoc = await db.collection('users').doc(uid).get();
-                await gbAudit('ai_settings_change', 'user', uid, userDoc.exists ? (userDoc.data().name || userDoc.data().displayName || '') : '', 'AI利用を付与', { tenantId: currentEditingTenantId });
-                await showDialog("AIの利用を付与しました。");
-                await loadGrantList();
-            } catch (e) {
-                await showDialog("付与に失敗しました: " + (e.message || e));
-            }
+        // 付与・取り消しは編集中の状態だけを変更する。実際の保存は
+        // saveAIConfig() で他の設定とまとめて行い、キャンセルでは残らない。
+        function grantAIUser(uid) {
+            if (!pendingAIGrantedUids.includes(uid)) pendingAIGrantedUids.push(uid);
+            renderGrantList();
         }
 
-        async function revokeAIUser(uid) {
-            const ok = await showConfirm("このユーザーのAI利用を取り消しますか？取り消すと、そのユーザーは AI を使えなくなります。");
-            if (!ok) return;
-            try {
-                await aiPrivateDoc().set({
-                    grantedUids: firebase.firestore.FieldValue.arrayRemove(uid),
-                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-                }, { merge: true });
-                currentAIGrantedUids = currentAIGrantedUids.filter(x => x !== uid);
-                await gbAudit('ai_settings_change', 'user', uid, '', 'AI利用を取り消し', { tenantId: currentEditingTenantId });
-                await showDialog("AIの利用を取り消しました。");
-                await loadGrantList();
-            } catch (e) {
-                await showDialog("取り消しに失敗しました: " + (e.message || e));
-            }
+        function revokeAIUser(uid) {
+            pendingAIGrantedUids = pendingAIGrantedUids.filter(x => x !== uid);
+            renderGrantList();
         }
 
         function closeAIConfig() {
+            // キャンセル時は未保存の付与変更と入力中のAPIキーを破棄する
             document.getElementById('ai-modal').classList.add('hidden');
+            document.getElementById('ai-api-key').value = '';
             currentEditingTenantId = null;
             currentAIHasKey = false;
             currentAIGrantedUids = [];
+            pendingAIGrantedUids = [];
+            aiGrantCandidates = [];
         }
 
         async function saveAIConfig() {
@@ -735,15 +894,29 @@
             const enabled = document.getElementById('ai-enabled').checked;
             const apiKey = document.getElementById('ai-api-key').value.trim();
             const models = {
-                daily: document.getElementById('model-daily').value,
-                whiteboard: document.getElementById('model-whiteboard').value,
-                announce: document.getElementById('model-announce').value
+                daily: document.getElementById('model-daily').value.trim(),
+                whiteboard: document.getElementById('model-whiteboard').value.trim(),
+                announce: document.getElementById('model-announce').value.trim()
             };
+
+            // モデル名検証: 空欄・空白・記号・gemini- 以外は保存前に止める
+            const modelLabels = { daily: '毎日の記録 (分析)', whiteboard: 'ホワイトボード (補助)', announce: 'お知らせ (作成)' };
+            for (const key of Object.keys(models)) {
+                if (!/^gemini-[a-z0-9][a-z0-9._-]*$/i.test(models[key])) {
+                    return await showDialog(`モデル名「${modelLabels[key]}」を確認してください。\n「gemini-」で始まる名前を、空白なしで入力してください（入力値: ${models[key] || '空欄'}）。`);
+                }
+            }
+            if (apiKey && /\s/.test(apiKey)) {
+                return await showDialog('APIキーに空白が含まれています。コピーした文字列を確認して、入力し直してください。');
+            }
 
             if (enabled && !apiKey && !currentAIHasKey) {
                 return await showDialog("AI機能を有効にする場合は、API Keyを入力してください");
             }
 
+            const grantsChanged = pendingAIGrantedUids.length !== currentAIGrantedUids.length ||
+                pendingAIGrantedUids.some(uid => !currentAIGrantedUids.includes(uid));
+            let publicSaved = false;
             try {
                 // 1. Update Public Doc (Contract Status)
                 // 有効化時は usageEnabled も true にする。getConfig は契約と利用の
@@ -756,6 +929,7 @@
                 const aiSettingsUpdate = { 'aiSettings.contractEnabled': enabled };
                 if (enabled) aiSettingsUpdate['aiSettings.usageEnabled'] = true;
                 await db.collection('tenants').doc(currentEditingTenantId).update(aiSettingsUpdate);
+                publicSaved = true;
 
                 // 2. Update Private Doc (API Key & Models & Grants)
                 if (apiKey) {
@@ -764,24 +938,29 @@
                     await aiPrivateDoc().set({
                         apiKey: apiKey,
                         models: models,
-                        grantedUids: currentAIGrantedUids,
+                        grantedUids: pendingAIGrantedUids,
                         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
                     });
                     currentAIHasKey = true;
                 } else {
-                    // キー入力なし: モデル設定のみ更新（キーと付与状態は維持）
+                    // キー入力なし: モデル設定と付与状態を更新（キーは維持）
                     await aiPrivateDoc().set({
                         models: models,
+                        grantedUids: pendingAIGrantedUids,
                         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
                     }, { merge: true });
                 }
+                currentAIGrantedUids = pendingAIGrantedUids.slice();
 
-                await gbAudit('ai_settings_change', 'tenant', currentEditingTenantId, tenantsCache[currentEditingTenantId] || '', `契約: ${enabled ? '有効' : '無効'}${apiKey ? ' / APIキー更新' : ''}`, { tenantId: currentEditingTenantId });
-                await showDialog("設定を保存しました");
+                await gbAudit('ai_settings_change', 'tenant', currentEditingTenantId, tenantsCache[currentEditingTenantId] || '', `契約: ${enabled ? '有効' : '無効'}${apiKey ? ' / APIキー更新' : ''}${grantsChanged ? ' / AI付与を変更' : ''}`, { tenantId: currentEditingTenantId });
+                await showDialog("設定を保存しました（付与の変更も反映済みです）");
                 closeAIConfig();
             } catch(e) {
                 console.error(e);
-                await showDialog("保存失敗: " + (e.message || e));
+                // 途中失敗: どこまで保存されたかと、再保存でよいことを明示する
+                await showDialog(publicSaved
+                    ? '契約の有効・無効は保存できましたが、APIキー・モデル・付与の保存に失敗しました。画面はそのままにしてあります。もう一度「保存する」を押してください。'
+                    : '設定を保存できませんでした。入力内容はそのまま残してあります。もう一度「保存する」を押してください。', { detail: e });
             }
         }
         // ---- サポートチケット一覧 (2026-12-10) ----
@@ -789,6 +968,26 @@
         let supportTicketsLoadGen = 0;
         const SUPPORT_CATEGORY_LABELS = { usage: '使い方', bug: '不具合', request: '要望', other: 'その他' };
         const SUPPORT_ROLE_LABELS = { tenant_admin: 'テナント管理者', school_admin: '学校管理者' };
+
+        // サポートチケットの検索・状態絞り込み (取得済み最大50件だけ対象、追加読み取りなし)
+        function applySupportTicketFilter() {
+            const input = document.getElementById('support-ticket-search');
+            const statusSel = document.getElementById('support-ticket-status-filter');
+            const q = input ? input.value.trim().toLowerCase() : '';
+            const status = statusSel ? statusSel.value : '';
+            let shown = 0, total = 0;
+            document.querySelectorAll('#support-ticket-list > div').forEach(card => {
+                if (!card.dataset.search) return;
+                total++;
+                const hit = (!q || card.dataset.search.indexOf(q) >= 0) && (!status || card.dataset.status === status);
+                card.style.display = hit ? '' : 'none';
+                if (hit) shown++;
+            });
+            const empty = document.getElementById('support-ticket-filter-empty');
+            if (empty) empty.classList.toggle('hidden', !((q || status) && total && !shown));
+            const count = document.getElementById('support-ticket-filter-count');
+            if (count) count.textContent = (q || status) ? (shown + ' / ' + total + ' 件') : '';
+        }
 
         async function loadSupportTickets() {
             const list = document.getElementById('support-ticket-list');
@@ -824,18 +1023,25 @@
             }
             list.innerHTML = '';
             if (snap.empty) {
-                list.innerHTML = '<p class="text-gray-500">チケットはありません。</p>';
+                list.innerHTML = '<p class="text-gray-500">チケットはありません。問い合わせが届くとここに表示されます。</p>';
                 if (countEl) countEl.textContent = '';
                 return;
             }
             let openCount = 0;
-            snap.forEach(doc => {
+            // 未対応を先に表示する (各グループ内は取得順=新しい順のまま)
+            const ticketDocs = snap.docs.slice().sort((a, b) =>
+                ((a.data() && a.data().status === 'open') ? 0 : 1) - ((b.data() && b.data().status === 'open') ? 0 : 1));
+            ticketDocs.forEach(doc => {
                 const d = doc.data() || {};
                 const isOpen = d.status === 'open';
                 if (isOpen) openCount++;
                 const created = (d.createdAt && d.createdAt.toDate) ? d.createdAt.toDate().toLocaleString('ja-JP') : '';
                 const card = document.createElement('div');
                 card.className = 'border rounded p-4 ' + (isOpen ? 'border-red-300 bg-red-50' : 'border-gray-200 bg-gray-50');
+                card.dataset.status = isOpen ? 'open' : 'closed';
+                card.dataset.search = ((d.subject || '') + ' ' + (d.body || '') + ' ' + (d.email || '') + ' ' +
+                    (SUPPORT_CATEGORY_LABELS[d.category] || d.category || '') + ' ' +
+                    (SUPPORT_ROLE_LABELS[d.role] || d.role || '') + ' ' + (d.tenantId || '')).toLowerCase();
                 card.innerHTML = `
                     <div class="flex flex-wrap items-center gap-2 mb-1">
                         <span class="text-xs font-bold px-2 py-0.5 rounded ${isOpen ? 'bg-red-600 text-white' : 'bg-gray-400 text-white'}">${isOpen ? '未対応' : '対応済み'}</span>
@@ -857,10 +1063,17 @@
                     </div>`;
                 list.appendChild(card);
             });
+            if (snap.size >= 50) {
+                const note = document.createElement('p');
+                note.className = 'text-center text-xs text-gray-500 py-2';
+                note.textContent = '表示上限 (50件) に達しています。これより古いチケットは表示されておらず、検索の対象にもなりません。';
+                list.appendChild(note);
+            }
             if (countEl) countEl.textContent = openCount > 0 ? `（未対応 ${openCount}件）` : '';
             list.querySelectorAll('.support-ticket-toggle').forEach(btn => {
                 btn.addEventListener('click', () => toggleSupportTicketStatus(btn));
             });
+            applySupportTicketFilter();
         }
 
 
@@ -869,6 +1082,7 @@
         // 判断 (解除 / 暗号化 / 復元 / 却下) と直接遮断は GAS 経由で
         // GitHub Actions を起動する。アプリから incidents へは直接書かない。
         let incidentsLoadGen = 0;
+        const incidentDataMap = {}; // 判断確認で対象・範囲・理由・人数・状態を再掲するためのキャッシュ
         const INCIDENT_STATE_LABELS = {
             applied: '申請受付・遮断処理中',
             locked: '遮断中（要判断）',
@@ -926,13 +1140,18 @@
             if (gen !== incidentsLoadGen) return;
             list.innerHTML = '';
             if (snap.empty) {
-                list.innerHTML = '<p class="text-gray-500">案件はありません。</p>';
+                list.innerHTML = '<p class="text-gray-500">案件はありません。緊急停止の申請が届くとここに表示されます。</p>';
                 if (countEl) countEl.textContent = '';
                 return;
             }
             let openCount = 0;
-            snap.forEach(doc => {
+            // 要対応 (遮断中・暗号化済み等) を先に表示する (各グループ内は新しい順のまま)
+            const incidentDocs = snap.docs.slice().sort((a, b) =>
+                (INCIDENT_OPEN_STATES.indexOf((a.data() || {}).state) !== -1 ? 0 : 1) -
+                (INCIDENT_OPEN_STATES.indexOf((b.data() || {}).state) !== -1 ? 0 : 1));
+            incidentDocs.forEach(doc => {
                 const d = doc.data() || {};
+                incidentDataMap[doc.id] = d;
                 const state = d.state || '';
                 const isOpen = INCIDENT_OPEN_STATES.indexOf(state) !== -1;
                 if (isOpen) openCount++;
@@ -987,6 +1206,12 @@
                     ${actionsHtml ? `<div class="flex flex-wrap items-center justify-end gap-2 mt-2">${actionsHtml}</div>` : ''}`;
                 list.appendChild(card);
             });
+            if (snap.size >= 50) {
+                const note = document.createElement('p');
+                note.className = 'text-center text-xs text-gray-500 py-2';
+                note.textContent = '表示上限 (50件) に達しています。これより古い案件は表示されていません。';
+                list.appendChild(note);
+            }
             if (countEl) countEl.textContent = openCount > 0 ? `（要対応 ${openCount}件）` : '';
             list.querySelectorAll('.incident-judge-btn').forEach(btn => {
                 btn.addEventListener('click', () => judgeIncident(btn));
@@ -1017,7 +1242,36 @@
             const incidentId = btn.getAttribute('data-incident-id');
             const decision = btn.getAttribute('data-decision');
             const label = INCIDENT_DECISION_LABELS[decision] || decision;
-            if (!await showConfirm(`この案件について「${label}」を実行しますか？`)) return;
+            // 判断確認 (UX第2波): 対象・範囲・理由・人数・現在状態を再掲してから実行する。
+            const d = incidentDataMap[incidentId] || {};
+            const tenantName = tenantsCache[d.tenantId] || d.tenantId || '(不明)';
+            let scopeText = 'テナント全体';
+            if (d.scope === 'school' || d.schoolId) {
+                let schoolName = '';
+                if (d.schoolId) {
+                    try {
+                        const sd = await db.collection('schools').doc(d.schoolId).get();
+                        if (sd.exists) schoolName = sd.data().name || '';
+                    } catch (e) { console.warn('学校名の取得に失敗しました:', e); }
+                }
+                scopeText = '学校単位（' + (schoolName ? schoolName + ' / ' : '') + '学校ID: ' + (d.schoolId || '不明') + '）';
+            }
+            const effectText = {
+                unlock: '遮断を解き、ログインアカウントの有効化と招待の復元まで行って通常に戻します。',
+                encrypt: '個人情報の項目を暗号化して読めなくします。遮断は続きます。',
+                restore: '暗号化したデータを元に戻します。遮断自体は続くので、通常に戻すには続けて「解除」が必要です。',
+                reject: '申請を却下し、遮断を解除して案件を終了します。'
+            }[decision] || '';
+            const confirmText =
+                '「' + label + '」を実行しますか？\n\n' +
+                '対象: ' + tenantName + (d.tenantId ? '（テナントID: ' + d.tenantId + '）' : '') + '\n' +
+                '範囲: ' + scopeText + '\n' +
+                '理由: ' + (d.reason || '(なし)') + '\n' +
+                'ロック人数: ' + (d.lockedUserCount == null ? '不明（案件に記録がありません）' : d.lockedUserCount + '人') + '\n' +
+                '現在状態: ' + (INCIDENT_STATE_LABELS[d.state] || d.state || '不明') + '\n' +
+                '申請者: ' + (INCIDENT_ROLE_LABELS[d.applicantRole] || d.applicantRole || '不明') + (d.applicantEmail ? '（' + d.applicantEmail + '）' : '') + '\n\n' +
+                effectText;
+            if (!await showConfirm(confirmText, { title: '緊急ロックアウトの判断確認', danger: decision === 'encrypt', okText: '「' + label + '」を実行する' })) return;
             btn.disabled = true;
             try {
                 const data = await postLockoutGas({ action: 'judge', incidentId: incidentId, decision: decision });
@@ -1030,20 +1284,119 @@
             }
         }
 
+        // 緊急停止の範囲選択 (UX第2波): 学校IDの手入力をやめ、
+        // 「テナント全体」と学校一覧からの「学校単位」を明示して選ばせる。
+        // 戻り値: { schoolId: string|null, schoolName: string } / キャンセル時 null
+        function showLockoutScopeDialog(tenantName, schools, loadError) {
+            return new Promise(resolve => {
+                const overlay = document.createElement('div');
+                overlay.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;');
+                const box = document.createElement('div');
+                box.setAttribute('role', 'alertdialog');
+                box.setAttribute('style', 'background:#fff;color:#1f2937;border-radius:0.75rem;box-shadow:0 20px 40px rgba(0,0,0,0.25);width:100%;max-width:32rem;max-height:90vh;overflow-y:auto;padding:1.5rem;font-family:sans-serif;');
+                const title = document.createElement('div');
+                title.setAttribute('style', 'font-weight:bold;font-size:1.125rem;margin-bottom:0.5rem;');
+                title.textContent = '緊急停止の範囲を選んでください';
+                box.appendChild(title);
+                const desc = document.createElement('p');
+                desc.setAttribute('style', 'font-size:0.875rem;color:#4b5563;margin-bottom:0.75rem;line-height:1.6;');
+                desc.textContent = '対象テナント: ' + tenantName + '。止める範囲を1つ選んでください。選んだ範囲のユーザーは即時遮断され、ログインも無効化されます（復旧可能です）。';
+                box.appendChild(desc);
+                const list = document.createElement('div');
+                list.setAttribute('style', 'display:flex;flex-direction:column;gap:0.5rem;max-height:50vh;overflow-y:auto;');
+                function addOption(value, label, sub) {
+                    const lab = document.createElement('label');
+                    lab.setAttribute('style', 'display:flex;gap:0.5rem;align-items:flex-start;border:1px solid #d1d5db;border-radius:0.5rem;padding:0.6rem 0.75rem;cursor:pointer;');
+                    const radio = document.createElement('input');
+                    radio.type = 'radio'; radio.name = 'gb-lockout-scope'; radio.value = value;
+                    radio.setAttribute('style', 'margin-top:0.2rem;');
+                    const text = document.createElement('span');
+                    const main = document.createElement('span');
+                    main.setAttribute('style', 'font-weight:bold;display:block;');
+                    main.textContent = label;
+                    const subEl = document.createElement('span');
+                    subEl.setAttribute('style', 'font-size:0.8rem;color:#6b7280;display:block;');
+                    subEl.textContent = sub;
+                    text.appendChild(main); text.appendChild(subEl);
+                    lab.appendChild(radio); lab.appendChild(text);
+                    list.appendChild(lab);
+                    return radio;
+                }
+                addOption('', 'テナント全体', 'このテナントの全学校・全ユーザーを止めます');
+                if (loadError) {
+                    const warn = document.createElement('p');
+                    warn.setAttribute('style', 'font-size:0.875rem;color:#b91c1c;');
+                    warn.textContent = '学校一覧を取得できなかったため、学校単位の選択はできません。学校単位で止める場合は、再読み込みしてからやり直してください。';
+                    list.appendChild(warn);
+                } else if (!schools.length) {
+                    const none = document.createElement('p');
+                    none.setAttribute('style', 'font-size:0.875rem;color:#6b7280;');
+                    none.textContent = 'このテナントには学校が登録されていないため、選べるのは「テナント全体」だけです。';
+                    list.appendChild(none);
+                } else {
+                    schools.forEach(sc => addOption(sc.id, '学校単位: ' + (sc.name || sc.id), 'この学校のユーザーだけを止めます（他の学校は通常どおり使えます）'));
+                }
+                box.appendChild(list);
+                const err = document.createElement('p');
+                err.setAttribute('style', 'font-size:0.875rem;color:#b91c1c;margin-top:0.5rem;min-height:1.2em;');
+                box.appendChild(err);
+                const actions = document.createElement('div');
+                actions.setAttribute('style', 'display:flex;justify-content:flex-end;gap:0.5rem;margin-top:1rem;');
+                const cancelBtn = document.createElement('button');
+                cancelBtn.type = 'button'; cancelBtn.textContent = 'キャンセル';
+                cancelBtn.setAttribute('style', 'padding:0.5rem 1rem;border-radius:0.5rem;border:1px solid #cbd5e1;background:#fff;color:#1f2937;font-weight:bold;cursor:pointer;');
+                const okBtn = document.createElement('button');
+                okBtn.type = 'button'; okBtn.textContent = 'この範囲で進む';
+                okBtn.setAttribute('style', 'padding:0.5rem 1rem;border-radius:0.5rem;border:1px solid #b45309;background:#f59e0b;color:#fff;font-weight:bold;cursor:pointer;');
+                let settled = false;
+                function close(result) {
+                    if (settled) return; settled = true;
+                    document.removeEventListener('keydown', onKey, true);
+                    if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+                    resolve(result);
+                }
+                function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); close(null); } }
+                cancelBtn.addEventListener('click', () => close(null));
+                okBtn.addEventListener('click', () => {
+                    const checked = box.querySelector('input[name="gb-lockout-scope"]:checked');
+                    if (!checked) { err.textContent = '「テナント全体」か、止める学校を1つ選んでください。'; return; }
+                    const school = schools.find(sc => sc.id === checked.value);
+                    close({ schoolId: checked.value || null, schoolName: school ? (school.name || school.id) : '' });
+                });
+                overlay.addEventListener('click', e => { if (e.target === overlay) close(null); });
+                document.addEventListener('keydown', onKey, true);
+                actions.appendChild(cancelBtn); actions.appendChild(okBtn);
+                box.appendChild(actions);
+                overlay.appendChild(box);
+                document.body.appendChild(overlay);
+                cancelBtn.focus();
+            });
+        }
+
         async function directLockTenant(tenantId) {
             if (!LOCKOUT_GAS_URL) return;
             const tenantName = tenantsCache[tenantId] || tenantId;
-            const schoolIdInput = await showInputDialog(
-                `「${tenantName}」を緊急停止します。\n学校単位で止める場合は学校IDを入力してください。空欄のまま進むとテナント全体を止めます。`,
-                { title: '緊急停止（学校指定は任意）', defaultValue: '', placeholder: '学校ID（任意）' });
-            if (schoolIdInput === null) return;
-            const schoolId = (schoolIdInput || '').trim();
-            const reason = await showInputDialog('緊急停止の理由を入力してください（必須）。',
+            // 学校一覧を読み込んでから選択させる (学校IDの手入力・空欄=全体の誤操作をなくす)
+            let schools = [];
+            let loadError = false;
+            try {
+                const snap = await db.collection('schools').where('tenantId', '==', tenantId).limit(200).get();
+                snap.forEach(doc => schools.push({ id: doc.id, name: doc.data().name || '' }));
+                schools.sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, 'ja'));
+            } catch (e) {
+                console.error('学校一覧の読み込みに失敗しました:', e);
+                loadError = true;
+            }
+            const scope = await showLockoutScopeDialog(tenantName, schools, loadError);
+            if (!scope) return;
+            const schoolId = scope.schoolId;
+            const scopeText = schoolId ? `学校単位（${scope.schoolName} / 学校ID: ${schoolId}）` : 'テナント全体（全学校・全ユーザー）';
+            const reason = await showInputDialog(`緊急停止の理由を入力してください（必須）。\n対象: ${tenantName}\n範囲: ${scopeText}`,
                 { title: '緊急停止の理由', defaultValue: '', placeholder: '例: 不正アクセスの疑い' });
             if (reason === null) return;
             if (!reason.trim()) return await showDialog('理由を入力してください');
-            const scopeText = schoolId ? `学校単位（学校ID: ${schoolId}）` : 'テナント全体';
-            if (!await showConfirm(`対象: ${tenantName}\n範囲: ${scopeText}\n理由: ${reason.trim()}\n\n対象ユーザーは即時遮断され、ログインも無効化されます。実行しますか？`)) return;
+            if (!await showConfirm(`対象: ${tenantName}\n範囲: ${scopeText}\n理由: ${reason.trim()}\nロック人数: 実行後に「要確認」の案件に表示されます\n現在状態: 通常稼働中（この操作で遮断します）\n\n対象ユーザーは即時遮断され、ログインも無効化されます。実行しますか？`,
+                { title: '緊急停止の最終確認', danger: true, okText: schoolId ? `「${scope.schoolName}」だけを緊急停止する` : `「${tenantName}」全体を緊急停止する` })) return;
             try {
                 const data = await postLockoutGas({
                     action: 'direct-lock',
@@ -1208,7 +1561,7 @@ window.__gbUi={el:el,cardByHeading:cardByHeading,collapseCard:collapseCard,colla
 (function(){
 var U=window.__gbUi, el=U.el;
 var container=document.querySelector('.container');
-var tabBar=el('div','flex flex-wrap border-b border-gray-300 mb-6');
+var tabBar=el('div','gb-admin-tabs flex flex-wrap border-b border-gray-300 mb-6');
 container.insertBefore(tabBar,container.firstChild);
 var mains=[['attention','要対応'],['tenants','テナント'],['admins','管理者']];
 mains.forEach(function(m){
@@ -1222,9 +1575,9 @@ var tenantList=U.cardByHeading('テナント一覧');
 var adminList=U.cardByHeading('テナント管理者一覧');
 var incidents=U.cardByHeading('要確認（緊急ロックアウト）');
 var tickets=U.cardByHeading('サポートチケット');
-// 要対応（初期表示）: サポート + ロックアウト
-if(tickets)panels.attention.appendChild(tickets);
+// 要対応（初期表示）: 緊急案件（ロックアウト）を先頭に、次にサポート
 if(incidents)panels.attention.appendChild(incidents);
+if(tickets)panels.attention.appendChild(tickets);
 // テナント: 一覧最上部 + 追加モーダル
 var head=el('div','flex flex-wrap gap-2 mb-4');
 var b1=el('button','px-4 py-2 rounded bg-green-600 text-white font-bold','＋ テナントを追加');
@@ -1253,7 +1606,13 @@ function num(id){var e=document.getElementById(id);if(!e)return 0;var m=e.textCo
 function updateBadge(){var n=num('incident-open-count')+num('support-ticket-open-count');var b=document.getElementById('gb-attention-badge');if(b)b.textContent=n?n:'';}
 ['incident-open-count','support-ticket-open-count'].forEach(function(id){var e=document.getElementById(id);if(e)new MutationObserver(updateBadge).observe(e,{childList:true,characterData:true,subtree:true});});
 updateBadge();
+var gbLoc=document.getElementById('gb-target-location');
+var gbChange=document.getElementById('gb-target-change');
+if(gbChange)gbChange.onclick=function(){switchSuperTab('tenants');};
+var gbBack=document.getElementById('gb-target-back');
+if(gbBack)gbBack.onclick=function(){if(window.history.length>1)window.history.back();else switchSuperTab('attention');};
 window.switchSuperTab=function(tabId){
+ if(gbLoc){var cur=mains.find(function(m){return m[0]===tabId;});gbLoc.textContent=cur?cur[1]:tabId;}
  mains.forEach(function(m){
   panels[m[0]].classList.toggle('hidden',m[0]!==tabId);
   var b=document.getElementById('tab-'+m[0]);

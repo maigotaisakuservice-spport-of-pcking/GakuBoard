@@ -12,8 +12,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20261221">
-    <script src="js/display-settings.js"></script>
+    <link rel="stylesheet" href="css/common.css?v=20261221b">
+    <script src="js/display-settings.js?v=20261221b"></script>
+    <script src="js/common-ui.js?v=20261221b"></script>
     <style>
         html { scroll-behavior: smooth; }
         details.qa-item summary { cursor: pointer; list-style: none; }
@@ -146,7 +147,7 @@
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
-                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「表示モード」のプルダウンは何ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「表示対象」のプルダウンは何ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
                 <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 自分が所属するクラスや部活動を切り替えるためのものです。ホーム、教材、課題、お知らせ、アンケート、画面共有、ホワイトボードなどの表示が、選んだクラス・部活のものに切り替わります。健康観察や欠席・遅刻連絡も、送信時に選んでいるクラス・部活で記録されるため、送信前に自分のクラスが選ばれているか確認してください。部活動に所属している場合は、クラスと部活の両方が選択肢に出ます。</div>
             </details>
 
@@ -157,7 +158,7 @@
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">毎日の健康観察はどこから入力しますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> サイドバーの「記録」→「出欠・健康観察」→「毎日の記録」タブです。送信前に「表示モード」で自分のクラスが選ばれているか確認してください。今の気分（😊／😐／😫）を必ず選び、体温を入力し、必要なら「コメント」欄に先生へのひとことを書いて「送信する」を押してください。送信できると「送信完了しました！」に切り替わります。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> サイドバーの「記録」→「出欠・健康観察」→「毎日の記録」タブです。送信前に「表示対象」で自分のクラスが選ばれているか確認してください。今の気分（😊／😐／😫）を必ず選び、体温を入力し、必要なら「コメント」欄に先生へのひとことを書いて「送信する」を押してください。送信できると「送信完了しました！」に切り替わります。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
@@ -167,7 +168,7 @@
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">欠席・遅刻の連絡はどう送りますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> サイドバーの「記録」→「出欠・健康観察」→「欠席・遅刻連絡」タブで、日付・区分（欠席／遅刻／出席停止）・理由を入力し「連絡を送信」を押します。出席停止の場合は「いつまで休みますか？」の欄に終了日も入れてください。送信した連絡は先生の画面に表示されます。送信前に「表示モード」で自分のクラスが選ばれているか確認してください。理由と、出席停止の場合の終了日は、空欄でも送信できてしまうため、必ず入力してください。送信した連絡の履歴表示や修正・取り消しはできないので、内容を確認してから送信してください。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> サイドバーの「記録」→「出欠・健康観察」→「欠席・遅刻連絡」タブで、日付・区分（欠席／遅刻／出席停止）・理由を入力し「連絡を送信」を押します。出席停止の場合は「いつまで休みますか？」の欄に終了日も入れてください。送信した連絡は先生の画面に表示されます。送信前に「表示対象」で自分のクラスが選ばれているか確認してください。理由と、出席停止の場合の終了日は、空欄でも送信できてしまうため、必ず入力してください。送信した連絡の履歴表示や修正・取り消しはできないので、内容を確認してから送信してください。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
@@ -192,7 +193,7 @@
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「教材・アプリ」に何も表示されません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> まず「表示モード」で正しいクラス・部活を選んでいるか確認してください。それでも表示されない場合、そのクラス向けの教材やリンクがまだ登録されていない可能性があります。テナント共通のアプリリンクも、学校共通のリンクも、「学校全体」の欄に並びます。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> まず「表示対象」で正しいクラス・部活を選んでいるか確認してください。それでも表示されない場合、そのクラス向けの教材やリンクがまだ登録されていない可能性があります。テナント共通のアプリリンクも、学校共通のリンクも、「学校全体」の欄に並びます。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
@@ -362,17 +363,17 @@
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">オンライン会議はどこから始めますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> GAKU-Talk の通常チャネル画面の上部にある「会議を開始」ボタンです。DM と招待されたチャネルでは会議を開始できません。会議のページが新しいウィンドウで開き、新しく開始した場合はチャネルへ参加用リンク付きの通知が投稿されます。ブラウザのポップアップブロックが有効だと開かないため、このサイトのポップアップを許可してください。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> GAKU-Talk の通常チャンネル画面の上部にある「会議を開始」ボタンです。DM と招待されたチャンネルでは会議を開始できません。会議のページが新しいウィンドウで開き、新しく開始した場合はチャンネルへ参加用リンク付きの通知が投稿されます。ブラウザのポップアップブロックが有効だと開かないため、このサイトのポップアップを許可してください。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">会議のボタン類を教えてください。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 下部のボタンで、マイクの ON/OFF、カメラの ON/OFF、画面共有の開始/停止、手を挙げる／おろす、リアクション、録画、設定の切り替えができ、赤い「退室」ボタンで会議を離れます。対応ブラウザでは「ライブ字幕 (実験的)」も表示されます。上部の「チャット」はこのチャネルの GAKU-Talk に残り、「参加者」では参加者一覧を確認できます。先生・管理者には「全員終了」が表示され、参加者一覧から入室承認、ミュート依頼、指名、退出させる操作もできます。録画は自分の映像をこの端末にのみ保存します。初回はブラウザからカメラ・マイクの使用許可を求められるので「許可」してください。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 下部のボタンで、マイクの ON/OFF、カメラの ON/OFF、画面共有の開始/停止、手を挙げる／おろす、リアクション、録画、設定の切り替えができ、赤い「退室」ボタンで会議を離れます。対応ブラウザでは「ライブ字幕 (実験的)」も表示されます。上部の「チャット」はこのチャンネルの GAKU-Talk に残り、「参加者」では参加者一覧を確認できます。先生・管理者には「全員終了」が表示され、参加者一覧から入室承認、ミュート依頼、指名、退出させる操作もできます。録画は自分の映像をこの端末にのみ保存します。初回はブラウザからカメラ・マイクの使用許可を求められるので「許可」してください。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「参加者: 0名」のまま人が増えません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 参加者数には自分も含まれます。待機室が有効な場合、ホストに承認されていない人は人数に含まれません。「入室許可を待っています」と表示されている場合は、ホストの承認を待ってください。参加登録に失敗した旨のダイアログが出た人は、他の参加者の人数に表示されません。相手が同じチャネルの会議に入っているか（会議はチャネル単位です）も確認してください。なお、同じ人が複数タブで入ると、その分だけ人数が増えます。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 参加者数には自分も含まれます。待機室が有効な場合、ホストに承認されていない人は人数に含まれません。「入室許可を待っています」と表示されている場合は、ホストの承認を待ってください。参加登録に失敗した旨のダイアログが出た人は、他の参加者の人数に表示されません。相手が同じチャンネルの会議に入っているか（会議はチャンネル単位です）も確認してください。なお、同じ人が複数タブで入ると、その分だけ人数が増えます。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
@@ -387,7 +388,7 @@
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">会議中に他のクラスの生徒が入ってくることはありますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 会議は GAKU-Talk のチャネルごとに開かれますが、会議リンクを知っている同じ学校の生徒は、別クラスでも入室できる場合があります。参加者を絞りたい場合は、先生・管理者が会議画面の「設定」で「待機室を使う（入室にホストの承認が必要）」を有効にし、「参加者」一覧から承認してください。会議リンクは必要な相手以外に共有しないでください。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 会議は GAKU-Talk のチャンネルごとに開かれますが、会議リンクを知っている同じ学校の生徒は、別クラスでも入室できる場合があります。参加者を絞りたい場合は、先生・管理者が会議画面の「設定」で「待機室を使う（入室にホストの承認が必要）」を有効にし、「参加者」一覧から承認してください。会議リンクは必要な相手以外に共有しないでください。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
@@ -402,7 +403,7 @@
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">GAKU-Talk とは何ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> クラス・部活ごとのグループで使えるチャットです。生徒・先生のダッシュボードの「GAKU-Talk」から開きます（新しいタブで開きます。元のダッシュボードのタブに戻れば続きの操作ができます）。グループごとに複数の「チャネル」（話題ごとの部屋）を持てるほか、同じ学校のメンバーとのダイレクトメッセージ（DM）や、別クラスから招待されたチャネルも使えます。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> クラス・部活ごとのグループで使えるチャットです。生徒・先生のダッシュボードの「GAKU-Talk」から開きます（新しいタブで開きます。元のダッシュボードのタブに戻れば続きの操作ができます）。グループごとに複数の「チャンネル」（話題ごとの部屋）を持てるほか、同じ学校のメンバーとのダイレクトメッセージ（DM）や、別クラスから招待されたチャンネルも使えます。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
@@ -416,13 +417,13 @@
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
-                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">チャネルとは何ですか？「# 一般」は誰が作るのですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> チャネルはグループ内の話題ごとの部屋です。チャネルがまだ1つも無いグループを先生または学校管理者が開くと、「# 一般」が自動で作られます。すでに別のチャネルがある場合は自動作成されません。生徒はチャネルを作れないため、生徒が先に開いた場合は「先生がチャネルを作成するまでお待ちください」と表示されます。</div>
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">チャンネルとは何ですか？「# 一般」は誰が作るのですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> チャンネルはグループ内の話題ごとの部屋です。チャンネルがまだ1つも無いグループを先生または学校管理者が開くと、「# 一般」が自動で作られます。すでに別のチャンネルがある場合は自動作成されません。生徒はチャンネルを作れないため、生徒が先に開いた場合は「先生がチャンネルを作成するまでお待ちください」と表示されます。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
-                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">チャネルを増やしたり、名前を変えたり、消したりできますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 先生と学校管理者のみ可能です。チャネル一覧の「+」ボタンで追加（名前は入力ダイアログで指定）、各チャネルの「✎」で名前変更、「×」で削除できます。チャネルを削除すると、その中のメッセージもすべて削除されます。また、チャネル画面上部の「メンバー」から、別クラスのメンバーをメールアドレスで招待できる場合があります。招待されたチャネルは、一覧画面の「招待されたチャネル」に表示されます。</div>
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">チャンネルを増やしたり、名前を変えたり、消したりできますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 先生と学校管理者のみ可能です。チャンネル一覧の「+」ボタンで追加（名前は入力ダイアログで指定）、各チャンネルの「✎」で名前変更、「×」で削除できます。チャンネルを削除すると、その中のメッセージもすべて削除されます。また、チャンネル画面上部の「メンバー」から、別クラスのメンバーをメールアドレスで招待できる場合があります。招待されたチャンネルは、一覧画面の「招待されたチャンネル」に表示されます。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
@@ -442,7 +443,7 @@
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">会議は GAKU-Talk から始められますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> はい。通常チャネルの画面上部にある「会議を開始」から、そのチャネルの会議を開けます。DM と招待されたチャネルでは会議を開始できません。詳しくは「5. 画面共有・会議」の章をご覧ください。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> はい。通常チャンネルの画面上部にある「会議を開始」から、そのチャンネルの会議を開けます。DM と招待されたチャンネルでは会議を開始できません。詳しくは「5. 画面共有・会議」の章をご覧ください。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
@@ -499,7 +500,7 @@
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">部活動の管理はどうしますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「クラス・ユーザー」タブ→「部活動」サブタブで部活を作成し、追加先の部活とクラスを選んで、候補一覧から部員を追加します。追加された生徒は、自分のダッシュボードの「表示モード」でその部活を選べるようになります。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「クラス・ユーザー」タブ→「部活動」サブタブで部活を作成し、追加先の部活とクラスを選んで、候補一覧から部員を追加します。追加された生徒は、自分のダッシュボードの「表示対象」でその部活を選べるようになります。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
@@ -628,7 +629,7 @@
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">特定の一覧だけ何も表示されません（課題・お知らせ等）。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「表示モード」（生徒）や「表示対象」（先生）で、見たいクラス・部活が選ばれているか確認してください。対象が合っていて何も出ない場合は、まだ投稿されていないか、古いデータの移行（後付け処理）が済んでいない可能性があります。2025年度以前など、以前の形式で作られた古い投稿が表示されない場合は、管理者に相談してください。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 「表示対象」（生徒・先生）で、見たいクラス・部活が選ばれているか確認してください。対象が合っていて何も出ない場合は、まだ投稿されていないか、古いデータの移行（後付け処理）が済んでいない可能性があります。2025年度以前など、以前の形式で作られた古い投稿が表示されない場合は、管理者に相談してください。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
@@ -668,7 +669,7 @@
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">送信したのに相手の画面に反映されません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> まず自分の画面を再読み込みして、送信が完了しているか（完了メッセージや一覧への表示）を確認してください。お知らせ・課題などは「表示対象」のクラスを取り違えて投稿しているケースが多くあります。チャットの場合は、同じグループ・同じチャネルを開いているかも確認してください。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> まず自分の画面を再読み込みして、送信が完了しているか（完了メッセージや一覧への表示）を確認してください。お知らせ・課題などは「表示対象」のクラスを取り違えて投稿しているケースが多くあります。チャットの場合は、同じグループ・同じチャンネルを開いているかも確認してください。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">

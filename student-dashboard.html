@@ -6,19 +6,24 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20261221">
-    <script src="js/display-settings.js"></script>
-    <script src="js/escape.js"></script>
-    <script src="js/firebase-ready.js"></script>
-    <script src="js/firebase-config.js"></script>
-    <script src="js/field-crypto.js?v=20261221"></script>
-    <script type="module" src="js/firebase-init.js?v=20261221" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js"></script>
-    <script src="js/profile-setup.js"></script>
-    <script src="js/ai-service.js"></script>
+    <link rel="stylesheet" href="css/common.css?v=20261221b">
+    <script src="js/display-settings.js?v=20261221b"></script>
+    <script src="js/escape.js?v=20261221b"></script>
+    <script src="js/firebase-ready.js?v=20261221b"></script>
+    <script src="js/firebase-config.js?v=20261221b"></script>
+    <script src="js/field-crypto.js?v=20261221b"></script>
+    <script type="module" src="js/firebase-init.js?v=20261221b" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/auth.js?v=20261221b"></script>
+    <script src="js/profile-setup.js?v=20261221b"></script>
+    <script src="js/ai-service.js?v=20261221b"></script>
     <style>
         .mood-btn.selected { transform: scale(1.2); border-color: #3B82F6; box-shadow: 0 0 10px rgba(59, 130, 246, 0.5); }
         .nav-active { background-color: #ebf8ff; color: #2b6cb0; font-weight: bold; }
+        /* 小学生でも押しやすいよう、主要な操作は高さ44px以上を確保する */
+        #dashboard-sidebar .nav-item { min-height: 3rem; }
+        .subtab-btn, #tab-daily, #tab-absent { min-height: 3rem; }
+        .name-menu button, .name-menu a { min-height: 2.75rem; display: flex; align-items: center; gap: 0.5rem; }
+        .gb-help-link { padding: 0.5rem 0.25rem; }
     </style>
 </head>
 <body class="bg-blue-50 h-screen flex overflow-hidden text-gray-800">
@@ -37,7 +42,7 @@
         </div>
 
         <div class="p-4 border-b bg-gray-50">
-            <label class="text-xs font-bold text-gray-400 block mb-1 uppercase tracking-wider">表示モード</label>
+            <label class="text-xs font-bold text-gray-400 block mb-1 uppercase tracking-wider">表示対象</label>
             <select id="student-context-select" class="w-full border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-blue-500 outline-none" onchange="switchStudentContext(this.value)">
                 <!-- Populated by JS -->
             </select>
@@ -45,11 +50,11 @@
 
         <nav class="flex-grow p-4 space-y-1 overflow-y-auto">
             <button onclick="showStudentSection('home')" id="nav-home" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition"><span><i class="fa-solid fa-house"></i></span> ホーム</button>
-            <button onclick="showStudentSection('learn')" id="nav-learn" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-book"></i></span> 学習</button>
-            <button onclick="showStudentSection('announce')" id="nav-announce" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-bullhorn"></i></span> お知らせ</button>
+            <button onclick="showStudentSection('learn')" id="nav-learn" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-book"></i></span><span>学習<span class="block text-xs text-gray-500 font-normal">教材・課題・小テスト</span></span></button>
+            <button onclick="showStudentSection('announce')" id="nav-announce" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-bullhorn"></i></span><span>お知らせ<span class="block text-xs text-gray-500 font-normal">先生からの連絡・アンケート</span></span></button>
             <a href="gakutalk.html" target="_blank" rel="noopener" id="nav-gakutalk" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-comments"></i></span> GAKU-Talk</a>
-            <button onclick="showStudentSection('schedule')" id="nav-schedule" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-calendar-days"></i></span> 時間割・行事</button>
-            <button onclick="showStudentSection('attendance')" id="nav-attendance" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-temperature-half"></i></span> 記録</button>
+            <button onclick="showStudentSection('schedule')" id="nav-schedule" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-calendar-days"></i></span><span>時間割・行事<span class="block text-xs text-gray-500 font-normal">今日の予定・学校行事</span></span></button>
+            <button onclick="showStudentSection('attendance')" id="nav-attendance" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-temperature-half"></i></span><span>記録<span class="block text-xs text-gray-500 font-normal">健康観察・欠席の連絡</span></span></button>
         </nav>
     </aside>
 
@@ -60,8 +65,9 @@
             <nav><div class="relative">
                 <button onclick="toggleNameMenu(this)" class="gb-btn gb-btn-ghost text-xs" aria-haspopup="true"><span class="header-student-name">メニュー</span> <i class="fa-solid fa-chevron-down"></i></button>
                 <div class="name-menu hidden absolute right-0 mt-1 bg-white text-gray-800 rounded-xl shadow-xl border py-1 w-48 z-50">
+                    <button onclick="openDisplaySettings()" class="w-full text-left px-4 py-2 text-sm hover:bg-gray-50"><i class="fa-solid fa-text-height"></i> 文字の大きさ</button>
                     <button onclick="editProfile()" class="w-full text-left px-4 py-2 text-sm hover:bg-gray-50"><i class="fa-solid fa-gear"></i> アカウント設定</button>
-                    <a href="qa.html" style="color:#374151" class="block px-4 py-2 text-sm hover:bg-gray-50"><i class="fa-solid fa-circle-question"></i> Q&A・ヘルプ</a>
+                    <a href="qa.html" target="_blank" rel="noopener" style="color:#374151" class="block px-4 py-2 text-sm hover:bg-gray-50"><i class="fa-solid fa-circle-question"></i> Q&A・ヘルプ</a>
                     <button onclick="handleLogout()" class="logout-btn w-full text-left px-4 py-2 text-sm hover:bg-gray-50"><i class="fa-solid fa-right-from-bracket"></i> ログアウト</button>
                 </div>
             </div></nav>
@@ -72,8 +78,9 @@
             <div class="relative">
                 <button onclick="toggleNameMenu(this)" class="gb-btn gb-btn-ghost text-xs" aria-haspopup="true"><span class="header-student-name">メニュー</span> <i class="fa-solid fa-chevron-down"></i></button>
                 <div class="name-menu hidden absolute right-0 mt-1 bg-white text-gray-800 rounded-xl shadow-xl border py-1 w-48 z-50">
+                    <button onclick="openDisplaySettings()" class="w-full text-left px-4 py-2 text-sm hover:bg-gray-50"><i class="fa-solid fa-text-height"></i> 文字の大きさ</button>
                     <button onclick="editProfile()" class="w-full text-left px-4 py-2 text-sm hover:bg-gray-50"><i class="fa-solid fa-gear"></i> アカウント設定</button>
-                    <a href="qa.html" style="color:#374151" class="block px-4 py-2 text-sm hover:bg-gray-50"><i class="fa-solid fa-circle-question"></i> Q&A・ヘルプ</a>
+                    <a href="qa.html" target="_blank" rel="noopener" style="color:#374151" class="block px-4 py-2 text-sm hover:bg-gray-50"><i class="fa-solid fa-circle-question"></i> Q&A・ヘルプ</a>
                     <button onclick="handleLogout()" class="logout-btn w-full text-left px-4 py-2 text-sm hover:bg-gray-50"><i class="fa-solid fa-right-from-bracket"></i> ログアウト</button>
                 </div>
             </div>
@@ -121,12 +128,12 @@
             <section id="sec-learn" class="hidden space-y-6 max-w-5xl mx-auto w-full">
                 <div class="flex border-b bg-white rounded-t-xl overflow-hidden shadow-sm">
                     <button onclick="switchLearnTab('apps')" id="learn-tab-apps" class="subtab-btn flex-1 py-3 border-b-4 border-blue-500 text-blue-600 font-bold">教材・アプリ</button>
-                    <button onclick="switchLearnTab('assignments')" id="learn-tab-assignments" class="subtab-btn flex-1 py-3 border-b-4 border-transparent text-gray-400 font-bold transition">課題・提出物</button>
+                    <button onclick="switchLearnTab('assignments')" id="learn-tab-assignments" class="subtab-btn flex-1 py-3 border-b-4 border-transparent text-gray-400 font-bold transition">課題・提出物（出すもの）</button>
                     <a href="quiz.html" class="flex-1 py-3 text-center border-b-4 border-transparent text-gray-400 font-bold transition">小テスト</a>
                 </div>
             <div id="sec-apps" class="space-y-8 w-full">
                 <div>
-                    <h2 class="text-2xl font-bold text-gray-800 mb-6">教材・ライブラリ<a href="qa.html?q=%E6%95%99%E6%9D%90" class="gb-help-link" aria-label="ヘルプ" title="ヘルプ">？</a></h2>
+                    <h2 class="text-2xl font-bold text-gray-800 mb-6">教材・ライブラリ<a href="qa.html?q=%E6%95%99%E6%9D%90" target="_blank" rel="noopener" class="gb-help-link" aria-label="ヘルプ" title="ヘルプ">？</a></h2>
                     <div id="material-list" class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <!-- Materials -->
                     </div>
@@ -150,7 +157,7 @@
 
             </div>
             <div id="sec-assignments" class="hidden space-y-6 w-full">
-                <h2 class="text-2xl font-bold text-gray-800">課題・提出物<a href="qa.html?q=%E8%AA%B2%E9%A1%8C" class="gb-help-link" aria-label="ヘルプ" title="ヘルプ">？</a></h2>
+                <h2 class="text-2xl font-bold text-gray-800">課題・提出物<a href="qa.html?q=%E8%AA%B2%E9%A1%8C" target="_blank" rel="noopener" class="gb-help-link" aria-label="ヘルプ" title="ヘルプ">？</a></h2>
                 <div id="assignment-list" class="space-y-4">
                     <!-- Assignment Cards -->
                 </div>
@@ -164,11 +171,11 @@
                     <button onclick="switchAnnounceTab('surveys')" id="announce-tab-surveys" class="subtab-btn flex-1 py-3 border-b-4 border-transparent text-gray-400 font-bold transition">アンケート</button>
                 </div>
                 <div id="panel-announce" class="space-y-6">
-                <h2 class="text-2xl font-bold text-gray-800">お知らせ一覧<a href="qa.html?q=%E3%81%8A%E7%9F%A5%E3%82%89%E3%81%9B" class="gb-help-link" aria-label="ヘルプ" title="ヘルプ">？</a></h2>
+                <h2 class="text-2xl font-bold text-gray-800">お知らせ一覧<a href="qa.html?q=%E3%81%8A%E7%9F%A5%E3%82%89%E3%81%9B" target="_blank" rel="noopener" class="gb-help-link" aria-label="ヘルプ" title="ヘルプ">？</a></h2>
                 <div id="announce-list-full" class="space-y-4"></div>
                 </div>
             <div id="sec-surveys" class="hidden space-y-6 w-full">
-                <h2 class="text-2xl font-bold text-gray-800">アンケート<a href="qa.html?q=%E3%82%A2%E3%83%B3%E3%82%B1%E3%83%BC%E3%83%88" class="gb-help-link" aria-label="ヘルプ" title="ヘルプ">？</a></h2>
+                <h2 class="text-2xl font-bold text-gray-800">アンケート<a href="qa.html?q=%E3%82%A2%E3%83%B3%E3%82%B1%E3%83%BC%E3%83%88" target="_blank" rel="noopener" class="gb-help-link" aria-label="ヘルプ" title="ヘルプ">？</a></h2>
                 <div id="survey-list" class="space-y-4"></div>
             </div>
             </section>
@@ -190,9 +197,9 @@
 
             <!-- ATTENDANCE & DAILY Section -->
             <section id="sec-attendance" class="hidden space-y-6 max-w-2xl mx-auto w-full">
-                <h2 class="text-2xl font-bold text-gray-800">出欠・健康観察<a href="qa.html?q=%E5%81%A5%E5%BA%B7%E8%A6%B3%E5%AF%9F" class="gb-help-link" aria-label="ヘルプ" title="ヘルプ">？</a></h2>
+                <h2 class="text-2xl font-bold text-gray-800">出欠・健康観察（からだのようす）<a href="qa.html?q=%E5%81%A5%E5%BA%B7%E8%A6%B3%E5%AF%9F" target="_blank" rel="noopener" class="gb-help-link" aria-label="ヘルプ" title="ヘルプ">？</a></h2>
                 <div class="flex border-b mb-4 bg-white rounded-t-xl overflow-hidden shadow-sm">
-                    <button onclick="switchAttendTab('daily')" id="tab-daily" class="flex-1 py-4 border-b-4 border-blue-500 text-blue-600 font-bold">毎日の記録</button>
+                    <button onclick="switchAttendTab('daily')" id="tab-daily" class="flex-1 py-4 border-b-4 border-blue-500 text-blue-600 font-bold">毎日の記録（健康観察）</button>
                     <button onclick="switchAttendTab('absent')" id="tab-absent" class="flex-1 py-4 border-b-4 border-transparent text-gray-400 font-bold transition">欠席・遅刻連絡</button>
                 </div>
 
@@ -203,9 +210,9 @@
                             <div class="mb-8 text-center">
                                 <p class="font-bold text-gray-500 mb-6 uppercase tracking-wider text-sm">今の気分は？</p>
                                 <div class="flex justify-center gap-4 sm:gap-10 flex-wrap">
-                                    <button onclick="selectMood('good', this)" class="mood-btn text-5xl sm:text-6xl p-3 sm:p-4 rounded-full hover:bg-yellow-50 transition transform hover:scale-110">😊</button>
-                                    <button onclick="selectMood('normal', this)" class="mood-btn text-5xl sm:text-6xl p-3 sm:p-4 rounded-full hover:bg-gray-50 transition transform hover:scale-110">😐</button>
-                                    <button onclick="selectMood('bad', this)" class="mood-btn text-5xl sm:text-6xl p-3 sm:p-4 rounded-full hover:bg-red-50 transition transform hover:scale-110">😫</button>
+                                    <button onclick="selectMood('good', this)" aria-label="げんき" class="mood-btn p-3 sm:p-4 rounded-2xl hover:bg-yellow-50 transition transform hover:scale-110 flex flex-col items-center gap-1"><span class="text-5xl sm:text-6xl">😊</span><span class="text-sm font-bold text-gray-600">げんき</span></button>
+                                    <button onclick="selectMood('normal', this)" aria-label="ふつう" class="mood-btn p-3 sm:p-4 rounded-2xl hover:bg-gray-50 transition transform hover:scale-110 flex flex-col items-center gap-1"><span class="text-5xl sm:text-6xl">😐</span><span class="text-sm font-bold text-gray-600">ふつう</span></button>
+                                    <button onclick="selectMood('bad', this)" aria-label="つらい" class="mood-btn p-3 sm:p-4 rounded-2xl hover:bg-red-50 transition transform hover:scale-110 flex flex-col items-center gap-1"><span class="text-5xl sm:text-6xl">😫</span><span class="text-sm font-bold text-gray-600">つらい</span></button>
                                 </div>
                             </div>
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
@@ -213,7 +220,7 @@
                                     <label class="block font-bold text-gray-500 mb-2 text-xs uppercase">体温 (℃)</label>
                                     <input type="number" id="temp" step="0.1" min="30" max="45" inputmode="decimal" placeholder="例: 36.5" class="w-full border-2 border-gray-100 p-4 rounded-xl text-3xl text-center font-mono focus:border-blue-400 outline-none transition placeholder-gray-300">
                                 </div>
-                                <details>
+                                <details id="daily-comment-details">
                                     <summary class="font-bold text-gray-500 mb-2 text-xs uppercase cursor-pointer">コメント（任意）</summary>
                                     <input type="text" maxlength="500" id="daily-comment" placeholder="先生にひとこと" class="w-full border-2 border-gray-100 p-4 rounded-xl focus:border-blue-400 outline-none transition">
                                 </details>
@@ -224,6 +231,7 @@
                             <p class="text-6xl mb-4">✨</p>
                             <p class="font-bold text-2xl text-gray-800">送信完了しました！</p>
                             <p class="text-gray-500 mt-2">今日も一日頑張りましょう</p>
+                            <div id="daily-done-detail" class="hidden mt-6 mx-auto max-w-sm text-left bg-yellow-50 border border-yellow-100 rounded-xl p-4 text-sm text-gray-700"></div>
                         </div>
                     </div>
                 </div>
@@ -257,10 +265,16 @@
                                 <input type="date" id="suspend-until" class="w-full border-2 border-white p-2 rounded-lg">
                             </div>
                             <div>
-                                <label class="block font-bold text-gray-500 mb-2 text-xs uppercase">理由</label>
+                                <label class="block font-bold text-gray-500 mb-2 text-xs uppercase">理由 <span class="text-red-500">（必須）</span></label>
                                 <textarea maxlength="1000" id="attend-reason" class="w-full border-2 border-gray-100 p-3 rounded-xl h-32 outline-none focus:border-red-400 transition" placeholder="体調不良のため、等"></textarea>
                             </div>
                             <button onclick="submitAttendance()" id="btn-submit-attendance" class="w-full bg-red-500 text-white font-bold py-4 rounded-xl hover:bg-red-600 shadow-xl transition transform active:scale-95">連絡を送信</button>
+                        </div>
+                    </div>
+                    <div class="bg-white p-6 rounded-xl shadow-sm mt-6">
+                        <h3 class="font-bold text-gray-700 mb-3">送信した連絡の履歴</h3>
+                        <div id="attendance-history" class="space-y-3">
+                            <p class="text-gray-400 text-sm">読み込み中...</p>
                         </div>
                     </div>
                 </div>
@@ -277,11 +291,14 @@
             <div class="space-y-4">
                 <div>
                     <label class="block text-xs font-bold text-gray-400 mb-1">提出URL (Googleドライブのリンク等)</label>
-                    <input type="url" maxlength="2048" id="submit-url" placeholder="https://..." class="w-full border-2 p-3 rounded-xl outline-none focus:border-blue-500">
+                    <input type="url" maxlength="2000" id="submit-url" placeholder="https://..." oninput="validateSubmitUrlInput()" class="w-full border-2 p-3 rounded-xl outline-none focus:border-blue-500">
+                    <p id="submit-url-hint" class="hidden text-xs mt-2"></p>
+                    <button type="button" id="btn-check-submit-url" onclick="checkSubmitUrlLink()" disabled class="mt-2 text-sm font-bold text-blue-600 hover:underline disabled:text-gray-300 disabled:no-underline disabled:cursor-not-allowed"><i class="fa-solid fa-arrow-up-right-from-square"></i> リンクを開いて確かめる</button>
+                    <p class="text-xs text-gray-400 mt-1">提出する前に、リンク先が正しいファイルか開いて確かめてください。</p>
                 </div>
                 <div class="flex justify-end gap-2 pt-4">
                     <button onclick="closeSubmitModal()" class="text-gray-500 px-4 py-2 font-bold">キャンセル</button>
-                    <button onclick="performSubmitAssignment()" id="btn-submit-assignment" class="bg-blue-600 text-white px-8 py-2 rounded-xl font-bold shadow-lg hover:bg-blue-700">提出する</button>
+                    <button onclick="performSubmitAssignment()" id="btn-submit-assignment" class="bg-blue-600 text-white px-8 py-3 rounded-xl font-bold shadow-lg hover:bg-blue-700">提出する</button>
                 </div>
             </div>
         </div>
@@ -297,13 +314,14 @@
             </div>
             <div class="flex justify-end gap-2 pt-6">
                 <button onclick="closeSurveyModal()" class="text-gray-500 px-4 py-2 font-bold">キャンセル</button>
-                <button onclick="performSubmitSurvey()" id="btn-submit-survey" class="bg-blue-600 text-white px-8 py-2 rounded-xl font-bold shadow-lg hover:bg-blue-700">回答する</button>
+                <button onclick="performSubmitSurvey()" id="btn-submit-survey" class="bg-blue-600 text-white px-8 py-3 rounded-xl font-bold shadow-lg hover:bg-blue-700">回答する</button>
             </div>
         </div>
     </div>
 
-    <script src="js/dialog.js"></script>
-    <script src="js/student-dashboard.js?v=20261221"></script>
+    <script src="js/dialog.js?v=20261221b"></script>
+    <script src="js/common-ui.js?v=20261221b"></script>
+    <script src="js/student-dashboard.js?v=20261221b"></script>
     <script>
         function closeSubmitModal() { document.getElementById('submit-modal').classList.add('hidden'); }
         function closeSurveyModal() { document.getElementById('survey-resp-modal').classList.add('hidden'); }

@@ -6,7 +6,7 @@
     <title>先生ダッシュボード | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20261221">
+    <link rel="stylesheet" href="css/common.css?v=20261221b">
     <style>
         /* 項目13: サイドバーの項目間隔を少し詰め、画面高さ 1000px 程度でも
            下端 (Q&A・ヘルプ) までスクロールなしで届くようにする。文字サイズは変えない。 */
@@ -26,15 +26,15 @@
         .gb-name-menu-list button:hover, .gb-name-menu-list a:hover { background:#f3f4f6; }
         details.gb-fold > summary { cursor:pointer; font-weight:bold; color:#4f46e5; font-size:0.875rem; padding:0.5rem 0; }
     </style>
-    <script src="js/display-settings.js"></script>
-    <script src="js/escape.js"></script>
-    <script src="js/firebase-ready.js"></script>
-    <script src="js/firebase-config.js"></script>
-    <script src="js/field-crypto.js?v=20261221"></script>
-    <script type="module" src="js/firebase-init.js?v=20261221" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js"></script>
-    <script src="js/profile-setup.js"></script>
-    <script src="js/ai-service.js"></script>
+    <script src="js/display-settings.js?v=20261221b"></script>
+    <script src="js/escape.js?v=20261221b"></script>
+    <script src="js/firebase-ready.js?v=20261221b"></script>
+    <script src="js/firebase-config.js?v=20261221b"></script>
+    <script src="js/field-crypto.js?v=20261221b"></script>
+    <script type="module" src="js/firebase-init.js?v=20261221b" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/auth.js?v=20261221b"></script>
+    <script src="js/profile-setup.js?v=20261221b"></script>
+    <script src="js/ai-service.js?v=20261221b"></script>
 </head>
 <body class="bg-gray-50 h-screen flex overflow-hidden text-gray-800">
 
@@ -54,11 +54,11 @@
             <!-- UI整理 (2026-12-13): サイドバーは6項目に集約。配下は各画面のサブタブで切り替える。
                  表示設定・Q&A・ログアウトは右上の名前メニューへ移動。 -->
             <button data-nav-group="home" onclick="showSection('home')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-house"></i></span> ホーム</button>
-            <button data-nav-group="learning" onclick="showSection('materials')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-book"></i></span> 学習</button>
-            <button data-nav-group="announce" onclick="showSection('announce')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-bullhorn"></i></span> お知らせ</button>
+            <button data-nav-group="learning" onclick="showSection('materials')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-book"></i></span><span>学習<span class="block text-xs text-indigo-300 font-normal">教材・課題・小テスト</span></span></button>
+            <button data-nav-group="announce" onclick="showSection('announce')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-bullhorn"></i></span><span>お知らせ<span class="block text-xs text-indigo-300 font-normal">連絡・アンケート</span></span></button>
             <a href="gakutalk.html" target="_blank" rel="noopener" class="w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-comments"></i></span> GAKU-Talk</a>
-            <button data-nav-group="schedule" onclick="showSection('schedule')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-calendar-days"></i></span> 時間割・行事</button>
-            <button id="nav-records" data-nav-group="records" onclick="showSection('daily')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-temperature-half"></i></span> 記録</button>
+            <button data-nav-group="schedule" onclick="showSection('schedule')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-calendar-days"></i></span><span>時間割・行事<span class="block text-xs text-indigo-300 font-normal">今日の予定・学校行事</span></span></button>
+            <button id="nav-records" data-nav-group="records" onclick="showSection('daily')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-temperature-half"></i></span><span>記録<span class="block text-xs text-indigo-300 font-normal">健康観察・生徒一覧</span></span></button>
         </nav>
 
     </aside>
@@ -70,8 +70,8 @@
             <nav class="gb-name-menu">
                 <button type="button" onclick="toggleNameMenu(this)" class="gb-btn gb-btn-ghost text-sm" aria-haspopup="true"><span class="teacher-name-label">先生</span> <i class="fa-solid fa-chevron-down"></i></button>
                 <div class="gb-name-menu-list hidden">
-                    <button type="button" onclick="openDisplaySettings()"><i class="fa-solid fa-text-height"></i> 表示設定</button>
-                    <a href="qa.html" style="color:#1f2937"><i class="fa-solid fa-circle-question"></i> Q&A・ヘルプ</a>
+                    <button type="button" onclick="openDisplaySettings()"><i class="fa-solid fa-text-height"></i> 文字の大きさ（表示設定）</button>
+                    <a href="qa.html" target="_blank" rel="noopener" style="color:#1f2937"><i class="fa-solid fa-circle-question"></i> Q&A・ヘルプ</a>
                     <button type="button" onclick="handleLogout()"><i class="fa-solid fa-right-from-bracket"></i> ログアウト</button>
                 </div>
             </nav>
@@ -82,8 +82,8 @@
             <nav class="gb-name-menu">
                 <button type="button" onclick="toggleNameMenu(this)" class="gb-btn gb-btn-ghost text-sm" aria-haspopup="true"><span class="teacher-name-label">先生</span> <i class="fa-solid fa-chevron-down"></i></button>
                 <div class="gb-name-menu-list hidden">
-                    <button type="button" onclick="openDisplaySettings()"><i class="fa-solid fa-text-height"></i> 表示設定</button>
-                    <a href="qa.html" style="color:#1f2937"><i class="fa-solid fa-circle-question"></i> Q&A・ヘルプ</a>
+                    <button type="button" onclick="openDisplaySettings()"><i class="fa-solid fa-text-height"></i> 文字の大きさ（表示設定）</button>
+                    <a href="qa.html" target="_blank" rel="noopener" style="color:#1f2937"><i class="fa-solid fa-circle-question"></i> Q&A・ヘルプ</a>
                     <button type="button" onclick="handleLogout()"><i class="fa-solid fa-right-from-bracket"></i> ログアウト</button>
                 </div>
             </nav>
@@ -107,7 +107,12 @@
 
                 <!-- 今日やること: 要点だけを1枚に集約 (js/teacher-dashboard.js の renderTodayCard が描画。表示する行が無い時はカードごと隠れる) -->
                 <div id="today-card" class="hidden bg-white p-6 rounded-xl shadow-sm border-l-8 border-indigo-400">
-                    <h3 class="font-bold text-lg mb-2 flex items-center gap-2 text-gray-700"><span><i class="fa-solid fa-list-check"></i></span> 今日やること <span id="today-date" class="text-sm text-gray-400 font-normal"></span></h3>
+                    <div class="flex flex-wrap items-center gap-2 mb-2">
+                        <h3 class="font-bold text-lg flex items-center gap-2 text-gray-700"><span><i class="fa-solid fa-list-check"></i></span> 今日やること <span id="today-date" class="text-sm text-gray-400 font-normal"></span></h3>
+                        <span class="flex-grow"></span>
+                        <span id="today-updated" class="text-xs text-gray-400"></span>
+                        <button type="button" onclick="refreshTodayCard()" class="gb-btn gb-btn-sm" title="今日やることを最新の状態に読み直します">再取得</button>
+                    </div>
                     <div id="today-rows" class="text-sm"></div>
                 </div>
 
@@ -161,9 +166,9 @@
                 <div class="gb-subtabs">
                     <button type="button" onclick="showSection('materials')" class="gb-subtab gb-subtab-active">教材・アプリ</button>
                     <button type="button" onclick="showSection('assignments')" class="gb-subtab">課題・提出物</button>
-                    <a href="quiz.html" class="gb-subtab">小テスト</a>
+                    <a href="quiz.html" data-class-link="quiz.html" class="gb-subtab">小テスト</a>
                 </div>
-                <h2 class="text-2xl font-bold text-gray-800">教材・アプリ<a href="qa.html?q=%E6%95%99%E6%9D%90" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
+                <h2 class="text-2xl font-bold text-gray-800">教材・アプリ<a href="qa.html?q=%E6%95%99%E6%9D%90" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
 
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <!-- Library -->
@@ -215,16 +220,24 @@
                 <div class="gb-subtabs">
                     <button type="button" onclick="showSection('materials')" class="gb-subtab">教材・アプリ</button>
                     <button type="button" onclick="showSection('assignments')" class="gb-subtab gb-subtab-active">課題・提出物</button>
-                    <a href="quiz.html" class="gb-subtab">小テスト</a>
+                    <a href="quiz.html" data-class-link="quiz.html" class="gb-subtab">小テスト</a>
                 </div>
                 <div class="flex justify-between items-center">
-                    <h2 class="text-2xl font-bold text-gray-800">課題・提出物管理<a href="qa.html?q=%E8%AA%B2%E9%A1%8C" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
+                    <h2 class="text-2xl font-bold text-gray-800">課題・提出物管理<a href="qa.html?q=%E8%AA%B2%E9%A1%8C" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
                     <div class="flex items-center gap-3">
-                        <a href="submissions.html" class="text-sm text-indigo-600 hover:text-indigo-800 font-bold"><i class="fa-solid fa-list-check"></i> 提出状況一覧</a>
+                        <a href="submissions.html" data-class-link="submissions.html" class="text-sm text-indigo-600 hover:text-indigo-800 font-bold"><i class="fa-solid fa-list-check"></i> 提出状況一覧</a>
                         <button onclick="showAssignmentCreateModal()" class="bg-indigo-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-indigo-700">新規課題の作成</button>
                     </div>
                 </div>
 
+                <div class="flex flex-wrap gap-2 items-center">
+                    <input type="search" id="assign-search" placeholder="課題名・説明で検索" aria-label="課題を検索" class="border rounded-lg px-3 py-2 text-sm flex-grow min-w-[12rem] bg-white" oninput="renderAssignments()">
+                    <select id="assign-status-filter" aria-label="課題の状態で絞り込む" class="border rounded-lg px-3 py-2 text-sm bg-white" onchange="renderAssignments()">
+                        <option value="all">すべての課題</option>
+                        <option value="open">期限内・期限なし</option>
+                        <option value="overdue">期限切れ</option>
+                    </select>
+                </div>
                 <div id="assignment-list" class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <!-- Cards -->
                 </div>
@@ -235,6 +248,11 @@
                         <h3 id="view-assignment-title" class="font-bold text-xl text-indigo-800">課題名</h3>
                         <button onclick="hideSubmissions()" class="text-gray-400 hover:text-gray-600 text-2xl">&times;</button>
                     </div>
+                    <div class="flex flex-wrap items-center gap-2 mb-3">
+                        <input type="search" id="submission-search" placeholder="生徒名で検索" aria-label="提出した生徒を検索" class="border rounded-lg px-3 py-2 text-sm flex-grow min-w-[10rem]" oninput="filterSubmissionRows()">
+                        <span id="feedback-dirty-count" class="text-xs text-gray-500">評価の変更はありません</span>
+                        <button type="button" id="btn-save-all-feedback" onclick="saveAllFeedback()" disabled class="bg-indigo-600 text-white text-sm px-4 py-2 rounded-lg font-bold hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed">評価をまとめて保存</button>
+                    </div>
                     <div class="overflow-x-auto">
                     <table class="w-full text-sm">
                         <thead class="bg-gray-50">
@@ -242,7 +260,7 @@
                                 <th class="p-2 text-left">生徒名</th>
                                 <th class="p-2 text-left">提出物</th>
                                 <th class="p-2 text-left">提出日時</th>
-                                <th class="p-2 text-center">操作</th>
+                                <th class="p-2 text-center">評価・コメント</th>
                             </tr>
                         </thead>
                         <tbody id="submission-list-body" class="divide-y"></tbody>
@@ -258,9 +276,10 @@
                     <button type="button" onclick="showSection('surveys')" class="gb-subtab gb-subtab-active">アンケート</button>
                 </div>
                 <div class="flex justify-between items-center">
-                    <h2 class="text-2xl font-bold text-gray-800">アンケート<a href="qa.html?q=%E3%82%A2%E3%83%B3%E3%82%B1%E3%83%BC%E3%83%88" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
+                    <h2 class="text-2xl font-bold text-gray-800">アンケート<a href="qa.html?q=%E3%82%A2%E3%83%B3%E3%82%B1%E3%83%BC%E3%83%88" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
                     <button onclick="showSurveyCreateModal()" class="bg-indigo-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-indigo-700">新規作成</button>
                 </div>
+                <input type="search" id="survey-search" placeholder="アンケート名・説明で検索" aria-label="アンケートを検索" class="border rounded-lg px-3 py-2 text-sm w-full bg-white" oninput="renderSurveys()">
                 <div id="survey-list" class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <!-- Survey Cards -->
                 </div>
@@ -270,14 +289,26 @@
             <section id="section-daily" class="hidden space-y-6">
                 <div class="gb-subtabs">
                     <button type="button" data-daily-nav onclick="showSection('daily')" class="gb-subtab gb-subtab-active">毎日の記録</button>
-                    <a href="stats.html" class="gb-subtab">期間集計</a>
+                    <a href="stats.html" data-class-link="stats.html" class="gb-subtab">期間集計</a>
                     <button type="button" onclick="showSection('students')" class="gb-subtab">生徒一覧</button>
                 </div>
-                <h2 class="text-2xl font-bold text-gray-800">毎日の記録 (健康観察)<a href="qa.html?q=%E5%81%A5%E5%BA%B7%E8%A6%B3%E5%AF%9F" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
+                <h2 class="text-2xl font-bold text-gray-800">毎日の記録 (健康観察)<a href="qa.html?q=%E5%81%A5%E5%BA%B7%E8%A6%B3%E5%AF%9F" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
                 <div class="bg-white rounded-xl shadow border overflow-hidden">
-                    <div class="p-4 border-b flex justify-between items-center bg-gray-50">
-                        <span class="font-bold text-gray-600">本日の提出状況</span>
+                    <div class="p-4 border-b flex flex-wrap justify-between items-center gap-2 bg-gray-50">
+                        <span class="font-bold text-gray-600">提出状況</span>
                         <input type="date" id="daily-date-picker" class="border rounded p-1" onchange="loadDailyRecords()">
+                    </div>
+                    <div id="daily-missing-summary" class="px-4 py-3 border-b bg-amber-50 text-sm text-gray-700 hidden"></div>
+                    <div class="px-4 py-3 border-b flex flex-wrap gap-2 items-center">
+                        <input type="search" id="daily-search" placeholder="名前・コメントで検索" aria-label="健康観察を検索" class="border rounded-lg px-3 py-2 text-sm flex-grow min-w-[10rem]" oninput="renderDailyRows()">
+                        <select id="daily-status-filter" aria-label="健康観察の状態で絞り込む" class="border rounded-lg px-3 py-2 text-sm bg-white" onchange="renderDailyRows()">
+                            <option value="all">すべての記録</option>
+                            <option value="abnormal">要対応（発熱・つらい）</option>
+                            <option value="unhandled">未対応</option>
+                            <option value="in_progress">対応中</option>
+                            <option value="resolved">対応済み</option>
+                            <option value="normal">通常</option>
+                        </select>
                     </div>
                     <div class="overflow-x-auto">
                     <table class="w-full min-w-[600px] text-sm">
@@ -300,13 +331,16 @@
             <section id="section-students" class="hidden space-y-6">
                 <div class="gb-subtabs">
                     <button type="button" data-daily-nav onclick="showSection('daily')" class="gb-subtab">毎日の記録</button>
-                    <a href="stats.html" class="gb-subtab">期間集計</a>
+                    <a href="stats.html" data-class-link="stats.html" class="gb-subtab">期間集計</a>
                     <button type="button" onclick="showSection('students')" class="gb-subtab gb-subtab-active">生徒一覧</button>
                 </div>
-                <h2 class="text-2xl font-bold text-gray-800">生徒一覧<a href="qa.html?q=%E7%94%9F%E5%BE%92" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
+                <div class="flex flex-wrap items-center gap-3">
+                <h2 class="text-2xl font-bold text-gray-800">生徒一覧<a href="qa.html?q=%E7%94%9F%E5%BE%92" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
+                <input type="search" id="student-search" placeholder="名前・出席番号・所属で検索" aria-label="生徒を検索" class="border rounded-lg px-3 py-2 text-sm flex-grow min-w-[12rem] bg-white" oninput="renderStudentRows()">
+                </div>
                 <div class="bg-white rounded-xl shadow border overflow-hidden">
                     <div class="overflow-x-auto">
-                    <table class="w-full min-w-[560px] text-sm">
+                    <table class="gb-sticky-actions w-full min-w-[560px] text-sm">
                         <thead class="bg-gray-100">
                             <tr>
                                 <th class="p-3 text-center w-16">番号</th>
@@ -328,12 +362,14 @@
                     <button type="button" onclick="showSection('announce')" class="gb-subtab gb-subtab-active">お知らせ</button>
                     <button type="button" onclick="showSection('surveys')" class="gb-subtab">アンケート</button>
                 </div>
-                <h2 class="text-2xl font-bold text-gray-800">お知らせ配信<a href="qa.html?q=%E3%81%8A%E7%9F%A5%E3%82%89%E3%81%9B" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
+                <h2 class="text-2xl font-bold text-gray-800">お知らせ配信<a href="qa.html?q=%E3%81%8A%E7%9F%A5%E3%82%89%E3%81%9B" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
                 <p class="text-xs text-gray-500">使い分け: お知らせ＝通常の連絡／緊急連絡＝確認するまで大きく表示／GAKU-Talkのお知らせ送信＝チャット内での連絡。</p>
+                <input type="search" id="announce-search" placeholder="お知らせを検索（過去の分も探せます）" aria-label="お知らせを検索" class="border rounded-lg px-3 py-2 text-sm w-full bg-white" oninput="renderAnnouncements()">
                 <div class="space-y-4" id="announce-history"></div>
                 <details class="gb-fold bg-white rounded-xl shadow border px-6 py-2">
                     <summary>＋ お知らせを作成</summary>
                     <div class="pb-4">
+                    <p class="text-sm font-bold text-indigo-700 mb-2" data-recipient-label>宛先：読み込み中…</p>
                     <input type="text" maxlength="200" id="announce-title" placeholder="件名" class="w-full border p-2 rounded mb-2 font-bold">
                     <div class="relative">
                         <textarea maxlength="10000" id="announce-body" placeholder="本文" class="w-full border p-2 rounded mb-2 h-32"></textarea>
@@ -353,7 +389,7 @@
             <section id="section-schedule" class="hidden space-y-6">
                 <h2 class="text-2xl font-bold text-gray-800">時間割・行事</h2>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <a href="timetable.html" class="bg-white p-6 rounded-xl shadow-sm border border-gray-100 hover:shadow-md transition block">
+                    <a href="timetable.html" data-class-link="timetable.html" class="bg-white p-6 rounded-xl shadow-sm border border-gray-100 hover:shadow-md transition block">
                         <h3 class="font-bold text-lg mb-2 text-indigo-600"><i class="fa-solid fa-calendar-days"></i> 時間割</h3>
                         <p class="text-sm text-gray-500">クラス時間割の確認・その日だけの変更</p>
                     </a>
@@ -371,6 +407,7 @@
         <!-- Assignment Modal -->
         <div id="assign-modal" class="bg-white p-6 rounded-xl shadow-xl w-full max-w-md hidden">
             <h3 class="font-bold text-xl mb-4">新規課題の作成</h3>
+            <p class="text-sm font-bold text-indigo-700 mb-3" data-recipient-label>宛先：読み込み中…</p>
             <div class="space-y-4">
                 <input type="text" maxlength="200" id="new-assign-title" placeholder="課題名" class="w-full border p-2 rounded">
                 <textarea maxlength="5000" id="new-assign-desc" placeholder="説明・指示" class="w-full border p-2 rounded h-24"></textarea>
@@ -393,6 +430,7 @@
         <!-- Survey Modal -->
         <div id="survey-modal" class="bg-white p-6 rounded-xl shadow-xl w-full max-w-md hidden">
             <h3 class="font-bold text-xl mb-4">新規アンケートの作成</h3>
+            <p class="text-sm font-bold text-indigo-700 mb-3" data-recipient-label>宛先：読み込み中…</p>
             <div class="space-y-4">
                 <input type="text" maxlength="200" id="new-survey-title" placeholder="アンケートタイトル" class="w-full border p-2 rounded">
                 <textarea maxlength="2000" id="new-survey-desc" placeholder="説明" class="w-full border p-2 rounded h-20"></textarea>
@@ -421,8 +459,9 @@
         </div>
     </div>
 
-    <script src="js/dialog.js"></script>
-    <script src="js/teacher-dashboard.js?v=20261221"></script>
+    <script src="js/dialog.js?v=20261221b"></script>
+    <script src="js/common-ui.js?v=20261221b"></script>
+    <script src="js/teacher-dashboard.js?v=20261221b"></script>
     <script>
         async function openClassStudentPreview() {
             if(!currentClassId) return showDialog("クラスが選択されていません");
@@ -440,10 +479,12 @@
             document.querySelectorAll('#modal-overlay > div').forEach(el => el.classList.add('hidden'));
         }
         function showAssignmentCreateModal() {
+            if (typeof updateRecipientDisplays === 'function') updateRecipientDisplays();
             document.getElementById('modal-overlay').classList.remove('hidden');
             document.getElementById('assign-modal').classList.remove('hidden');
         }
         function showSurveyCreateModal() {
+            if (typeof updateRecipientDisplays === 'function') updateRecipientDisplays();
             document.getElementById('modal-overlay').classList.remove('hidden');
             document.getElementById('survey-modal').classList.remove('hidden');
         }

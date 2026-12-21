@@ -6,16 +6,17 @@
     <title>監査ログ | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20261221">
-    <script src="js/display-settings.js"></script>
-    <script src="js/dialog.js"></script>
-    <script src="js/escape.js"></script>
-    <script src="js/firebase-ready.js"></script>
-    <script src="js/firebase-config.js"></script>
-    <script src="js/field-crypto.js?v=20261221"></script>
-    <script type="module" src="js/firebase-init.js?v=20261221" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js"></script>
-    <script src="js/admin-utils.js"></script>
+    <link rel="stylesheet" href="css/common.css?v=20261221b">
+    <script src="js/display-settings.js?v=20261221b"></script>
+    <script src="js/dialog.js?v=20261221b"></script>
+    <script src="js/common-ui.js?v=20261221b"></script>
+    <script src="js/escape.js?v=20261221b"></script>
+    <script src="js/firebase-ready.js?v=20261221b"></script>
+    <script src="js/firebase-config.js?v=20261221b"></script>
+    <script src="js/field-crypto.js?v=20261221b"></script>
+    <script type="module" src="js/firebase-init.js?v=20261221b" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/auth.js?v=20261221b"></script>
+    <script src="js/admin-utils.js?v=20261221b"></script>
 </head>
 <body class="bg-gray-50 min-h-screen text-gray-800">
 
@@ -51,7 +52,12 @@
                     </select>
                     <button type="button" id="audit-run-btn" onclick="auditRun()" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-700">表示する</button>
                 </div>
-                <p class="text-xs text-gray-400">管理操作（ユーザー削除・招待・作成/改名/削除・AI設定・パスワードリセット・年度更新など）の記録です。表示できるのは自分の管理範囲分だけです。期間は最大1年まで、表示は新しい順に最大500件です。</p>
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-sm font-bold text-gray-700 mr-1">検索</span>
+                    <input type="search" id="audit-search" placeholder="対象の名前・メールアドレス・実行者・詳細で検索" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none flex-grow" oninput="auditRender()">
+                    <span id="audit-search-count" class="text-xs text-gray-500"></span>
+                </div>
+                <p class="text-xs text-gray-400">管理操作（ユーザー削除・招待・作成/改名/削除・AI設定・パスワードリセット・年度更新など）の記録です。表示できるのは自分の管理範囲分だけです。期間は最大1年まで、表示は新しい順に最大500件です。検索と操作の絞り込みは、表示中の最大500件の中だけが対象で、全期間の検索ではありません。見つからない場合は期間を変えて「表示する」を押し直してください。</p>
 
                 <div id="audit-status" class="text-sm text-gray-400">期間を選んで「表示する」を押してください。</div>
 
@@ -78,6 +84,6 @@
         <div id="empty" class="hidden text-center text-gray-500 py-10">監査ログを表示できません。</div>
     </main>
 
-    <script src="js/audit-log.js"></script>
+    <script src="js/audit-log.js?v=20261221b"></script>
 </body>
 </html>

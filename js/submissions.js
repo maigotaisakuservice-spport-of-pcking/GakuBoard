@@ -12,6 +12,19 @@ let subAssignments = [];    // { id, title, dueDate, createdAt }
 let subRows = [];           // 表示用に組み立てた行 { number, name, submitted, submittedAt, late, extra }
 let subCurrentAssignment = null;
 
+
+// 最後に選択したクラス (先生ダッシュボードと共通キー。本人分のみ・
+// ログアウト時に js/auth.js が gb-last-class: を消去する)。
+// 採用時は必ず読み込み済みクラス一覧に含まれるか確認する。
+function subSavedClassId() {
+    if (!subUser || !subUser.uid) return null;
+    try { return localStorage.getItem('gb-last-class:' + subUser.uid); } catch (e) { return null; }
+}
+function subSaveClassId(classId) {
+    if (!subUser || !subUser.uid || !classId) return;
+    try { localStorage.setItem('gb-last-class:' + subUser.uid, classId); } catch (e) { /* 保存できなくても表示は続ける */ }
+}
+
 window.__firebaseReady.then(() => {
     auth.onAuthStateChanged(async user => {
         if (!user) { window.location.href = 'login.html'; return; }
@@ -63,7 +76,10 @@ window.__firebaseReady.then(() => {
         document.getElementById('sub-filter-unsubmitted').onchange = () => subRender();
 
         const paramClassId = new URLSearchParams(window.location.search).get('classId');
-        const initial = (paramClassId && subClasses.some(c => c.id === paramClassId)) ? paramClassId : subClasses[0].id;
+        const savedClassId = subSavedClassId();
+        const initial = (paramClassId && subClasses.some(c => c.id === paramClassId)) ? paramClassId
+            : (savedClassId && subClasses.some(c => c.id === savedClassId)) ? savedClassId
+            : subClasses[0].id;
         select.value = initial;
         await subSelectClass(initial);
         const paramAssignId = new URLSearchParams(window.location.search).get('assignmentId');
@@ -95,6 +111,7 @@ function subCurrentClass() {
 
 async function subSelectClass(classId) {
     subClassId = classId;
+    subSaveClassId(classId);
     subAssignments = [];
     subRows = [];
     subCurrentAssignment = null;

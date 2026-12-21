@@ -11,8 +11,8 @@
     Firestore の users/{uid} 文書を削除する。毎日の記録 (daily_records) の
     削除はベストエフォートで、権限が無い場合 (一覧・削除がルールで許可され
     ていない。記録に tenantId が無い) は黙って飛ばし、エラーを表示しない。
-    Firebase Authentication のログインアカウント自体はブラウザからは他人のものを削除できないため、
-    無効化/削除は Firebase Console で別途必要である旨を結果メッセージと画面注記で明示する。
+    ログイン用アカウントはプロフィール削除後、自動巡回で削除される対象になる旨を
+    結果メッセージと画面注記で明示する (UX第3波で個別削除も全データ削除に統一)。
     あわせて js/escape.js を読み込み、一覧表示の innerHTML 埋め込みを escapeHtml でエスケープする。
   - 既存機能 (学校作成・学校一覧・テナントアプリ管理・AI/GAKU-Talk トグル) への変更はない。
 -->
@@ -23,20 +23,21 @@
     <title>テナント管理 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20261221">
-    <script src="js/display-settings.js"></script>
-    <script src="js/dialog.js"></script>
-    <script src="js/firebase-ready.js"></script>
-    <script src="js/firebase-config.js"></script>
-    <script src="js/field-crypto.js?v=20261221"></script>
-    <script type="module" src="js/firebase-init.js?v=20261221" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/escape.js"></script>
-    <script src="js/auth.js"></script>
-    <script src="js/admin-mfa.js?v=20261221"></script>
-    <script src="js/admin-utils.js"></script>
-    <script src="js/ai-service.js"></script>
-    <script src="js/qa-data.js"></script>
-    <script src="js/support-ticket.js"></script>
+    <link rel="stylesheet" href="css/common.css?v=20261221b">
+    <script src="js/display-settings.js?v=20261221b"></script>
+    <script src="js/dialog.js?v=20261221b"></script>
+    <script src="js/common-ui.js?v=20261221b"></script>
+    <script src="js/firebase-ready.js?v=20261221b"></script>
+    <script src="js/firebase-config.js?v=20261221b"></script>
+    <script src="js/field-crypto.js?v=20261221b"></script>
+    <script type="module" src="js/firebase-init.js?v=20261221b" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/escape.js?v=20261221b"></script>
+    <script src="js/auth.js?v=20261221b"></script>
+    <script src="js/admin-mfa.js?v=20261221b"></script>
+    <script src="js/admin-utils.js?v=20261221b"></script>
+    <script src="js/ai-service.js?v=20261221b"></script>
+    <script src="js/qa-data.js?v=20261221b"></script>
+    <script src="js/support-ticket.js?v=20261221b"></script>
 </head>
 <body class="bg-gray-100 min-h-screen">
     <nav class="gb-header bg-indigo-800 text-white p-4 flex justify-between items-center">
@@ -52,6 +53,17 @@
             <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
         </div>
     </nav>
+    <!-- 対象バー (UX第2波): 現在地・対象を常時表示し、対象変更と戻るを置く -->
+    <div id="gb-target-bar" class="sticky top-0 z-40 bg-white border-b border-gray-300 shadow-sm">
+        <div class="container mx-auto px-8 py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+            <span class="text-gray-500">現在地: <strong id="gb-target-location" class="text-gray-800">学校</strong></span>
+            <span class="text-gray-500">対象: <strong id="gb-target-name" class="text-gray-800">読み込み中...</strong></span>
+            <span class="ml-auto flex gap-2">
+                <button type="button" id="gb-target-change" class="border border-indigo-600 text-indigo-700 px-3 py-1 rounded font-bold hover:bg-indigo-50">対象を変更</button>
+                <button type="button" id="gb-target-back" class="border border-gray-400 text-gray-700 px-3 py-1 rounded font-bold hover:bg-gray-100">← 戻る</button>
+            </span>
+        </div>
+    </div>
 
     <!-- Preview Modal -->
     <div id="preview-modal" class="fixed inset-0 bg-gray-900 bg-opacity-90 hidden flex items-center justify-center z-50">
@@ -67,7 +79,7 @@
     <div class="container mx-auto p-8">
 
         <!-- Tabs -->
-        <div class="flex border-b border-gray-300 mb-6">
+        <div class="gb-admin-tabs flex border-b border-gray-300 mb-6">
             <button onclick="switchTab('school')" id="tab-school" class="px-6 py-2 bg-white border-t border-l border-r rounded-t text-indigo-700 font-bold">学校管理</button>
             <button onclick="switchTab('portal')" id="tab-portal" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white">テナントアプリ管理</button>
         </div>
@@ -75,7 +87,10 @@
         <!-- TAB: SCHOOL MANAGEMENT -->
         <div id="content-school">
             <div id="tenant-info" class="mb-8 p-4 bg-white rounded shadow flex justify-between items-center">
-                <h2 class="text-xl font-bold text-gray-800">読み込み中...</h2>
+                <div>
+                    <h2 class="text-xl font-bold text-gray-800">読み込み中...</h2>
+                    <p id="tenant-overview" class="text-sm text-gray-600 mt-1">概況を読み込み中...</p>
+                </div>
 
                 <div class="flex gap-2">
                     <!-- AI Toggle for Tenant Admin -->
@@ -88,6 +103,7 @@
                     <div id="gakutalk-toggle-container" class="flex items-center bg-gray-50 px-4 py-2 rounded border">
                         <span class="font-bold text-gray-700 mr-3">GAKU-Talk:</span>
                         <button id="btn-gakutalk-toggle" onclick="toggleGakuTalk()" class="bg-gray-400 text-white px-3 py-1 rounded text-sm font-bold">OFF</button>
+                        <span id="gakutalk-state-note" class="text-sm font-bold text-gray-500 ml-3">状態を確認中...</span>
                     </div>
                 </div>
             </div>
@@ -171,7 +187,7 @@
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h3 class="text-lg font-bold mb-4">学校一覧 & 設定</h3>
                 <div class="overflow-x-auto">
-                    <table class="min-w-full leading-normal">
+                    <table class="gb-sticky-actions min-w-full leading-normal">
                         <thead>
                             <tr>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">学校名</th>
@@ -195,27 +211,36 @@
                 </div>
                 <p class="text-sm text-gray-500 mb-4">「パスワードリセット」を押すと、そのユーザー宛にパスワード再設定メールが送信されます。再設定は本人がメール内のリンクから行います (管理者がパスワードを直接決めることはできません)。</p>
                 <div class="flex flex-wrap items-center gap-2 mb-3">
-                    <input type="search" id="tenant-user-search" placeholder="名前・メールで検索" class="border p-2 rounded text-sm flex-grow" oninput="applyTenantUserFilter()">
-                    <select id="tenant-user-role-filter" class="border p-2 rounded text-sm" onchange="applyTenantUserFilter()">
+                    <input type="search" id="tenant-user-search" placeholder="名前・メールアドレスで検索" class="border p-2 rounded text-sm flex-grow" oninput="applyTenantUserFilter()">
+                    <select id="tenant-user-school-filter" class="border p-2 rounded text-sm" onchange="loadTenantUsers()" title="学校で絞り込み（読み直します）">
+                        <option value="">すべての学校</option>
+                    </select>
+                    <select id="tenant-user-role-filter" class="border p-2 rounded text-sm" onchange="loadTenantUsers()" title="役割で絞り込み（読み直します）">
                         <option value="">すべての役割</option>
                         <option value="student">生徒</option>
                         <option value="teacher">先生</option>
                         <option value="school_admin">学校管理者</option>
                         <option value="tenant_admin">テナント管理者</option>
-                        <option value="super_admin">スーパー管理者</option>
+                    </select>
+                    <select id="tenant-user-status-filter" class="border p-2 rounded text-sm" onchange="applyTenantUserFilter()" title="利用状態で絞り込み">
+                        <option value="">すべての状態</option>
+                        <option value="active">利用中</option>
+                        <option value="suspended">利用停止中</option>
                     </select>
                     <span id="tenant-user-filter-count" class="text-xs text-gray-500"></span>
                 </div>
-                <p id="tenant-user-filter-empty" class="hidden text-sm text-gray-500 py-2">検索・絞り込みに一致するユーザーはいません</p>
-                <p class="text-sm text-red-600 mb-4">「削除」は Firestore 上のユーザーデータ (プロフィール文書と毎日の記録) を削除します。Firebase Authentication のログインアカウント自体はブラウザから他のユーザーのものを削除できないため、ログインを止めるには Firebase Console でそのアカウントを無効化/削除してください。</p>
+                <p class="text-xs text-gray-500 mb-2">条件に合うユーザーを最大200件まで表示します。学校・役割で絞り込むと、その条件で読み直します。名前・メールアドレスの検索と状態の絞り込みは、表示中の最大200件の中だけが対象で、全件検索ではありません。</p>
+                <p id="tenant-user-filter-empty" class="hidden text-sm text-gray-500 py-2">表示中のユーザーの中に、検索・絞り込みに一致する人はいません（表示上限の外にいる可能性もあります。学校・役割で絞り込んでください）</p>
+                <p class="text-sm text-gray-600 mb-4">「利用停止」はデータを残したままログインだけを止め、いつでも解除できます。「完全削除」はプロフィールと記録・提出物・発言などの関連データをすべて消し、元に戻せません（ログイン用アカウントは自動巡回で削除される対象になります）。</p>
                 <div class="overflow-x-auto">
-                    <table class="min-w-full leading-normal">
+                    <table class="gb-sticky-actions min-w-full leading-normal">
                         <thead>
                             <tr>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">名前</th>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">メールアドレス</th>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">役割</th>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">学校</th>
+                                <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">状態</th>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">作成日時</th>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">操作</th>
                             </tr>
@@ -492,11 +517,149 @@
                 loadTenantInfo();
                 loadSchools();
                 loadTenantUsers();
+                loadTenantOverview();
             } else {
                 window.location.href = 'login.html';
             }
         });
         });
+
+        // 作成完了時のパスワード表示: この画面で一度だけ表示し、コピーできる。
+        function showCreatedPasswordOnce(title, email, pass) {
+            return new Promise(resolve => {
+                const overlay = document.createElement('div');
+                overlay.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;');
+                const box = document.createElement('div');
+                box.setAttribute('role', 'dialog');
+                box.setAttribute('aria-modal', 'true');
+                box.setAttribute('style', 'background:#fff;color:#1f2937;border-radius:0.75rem;box-shadow:0 20px 40px rgba(0,0,0,0.25);width:100%;max-width:28rem;padding:1.5rem;font-family:sans-serif;');
+                const h = document.createElement('div');
+                h.setAttribute('style', 'font-weight:bold;font-size:1.125rem;margin-bottom:0.75rem;');
+                h.textContent = title;
+                const note = document.createElement('p');
+                note.setAttribute('style', 'font-size:0.875rem;margin-bottom:0.75rem;');
+                note.textContent = 'ログイン情報はこの画面で一度だけ表示します。閉じると再表示できないので、本人へ安全な方法で伝えてください。';
+                const mkRow = (label, value) => {
+                    const wrap = document.createElement('div');
+                    wrap.setAttribute('style', 'margin-bottom:0.75rem;');
+                    const lab = document.createElement('div');
+                    lab.setAttribute('style', 'font-size:0.75rem;font-weight:bold;color:#4b5563;');
+                    lab.textContent = label;
+                    const row = document.createElement('div');
+                    row.setAttribute('style', 'display:flex;gap:0.5rem;align-items:center;');
+                    const input = document.createElement('input');
+                    input.type = 'text';
+                    input.readOnly = true;
+                    input.value = value;
+                    input.setAttribute('style', 'flex:1;border:1px solid #d1d5db;border-radius:0.375rem;padding:0.5rem;font-family:monospace;font-size:0.875rem;');
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.textContent = 'コピー';
+                    btn.setAttribute('style', 'border:1px solid #4f46e5;color:#4338ca;border-radius:0.375rem;padding:0.5rem 0.75rem;font-weight:bold;background:#fff;');
+                    btn.addEventListener('click', async () => {
+                        try {
+                            await navigator.clipboard.writeText(value);
+                            btn.textContent = 'コピーしました';
+                        } catch (e) {
+                            input.select();
+                            btn.textContent = '選択しました（手動でコピー）';
+                        }
+                    });
+                    row.appendChild(input);
+                    row.appendChild(btn);
+                    wrap.appendChild(lab);
+                    wrap.appendChild(row);
+                    return wrap;
+                };
+                const closeBtn = document.createElement('button');
+                closeBtn.type = 'button';
+                closeBtn.textContent = '閉じる（再表示できません）';
+                closeBtn.setAttribute('style', 'background:#4f46e5;color:#fff;border-radius:0.375rem;padding:0.5rem 1rem;font-weight:bold;width:100%;margin-top:0.5rem;');
+                const close = () => { overlay.remove(); resolve(); };
+                closeBtn.addEventListener('click', close);
+                // 一度だけ表示のため、背景クリックでは閉じない (閉じるボタンでのみ閉じる)
+                box.appendChild(h);
+                box.appendChild(note);
+                box.appendChild(mkRow('メールアドレス', email));
+                box.appendChild(mkRow('パスワード', pass));
+                box.appendChild(closeBtn);
+                overlay.appendChild(box);
+                document.body.appendChild(overlay);
+                closeBtn.focus();
+            });
+        }
+
+        function normalizeNameForDup(name) {
+            return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+        }
+
+        function accountCreateFailureHint(e) {
+            const code = (e && e.code) || '';
+            const msg = (e && e.message) || String(e || '');
+            if (code === 'auth/email-already-in-use' || /already-in-use|already in use/i.test(msg)) {
+                return 'このメールアドレスのアカウントが既にあります。作り直す前に、ユーザー一覧で既存アカウントを確認してください。本人がパスワードを忘れている場合は、ユーザー一覧の「パスワードリセット」から再設定メールを送れます。';
+            }
+            if (code === 'auth/weak-password' || /weak-password/i.test(msg)) {
+                return 'パスワードが短すぎます。6文字以上で入力し直してください。';
+            }
+            if (code === 'auth/invalid-email' || /invalid-email/i.test(msg)) {
+                return 'メールアドレスの形式を確認して、入力し直してください。';
+            }
+            return '入力内容はそのまま残してあります。通信環境を確認して、もう一度お試しください。';
+        }
+
+        // テナント概況: 学校数・管理者未設定校・招待中件数を1行で示す。
+        // 読み取りは初期表示と作成・削除などの節目だけ (常時監視しない)。
+        // 招待件数は集計クエリが使えればそれを使い、無ければ上限付きで数える。
+        let tenantOverviewLoadGen = 0;
+        async function loadTenantOverview() {
+            const el = document.getElementById('tenant-overview');
+            if (!el || !currentTenantId) return;
+            const gen = ++tenantOverviewLoadGen;
+            try {
+                const [schoolSnap, adminSnap] = await Promise.all([
+                    db.collection('schools').where('tenantId', '==', currentTenantId).get(),
+                    db.collection('users').where('tenantId', '==', currentTenantId)
+                        .where('role', '==', 'school_admin').limit(500).get()
+                ]);
+                let inviteText;
+                try {
+                    const inviteQuery = db.collection('whitelist').where('tenantId', '==', currentTenantId);
+                    if (typeof inviteQuery.count === 'function') {
+                        const countSnap = await inviteQuery.count().get();
+                        inviteText = '招待中 ' + countSnap.data().count + '件';
+                    } else {
+                        throw new Error('count unsupported');
+                    }
+                } catch (e) {
+                    const inviteSnap = await db.collection('whitelist')
+                        .where('tenantId', '==', currentTenantId).limit(501).get();
+                    inviteText = inviteSnap.size > 500 ? '招待中 500件以上' : '招待中 ' + inviteSnap.size + '件';
+                }
+                if (gen !== tenantOverviewLoadGen) return;
+                const adminSchoolIds = new Set();
+                adminSnap.forEach(d => { if (d.data().schoolId) adminSchoolIds.add(d.data().schoolId); });
+                const noAdminNames = [];
+                schoolSnap.forEach(d => {
+                    if (!adminSchoolIds.has(d.id)) noAdminNames.push(d.data().name || d.id);
+                });
+                let text = '学校 ' + schoolSnap.size + '校';
+                if (noAdminNames.length) {
+                    const shown = noAdminNames.slice(0, 5).join('、');
+                    text += '（管理者未設定 ' + noAdminNames.length + '校: ' + shown +
+                        (noAdminNames.length > 5 ? ' ほか' + (noAdminNames.length - 5) + '校' : '') + '）';
+                } else if (schoolSnap.size) {
+                    text += '（管理者未設定なし）';
+                }
+                if (adminSnap.size >= 500) text += ' ※管理者が多いため未設定判定は先頭500人分です';
+                text += ' ・ ' + inviteText + '（期限切れの招待を含む）';
+                el.textContent = text;
+                el.className = 'text-sm mt-1 ' + (noAdminNames.length ? 'text-red-600 font-bold' : 'text-gray-600');
+            } catch (e) {
+                console.error('Tenant overview load error:', e);
+                if (gen === tenantOverviewLoadGen) el.textContent = '概況を読み込めませんでした';
+            }
+        }
 
         // パスワード欄は type=password が既定。「表示」チェック時のみ一時的に平文表示する
         // (自動生成したパスワードを本人へ伝える必要があるため)。
@@ -530,22 +693,36 @@
 
         function renderExistingSchoolSelect() {
             const select = document.getElementById('existing-school-select');
-            if (!select) return;
-            const prev = select.value;
-            select.innerHTML = '<option value="">学校を選択してください</option>';
-            schoolListCache.forEach(s => {
-                const opt = document.createElement('option');
-                opt.value = s.id;
-                opt.textContent = s.name || s.id;
-                select.appendChild(opt);
-            });
-            if (prev) select.value = prev;
+            if (select) {
+                const prev = select.value;
+                select.innerHTML = '<option value="">学校を選択してください</option>';
+                schoolListCache.forEach(s => {
+                    const opt = document.createElement('option');
+                    opt.value = s.id;
+                    opt.textContent = s.name || s.id;
+                    select.appendChild(opt);
+                });
+                if (prev) select.value = prev;
+            }
+            // ユーザー一覧の学校絞り込みも同じ一覧から作る
+            const filter = document.getElementById('tenant-user-school-filter');
+            if (filter) {
+                const prevFilter = filter.value;
+                filter.innerHTML = '<option value="">すべての学校</option>';
+                schoolListCache.forEach(s => {
+                    const opt = document.createElement('option');
+                    opt.value = s.id;
+                    opt.textContent = s.name || s.id;
+                    filter.appendChild(opt);
+                });
+                if (prevFilter) filter.value = prevFilter;
+            }
         }
 
         async function addSchoolAdminToExistingSchool() {
             const schoolId = document.getElementById('existing-school-select').value;
-            const adminName = document.getElementById('existing-admin-name').value;
-            const adminEmail = document.getElementById('existing-admin-email').value;
+            const adminName = document.getElementById('existing-admin-name').value.trim();
+            const adminEmail = document.getElementById('existing-admin-email').value.trim();
             const adminPass = document.getElementById('existing-admin-password').value;
 
             if (!schoolId || !adminName || !adminEmail || !adminPass) return await showDialog('全ての項目を入力してください');
@@ -556,14 +733,16 @@
                     tenantId: currentTenantId, schoolId: schoolId
                 });
 
-                await showDialog(`管理者を追加しました: ${adminEmail}`);
+                await showCreatedPasswordOnce('学校管理者を追加しました', adminEmail, adminPass);
                 document.getElementById('existing-admin-name').value = '';
                 document.getElementById('existing-admin-email').value = '';
                 document.getElementById('existing-admin-password').value = '';
                 document.getElementById('existing-auto-generate-pass').checked = false;
                 loadTenantUsers();
+                loadTenantOverview();
             } catch (e) {
-                await showDialog('追加失敗: ' + e.message);
+                console.error(e);
+                await showDialog('学校管理者を追加できませんでした。学校自体はそのまま残っています。\n\n' + accountCreateFailureHint(e), { detail: e });
             }
         }
 
@@ -612,12 +791,15 @@
 
         function updateGakuTalkToggleUI(isOn) {
             const btn = document.getElementById('btn-gakutalk-toggle');
+            const note = document.getElementById('gakutalk-state-note');
             if(isOn) {
                 btn.textContent = "ON";
                 btn.className = "bg-green-600 text-white px-3 py-1 rounded text-sm font-bold hover:bg-green-700";
+                if (note) { note.textContent = '現在ON: このテナントの生徒・先生がチャットを使えます'; note.className = 'text-sm font-bold text-green-700 ml-3'; }
             } else {
                 btn.textContent = "OFF";
                 btn.className = "bg-gray-400 text-white px-3 py-1 rounded text-sm font-bold hover:bg-gray-500";
+                if (note) { note.textContent = '現在OFF: このテナントの生徒・先生はチャットを使えません'; note.className = 'text-sm font-bold text-red-600 ml-3'; }
             }
         }
 
@@ -625,6 +807,11 @@
             const btn = document.getElementById('btn-gakutalk-toggle');
             const currentState = btn.textContent === "ON";
             const newState = !currentState;
+            // 影響範囲入りの確認 (UX第2波)
+            const talkMsg = newState
+                ? 'GAKU-TalkをONにしますか？\n\n影響範囲: このテナントの全学校の生徒・先生が、クラス・部活動のチャットとDMを使えるようになります。生徒同士のDMは、学校ごとの「生徒同士のDM」設定でも制御できます。'
+                : 'GAKU-TalkをOFFにしますか？\n\n影響範囲: このテナントの全学校の生徒・先生が、チャットを使えなくなります（画面に表示されなくなります）。過去のメッセージは消えず、ONに戻すと再び見られます。';
+            if (!await showConfirm(talkMsg, { title: 'GAKU-Talk設定の確認', okText: newState ? 'ONにする' : 'OFFにする' })) return;
 
             try {
                 await db.collection('tenants').doc(currentTenantId).set({
@@ -712,13 +899,13 @@
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm flex gap-2">
                         <button data-gb-action="renameSchool" data-gb-arg="${escapeHtml(doc.id)}" class="bg-gray-500 text-white px-3 py-1 rounded text-xs hover:opacity-80">名前変更</button>
                         <button data-gb-action="toggleDailyRecord" data-gb-arg="${escapeHtml(doc.id)}" data-gb-arg2="${!isDailyRecordEnabled}" data-gb-arg2-type="boolean" class="${toggleBtnColor} text-white px-3 py-1 rounded text-xs hover:opacity-80">${toggleBtnText}</button>
-                        <button data-gb-action="deleteSchoolFull" data-gb-arg="${escapeHtml(doc.id)}" class="bg-red-500 text-white px-3 py-1 rounded text-xs hover:bg-red-600">削除</button>
+                        <button data-gb-action="deleteSchoolFull" data-gb-arg="${escapeHtml(doc.id)}" class="bg-red-500 text-white px-3 py-1 rounded text-xs hover:bg-red-600">完全削除</button>
                     </td>
                 `;
                 list.appendChild(tr);
             });
             if (snap.empty) {
-                list.innerHTML = '<tr><td colspan="6" class="gb-empty px-5 py-5 text-center text-gray-500">学校がありません</td></tr>';
+                list.innerHTML = '<tr><td colspan="6" class="gb-empty px-5 py-5 text-center text-gray-500">学校がありません。「新規学校作成」から学校を作成してください。</td></tr>';
             }
           } catch (e) {
             console.error('School list load error:', e);
@@ -746,31 +933,32 @@
         // (初期化と「更新」ボタンの同時実行などで、同一人物が2行に見えるのを防ぐ)
         let tenantUsersLoadGen = 0;
 
-        // ユーザー一覧の検索・役割絞り込み (取得済み行だけ対象、追加読み取りなし)
+        // ユーザー一覧の検索・状態絞り込み (取得済み最大200件だけ対象、追加読み取りなし。
+        // 学校・役割の絞り込みは loadTenantUsers() で条件付きで読み直す)
         function applyTenantUserFilter() {
             const input = document.getElementById('tenant-user-search');
-            const roleSel = document.getElementById('tenant-user-role-filter');
+            const statusSel = document.getElementById('tenant-user-status-filter');
             const q = input ? input.value.trim().toLowerCase() : '';
-            const role = roleSel ? roleSel.value : '';
+            const status = statusSel ? statusSel.value : '';
             let shown = 0, total = 0;
             document.querySelectorAll('#tenant-users-list tr').forEach(row => {
                 if (!row.dataset.search) return;
                 total++;
-                const hit = (!q || row.dataset.search.indexOf(q) >= 0) && (!role || row.dataset.role === role);
+                const hit = (!q || row.dataset.search.indexOf(q) >= 0) && (!status || row.dataset.status === status);
                 row.style.display = hit ? '' : 'none';
                 if (hit) shown++;
             });
             const empty = document.getElementById('tenant-user-filter-empty');
-            if (empty) empty.classList.toggle('hidden', !((q || role) && total && !shown));
+            if (empty) empty.classList.toggle('hidden', !((q || status) && total && !shown));
             const count = document.getElementById('tenant-user-filter-count');
-            if (count) count.textContent = (q || role) ? (shown + ' / ' + total + ' 件') : '';
+            if (count) count.textContent = (q || status) ? (shown + ' / ' + total + ' 件') : '';
         }
 
         async function loadTenantUsers() {
             const tbody = document.getElementById('tenant-users-list');
             if (!tbody) return;
             const gen = ++tenantUsersLoadGen;
-            tbody.innerHTML = '<tr><td colspan="6" class="gb-loading px-5 py-5 text-center text-gray-500">読み込み中...</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="gb-loading px-5 py-5 text-center text-gray-500">読み込み中...</td></tr>';
             try {
                 // 学校名の対応表を作る (失敗しても一覧自体は表示する)
                 const schoolNameMap = {};
@@ -781,17 +969,21 @@
                     console.error('School name map load error:', e);
                 }
 
-                const snap = await db.collection('users')
-                    .where('tenantId', '==', currentTenantId)
-                    .limit(200)
-                    .get();
+                // 学校・役割は条件付きで読み直す (上限200件の外にいる人も絞り込めば見つかる)。
+                // 等値条件のみのため複合インデックスは不要。
+                const schoolFilter = document.getElementById('tenant-user-school-filter');
+                const roleFilter = document.getElementById('tenant-user-role-filter');
+                let userQuery = db.collection('users').where('tenantId', '==', currentTenantId);
+                if (schoolFilter && schoolFilter.value) userQuery = userQuery.where('schoolId', '==', schoolFilter.value);
+                if (roleFilter && roleFilter.value) userQuery = userQuery.where('role', '==', roleFilter.value);
+                const snap = await userQuery.limit(200).get();
 
                 // 古い読み込みの結果は描画しない (二重描画防止)
                 if (gen !== tenantUsersLoadGen) return;
 
                 tbody.innerHTML = '';
                 if (snap.empty) {
-                    tbody.innerHTML = '<tr><td colspan="6" class="gb-empty px-5 py-5 text-center text-gray-500">ユーザーがいません</td></tr>';
+                    tbody.innerHTML = '<tr><td colspan="7" class="gb-empty px-5 py-5 text-center text-gray-500">条件に合うユーザーがいません</td></tr>';
                     return;
                 }
 
@@ -807,15 +999,31 @@
                 });
 
                 users.forEach(({ id, data }) => {
-                    tenantUsersCache[id] = { name: data.name || data.displayName || '', email: data.email || '' };
+                    tenantUsersCache[id] = {
+                        name: data.name || data.displayName || '', email: data.email || '',
+                        role: data.role || '', schoolId: data.schoolId || null,
+                        suspended: data.suspended === true
+                    };
                     const schoolName = data.schoolId ? (schoolNameMap[data.schoolId] || data.schoolId) : '-';
                     // 同じ名前・同じメールアドレスのアカウントが複数ある場合 (作り直し等) に
                     // 行を見分けられるよう、ユーザーIDと作成日時も表示する。
                     const createdAtText = data.createdAt ? data.createdAt.toDate().toLocaleString('ja-JP') : '-';
 
+                    const isSuspended = data.suspended === true;
+                    const isSelf = auth.currentUser && id === auth.currentUser.uid;
+                    const canSuspend = !isSelf && data.role !== 'super_admin';
+                    const suspendBtn = canSuspend
+                        ? (isSuspended
+                            ? `<button data-gb-action="toggleTenantUserSuspended" data-gb-arg="${escapeHtml(id)}" class="bg-green-600 text-white px-3 py-1 rounded text-xs hover:bg-green-700 ml-2">利用停止を解除</button>`
+                            : `<button data-gb-action="toggleTenantUserSuspended" data-gb-arg="${escapeHtml(id)}" class="bg-yellow-500 text-white px-3 py-1 rounded text-xs hover:bg-yellow-600 ml-2">利用停止</button>`)
+                        : '';
+                    const deleteBtn = (!isSelf && data.role !== 'super_admin')
+                        ? `<button data-gb-action="deleteUser" data-gb-arg="${escapeHtml(id)}" class="bg-red-500 text-white px-3 py-1 rounded text-xs hover:bg-red-600 ml-2">完全削除</button>`
+                        : '';
                     const tr = document.createElement('tr');
                     tr.dataset.search = ((data.name || data.displayName || '') + ' ' + (data.email || '') + ' ' + id).toLowerCase();
                     tr.dataset.role = data.role || '';
+                    tr.dataset.status = isSuspended ? 'suspended' : 'active';
                     tr.innerHTML = `
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                             <p class="text-gray-900 whitespace-no-wrap">${escapeHtml(data.name || data.displayName || '-')}</p>
@@ -831,11 +1039,14 @@
                             <p class="text-gray-600 whitespace-no-wrap">${escapeHtml(schoolName)}</p>
                         </td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
+                            ${isSuspended ? '<span class="bg-yellow-100 text-yellow-800 text-xs font-bold px-2 py-1 rounded">利用停止中</span>' : '<span class="text-gray-500 text-xs">利用中</span>'}
+                        </td>
+                        <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                             <p class="text-gray-600 whitespace-no-wrap">${escapeHtml(createdAtText)}</p>
                         </td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                             <button data-gb-action="sendPasswordResetForUser" data-gb-arg="${escapeHtml(id)}" class="bg-blue-500 text-white px-3 py-1 rounded text-xs hover:bg-blue-600">パスワードリセット</button>
-                            <button data-gb-action="deleteUser" data-gb-arg="${escapeHtml(id)}" class="bg-red-500 text-white px-3 py-1 rounded text-xs hover:bg-red-600 ml-2">削除</button>
+                            ${suspendBtn}${deleteBtn}
                         </td>
                     `;
                     tbody.appendChild(tr);
@@ -843,13 +1054,36 @@
                 if (snap.size >= 200) {
                     // 上限に達した場合は無言で打ち切らず、その旨を表示する
                     const noteTr = document.createElement('tr');
-                    noteTr.innerHTML = '<td colspan="6" class="px-5 py-5 text-center text-xs text-gray-500">表示上限 (200件) に達しています。これより後のユーザーは表示されていません。</td>';
+                    noteTr.innerHTML = '<td colspan="7" class="px-5 py-5 text-center text-xs text-gray-500">表示上限 (200件) に達しています。これより後のユーザーは表示されておらず、検索の対象にもなりません。学校・役割で絞り込んでください。</td>';
                     tbody.appendChild(noteTr);
                 }
                 applyTenantUserFilter();
             } catch (e) {
                 console.error('Tenant user list load error:', e);
-                showLoadError(tbody, 'ユーザー一覧の読み込みに失敗しました', loadTenantUsers, 6);
+                showLoadError(tbody, 'ユーザー一覧の読み込みに失敗しました', loadTenantUsers, 7);
+            }
+        }
+
+        // 個別の利用停止・解除 (CSV一括処理の状態2/1と同じ意味。データは残る)
+        async function toggleTenantUserSuspended(uid) {
+            const target = tenantUsersCache[uid] || {};
+            if (auth.currentUser && uid === auth.currentUser.uid) return await showDialog('自分自身は利用停止にできません');
+            if (target.role === 'super_admin') return await showDialog('スーパー管理者は利用停止にできません');
+            const label = target.name ? `${target.name} (${target.email || ''})` : (target.email || uid);
+            const next = !target.suspended;
+            const msg = next
+                ? `「${label}」を利用停止にしますか？\nデータは残したまま、ログインだけを止めます。いつでも解除できます。`
+                : `「${label}」の利用停止を解除しますか？\n解除すると、再びログインして使えるようになります。`;
+            if (!await showConfirm(msg, { okText: next ? '利用停止にする' : '利用停止を解除する' })) return;
+            try {
+                await db.collection('users').doc(uid).update({ suspended: next });
+                await gbAudit(next ? 'user_suspend' : 'user_activate', 'user', uid, target.name || '', target.email || '',
+                    { schoolId: target.schoolId || null, tenantId: currentTenantId });
+                await showDialog(next ? `利用停止にしました: ${label}` : `利用停止を解除しました: ${label}`);
+                loadTenantUsers();
+            } catch (e) {
+                console.error(e);
+                await showDialog('利用状態の変更に失敗しました。通信環境を確認して、もう一度お試しください。', { detail: e });
             }
         }
 
@@ -868,79 +1102,62 @@
             }
         }
 
-        // --- ユーザー削除 (バッチA5/A6) ---
-        // 学校管理者モーダルとテナント内ユーザー一覧の「削除」ボタンから呼ばれる。
-        // 削除できるのは Firestore 側のデータのみ:
-        //   - users/{uid} 文書本体
-        //   - daily_records のうち studentId が uid のもの
-        //     (firestore.rules で tenant_admin に daily_records の delete が許可されている)
-        // それ以外の所有データ (課題の提出物・アンケート回答・メッセージ等) は
-        // ルール上テナント管理者に削除権限が無いため、ここでは触らない。
-        // また Firebase Authentication のログインアカウント自体は、ブラウザの
-        // クライアント SDK からは「他のユーザー」のものを削除できない (削除できるのは
-        // ログイン中の本人のアカウントのみ)。無効化/削除は Firebase Console が必要で、
-        // その旨は結果メッセージでも管理者に明示する。
+        // --- ユーザー完全削除 (UX第3波で意味を統一) ---
+        // 学校管理者モーダルとテナント内ユーザー一覧の「完全削除」ボタンから呼ばれる。
+        // 個別削除もCSV一括削除（状態0）と同じ全データ削除:
+        // プロフィール・記録・提出物・発言などの関連データをすべて消す。
+        // ログイン用アカウントは、プロフィールが無いアカウントとして
+        // 自動巡回で削除される対象になる。止めるだけなら「利用停止」を使う。
         async function deleteUser(uid) {
             if (!uid) return;
-            const target = tenantUsersCache[uid] || {};
-            // 削除の確認には名前・メールアドレス・ユーザーIDをすべて出す。
-            // 同じ名前・同じメールアドレスのアカウントが複数ある場合でも、取り違えを防ぐため。
-            const detail = target.name && target.email ? `${target.name} (${target.email})` : (target.name || target.email || uid);
-            let label = detail;
-            // キャッシュに無い場合は users 文書から表示名を引く
-            if (!target.name && !target.email) {
+            if (auth.currentUser && uid === auth.currentUser.uid) return await showDialog('自分自身は完全削除できません');
+            let target = tenantUsersCache[uid] || {};
+            // キャッシュに無い・所属が分からない場合は users 文書から引く
+            if (!target.email || !target.role) {
                 try {
                     const doc = await db.collection('users').doc(uid).get();
                     if (doc.exists) {
                         const d = doc.data();
-                        label = (d.name || d.displayName) && d.email ? `${d.name || d.displayName} (${d.email})` : (d.name || d.displayName || d.email || uid);
-                        tenantUsersCache[uid] = { name: d.name || d.displayName || '', email: d.email || '' };
+                        target = {
+                            name: d.name || d.displayName || '', email: d.email || '',
+                            role: d.role || '', schoolId: d.schoolId || null,
+                            suspended: d.suspended === true
+                        };
+                        tenantUsersCache[uid] = target;
                     }
                 } catch (e) { console.error('Delete target load error:', e); }
             }
+            if (target.role === 'super_admin') return await showDialog('スーパー管理者は完全削除できません');
+            // 削除の確認には名前・メールアドレス・ユーザーIDをすべて出す。
+            const label = target.name && target.email ? `${target.name} (${target.email})` : (target.name || target.email || uid);
+            if (!await showConfirm(`ユーザー「${label}」を完全削除しますか？\nユーザーID: ${uid}\n\n消えるもの: プロフィールと、その人の記録・提出物・発言などの関連データすべて。元に戻せません。\nログイン用アカウントは自動巡回で削除される対象になります。\n止めるだけなら、削除せず「利用停止」を使ってください。`, { danger: true, okText: `「${target.name || label}」を完全削除する` })) return;
 
-            if (!await showConfirm(`ユーザー「${label}」を削除しますか？\nユーザーID: ${uid}\n\nFirestore のプロフィール文書と、そのユーザーの「毎日の記録」が削除されます。\n※ Firebase Authentication のログインアカウント自体はこの画面からは削除できません。ログインを止めるには Firebase Console で無効化/削除してください。`)) return;
-
-            let dailyDeleted = 0;
             try {
-                // そのユーザーの所有データ。毎日の記録の削除はベストエフォート:
-                // daily_records の読み取りはテナント管理者にも開かれているが、
-                // ルールのテナント分岐をクエリから証明するには tenantId の絞り込みが
-                // 必須 (v3.10 追補3)。tenantId を欠く旧記録はこの経路では消えず、
-                // その場合は黙って飛ばす（プロフィール本体の削除が主目的。
-                // ここでの失敗はエラー表示しない）。
-                try {
-                    const dailySnap = await db.collection('daily_records').where('studentId', '==', uid).where('tenantId', '==', currentTenantId).get();
-                    for (const ddoc of dailySnap.docs) {
-                        try {
-                            await ddoc.ref.delete();
-                            dailyDeleted++;
-                        } catch (e) {
-                            console.warn('daily_records delete skipped:', e && e.code ? e.code : e);
-                        }
-                    }
-                } catch (e) {
-                    console.warn('daily_records cleanup skipped (no permission to list):', e && e.code ? e.code : e);
+                const report = await gbCsvDeleteAllUserData(db, uid, {
+                    schoolId: target.schoolId || null,
+                    tenantId: currentTenantId,
+                    targetSchoolId: target.schoolId || null,
+                    executorRole: 'tenant_admin'
+                });
+                if (target.email) {
+                    try { await db.collection('whitelist').doc(target.email).delete(); } catch (e) { /* 招待が無い場合も含め続行 */ }
                 }
-
-                // プロフィール文書本体
                 await db.collection('users').doc(uid).delete();
-                const auditTarget = tenantUsersCache[uid] || target;
-                await gbAudit('user_delete', 'user', uid, auditTarget.name || '', auditTarget.email || '');
+                await gbAudit('user_delete', 'user', uid, target.name || '', target.email || '',
+                    { schoolId: target.schoolId || null, tenantId: currentTenantId });
                 delete tenantUsersCache[uid];
-
-                let msg = `ユーザーを削除しました: ${label}\n- プロフィール文書 (users/${uid}) を削除`;
-                if (dailyDeleted > 0) msg += `\n- 毎日の記録 ${dailyDeleted} 件を削除`;
-                msg += `\n\n※ Firebase Authentication のログインアカウントは残っています。ログインを止めるには Firebase Console でこのユーザーを無効化/削除してください。`;
-                await showDialog(msg);
+                const deletedText = report.deleted.length ? report.deleted.map(x => `${x.label} ${x.count}件`).join('、') : '関連データなし';
+                const failedText = report.failed.length ? `\n※一部削除できませんでした: ${report.failed.map(x => x.label).join('、')}` : '';
+                await showDialog(`完全削除しました: ${label}\n削除したデータ: ${deletedText}\nログイン用アカウントは自動巡回で削除される対象になります。${failedText}`);
             } catch (e) {
                 console.error('deleteUser error:', e);
-                await showDialog('ユーザーの削除に失敗しました: ' + e.message);
+                await showDialog('完全削除に失敗しました。途中まで削除されている可能性があるため、一覧を再読み込みして残っているか確認してください。', { detail: e });
             }
 
             // 一覧を更新 (管理者モーダルが開いていれば閉じて古い表示を残さない)
             document.getElementById('admin-modal').classList.add('hidden');
             loadTenantUsers();
+            loadTenantOverview();
         }
 
         async function viewSchoolAdmins(schoolId) {
@@ -960,10 +1177,11 @@
                     .where('role', '==', 'school_admin')
                     .where('schoolId', '==', schoolId)
                     .where('tenantId', '==', currentTenantId) // Required by security rules
+                    .limit(100)
                     .get();
 
                 if (snap.empty) {
-                    container.innerHTML = '<p class="text-sm text-gray-500">管理者が設定されていません</p>';
+                    container.innerHTML = '<p class="text-sm text-gray-500">管理者が設定されていません。学校管理者を追加してください。</p>';
                     return;
                 }
 
@@ -975,55 +1193,87 @@
                     const d = doc.data();
                     const li = document.createElement('li');
                     li.className = "mb-2 text-sm";
-                    tenantUsersCache[doc.id] = { name: d.name || d.displayName || '', email: d.email || '' };
+                    tenantUsersCache[doc.id] = {
+                        name: d.name || d.displayName || '', email: d.email || '',
+                        role: d.role || '', schoolId: d.schoolId || null, suspended: d.suspended === true
+                    };
                     li.innerHTML = `
                         <div class="flex justify-between items-center">
-                            <span>${escapeHtml(d.name || d.displayName || '')} (${escapeHtml(d.email || '')})</span>
-                            <button data-gb-action="deleteUser" data-gb-arg="${escapeHtml(doc.id)}" class="text-red-500 text-xs hover:underline ml-2">削除</button>
+                            <span>${escapeHtml(d.name || d.displayName || '')} (${escapeHtml(d.email || '')})${d.suspended === true ? ' <span class="bg-yellow-100 text-yellow-800 text-xs font-bold px-1 rounded">利用停止中</span>' : ''}</span>
+                            <button data-gb-action="deleteUser" data-gb-arg="${escapeHtml(doc.id)}" class="text-red-500 text-xs hover:underline ml-2">完全削除</button>
                         </div>
                     `;
                     ul.appendChild(li);
                 });
                 container.appendChild(ul);
+                if (snap.size >= 100) {
+                    const note = document.createElement('p');
+                    note.className = 'text-xs text-gray-500 mt-2';
+                    note.textContent = '表示上限 (100件) に達しています。これより後の管理者は表示されていません。';
+                    container.appendChild(note);
+                }
 
             } catch(e) {
                 console.error(e);
-                container.innerHTML = '<p class="text-red-500">エラーが発生しました</p>';
+                container.innerHTML = '<p class="text-red-500">管理者一覧を読み込めませんでした。閉じてからもう一度開いてください。</p>';
             }
         }
 
         async function createSchoolWithAdmin() {
-            const schoolName = document.getElementById('new-school-name').value;
-            const adminName = document.getElementById('admin-name').value;
-            const adminEmail = document.getElementById('admin-email').value;
+            const schoolName = document.getElementById('new-school-name').value.trim();
+            const adminName = document.getElementById('admin-name').value.trim();
+            const adminEmail = document.getElementById('admin-email').value.trim();
             const adminPass = document.getElementById('admin-password').value;
 
             if (!schoolName || !adminName || !adminEmail || !adminPass) return await showDialog('全ての項目を入力してください');
 
+            // 同名の学校の重複作成を防ぐ (一覧取得済みの名前で照合、追加読み取りなし)
+            const dupSchool = schoolListCache.some(x => normalizeNameForDup(x.name) === normalizeNameForDup(schoolName));
+            if (dupSchool && !await showConfirm(`同じ名前の学校「${schoolName}」が既にあります。\n別の学校として新たに作成しますか？\n（既存の学校に管理者を追加する場合はキャンセルし、「既存の学校に管理者を追加」を使ってください）`, { okText: '同名でも新規作成する' })) return;
+
+            let createdSchoolId = null;
+            let adminCreated = false;
             try {
-                // Simplified features (removed google/teams/mexcbt)
                 const schoolRef = await db.collection('schools').add({
                     name: schoolName,
                     tenantId: currentTenantId,
                     features: { dailyRecord: true },
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
+                createdSchoolId = schoolRef.id;
 
                 await createAccountDirectly(db, adminEmail, adminPass, adminName, 'school_admin', {
                     tenantId: currentTenantId, schoolId: schoolRef.id
                 });
+                adminCreated = true;
 
                 await gbAudit('school_create', 'school', schoolRef.id, schoolName, `管理者: ${adminEmail}`, { schoolId: schoolRef.id });
 
-                await showDialog(`作成完了: ${adminEmail}`);
+                await showCreatedPasswordOnce('学校と学校管理者を作成しました', adminEmail, adminPass);
                 document.getElementById('new-school-name').value = '';
                 document.getElementById('admin-name').value = '';
                 document.getElementById('admin-email').value = '';
                 document.getElementById('admin-password').value = '';
                 document.getElementById('auto-generate-pass').checked = false;
                 loadSchools();
+                loadTenantOverview();
             } catch (e) {
-                await showDialog('作成失敗: ' + e.message);
+                console.error(e);
+                if (createdSchoolId && !adminCreated) {
+                    // 途中失敗: 学校だけ残っている。復旧用に既存校への追加フォームへ
+                    // その学校を選んだ状態にして案内する (学校をもう1つ作らせない)。
+                    await loadSchools();
+                    const sel = document.getElementById('existing-school-select');
+                    if (sel) sel.value = createdSchoolId;
+                    loadTenantOverview();
+                    await showDialog('学校「' + schoolName + '」は作成できましたが、学校管理者の作成に失敗しました。\n\n復旧方法: 「既存の学校に管理者を追加」でこの学校を選んで（選択済みにしました）、管理者だけ作り直してください。学校をもう1つ作らないでください。不要な学校であれば、学校一覧から完全削除できます。\n\n' + accountCreateFailureHint(e), { detail: e });
+                } else if (!createdSchoolId) {
+                    await showDialog('学校を作成できませんでした。内容を確認して、もう一度お試しください。\n\n' + accountCreateFailureHint(e), { detail: e });
+                } else {
+                    await showDialog('作成の途中で失敗しました。一覧を再読み込みして、学校と管理者ができているか確認してください。\n\n' + accountCreateFailureHint(e), { detail: e });
+                    loadSchools();
+                    loadTenantOverview();
+                }
             }
         }
 
@@ -1038,6 +1288,8 @@
             const trimmed = (name || '').trim();
             if (!trimmed) return await showDialog('名前を入力してください');
             if (trimmed === currentName) return;
+            const dupRename = schoolListCache.some(x => x.id !== id && normalizeNameForDup(x.name) === normalizeNameForDup(trimmed));
+            if (dupRename && !await showConfirm(`同じ名前の学校「${trimmed}」が既にあります。同名に変更すると、CSV一括処理などで見分けられなくなります。このまま変更しますか？`, { okText: '同名でも変更する' })) return;
             try {
                 await db.collection('schools').doc(id).update({ name: trimmed });
                 await gbAudit('school_rename', 'school', id, trimmed, `変更前: ${currentName}`, { schoolId: id });
@@ -1050,12 +1302,56 @@
         }
 
         async function deleteSchoolFull(id) {
-            if(!await showConfirm("削除しますか？")) return;
+            // 破壊的操作の確認統一: 対象の学校名・人数・消える範囲を明示し、
+            // 学校名の入力一致を必須にする (テナント完全削除と同じ方式)。
             const cached = (typeof schoolListCache !== 'undefined' ? schoolListCache : []).find(s => s.id === id);
-            const schoolName = (cached && cached.name) || '';
+            let schoolName = (cached && cached.name) || '';
+            if (!schoolName) {
+                try {
+                    const d = await db.collection('schools').doc(id).get();
+                    if (d.exists) schoolName = d.data().name || '';
+                } catch (e) { console.error('School name load error:', e); }
+            }
+            if (!schoolName) {
+                await showDialog('学校名を取得できないため、削除を中止しました。一覧を再読み込みしてからやり直してください。');
+                return;
+            }
+            // 人数・件数は確認表示用。取得に失敗した項目は「取得できませんでした」と
+            // 明示したうえで続行する (人数不明のまま黙って消さない)。
+            const snapOrNull = p => p.catch(() => null);
+            const [usersSnap, classesSnap, invitesSnap] = await Promise.all([
+                snapOrNull(db.collection('users').where('schoolId', '==', id).where('tenantId', '==', currentTenantId).get()),
+                snapOrNull(db.collection('classes').where('schoolId', '==', id).where('tenantId', '==', currentTenantId).get()),
+                snapOrNull(db.collection('whitelist').where('schoolId', '==', id).where('tenantId', '==', currentTenantId).get())
+            ]);
+            const countText = (snap, unit) => snap ? `${snap.size}${unit}` : '取得できませんでした';
+            let classCountText = '取得できませんでした';
+            let clubCountText = '取得できませんでした';
+            if (classesSnap) {
+                let nClass = 0;
+                let nClub = 0;
+                classesSnap.forEach(doc => { if (doc.data().type === 'club') nClub++; else nClass++; });
+                classCountText = `${nClass}件`;
+                clubCountText = `${nClub}件`;
+            }
+            const confirmMessage =
+                `警告: 学校「${schoolName}」を完全削除しますか？\n` +
+                `対象: ${schoolName}（学校ID: ${id}）\n\n` +
+                `消える範囲:\n` +
+                `・クラス ${classCountText}、部活動 ${clubCountText}\n` +
+                `・所属ユーザー（先生・生徒・学校管理者など）${countText(usersSnap, '人')}と、その毎日の記録・出欠記録などの記録データ\n` +
+                `・この学校への招待 ${countText(invitesSnap, '件')}\n` +
+                `・学校自体のデータ\n\n` +
+                `元に戻せません。お知らせ・課題・GAKU-Talkの発言など一部のデータと、ログインアカウント自体は削除されずに残ります。`;
+            if (!await showConfirm(confirmMessage, { danger: true, okText: `「${schoolName}」を削除する` })) return;
+            // 誤操作防止: 学校名の入力一致を必須にする
+            const typed = await showInputDialog('完全削除を実行するには、学校名「' + schoolName + '」をそのまま入力し、赤いボタンを押してください（Enterでは実行されません）。', { title: '完全削除の最終確認', placeholder: schoolName, danger: true, okText: `「${schoolName}」を削除する` });
+            if (typed === null) return;
+            if ((typed || '').trim() !== schoolName) { await showDialog('学校名が一致しないため、削除を中止しました。'); return; }
             try {
                 await deleteSchoolAndData(db, id);
                 await gbAudit('school_delete', 'school', id, schoolName, '', { schoolId: id });
+                await showDialog(`学校「${schoolName}」と関連データを削除しました。`);
             } catch (e) {
                 console.error(e);
                 await showDialog('削除に失敗しました: ' + (e && e.message ? e.message : e));
@@ -1077,7 +1373,12 @@
 
         async function toggleStudentDmSetting(schoolId, newState) {
             const cached = (typeof schoolListCache !== 'undefined' ? schoolListCache : []).find(s => s.id === schoolId);
-            const schoolName = (cached && cached.name) || '';
+            const schoolName = (cached && cached.name) || schoolId;
+            // 影響範囲入りの確認 (UX第2波)。許可は特に明示する。
+            const dmMsg = newState
+                ? '「' + schoolName + '」で生徒同士のDMを許可しますか？\n\n影響範囲: この学校の生徒全員が、同じ学校の生徒と先生を介さずに1対1のDMを開始・送信できるようになります（他の学校の生徒とはDMできません）。\n禁止に戻すと、生徒同士の新規DMと送信は止まりますが、過去のDM履歴は消えません。'
+                : '「' + schoolName + '」で生徒同士のDMを禁止しますか？\n\n影響範囲: この学校の生徒は、生徒同士のDMを新規に開始できなくなり、既存の生徒同士DMへの送信も止まります。先生・学校管理者とのDMと、クラス・部活動のチャットはそのまま使えます。過去のDM履歴は消えません。';
+            if (!await showConfirm(dmMsg, { title: '生徒同士のDM設定の確認', okText: newState ? '「' + schoolName + '」で許可する' : '「' + schoolName + '」で禁止する' })) return;
             try {
                 await db.collection('schools').doc(schoolId).update({ allowStudentDm: newState });
                 await gbAudit('student_dm_setting_change', 'school', schoolId, schoolName, `生徒同士のDMを${newState ? '許可' : '禁止'}に変更`, { schoolId: schoolId });
@@ -1390,7 +1691,15 @@
         }
 
         async function deletePortalLink(id) {
-            if(!await showConfirm('削除しますか？')) return;
+            // 対象名を出してから確認する (取得できない場合はその旨を明示)
+            let linkTitle = '';
+            let linkUrl = '';
+            try {
+                const d = await db.collection('portal_links').doc(id).get();
+                if (d.exists) { linkTitle = d.data().title || ''; linkUrl = d.data().url || ''; }
+            } catch (e) { console.error('Portal link load error:', e); }
+            const targetLabel = linkTitle ? `「${linkTitle}」` : 'このポータルリンク（名前を取得できませんでした）';
+            if (!await showConfirm(`ポータルリンク${targetLabel}を削除しますか？${linkUrl ? `\n${linkUrl}` : ''}\n元に戻せません。`, { danger: true, okText: linkTitle ? `「${linkTitle}」を削除する` : 'このリンクを削除する' })) return;
             try {
                 await db.collection('portal_links').doc(id).delete();
             } catch (e) {
@@ -1786,8 +2095,16 @@
             if (nSuspend) parts.push(`利用停止 ${nSuspend}件`);
             if (nDelete) parts.push(`削除 ${nDelete}件`);
             let confirmText = `${parts.join('、')} を実行しますか？`;
-            if (nDelete) confirmText += '\n\n削除したデータは元に戻せません。';
-            if (!await showConfirm(confirmText)) return;
+            if (nDelete) {
+                const deleteTargets = targets.filter(r => r.action === 'delete' || r.action === 'invite_delete');
+                const names = deleteTargets.slice(0, 30).map(r =>
+                    '・' + (r.targetName ? `${r.targetName} (${r.email})` : r.email) +
+                    (r.action === 'invite_delete' ? '（招待の取り消し）' : ''));
+                confirmText += '\n\n完全削除の対象（元に戻せません）:\n' + names.join('\n') +
+                    (deleteTargets.length > 30 ? `\nほか ${deleteTargets.length - 30}件` : '');
+            }
+            // 削除を含む一括実行は破壊的操作として扱う
+            if (!await showConfirm(confirmText, nDelete ? { danger: true, okText: `削除${nDelete}件を含む${targets.length}件を実行する` } : {})) return;
 
             tcsvExecuting = true;
             renderTenantCsvPreview();
@@ -1872,6 +2189,7 @@
             );
             renderTenantCsvPreview();
             if (typeof loadTenantUsers === 'function') loadTenantUsers();
+            if (typeof loadTenantOverview === 'function') loadTenantOverview();
         }
 
     </script>
@@ -2035,7 +2353,7 @@ if(portal){portal.classList.remove('hidden');panels.apps.appendChild(portal);
 // 設定・データ: トグル説明付き + エクスポート + 入口
 var setCard=el('div','bg-white p-6 rounded shadow mb-8','<h2 class="text-xl font-bold mb-4">機能の設定</h2>');
 [['ai-toggle-container','AI機能','有効にすると、先生・管理者がAI下書きやリスク分析を使えます。ボタンは現在の状態を示します。'],
- ['gakutalk-toggle-container','GAKU-Talk','有効にすると、このテナントでチャット機能を使えます。ボタンは現在の状態を示します。']].forEach(function(t){
+ ['gakutalk-toggle-container','GAKU-Talk','有効にすると、このテナントでチャット機能を使えます。OFFの間は生徒・先生の画面にチャットが表示されません。ボタンと右の表示が現在の状態です。']].forEach(function(t){
   var c=document.getElementById(t[0]);if(!c)return;
   var isAi=t[0]==='ai-toggle-container';
   var wrap=el('div','border rounded p-4 mb-3');
@@ -2067,8 +2385,24 @@ panels.settings.appendChild(links);
 if(schoolContent)schoolContent.classList.add('hidden');
 U.menuify('school-list',['確認']);
 U.menuify('tenant-users-list',['パスワードリセット']);
+var gbLoc=document.getElementById('gb-target-location');
+var gbName=document.getElementById('gb-target-name');
+var gbH2=document.querySelector('#tenant-info h2');
+function gbSyncTargetName(){if(gbName&&gbH2)gbName.textContent=gbH2.textContent.replace(/^テナント:\s*/,'');}
+if(gbH2)new MutationObserver(gbSyncTargetName).observe(gbH2,{childList:true,characterData:true,subtree:true});
+gbSyncTargetName();
+var gbChange=document.getElementById('gb-target-change');
+if(gbChange)gbChange.onclick=function(){
+ // スーパー管理者として対象テナントを指定して開いている場合だけ選び直せる。
+ // テナント管理者本人の対象は所属テナント固定なので、その旨を案内する。
+ if(new URLSearchParams(window.location.search).get('tenantId')){window.location.href='tenant-admin.html';return;}
+ if(typeof showDialog==='function')showDialog('対象テナントは所属テナントに固定されています。別のテナントを開くにはスーパー管理者の権限が必要です。学校を選び直す場合は「学校」タブの一覧から開いてください。');
+};
+var gbBack=document.getElementById('gb-target-back');
+if(gbBack)gbBack.onclick=function(){if(window.history.length>1)window.history.back();else switchTab('schools');};
 window.switchTab=function(tabId){
  var map={school:'schools',portal:'apps'};var main=map[tabId]||tabId;
+ if(gbLoc){var cur=mains.find(function(m){return m[0]===main;});gbLoc.textContent=cur?cur[1]:main;}
  try{currentTab=(main==='apps'?'portal':'school');}catch(e){}
  mains.forEach(function(m){
   panels[m[0]].classList.toggle('hidden',m[0]!==main);

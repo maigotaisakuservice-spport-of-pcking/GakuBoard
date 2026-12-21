@@ -13,7 +13,9 @@ const AUDIT_MAX_DAYS = 366;   // 期間の上限 (読み取り範囲の上限)
 const AUDIT_LIMIT = 500;      // 1回の表示件数の上限
 
 const AUDIT_ACTION_LABELS = {
-    user_delete: 'ユーザー削除',
+    user_delete: 'ユーザー完全削除',
+    user_suspend: '利用停止',
+    user_activate: '利用停止の解除',
     user_class_change: 'ユーザーのクラス変更',
     csv_user_delete: 'CSV一括削除',
     csv_user_suspend: 'CSV一括利用停止',
@@ -185,16 +187,36 @@ async function auditRun() {
 
 function auditRender() {
     const filterValue = document.getElementById('audit-action-filter').value;
-    const rows = filterValue ? auditRows.filter(r => r.action === filterValue) : auditRows;
+    const searchEl = document.getElementById('audit-search');
+    const q = searchEl ? searchEl.value.trim().toLowerCase() : '';
+    // 検索は読み込み済み最大500件の中だけ (追加読み取りなし)
+    const rows = auditRows.filter(r => {
+        if (filterValue && r.action !== filterValue) return false;
+        if (!q) return true;
+        const haystack = [
+            AUDIT_ACTION_LABELS[r.action] || r.action || '',
+            r.targetName || '', r.targetId || '',
+            r.actorName || '', AUDIT_ROLE_LABELS[r.actorRole] || r.actorRole || '',
+            r.detail || ''
+        ].join(' ').toLowerCase();
+        return haystack.indexOf(q) >= 0;
+    });
     const tbody = document.getElementById('audit-list-body');
     tbody.innerHTML = '';
     document.getElementById('audit-summary').textContent = `${rows.length} 件の記録`;
+    const searchCount = document.getElementById('audit-search-count');
+    if (searchCount) {
+        searchCount.textContent = (q || filterValue)
+            ? `${rows.length} / ${auditRows.length} 件（表示中の記録の中だけ）` : '';
+    }
     if (!rows.length) {
         const tr = document.createElement('tr');
         const td = document.createElement('td');
         td.colSpan = 5;
         td.className = 'p-4 text-center text-gray-400';
-        td.textContent = auditLoaded ? 'この期間の記録はありません' : '「表示する」を押すと記録を読み込みます';
+        td.textContent = !auditLoaded ? '「表示する」を押すと記録を読み込みます'
+            : (q || filterValue) ? '表示中の記録の中に、検索・絞り込みに一致するものはありません（表示上限の外にある可能性もあります）'
+            : 'この期間の記録はありません';
         tr.appendChild(td);
         tbody.appendChild(tr);
     }

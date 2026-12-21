@@ -19,11 +19,18 @@
   - 招待登録は確認メール方式（登録→確認メール送信→ログアウト→リンク確認後に
     ログインでプロフィール作成）。未確認ログイン時は確認案内＋再送ボタンを表示。
   - ログイン画面はメール/パスワード前面。Google / Microsoft は
-    「その他の方法でログイン」折りたたみ内（type="button" のため Enter では発火しない）。
+    「その他の方法でログイン」折りたたみ内（2026-12-21 に3方法並列へ変更）。
   - ログイン / 登録 / 確認案内 / パスワード再設定は排他表示（showAuthSection）。
   - 各セクションは form 化し、入力欄で Enter を押すと表示中セクションの
     主ボタン（ログイン / 新規登録 / 再送 / 再設定送信）が実行される。
     novalidate でブラウザ標準検証は使わず、従来の日本語チェックを維持する。
+  2026-12-21 の変更点 (UX修正第2波 担当F):
+  - Google / Microsoft / メールの3方法を最初から並べ、「学校から案内された
+    方法を選んでください」と案内する (折りたたみは廃止。ボタンは type="button"
+    のままなので Enter では発火しない)。
+  - パスワードの表示/隠す切替 (ログイン・新規登録)。
+  - パスワードを何回か間違えるとロボットでないことの確認が表示される旨を
+    事前に一文で予告する (突然出て驚かないように)。
 -->
 <html lang="ja">
 <head>
@@ -32,76 +39,82 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20261221">
-    <script src="js/display-settings.js"></script>
+    <link rel="stylesheet" href="css/common.css?v=20261221b">
+    <script src="js/display-settings.js?v=20261221b"></script>
     <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
-    <script src="js/firebase-ready.js"></script>
-    <script src="js/firebase-config.js"></script>
+    <script src="js/firebase-ready.js?v=20261221b"></script>
+    <script src="js/firebase-config.js?v=20261221b"></script>
     <!-- Phase C: modular SDK 10.12.2 + compat-shaped facade (js/firebase-init.js).
          Module scripts run after HTML parsing; any code that needs auth/db
          before that waits on window.__firebaseReady (js/firebase-ready.js).
          login.html / js/auth.js use auth/db/firebase only inside functions
          and event handlers, so no page code changes were needed here. -->
-    <script src="js/field-crypto.js?v=20261221"></script>
-    <script type="module" src="js/firebase-init.js?v=20261221" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/field-crypto.js?v=20261221b"></script>
+    <script type="module" src="js/firebase-init.js?v=20261221b" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
 </head>
 <body class="bg-blue-50 flex items-center justify-center min-h-screen py-8">
     <header class="gb-header" style="position:absolute;top:0;left:0;right:0;">
         <span class="gb-logo">GakuBoard</span>
-        <nav><a href="index.html">トップへ戻る</a></nav>
+        <nav><a href="index.html">トップに戻る</a></nav>
     </header>
 
     <div class="bg-white p-8 rounded shadow-lg w-full max-w-md">
         <h1 class="text-3xl font-bold mb-1 text-center text-blue-600">GakuBoard</h1>
-        <p class="text-sm text-gray-500 text-center mb-6">メールアドレスとパスワードでログイン</p>
+        <p class="text-sm text-gray-600 text-center mb-6">学校から案内された方法を選んでください</p>
 
         <div id="error-message" class="bg-red-100 text-red-700 p-3 rounded mb-4 hidden" role="alert"></div>
         <div id="info-message" class="bg-green-100 text-green-700 p-3 rounded mb-4 hidden" role="status"></div>
 
-        <!-- ===== ログイン ===== -->
+        <!-- ===== ログイン =====
+             Google / Microsoft / メールの3方法を最初から並べる (2026-12-21)。
+             Google / Microsoft は type="button" のため Enter では発火しない。
+             ボタンは常に DOM 上にあり、js/auth.js の data-captcha-gate 制御が効く。 -->
         <form id="login-section" class="space-y-4" novalidate onsubmit="event.preventDefault(); handleLogin();">
+            <div class="space-y-2">
+                <button type="button" id="google-btn" data-captcha-gate disabled onclick="handleGoogleLogin()" class="w-full bg-white border border-gray-400 text-gray-800 font-bold py-3 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center">
+                    Googleでログイン
+                </button>
+                <button type="button" id="microsoft-btn" data-captcha-gate disabled onclick="handleMicrosoftLogin()" class="w-full bg-white border border-gray-400 text-gray-800 font-bold py-3 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center">
+                    Microsoftでログイン
+                </button>
+            </div>
+
+            <div class="flex items-center gap-3" aria-hidden="true">
+                <span class="flex-1 border-t border-gray-300"></span>
+                <span class="text-xs text-gray-600">メールアドレスでログイン</span>
+                <span class="flex-1 border-t border-gray-300"></span>
+            </div>
+
             <div>
                 <label for="email" class="block text-gray-700 text-sm font-bold mb-2">メールアドレス</label>
-                <input type="email" maxlength="254" id="email" required placeholder="例: taro@example.jp" autocomplete="email" class="w-full border p-3 text-base rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
+                <input type="email" maxlength="254" id="email" required placeholder="例: taro@example.jp" autocomplete="email" class="w-full border border-gray-400 p-3 text-base rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
             </div>
             <div>
                 <label for="password" class="block text-gray-700 text-sm font-bold mb-2">パスワード</label>
-                <input type="password" id="password" maxlength="256" required placeholder="パスワード" autocomplete="current-password" class="w-full border p-3 text-base rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
+                <div class="relative">
+                    <input type="password" id="password" maxlength="256" required placeholder="パスワード" autocomplete="current-password" aria-describedby="captcha-notice" class="w-full border border-gray-400 p-3 pr-20 text-base rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
+                    <button type="button" class="absolute right-1 top-1/2 transform -translate-y-1/2 text-sm text-blue-700 font-bold px-3 py-2 rounded hover:underline" aria-pressed="false" aria-controls="password" onclick="togglePasswordVisibility(this, 'password')">表示</button>
+                </div>
+                <p id="captcha-notice" class="text-xs text-gray-600 mt-2">パスワードを何回か間違えると、ロボットでないことの確認が表示されます。</p>
             </div>
 
-            <button type="submit" id="login-btn" data-captcha-gate disabled class="w-full bg-blue-600 text-white font-bold text-lg py-3 px-4 rounded hover:bg-blue-700 transition disabled:opacity-50">
+            <button type="submit" id="login-btn" data-captcha-gate disabled class="w-full bg-blue-600 text-white font-bold text-lg py-3 px-4 rounded hover:bg-blue-700 transition">
                 ログイン
             </button>
 
             <div class="text-right">
-                <a href="#" onclick="toggleResetForm(event)" class="text-sm text-blue-600 hover:underline">パスワードをお忘れですか</a>
-            </div>
-
-            <!-- その他のログイン方法（初期は折りたたみ。ボタンは DOM 上に残し、
-                 js/auth.js の data-captcha-gate 制御がそのまま効く） -->
-            <div class="border-t border-gray-200 pt-3">
-                <button type="button" id="other-methods-toggle" aria-expanded="false" aria-controls="other-methods" onclick="toggleOtherMethods(event)" class="w-full text-sm text-gray-500 hover:text-blue-600 hover:underline py-1">
-                    その他の方法でログイン <i id="other-methods-icon" class="fa-solid fa-chevron-down text-xs"></i>
-                </button>
-                <div id="other-methods" class="hidden space-y-2 pt-2">
-                    <button type="button" id="google-btn" data-captcha-gate disabled onclick="handleGoogleLogin()" class="w-full bg-white border border-gray-300 text-gray-700 text-sm font-bold py-2 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center disabled:opacity-50">
-                        Googleでログイン
-                    </button>
-                    <button type="button" id="microsoft-btn" data-captcha-gate disabled onclick="handleMicrosoftLogin()" class="w-full bg-white border border-gray-300 text-gray-700 text-sm font-bold py-2 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center disabled:opacity-50">
-                        Microsoftでログイン
-                    </button>
-                </div>
+                <a href="#" onclick="toggleResetForm(event)" class="text-sm text-blue-700 hover:underline">パスワードをお忘れですか</a>
             </div>
 
             <div class="text-center text-sm text-gray-600 pt-2">
                 招待を受けた方は
-                <a href="#" onclick="toggleAuthMode(event, true)" class="text-blue-600 hover:underline font-bold">新規登録はこちら</a>
+                <a href="#" onclick="toggleAuthMode(event, true)" class="text-blue-700 hover:underline font-bold">新規登録はこちら</a>
             </div>
         </form>
 
         <!-- ===== 新規登録（招待必須） ===== -->
         <form id="register-section" class="space-y-4 hidden" novalidate onsubmit="event.preventDefault(); handleRegister();">
-            <p class="text-sm text-gray-600">招待されたメールアドレスでのみ登録できます。登録後は確認メールのリンクを開いてからログインしてください。<a href="qa.html" class="text-blue-600 hover:underline">詳しくはQ&amp;Aへ</a></p>
+            <p class="text-sm text-gray-600">招待されたメールアドレスでのみ登録できます。登録後は確認メールのリンクを開いてからログインしてください。<a href="qa.html" class="text-blue-700 hover:underline">詳しくはQ&amp;Aへ</a></p>
             <div>
                 <label for="reg-name" class="block text-gray-700 text-sm font-bold mb-2">名前 <span class="text-red-500">*</span></label>
                 <input type="text" maxlength="100" id="reg-name" required placeholder="例: 山田 太郎" autocomplete="name" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
@@ -112,7 +125,10 @@
             </div>
             <div>
                 <label for="reg-password" class="block text-gray-700 text-sm font-bold mb-2">パスワード <span class="text-red-500">*</span></label>
-                <input type="password" id="reg-password" maxlength="128" required placeholder="6文字以上" autocomplete="new-password" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
+                <div class="relative">
+                    <input type="password" id="reg-password" maxlength="128" required placeholder="6文字以上" autocomplete="new-password" class="w-full border border-gray-400 p-2 pr-20 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
+                    <button type="button" class="absolute right-1 top-1/2 transform -translate-y-1/2 text-sm text-blue-700 font-bold px-3 py-1 rounded hover:underline" aria-pressed="false" aria-controls="reg-password" onclick="togglePasswordVisibility(this, 'reg-password')">表示</button>
+                </div>
             </div>
 
             <button type="submit" id="register-btn" data-captcha-gate disabled class="w-full bg-green-600 text-white font-bold py-2 px-4 rounded hover:bg-green-700 transition disabled:opacity-50">
@@ -121,7 +137,7 @@
 
             <div class="text-center text-sm text-gray-600 pt-2">
                 既にアカウントをお持ちの方は
-                <a href="#" onclick="toggleAuthMode(event, false)" class="text-blue-600 hover:underline font-bold">ログインはこちら</a>
+                <a href="#" onclick="toggleAuthMode(event, false)" class="text-blue-700 hover:underline font-bold">ログインはこちら</a>
             </div>
         </form>
 
@@ -133,7 +149,7 @@
             </button>
             <div class="text-center text-sm text-gray-600 pt-2">
                 確認が済んだ方は
-                <a href="#" onclick="toggleAuthMode(event, false)" class="text-blue-600 hover:underline font-bold">ログインはこちら</a>
+                <a href="#" onclick="toggleAuthMode(event, false)" class="text-blue-700 hover:underline font-bold">ログインはこちら</a>
             </div>
         </form>
 
@@ -142,10 +158,10 @@
              js/auth.js が表示し、以降は完了が必須になる。 -->
         <div id="captcha-section" class="hidden flex-col items-center mt-6">
             <div class="h-captcha" data-sitekey="d34aa11a-565c-48f4-aa7e-98dc9720cf46" data-callback="onCaptchaVerified" data-expired-callback="onCaptchaExpired" data-error-callback="onCaptchaExpired"></div>
-            <p class="text-xs text-gray-400 mt-2">ロボット認証を完了するとボタンが押せるようになります。</p>
+            <p class="text-xs text-gray-600 mt-2">ロボットでないことの確認を完了すると、ボタンが押せるようになります。</p>
             <!-- hCaptcha 読み込み失敗時の案内（計画 A-4, 2026-12-05）。通常は hidden で、下部スクリプトが表示を切り替える -->
             <div id="captcha-load-error" class="hidden w-full mt-3 bg-yellow-100 text-yellow-800 text-sm p-3 rounded" role="alert">
-                ロボット認証を読み込めませんでした。通信環境を確認して、ページを再読み込みしてください。
+                ロボットでないことの確認を読み込めませんでした。通信環境を確認して、ページを再読み込みしてください。
             </div>
         </div>
 
@@ -160,15 +176,15 @@
                 再設定メールを送信
             </button>
             <div class="text-center text-sm text-gray-600 pt-2">
-                <a href="#" onclick="toggleAuthMode(event, false)" class="text-blue-600 hover:underline font-bold">ログインに戻る</a>
+                <a href="#" onclick="toggleAuthMode(event, false)" class="text-blue-700 hover:underline font-bold">ログインに戻る</a>
             </div>
         </form>
 
         <!-- ===== Q&A・ヘルプへの導線 ===== -->
         <div class="text-center text-xs mt-6 border-t pt-4">
-            <a href="qa.html" class="text-blue-600 hover:underline"><i class="fa-solid fa-circle-question mr-1"></i>困ったときは Q&amp;A・ヘルプ</a>
-            <span class="text-gray-300 mx-2">|</span>
-            <a href="https://stats.uptimerobot.com/tslrXdYFLN" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline"><i class="fa-solid fa-signal mr-1"></i>稼働状況</a>
+            <a href="qa.html" class="text-blue-700 hover:underline"><i class="fa-solid fa-circle-question mr-1"></i>困ったときは Q&amp;A・ヘルプ</a>
+            <span class="text-gray-400 mx-2" aria-hidden="true">|</span>
+            <a href="https://stats.uptimerobot.com/tslrXdYFLN" target="_blank" rel="noopener noreferrer" class="text-blue-700 hover:underline"><i class="fa-solid fa-signal mr-1"></i>稼働状況</a>
         </div>
 
     </div>
@@ -207,21 +223,15 @@
             if (typeof hideAuthInfo === 'function') hideAuthInfo();
         }
 
-        // その他のログイン方法（Google / Microsoft）の開閉（UI のみ。
-        // ボタン自体は常に DOM 上にあり、js/auth.js の表示・disabled 制御とは競合しない）
-        function toggleOtherMethods(event) {
-            if (event) event.preventDefault();
-            if (authOperationRunning()) return;
-            var panel = document.getElementById('other-methods');
-            var toggle = document.getElementById('other-methods-toggle');
-            var icon = document.getElementById('other-methods-icon');
-            var willOpen = panel.classList.contains('hidden');
-            panel.classList.toggle('hidden', !willOpen);
-            toggle.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
-            if (icon) {
-                icon.classList.toggle('fa-chevron-down', !willOpen);
-                icon.classList.toggle('fa-chevron-up', willOpen);
-            }
+        // パスワードの表示 / 隠す切替（UI のみ。値は変えない）
+        function togglePasswordVisibility(button, inputId) {
+            var input = document.getElementById(inputId);
+            if (!input) return;
+            var willShow = input.type === 'password';
+            input.type = willShow ? 'text' : 'password';
+            button.textContent = willShow ? '隠す' : '表示';
+            button.setAttribute('aria-pressed', willShow ? 'true' : 'false');
+            input.focus();
         }
 
         // パスワード再設定フォームの表示（排他表示。戻る場合は「ログインに戻る」）
@@ -237,7 +247,7 @@
 
         // 日本語入力の変換確定 Enter でフォーム送信（ログイン等）が誤発火しないようにする。
         // 通常の Enter は form の暗黙送信で表示中セクションの主ボタンが実行される
-        // （折りたたみ内の Google / Microsoft は type="button" なので発火しない）。
+        // （Google / Microsoft は type="button" なので発火しない）。
         document.addEventListener('keydown', function (event) {
             if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229)) {
                 event.preventDefault();
@@ -264,8 +274,9 @@
             setTimeout(function () { clearInterval(timer); }, 30000);
         }, 5000);
     </script>
-    <script src="js/dialog.js"></script>
-    <script src="js/auth.js"></script>
-    <script src="js/admin-mfa.js?v=20261221"></script>
+    <script src="js/dialog.js?v=20261221b"></script>
+    <script src="js/common-ui.js?v=20261221b"></script>
+    <script src="js/auth.js?v=20261221b"></script>
+    <script src="js/admin-mfa.js?v=20261221b"></script>
 </body>
 </html>

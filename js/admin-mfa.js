@@ -100,8 +100,19 @@
             '時間をおいて「コードを再送」をお試しください。'
     };
 
+    // 宛先メールを伏せ字にする (例: t***@example.jp)。
+    // 共有端末でも「どのアドレスに送られたか」は分かり、全文は出さない。
+    function maskEmail(email) {
+        var text = String(email || '').trim();
+        var at = text.lastIndexOf('@');
+        if (at <= 0 || at === text.length - 1) return '登録メールアドレス';
+        return text.charAt(0) + '***@' + text.slice(at + 1);
+    }
+
     // オーバーレイを表示し、通過で true、ログアウト選択で false を返す。
     function showOverlay(user) {
+        var maskedEmail = maskEmail(user && user.email);
+        var previouslyFocused = document.activeElement;
         return new Promise(function (resolve) {
             var overlay = document.createElement('div');
             overlay.id = 'gb-mfa-overlay';
@@ -109,15 +120,26 @@
                 'position:fixed;inset:0;z-index:99999;background:rgba(17,24,39,.92);' +
                 'display:flex;align-items:center;justify-content:center;padding:16px;');
             var box = document.createElement('div');
+            box.setAttribute('role', 'dialog');
+            box.setAttribute('aria-modal', 'true');
+            box.setAttribute('aria-labelledby', 'gb-mfa-title');
+            box.setAttribute('aria-describedby', 'gb-mfa-reason gb-mfa-desc');
             box.setAttribute('style',
                 'background:#fff;border-radius:12px;padding:28px;max-width:380px;width:100%;' +
                 'box-shadow:0 20px 50px rgba(0,0,0,.4);font-family:sans-serif;');
             var title = document.createElement('h2');
+            title.id = 'gb-mfa-title';
             title.textContent = '管理者ログイン確認';
             title.setAttribute('style', 'font-size:20px;font-weight:700;margin:0 0 8px;');
+            // なぜ追加の確認が要るのかを一文で示す (突然出て驚かないように)
+            var reason = document.createElement('p');
+            reason.id = 'gb-mfa-reason';
+            reason.textContent = '管理者アカウントを守るため、パスワードに加えてメールで本人確認をします。';
+            reason.setAttribute('style', 'font-size:14px;color:#374151;margin:0 0 8px;');
             var desc = document.createElement('p');
-            // 送信が成功するまでは「送りました」と断定しない。
-            desc.textContent = '登録メールアドレスに6桁の確認コードを送信しています。';
+            desc.id = 'gb-mfa-desc';
+            // 送信が成功するまでは「送りました」と断定しない。宛先は伏せ字で示す。
+            desc.textContent = '確認コードを ' + maskedEmail + ' に送信しています。';
             desc.setAttribute('style', 'font-size:14px;color:#4b5563;margin:0 0 16px;');
             var input = document.createElement('input');
             input.type = 'text';
@@ -125,12 +147,16 @@
             input.autocomplete = 'one-time-code';
             input.maxLength = 6;
             input.placeholder = '6桁コード';
+            input.setAttribute('aria-label', 'メールで届いた6桁の確認コード');
             input.setAttribute('style',
-                'width:100%;box-sizing:border-box;border:1px solid #d1d5db;border-radius:8px;' +
+                'width:100%;box-sizing:border-box;border:1px solid #9ca3af;border-radius:8px;' +
                 'padding:12px;font-size:20px;letter-spacing:.3em;text-align:center;');
             var msg = document.createElement('p');
+            msg.setAttribute('role', 'status');
+            msg.setAttribute('aria-live', 'polite');
             msg.setAttribute('style', 'font-size:14px;color:#b91c1c;min-height:20px;margin:10px 0 0;');
             var verifyBtn = document.createElement('button');
+            verifyBtn.type = 'button';
             verifyBtn.textContent = '確認する';
             verifyBtn.setAttribute('style',
                 'width:100%;margin-top:12px;background:#2563eb;color:#fff;border:0;' +
@@ -138,16 +164,19 @@
             var row = document.createElement('div');
             row.setAttribute('style', 'display:flex;justify-content:space-between;margin-top:12px;');
             var resendBtn = document.createElement('button');
+            resendBtn.type = 'button';
             resendBtn.textContent = 'コードを再送';
             resendBtn.setAttribute('style',
                 'background:none;border:0;color:#2563eb;font-size:14px;cursor:pointer;padding:0;');
             var logoutBtn = document.createElement('button');
+            logoutBtn.type = 'button';
             logoutBtn.textContent = 'ログアウト';
             logoutBtn.setAttribute('style',
-                'background:none;border:0;color:#6b7280;font-size:14px;cursor:pointer;padding:0;');
+                'background:none;border:0;color:#4b5563;font-size:14px;cursor:pointer;padding:0;');
             row.appendChild(resendBtn);
             row.appendChild(logoutBtn);
             box.appendChild(title);
+            box.appendChild(reason);
             box.appendChild(desc);
             box.appendChild(input);
             box.appendChild(msg);
@@ -173,16 +202,16 @@
                 callGas(user, { action: 'mfaRequest', mfaToken: token(user.uid) || undefined })
                     .then(function (data) {
                         if (data && data.ok) {
-                            desc.textContent = '登録メールアドレスに6桁の確認コードを' +
-                                '送りました。10分以内に入力してください。';
+                            desc.textContent = '確認コードを ' + maskedEmail +
+                                ' に送りました。10分以内に入力してください。';
                             msg.style.color = '#047857';
                             msg.textContent = data.alreadyVerified
                                 ? '確認済みです。' : 'コードを送信しました。';
                             if (data.alreadyVerified) finish(true);
                         } else if (data && data.reason === 'too_soon') {
                             // 直前に送信済み。失敗ではなく案内として出す。
-                            desc.textContent = '登録メールアドレスに6桁の確認コードを' +
-                                '送りました。10分以内に入力してください。';
+                            desc.textContent = '確認コードを ' + maskedEmail +
+                                ' に送りました。10分以内に入力してください。';
                             msg.style.color = '#4b5563';
                             msg.textContent = '確認コードは送信済みです。' +
                                 (data.retryAfterSec
@@ -205,9 +234,35 @@
                     .then(function () { setBusy(false); });
             }
             function finish(ok) {
+                document.removeEventListener('keydown', onOverlayKeydown, true);
                 if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+                if (previouslyFocused && previouslyFocused !== document.body &&
+                        document.contains(previouslyFocused) &&
+                        typeof previouslyFocused.focus === 'function') {
+                    try { previouslyFocused.focus({ preventScroll: true }); }
+                    catch (e) { try { previouslyFocused.focus(); } catch (e2) { /* 復帰は補助 */ } }
+                }
                 resolve(ok);
             }
+            // Tab でオーバーレイの外へ抜けないようにする。
+            // Esc では閉じない (確認を飛ばせないため。やめる場合は「ログアウト」)。
+            function onOverlayKeydown(e) {
+                if (e.key !== 'Tab') return;
+                var list = [input, verifyBtn, resendBtn, logoutBtn].filter(function (el) {
+                    return !el.disabled;
+                });
+                if (!list.length) { e.preventDefault(); return; }
+                var first = list[0];
+                var last = list[list.length - 1];
+                if (e.shiftKey && (document.activeElement === first || !box.contains(document.activeElement))) {
+                    e.preventDefault();
+                    last.focus();
+                } else if (!e.shiftKey && (document.activeElement === last || !box.contains(document.activeElement))) {
+                    e.preventDefault();
+                    first.focus();
+                }
+            }
+            document.addEventListener('keydown', onOverlayKeydown, true);
             verifyBtn.addEventListener('click', function () {
                 if (busy) return;
                 var code = input.value.trim();

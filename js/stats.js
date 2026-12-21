@@ -33,6 +33,19 @@ function statsParseDateStr(str) {
     return new Date(p[0], p[1] - 1, p[2]);
 }
 
+
+// 最後に選択したクラス (先生ダッシュボードと共通キー。本人分のみ・
+// ログアウト時に js/auth.js が gb-last-class: を消去する)。
+// 採用時は必ず読み込み済みクラス一覧に含まれるか確認する。
+function statsSavedClassId() {
+    if (!statsUser || !statsUser.uid) return null;
+    try { return localStorage.getItem('gb-last-class:' + statsUser.uid); } catch (e) { return null; }
+}
+function statsSaveClassId(classId) {
+    if (!statsUser || !statsUser.uid || !classId) return;
+    try { localStorage.setItem('gb-last-class:' + statsUser.uid, classId); } catch (e) { /* 保存できなくても表示は続ける */ }
+}
+
 window.__firebaseReady.then(() => {
     auth.onAuthStateChanged(async user => {
         if (!user) { window.location.href = 'login.html'; return; }
@@ -96,6 +109,7 @@ window.__firebaseReady.then(() => {
             : 'クラスと期間を選んで「集計する」を押してください。';
         select.onchange = e => {
             statsClassId = e.target.value;
+            statsSaveClassId(statsClassId);
             statsRows = [];
             statsMeta = null;
             document.getElementById('stats-result').classList.add('hidden');
@@ -104,7 +118,11 @@ window.__firebaseReady.then(() => {
                 : 'クラスと期間を選んで「集計する」を押してください。';
         };
         const paramClassId = new URLSearchParams(window.location.search).get('classId');
-        statsClassId = (paramClassId && statsClasses.some(c => c.id === paramClassId)) ? paramClassId : statsClasses[0].id;
+        const savedClassId = statsSavedClassId();
+        statsClassId = (paramClassId && statsClasses.some(c => c.id === paramClassId)) ? paramClassId
+            : (savedClassId && statsClasses.some(c => c.id === savedClassId)) ? savedClassId
+            : statsClasses[0].id;
+        statsSaveClassId(statsClassId);
         select.value = statsClassId;
         statsSetPreset('month');
     });

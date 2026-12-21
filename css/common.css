@@ -6,12 +6,12 @@
 :root {
     --gb-primary: #2563eb;
     --gb-primary-dark: #1e40af;
-    --gb-success: #059669;
+    --gb-success: #047857; /* 白文字とのコントラスト 5.48:1 (旧 #059669 は 3.77:1) */
     --gb-danger: #dc2626;
-    --gb-accent: #f59e0b;
+    --gb-accent: #b45309; /* 白地の文字/白文字の背景で 5.02:1 (旧 #f59e0b は 2.15:1) */
     --gb-bg: #eff6ff;
     --gb-text: #1f2937;
-    --gb-muted: #6b7280;
+    --gb-muted: #4b5563; /* 白地で 7.56:1。小さい補助文字でも読める濃さ */
     --gb-border: #cbd5e1;
 }
 
@@ -153,7 +153,7 @@ body {
     white-space: nowrap;
 }
 .gb-help-link:hover {
-    color: var(--gb-primary);
+    color: #1d4ed8;
     text-decoration: underline;
 }
 
@@ -223,4 +223,183 @@ td, th { overflow-wrap: anywhere; }
 @media (max-width: 640px) {
     #chat-screen > aside { width: 10.5rem; flex: none; }
     #participant-panel, #chat-panel { max-width: 85vw; }
+}
+
+/* ============================================================
+   アクセシビリティ基盤 (2026-12-21 UX修正第2波 担当F)
+   - キーボード操作時のフォーカス表示 (focus-visible)
+   - 薄い小文字・色付きボタンのコントラスト改善
+   - 動きを減らす設定 (prefers-reduced-motion) への対応
+   Tailwind 2.2.19 のユーティリティを上書きするため、body を前置して
+   詳細度を上げる。暗い背景の画面 (会議・画面共有など) で使われている
+   薄グレーは暗地では十分読めるため、白地のカード内だけを濃くする。
+   ============================================================ */
+
+/* キーボードで移動したときだけ、はっきりした輪郭を出す。
+   白い内側の輪 + 濃い青の外側の輪で、明るい背景でも青いヘッダー上でも見える。
+   Tailwind の focus:outline-none に負けないよう !important を付ける。 */
+:focus-visible {
+    outline: 3px solid #1e40af !important;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px #ffffff !important;
+}
+@supports not selector(:focus-visible) {
+    a:focus, button:focus, input:focus, select:focus, textarea:focus,
+    summary:focus, [tabindex]:focus {
+        outline: 3px solid #1e40af !important;
+        outline-offset: 2px;
+    }
+}
+
+/* 入力欄のプレースホルダー (既定は薄くて読みにくい) */
+::placeholder { color: #6b7280; opacity: 1; }
+
+/* 白地のカード内の薄グレー小文字を濃くする
+   (text-gray-400 #9ca3af は白地で 2.54:1、text-gray-500 #6b7280 は 4.83:1) */
+.bg-white .text-gray-400, .gb-card .text-gray-400, .gb-dialog .text-gray-400,
+.bg-gray-50 .text-gray-400, .bg-blue-50 .text-gray-400 {
+    color: #4b5563; /* 白地で 7.56:1 */
+}
+.bg-white .text-gray-500, .gb-card .text-gray-500, .gb-dialog .text-gray-500,
+.bg-gray-50 .text-gray-500, .bg-blue-50 .text-gray-500 {
+    color: #4b5563;
+}
+/* 白地の薄い色文字 (必須マークの赤・リンクの青・注意の黄・成功の緑) */
+body .text-red-400, body .text-red-500 { color: #b91c1c; }      /* 6.47:1 */
+body .text-blue-400, body .text-blue-500 { color: #1d4ed8; }    /* 6.70:1 */
+.bg-white .text-green-500, .bg-white .text-green-600,
+.gb-card .text-green-500, .gb-card .text-green-600 { color: #047857; } /* 5.48:1 */
+.bg-white .text-yellow-600, .gb-card .text-yellow-600 { color: #92400e; } /* 7.09:1 */
+
+/* 白文字を載せる色付きボタン/バッジの背景を濃くする
+   (緑 #059669 は 3.77:1、#10b981 は 2.54:1 で小さい白文字が読みにくい) */
+body .bg-green-500, body .bg-green-600 { background-color: #047857; }  /* 5.48:1 */
+body .hover\:bg-green-500:hover, body .hover\:bg-green-600:hover,
+body .hover\:bg-green-700:hover { background-color: #065f46; }         /* 7.68:1 */
+body .bg-blue-500 { background-color: #2563eb; }                       /* 5.17:1 */
+body .bg-red-500 { background-color: #dc2626; }                        /* 4.83:1 */
+body .hover\:bg-red-500:hover, body .hover\:bg-red-600:hover { background-color: #b91c1c; }
+/* 黄色背景は暗い文字と組み合わせる箇所があるため、白文字のときだけ濃くする */
+body .bg-yellow-500.text-white { background-color: #b45309; }           /* 5.02:1 */
+/* 無効化ボタンの薄さは「押せない」ことが伝わる範囲に留める */
+body button:disabled, body .gb-btn:disabled { opacity: 0.65 !important; }
+
+/* 動きを減らす設定: アニメーションと遷移をほぼ止める。
+   読み込み中スピナーだけは状態が分かるよう、ゆっくり回し続ける。 */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+    .gb-spinner {
+        animation-duration: 1.6s !important;
+        animation-iteration-count: infinite !important;
+    }
+}
+
+/* ============================================================
+   フォーム共通・モバイル改善 (2026-12-21 UX修正第3波 担当I)
+   js/common-ui.js が付ける必須表示・文字数カウンタ・欄直下エラー、
+   管理タブの折り返し、表の操作列固定・横スクロール改善。
+   ============================================================ */
+
+/* 必須表示 (ラベル末尾) */
+.gb-required {
+    color: #b91c1c;
+    font-size: 0.85em;
+    font-weight: bold;
+    margin-left: 0.25rem;
+    white-space: nowrap;
+}
+
+/* 文字数カウンタ (欄の直下・右寄せで控えめに) */
+.gb-char-count {
+    display: block;
+    text-align: right;
+    font-size: 11px;
+    line-height: 1.4;
+    color: #6b7280;
+    margin-top: 0.125rem;
+}
+.gb-char-count-full { color: #b91c1c; font-weight: bold; }
+/* 横並びの行 (時間割の科目欄など) では行を潰さないよう小さく横に置く */
+.flex > .gb-char-count {
+    display: inline-block;
+    flex: none;
+    align-self: center;
+    margin-top: 0;
+    min-width: 3.2em;
+}
+
+/* 欄直下エラー */
+.gb-field-error {
+    display: block;
+    color: #b91c1c;
+    font-size: 12px;
+    font-weight: bold;
+    line-height: 1.5;
+    margin-top: 0.25rem;
+}
+.flex > .gb-field-error { flex-basis: 100%; }
+input[aria-invalid="true"], textarea[aria-invalid="true"], select[aria-invalid="true"] {
+    border-color: #dc2626 !important;
+    box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.25);
+}
+
+/* 新しいタブで開くリンクの目印 */
+.gb-newtab {
+    font-size: 0.75em;
+    margin-left: 0.25em;
+    opacity: 0.75;
+    vertical-align: super;
+    line-height: 1;
+}
+
+/* 表の横スクロール: 慣性スクロールと、端で画面全体が引っ張られないように */
+.overflow-x-auto {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+}
+/* 操作列 (最後の列) を右端に固定し、横スクロール中も押せるようにする。
+   対象は .gb-sticky-actions を付けた表だけ (最後の列が操作の表)。 */
+.overflow-x-auto table.gb-sticky-actions th:last-child,
+.overflow-x-auto table.gb-sticky-actions td:last-child {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    background: #fff;
+    box-shadow: -6px 0 8px -6px rgba(0, 0, 0, 0.25);
+    white-space: nowrap;
+}
+.overflow-x-auto table.gb-sticky-actions thead th:last-child {
+    z-index: 2;
+    background: #f3f4f6;
+}
+
+@media (max-width: 767.98px) {
+    /* 管理画面のタブ: 横に溢れず折り返し、指で押せる高さにする */
+    .gb-admin-tabs {
+        flex-wrap: wrap;
+        row-gap: 0.25rem;
+    }
+    .gb-admin-tabs > button {
+        flex: 1 1 30%;
+        min-height: 2.75rem;
+        padding: 0.5rem 0.25rem;
+        font-size: 13px;
+        white-space: normal;
+        word-break: keep-all;
+    }
+    /* 管理画面の大きな余白をモバイルでは詰める */
+    body .container.p-8 { padding: 1rem; }
+    body .container.px-8 { padding-left: 1rem; padding-right: 1rem; }
+    /* 表はセルを少し詰めて、横スクロール量を減らす */
+    .overflow-x-auto table th,
+    .overflow-x-auto table td {
+        padding-left: 0.5rem;
+        padding-right: 0.5rem;
+    }
 }

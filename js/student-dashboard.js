@@ -63,12 +63,14 @@ function showListError(list, msg, retryFn) {
 // (null=未取得 / {skip:true}=表示なし / {error:true}=失敗 / それ以外=表示データ)、
 // 取得が終わるたびに renderTodayCard() で描き直す (段階的表示)。
 // 失敗した項目だけ「読み込めませんでした」+再試行を出し、カード全体は落とさない。
-const todayState = { schedule: null, health: null, assign: null, talk: null, announce: null, events: null };
+const todayState = { schedule: null, health: null, assign: null, talk: null, announce: null, events: null, quiz: null, survey: null };
 let dailyRecordEnabled = null; // 学校の健康観察フラグ (null=未確定 / true=有効 / false=features.dailyRecord が明示的に false)
 let currentStudentSection = 'home'; // 表示中のトップセクション (クラス切替時の再読込先)
 let currentLearnTab = 'apps';       // 学習内の表示中サブタブ (apps / assignments)
 let currentAnnounceTab = 'announce'; // お知らせ内の表示中サブタブ (announce / surveys)
 let todayAssignClassId = null;   // 課題サマリを取得済みのクラス (二重取得防止)
+let todayQuizClassId = null;     // 小テスト未回答サマリを取得済みのクラス
+let todaySurveyClassId = null;   // アンケート未回答サマリを取得済みのクラス
 let classDataById = {};          // resolveAffiliations が既に読んだクラス文書 (追加読み取りなし)
 let gakuTalkEnabled = null;      // checkGakuTalkSettings の結果 (null=未確定)
 
@@ -183,11 +185,11 @@ function renderTodayCard() {
         if (st.health.error) {
             rowsEl.appendChild(buildTodayRow('fa-temperature-half', { text: '健康観察の提出状況を読み込めませんでした', error: true, onRetry: () => checkDailySubmission() }));
         } else if (st.health.submitted) {
-            rowsEl.appendChild(buildTodayRow('fa-temperature-half', { text: '今日の健康観察は提出済みです' }));
+            rowsEl.appendChild(buildTodayRow('fa-temperature-half', { text: '今日の健康観察は提出済みです（出せたよ）' }));
         } else {
             rowsEl.appendChild(buildTodayRow('fa-temperature-half', {
-                text: '今日の健康観察がまだ提出されていません',
-                subText: 'タップして記録画面で提出できます',
+                text: '今日の健康観察がまだ出せていません（未提出）',
+                subText: 'タップして、からだのようすを先生に伝えよう',
                 onClick: () => { showStudentSection('attendance'); switchAttendTab('daily'); }
             }));
         }
@@ -198,10 +200,21 @@ function renderTodayCard() {
         if (st.assign.error) {
             rowsEl.appendChild(buildTodayRow('fa-file-lines', { text: '課題の読み込みができませんでした', error: true, onRetry: () => loadTodayAssignments(true) }));
         } else if (st.assign.total > 0) {
-            const sub = st.assign.items.map(i => i.title + (i.dueDate ? ' (期限: ' + i.dueDate + ')' : '')).join('、') + (st.assign.more ? ' ほか' : '');
-            rowsEl.appendChild(buildTodayRow('fa-file-lines', { text: '未提出の課題が ' + st.assign.total + ' 件あります', subText: sub, onClick: () => showStudentSection('assignments') }));
+            const sub = st.assign.items.map(i => i.title + (i.dueDate ? ' (期限: ' + i.dueDate + ')' : '')).join('、') + (st.assign.more ? ' ほか' : '')
+                + (st.assign.limited ? '（新しい順に ' + st.assign.checked + ' 件を確認。全 ' + st.assign.totalAssignments + ' 件）' : '');
+            rowsEl.appendChild(buildTodayRow('fa-file-lines', {
+                text: st.assign.limited
+                    ? 'まだ出してない課題（未提出）が少なくとも ' + st.assign.total + ' 件あります'
+                    : 'まだ出してない課題（未提出）が ' + st.assign.total + ' 件あります',
+                subText: sub, onClick: () => showStudentSection('assignments') }));
+        } else if (st.assign.limited) {
+            // 上限までしか確認できていない時は「未提出なし」と断定しない
+            rowsEl.appendChild(buildTodayRow('fa-file-lines', {
+                text: '新しい順に ' + st.assign.checked + ' 件の課題は、全部出せています',
+                subText: '課題は全 ' + st.assign.totalAssignments + ' 件あります。古い課題は課題画面で確認してください',
+                onClick: () => showStudentSection('assignments') }));
         } else {
-            rowsEl.appendChild(buildTodayRow('fa-file-lines', { text: '未提出の課題はありません' }));
+            rowsEl.appendChild(buildTodayRow('fa-file-lines', { text: 'まだ出してない課題はありません（全部出せたよ）' }));
         }
         shown++;
     }
@@ -214,12 +227,44 @@ function renderTodayCard() {
         }
         shown++;
     }
-    // お知らせ
+    // 小テスト未回答 (ある時・失敗時だけ。0件の行は増やして散らかさない)
+    if (st.quiz && !st.quiz.skip && (st.quiz.error || st.quiz.count > 0)) {
+        if (st.quiz.error) {
+            rowsEl.appendChild(buildTodayRow('fa-list-check', { text: '小テストの読み込みができませんでした', error: true, onRetry: () => loadTodayQuiz(true) }));
+        } else {
+            rowsEl.appendChild(buildTodayRow('fa-list-check', {
+                text: 'まだ答えてない小テスト（未回答）が ' + st.quiz.count + ' 件あります',
+                subText: st.quiz.items.join('、') + (st.quiz.more ? ' ほか' : ''),
+                onClick: () => { window.location.href = 'quiz.html'; } }));
+        }
+        shown++;
+    }
+    // アンケート未回答 (ある時・失敗時だけ)
+    if (st.survey && !st.survey.skip && (st.survey.error || st.survey.count > 0)) {
+        if (st.survey.error) {
+            rowsEl.appendChild(buildTodayRow('fa-square-poll-vertical', { text: 'アンケートの読み込みができませんでした', error: true, onRetry: () => loadTodaySurvey(true) }));
+        } else {
+            const sub = st.survey.items.join('、') + (st.survey.more ? ' ほか' : '')
+                + (st.survey.limited ? '（新しい順に ' + st.survey.checked + ' 件を確認）' : '');
+            rowsEl.appendChild(buildTodayRow('fa-square-poll-vertical', {
+                text: st.survey.limited
+                    ? 'まだ答えてないアンケート（未回答）が少なくとも ' + st.survey.count + ' 件あります'
+                    : 'まだ答えてないアンケート（未回答）が ' + st.survey.count + ' 件あります',
+                subText: sub, onClick: () => showStudentSection('surveys') }));
+        }
+        shown++;
+    }
+    // お知らせ (前回お知らせ一覧を開いた時刻以降の分だけ「新しい」と数える)
     if (st.announce && !st.announce.skip) {
         if (st.announce.error) {
             rowsEl.appendChild(buildTodayRow('fa-bullhorn', { text: 'お知らせの読み込みができませんでした', error: true, onRetry: () => loadHomeAnnouncements() }));
         } else if (st.announce.count > 0) {
-            rowsEl.appendChild(buildTodayRow('fa-bullhorn', { text: '新しいお知らせが ' + st.announce.count + ' 件あります', subText: st.announce.latestTitle || '', onClick: () => showStudentSection('announce') }));
+            rowsEl.appendChild(buildTodayRow('fa-bullhorn', {
+                // 初回 (確認記録なし) は古い分も含むため「新しい」とは言わない
+                text: st.announce.firstTime
+                    ? 'お知らせが ' + st.announce.count + ' 件あります'
+                    : '新しいお知らせが ' + st.announce.count + ' 件あります',
+                subText: st.announce.latestTitle || '', onClick: () => showStudentSection('announce') }));
         } else {
             rowsEl.appendChild(buildTodayRow('fa-bullhorn', { text: '新しいお知らせはありません' }));
         }
@@ -295,8 +340,9 @@ function applyTodayScheduleOverride(classId) {
     }
 }
 
-// 未提出の課題サマリ: 課題画面と同じクエリ + 自分の提出有無を新しい順に最大10件まで確認する
-// (課題画面を開いた時の読み取りと同程度に抑える)。
+// 未提出の課題サマリ: 課題画面と同じクエリ + 自分の提出有無を確認する。
+// 全件判定が原則だが、読み取り増を抑えるため確認は新しい順に最大30件までとし、
+// 上限を超えた場合は limited として「少なくとも N 件」と限定表記する (断定しない)。
 async function loadTodayAssignments(force) {
     if (isPreview || !currentUser || !primaryClassId || !userData) { todayState.assign = { skip: true }; renderTodayCard(); return; }
     if (!force && todayAssignClassId === primaryClassId && todayState.assign && !todayState.assign.error) return;
@@ -306,19 +352,116 @@ async function loadTodayAssignments(force) {
         const snap = await db.collection('assignments').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get();
         const docs = []; snap.forEach(d => docs.push(d));
         docs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
+        const checkedDocs = docs.slice(0, 30);
+        const subSnaps = await Promise.all(checkedDocs.map(doc =>
+            db.collection('assignments').doc(doc.id).collection('submissions').where('studentId', '==', currentUser.uid).limit(1).get()));
         const unsubmitted = [];
-        for (const doc of docs.slice(0, 10)) {
-            const sub = await db.collection('assignments').doc(doc.id).collection('submissions').where('studentId', '==', currentUser.uid).limit(1).get();
-            if (sub.empty) unsubmitted.push({ title: doc.data().title || '', dueDate: doc.data().dueDate || '' });
-        }
+        checkedDocs.forEach((doc, i) => {
+            if (subSnaps[i].empty) unsubmitted.push({ title: doc.data().title || '', dueDate: doc.data().dueDate || '' });
+        });
         if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
-        todayState.assign = { total: unsubmitted.length, items: unsubmitted.slice(0, 2), more: unsubmitted.length > 2 };
+        todayState.assign = {
+            total: unsubmitted.length, items: unsubmitted.slice(0, 2), more: unsubmitted.length > 2,
+            checked: checkedDocs.length, totalAssignments: docs.length, limited: docs.length > checkedDocs.length
+        };
     } catch (e) {
         console.error(e);
         if (classId !== primaryClassId) return;
         todayState.assign = { error: true };
     }
     renderTodayCard();
+}
+
+// 小テスト未回答サマリ: 受付中・結果未公開のテストのうち、自分の回答が無いもの。
+// 読み取りはクラス分の quizzes 一覧 + 自分の quizAnswers (classId 絞り込み) の2クエリだけ。
+async function loadTodayQuiz(force) {
+    if (isPreview || !currentUser || !primaryClassId || !userData) { todayState.quiz = { skip: true }; renderTodayCard(); return; }
+    if (!force && todayQuizClassId === primaryClassId && todayState.quiz && !todayState.quiz.error) return;
+    const classId = primaryClassId;
+    todayQuizClassId = classId;
+    try {
+        const [quizSnap, ansSnap] = await Promise.all([
+            db.collection('quizzes').where('classId', '==', classId).get(),
+            db.collection('quizAnswers').where('studentId', '==', currentUser.uid).where('classId', '==', classId).get()
+        ]);
+        if (classId !== primaryClassId) return;
+        const answeredIds = new Set();
+        ansSnap.forEach(d => { if (d.data().quizId) answeredIds.add(d.data().quizId); });
+        const open = [];
+        quizSnap.forEach(d => {
+            const q = d.data();
+            if (q.status === 'open' && !q.resultsPublished && !answeredIds.has(d.id)) open.push(q);
+        });
+        open.sort((a, b) => ((b.createdAt && b.createdAt.toMillis ? b.createdAt.toMillis() : 0) - (a.createdAt && a.createdAt.toMillis ? a.createdAt.toMillis() : 0)));
+        todayState.quiz = { count: open.length, items: open.slice(0, 2).map(q => q.title || '(タイトルなし)'), more: open.length > 2 };
+    } catch (e) {
+        console.error(e);
+        if (classId !== primaryClassId) return;
+        todayState.quiz = { error: true };
+    }
+    renderTodayCard();
+}
+
+// アンケート未回答サマリ: アンケート画面と同じクエリ + 自分の回答有無を
+// 新しい順に最大10件まで確認する (上限超過時は limited で限定表記)。
+async function loadTodaySurvey(force) {
+    if (isPreview || !currentUser || !primaryClassId || !userData) { todayState.survey = { skip: true }; renderTodayCard(); return; }
+    if (!force && todaySurveyClassId === primaryClassId && todayState.survey && !todayState.survey.error) return;
+    const classId = primaryClassId;
+    todaySurveyClassId = classId;
+    try {
+        const snap = await db.collection('surveys').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get();
+        const docs = []; snap.forEach(d => docs.push(d));
+        docs.sort((a, b) => ((b.data().createdAt && b.data().createdAt.toMillis ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt && a.data().createdAt.toMillis ? a.data().createdAt.toMillis() : 0)));
+        const checkedDocs = docs.slice(0, 10);
+        const respSnaps = await Promise.all(checkedDocs.map(doc =>
+            db.collection('surveys').doc(doc.id).collection('responses').where('studentId', '==', currentUser.uid).limit(1).get()));
+        if (classId !== primaryClassId) return;
+        const unanswered = [];
+        checkedDocs.forEach((doc, i) => { if (respSnaps[i].empty) unanswered.push(doc.data().title || '(タイトルなし)'); });
+        todayState.survey = {
+            count: unanswered.length, items: unanswered.slice(0, 2), more: unanswered.length > 2,
+            checked: checkedDocs.length, limited: docs.length > checkedDocs.length
+        };
+    } catch (e) {
+        console.error(e);
+        if (classId !== primaryClassId) return;
+        todayState.survey = { error: true };
+    }
+    renderTodayCard();
+}
+
+// お知らせの最終確認時刻 (端末内・本人×クラス単位)。お知らせ一覧を開いた時に記録し、
+// 「今日やること」ではそれ以降に作成された分だけを「新しい」と数える。
+// 記録が無い初回は全件を数えるが、表示文では「新しい」とは言わない (firstTime)。
+function gbAnnounceSeenKey(classId) {
+    return (currentUser && currentUser.uid && classId) ? 'gb-announce-seen:' + currentUser.uid + ':' + classId : null;
+}
+function gbAnnounceSeenAt(classId) {
+    const key = gbAnnounceSeenKey(classId);
+    if (!key) return null;
+    try {
+        const v = Number(localStorage.getItem(key));
+        return (isFinite(v) && v > 0) ? v : null;
+    } catch (e) { return null; }
+}
+function gbMarkAnnouncementsSeen(classId) {
+    const key = gbAnnounceSeenKey(classId);
+    if (!key || isPreview) return;
+    try { localStorage.setItem(key, String(Date.now())); } catch (e) { /* 保存できなくても表示は続ける */ }
+    if (classId === primaryClassId && todayState.announce && !todayState.announce.error) {
+        todayState.announce = { count: 0, latestTitle: '', firstTime: false };
+        renderTodayCard();
+    }
+}
+// docs は新しい順。最終確認以降の件数と、その最新タイトルを返す。
+function gbCountNewAnnouncements(docs, classId) {
+    const seenAt = gbAnnounceSeenAt(classId);
+    if (seenAt === null) {
+        return { count: docs.length, latestTitle: docs.length ? (docs[0].data().title || '') : '', firstTime: true };
+    }
+    const fresh = docs.filter(d => studentAnnounceTsMs(d) > seenAt);
+    return { count: fresh.length, latestTitle: fresh.length ? (fresh[0].data().title || '') : '', firstTime: false };
 }
 
 // --- GAKU-Talk 先読み (プリフェッチ) ---
@@ -645,6 +788,8 @@ async function initDashboard(data) {
     if(!isPreview) checkDailyRecordFeature().then(enabled => { if (enabled) checkDailySubmission(); });
     loadUnifiedPortal(userData.schoolId);
     loadHomeAnnouncements();
+    loadTodayQuiz();
+    loadTodaySurvey();
     loadTodayEvents();
     loadUnifiedActivities();
     showStudentSection('home');
@@ -798,7 +943,7 @@ function loadStudentSectionData(id) {
     if (id === 'assignments') loadAssignments();
     if (id === 'surveys') loadSurveys();
     if (id === 'announce') loadAnnouncementsList();
-    if (id === 'home') { loadHomeAnnouncements(); computeTodayTalk(); loadTodayAssignments(); refreshTodaySchedule(); loadTodayEvents(); }
+    if (id === 'home') { loadHomeAnnouncements(); computeTodayTalk(); loadTodayAssignments(); loadTodayQuiz(); loadTodaySurvey(); refreshTodaySchedule(); loadTodayEvents(); }
 }
 
 // 本人の所属クラスID集合 (classId + affiliations)。表示モード切替・参加先の照合用。
@@ -829,7 +974,11 @@ window.switchStudentContext = function(classId) {
         todayState.assign = null;
         todayState.announce = null;
         todayState.events = null;
+        todayState.quiz = null;
+        todayState.survey = null;
         todayAssignClassId = null;
+        todayQuizClassId = null;
+        todaySurveyClassId = null;
         todayEventsClassId = null;
         urgentQueue = [];
         renderUrgentBanner();
@@ -841,6 +990,8 @@ window.switchStudentContext = function(classId) {
     }
     loadHomeAnnouncements();
     loadTodayAssignments();
+    loadTodayQuiz();
+    loadTodaySurvey();
     loadTodayEvents();
     loadUnifiedActivities();
     refreshTodaySchedule();
@@ -904,7 +1055,18 @@ async function loadAssignments() {
         const subSnap = await db.collection('assignments').doc(doc.id).collection('submissions').where('studentId', '==', currentUser.uid).get();
         if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら旧クラスのカードを足さない
         const isSubmitted = !subSnap.empty;
-        const feedback = isSubmitted ? subSnap.docs[0].data().feedback : null;
+        // 過去に複数文書が作られている場合は最新 (updatedAt / createdAt) を自分の提出として扱う
+        const subDocs = subSnap.docs.slice().sort((a, b) => {
+            const ta = a.data().updatedAt || a.data().createdAt;
+            const tb = b.data().updatedAt || b.data().createdAt;
+            return ((tb && tb.toMillis) ? tb.toMillis() : 0) - ((ta && ta.toMillis) ? ta.toMillis() : 0);
+        });
+        const mySubmission = isSubmitted ? subDocs[0].data() : null;
+        const feedback = isSubmitted ? mySubmission.feedback : null;
+        const submittedUrl = isSubmitted ? (mySubmission.url || '') : '';
+        const submittedAt = isSubmitted ? (mySubmission.updatedAt || mySubmission.createdAt) : null;
+        const dueAt = d.dueDate ? new Date(d.dueDate) : null;
+        const withinDeadline = !dueAt || isNaN(dueAt.getTime()) || Date.now() <= dueAt.getTime();
 
         const div = document.createElement('div');
         div.dataset.assignmentId = doc.id;
@@ -915,14 +1077,20 @@ async function loadAssignments() {
                     <h3 class="font-bold text-lg">${escapeHtml(d.title)}</h3>
                     <p class="text-sm text-gray-500">${escapeHtml(d.description || '')}</p>
                 </div>
-                <span data-submit-badge class="text-xs px-3 py-1 rounded-full font-bold ${isSubmitted ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-600'}">${isSubmitted ? '提出済み' : '未提出'}</span>
+                <span data-submit-badge class="text-xs px-3 py-1 rounded-full font-bold ${isSubmitted ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-600'}">${isSubmitted ? '提出済み（出せたよ）' : '未提出（まだ出してない）'}</span>
             </div>
-            <div class="text-xs text-gray-400 mb-4">期限: ${escapeHtml(d.dueDate ? new Date(d.dueDate).toLocaleString() : 'なし')}</div>
+            <div class="text-xs text-gray-400 mb-4">期限（いつまでに出すか）: ${escapeHtml(d.dueDate ? new Date(d.dueDate).toLocaleString() : 'なし')}</div>
             ${isSubmitted ?
-                `<div class="bg-green-50 p-3 rounded-lg text-sm text-green-800">
-                    <strong>先生からのコメント:</strong> ${escapeHtml(feedback || 'まだありません')}
-                </div>` :
-                `<button data-gb-action="openSubmitModal" data-gb-arg="${escapeHtml(doc.id)}" class="w-full bg-blue-600 text-white py-2 rounded-xl font-bold shadow-lg hover:bg-blue-700 transition">提出する</button>`
+                `<div class="bg-green-50 p-3 rounded-lg text-sm text-green-800 space-y-2">
+                    <div><strong>提出したURL:</strong> ${submittedUrl ? `<a data-submitted-url href="${sanitizeUrl(submittedUrl)}" target="_blank" rel="noopener" class="text-blue-600 underline break-all">${escapeHtml(submittedUrl)}</a>` : '（URLが記録されていません）'}</div>
+                    ${submittedAt && submittedAt.toDate ? `<div class="text-xs text-green-700">提出日時: ${escapeHtml(submittedAt.toDate().toLocaleString('ja-JP'))}</div>` : ''}
+                    <div><strong>先生からのコメント:</strong> ${escapeHtml(feedback || 'まだありません')}</div>
+                </div>
+                ${withinDeadline ?
+                    `<button data-gb-action="openSubmitModal" data-gb-arg="${escapeHtml(doc.id)}" class="w-full mt-3 bg-white border-2 border-blue-600 text-blue-700 py-3 rounded-xl font-bold hover:bg-blue-50 transition">もう一度出す（再提出・期限内は変更できます）</button>` :
+                    `<p class="text-xs text-gray-400 mt-3">期限を過ぎたため、再提出はできません。変更が必要な場合は先生に相談してください。</p>`
+                }` :
+                `<button data-gb-action="openSubmitModal" data-gb-arg="${escapeHtml(doc.id)}" class="w-full bg-blue-600 text-white py-3 rounded-xl font-bold shadow-lg hover:bg-blue-700 transition">出す（提出する）</button>`
             }
         `;
         list.appendChild(div);
@@ -931,49 +1099,149 @@ async function loadAssignments() {
 }
 
 let activeAssignId = null;
+let activeAssignTitle = '';
+let activeAssignDueDate = '';
+let activeSubmissionId = null; // 既存の提出文書ID (再提出時は新規作成せずこの文書を更新する)
+
+// 提出URLの形式チェック。http / https のみ許可し、空白混じり・ホスト名なし等を弾く。
+// 戻り値: { ok: true, url: 正規化済みURL } / { ok: false, message }
+function validateAssignmentUrl(raw) {
+    const value = (raw == null ? '' : String(raw)).trim();
+    if (!value) return { ok: false, message: 'URLを入力してください' };
+    if (value.length > 2000) return { ok: false, message: 'URLが長すぎます（2000文字以内）' }; // Firestore ルールの上限に合わせる
+    if (/\s/.test(value)) return { ok: false, message: 'URLに空白が含まれています。リンク全体をコピーし直してください' };
+    let parsed;
+    try { parsed = new URL(value); } catch (e) {
+        return { ok: false, message: 'URLの形式が正しくありません。https:// から始まるリンクを貼り付けてください' };
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        return { ok: false, message: 'http:// または https:// から始まるURLを入力してください' };
+    }
+    if (!parsed.hostname || (parsed.hostname.indexOf('.') < 0 && parsed.hostname !== 'localhost')) {
+        return { ok: false, message: 'URLの形式が正しくありません。リンク全体をコピーし直してください' };
+    }
+    return { ok: true, url: parsed.href };
+}
+
+// 入力のたびに形式を判定し、ヒント表示と「リンクを開いて確かめる」の有効/無効を切り替える
+window.validateSubmitUrlInput = function() {
+    const input = document.getElementById('submit-url');
+    const hint = document.getElementById('submit-url-hint');
+    const checkBtn = document.getElementById('btn-check-submit-url');
+    if (!input) return;
+    const result = validateAssignmentUrl(input.value);
+    if (checkBtn) checkBtn.disabled = !result.ok;
+    if (!hint) return;
+    if (!input.value.trim()) { hint.classList.add('hidden'); hint.textContent = ''; return; }
+    hint.classList.remove('hidden');
+    hint.textContent = result.ok ? 'URLの形式はOKです。提出前にリンクを開いて中身を確かめてください。' : result.message;
+    hint.className = 'text-xs mt-2 ' + (result.ok ? 'text-green-600' : 'text-red-500');
+};
+
+// 提出前にリンク先を別タブで開いて確認できるようにする (形式が正しい時だけ)
+window.checkSubmitUrlLink = function() {
+    const input = document.getElementById('submit-url');
+    const result = validateAssignmentUrl(input ? input.value : '');
+    if (!result.ok) return showDialog(result.message);
+    window.open(result.url, '_blank', 'noopener');
+};
+
 async function openSubmitModal(id) {
     if (previewWriteBlocked()) return;
     activeAssignId = id;
+    activeAssignTitle = '';
+    activeAssignDueDate = '';
+    activeSubmissionId = null;
     // タイトル/説明は文字列引数で受け取らず、Firestore から取得して textContent で表示する (onclick 文字列埋め込み廃止)
-    let title = '', desc = '';
-    try { const snap = await db.collection('assignments').doc(id).get(); if (snap.exists) { title = snap.data().title || ''; desc = snap.data().description || ''; } } catch (e) {}
-    document.getElementById('modal-assign-title').textContent = title;
-    document.getElementById('modal-assign-desc').textContent = desc;
-    document.getElementById('submit-url').value = '';
+    let title = '', desc = '', existingUrl = '';
+    try {
+        const snap = await db.collection('assignments').doc(id).get();
+        if (snap.exists) { title = snap.data().title || ''; desc = snap.data().description || ''; activeAssignDueDate = snap.data().dueDate || ''; }
+    } catch (e) {}
+    // 再提出の場合は既存の提出文書を特定し、現在のURLを初期表示する
+    // (新規文書を増やすと先生側に重複して見えるため、同じ文書の url を更新する。
+    //  Firestore ルールでも生徒本人の url / updatedAt 更新は許可されている)
+    try {
+        const subSnap = await db.collection('assignments').doc(id).collection('submissions').where('studentId', '==', currentUser.uid).get();
+        if (!subSnap.empty) {
+            const subDocs = subSnap.docs.slice().sort((a, b) => {
+                const ta = a.data().updatedAt || a.data().createdAt;
+                const tb = b.data().updatedAt || b.data().createdAt;
+                return ((tb && tb.toMillis) ? tb.toMillis() : 0) - ((ta && ta.toMillis) ? ta.toMillis() : 0);
+            });
+            activeSubmissionId = subDocs[0].id;
+            existingUrl = subDocs[0].data().url || '';
+        }
+    } catch (e) { console.warn('Existing submission lookup failed:', e); }
+    activeAssignTitle = title;
+    document.getElementById('modal-assign-title').textContent = title || '課題の提出';
+    document.getElementById('modal-assign-desc').textContent =
+        (activeSubmissionId ? '提出済みの課題です。期限内であれば、URLを変更して再提出できます。' + (desc ? '\n' + desc : '') : desc);
+    const submitBtn = document.getElementById('btn-submit-assignment');
+    if (submitBtn) submitBtn.textContent = activeSubmissionId ? '再提出する' : '提出する';
+    document.getElementById('submit-url').value = existingUrl;
     document.getElementById('submit-modal').classList.remove('hidden');
+    validateSubmitUrlInput();
 }
 
 async function performSubmitAssignment() {
     if (previewWriteBlocked()) return;
-    const url = document.getElementById('submit-url').value;
-    if(!url) return showDialog("URLを入力してください");
-    if (url.length > 2048) return showDialog("URLが長すぎます（2048文字以内）");
+    const result = validateAssignmentUrl(document.getElementById('submit-url').value);
+    if (!result.ok) return showDialog(result.message);
+    const url = result.url;
+    const dueAt = activeAssignDueDate ? new Date(activeAssignDueDate) : null;
+    const overdue = !!(dueAt && !isNaN(dueAt.getTime()) && Date.now() > dueAt.getTime());
+    // 再提出は期限内のみ (期限切れの変更は先生への相談に回す)
+    if (activeSubmissionId && overdue) {
+        return showDialog('期限を過ぎたため、再提出はできません。変更が必要な場合は先生に相談してください。');
+    }
+    const confirmMsg = [
+        activeSubmissionId ? '次の内容で再提出しますか？（前のURLは上書きされます）' : '次の内容で提出しますか？',
+        '',
+        '課題: ' + (activeAssignTitle || document.getElementById('modal-assign-title').textContent || ''),
+        '提出URL: ' + url,
+        activeAssignDueDate ? '期限: ' + new Date(activeAssignDueDate).toLocaleString('ja-JP') : '',
+        (!activeSubmissionId && overdue) ? '※ 期限を過ぎています。' : ''
+    ].filter(Boolean).join('\n');
+    if (!await showConfirm(confirmMsg, { title: activeSubmissionId ? '再提出の確認' : '提出の確認', okText: activeSubmissionId ? '再提出する' : '提出する' })) return;
+    const assignId = activeAssignId;
+    const submissionId = activeSubmissionId;
     const ok = await withBusy(document.getElementById('btn-submit-assignment'), '提出中...', async () => {
-        await db.collection('assignments').doc(activeAssignId).collection('submissions').add({
-            studentId: currentUser.uid,
-            studentName: userData.name,
-            url: url,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp()
-        });
+        if (submissionId) {
+            await db.collection('assignments').doc(assignId).collection('submissions').doc(submissionId).update({
+                url: url,
+                studentName: userData.name,
+                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+        } else {
+            await db.collection('assignments').doc(assignId).collection('submissions').add({
+                studentId: currentUser.uid,
+                studentName: userData.name,
+                url: url,
+                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+        }
     });
     if (!ok) return;
     document.getElementById('submit-modal').classList.add('hidden');
     // 再取得 (キャッシュが古く提出がまだ見えない場合がある) を待たず、
-    // カードのバッジを即時に「提出済み」へ切り替える
-    const cardEl = document.querySelector('#assignment-list [data-assignment-id="' + activeAssignId + '"]');
+    // カードのバッジと提出URLを即時に切り替える
+    const cardEl = document.querySelector('#assignment-list [data-assignment-id="' + assignId + '"]');
     if (cardEl) {
         cardEl.classList.remove('border-blue-100');
         cardEl.classList.add('border-green-100');
         const badge = cardEl.querySelector('[data-submit-badge]');
         if (badge) {
-            badge.textContent = '提出済み';
+            badge.textContent = '提出済み（出せたよ）';
             badge.classList.remove('bg-red-100', 'text-red-600');
             badge.classList.add('bg-green-100', 'text-green-700');
         }
+        const urlLink = cardEl.querySelector('[data-submitted-url]');
+        if (urlLink) { urlLink.href = url; urlLink.textContent = url; }
         const submitBtn = cardEl.querySelector('[data-gb-action="openSubmitModal"]');
-        if (submitBtn) submitBtn.remove();
+        if (submitBtn && !submissionId) submitBtn.textContent = 'もう一度出す（再提出・期限内は変更できます）';
     }
-    await showDialog("提出しました");
+    showToast(submissionId ? '再提出しました（もう一度出せたよ）' : '提出しました（出せたよ）');
     await loadAssignments();
     // 「今日やること」の未提出集計は二重取得防止でキャッシュされるため、
     // 提出直後だけは強制再計算する (これをしないとホームに戻っても「未提出」のまま残る)
@@ -1009,16 +1277,20 @@ async function loadSurveys() {
         const respSnap = await db.collection('surveys').doc(doc.id).collection('responses').where('studentId', '==', currentUser.uid).get();
         if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら旧クラスのカードを足さない
         const isAnswered = !respSnap.empty;
+        const myAnswer = isAnswered ? respSnap.docs[0].data() : null;
+        const myChoice = myAnswer ? (myAnswer.choice || '') : '';
+        const answeredAt = myAnswer ? myAnswer.createdAt : null;
 
         const div = document.createElement('div');
         div.className = "bg-white p-6 rounded-2xl shadow-sm border border-blue-100";
         div.innerHTML = `
             <div class="flex justify-between items-start mb-2">
                 <h3 class="font-bold text-lg">${escapeHtml(d.title)}</h3>
-                <span class="text-xs px-2 py-1 rounded font-bold ${isAnswered ? 'bg-gray-100 text-gray-500' : 'bg-blue-100 text-blue-600'}">${isAnswered ? '回答済み' : '未回答'}</span>
+                <span class="text-xs px-2 py-1 rounded font-bold ${isAnswered ? 'bg-gray-100 text-gray-500' : 'bg-blue-100 text-blue-600'}">${isAnswered ? '回答済み（答えたよ）' : '未回答（まだ答えてない）'}</span>
             </div>
             <p class="text-sm text-gray-500 mb-4">${escapeHtml(d.description || '')}</p>
-            ${!isAnswered ? `<button data-gb-action="openSurveyModal" data-gb-arg="${escapeHtml(doc.id)}" class="w-full bg-blue-50 text-blue-700 py-2 rounded-xl font-bold hover:bg-blue-100 transition">回答する</button>` : ''}
+            ${isAnswered ? `<div class="bg-blue-50 p-3 rounded-lg text-sm text-blue-900"><strong>あなたの回答:</strong> ${escapeHtml(myChoice || '（記録がありません）')}${answeredAt && answeredAt.toDate ? `<div class="text-xs text-blue-700 mt-1">回答日時: ${escapeHtml(answeredAt.toDate().toLocaleString('ja-JP'))}</div>` : ''}</div>`
+                : `<button data-gb-action="openSurveyModal" data-gb-arg="${escapeHtml(doc.id)}" class="w-full bg-blue-50 text-blue-700 py-3 rounded-xl font-bold hover:bg-blue-100 transition">回答する</button>`}
         `;
         list.appendChild(div);
     }
@@ -1026,12 +1298,15 @@ async function loadSurveys() {
 }
 
 let activeSurveyId = null;
+let activeSurveyTitle = '';
 async function openSurveyModal(id) {
     if (previewWriteBlocked()) return;
     activeSurveyId = id;
+    activeSurveyTitle = '';
     // タイトル/説明/選択肢は Firestore から取得する (onclick 文字列埋め込み廃止)
     let title = '', desc = '', options = [];
     try { const snap = await db.collection('surveys').doc(id).get(); if (snap.exists) { const sd = snap.data(); title = sd.title || ''; desc = sd.description || ''; options = sd.options || []; } } catch (e) {}
+    activeSurveyTitle = title;
     document.getElementById('modal-survey-title').textContent = title;
     document.getElementById('modal-survey-desc').textContent = desc;
     const container = document.getElementById('survey-options-container');
@@ -1049,17 +1324,27 @@ async function performSubmitSurvey() {
     if (previewWriteBlocked()) return;
     const selected = document.querySelector('input[name="survey-opt"]:checked');
     if(!selected) return showDialog("選択してください");
+    const confirmMsg = [
+        '次の内容で回答を送信しますか？',
+        '',
+        'アンケート: ' + (activeSurveyTitle || document.getElementById('modal-survey-title').textContent || ''),
+        'あなたの回答: ' + selected.value
+    ].join('\n');
+    if (!await showConfirm(confirmMsg, { title: '回答の確認', okText: '回答を送信する' })) return;
+    const surveyId = activeSurveyId;
+    const choice = selected.value;
     const ok = await withBusy(document.getElementById('btn-submit-survey'), '送信中...', async () => {
-        await db.collection('surveys').doc(activeSurveyId).collection('responses').add({
+        await db.collection('surveys').doc(surveyId).collection('responses').add({
             studentId: currentUser.uid,
-            choice: selected.value,
+            choice: choice,
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
     });
     if (!ok) return;
-    await showDialog("回答を送信しました");
     document.getElementById('survey-resp-modal').classList.add('hidden');
+    showToast('回答を送信しました');
     loadSurveys();
+    loadTodaySurvey(true); // 「今日やること」の未回答件数も合わせる
 }
 
 
@@ -1096,7 +1381,7 @@ async function loadHomeAnnouncements() {
     [classSnap, schoolSnap].forEach(s => s.forEach(d => { if (!homeSeenIds.has(d.id)) { homeSeenIds.add(d.id); homeAnnounceDocs.push(d); } }));
     sortStudentAnnouncementsNewestFirst(homeAnnounceDocs);
     // 「今日やること」カードにも同じ取得結果を渡す (追加クエリなし)
-    todayState.announce = { count: homeAnnounceDocs.length, latestTitle: homeAnnounceDocs.length ? (homeAnnounceDocs[0].data().title || '') : '' };
+    todayState.announce = gbCountNewAnnouncements(homeAnnounceDocs, classId);
     renderTodayCard();
     // 緊急連絡バナー: 同じ取得結果に相乗りし、未確認の緊急お知らせだけを拾う
     checkUrgentConfirmations(homeAnnounceDocs.filter(doc => doc.data().urgent === true));
@@ -1110,6 +1395,14 @@ async function loadHomeAnnouncements() {
         div.innerHTML = `<div class="flex justify-between mb-1"><span class="font-bold text-gray-800 text-sm">${escapeHtml(d.title)}</span><span class="text-xs text-gray-400">${escapeHtml(date)}</span></div><p class="text-xs text-gray-600 truncate">${escapeHtml(d.body)}</p>`;
         list.appendChild(div);
     });
+    if (homeAnnounceDocs.length > 3) {
+        const moreBtn = document.createElement('button');
+        moreBtn.type = 'button';
+        moreBtn.className = 'w-full bg-white border border-blue-100 rounded-xl py-3 text-sm font-bold text-blue-700 hover:bg-blue-50';
+        moreBtn.textContent = 'お知らせをすべて見る（過去の分も）';
+        moreBtn.addEventListener('click', () => showStudentSection('announce'));
+        list.appendChild(moreBtn);
+    }
     } catch (e) { console.error(e); if (classId === primaryClassId) { todayState.announce = { error: true }; renderTodayCard(); showListError(list, undefined, loadHomeAnnouncements); } }
 }
 
@@ -1128,6 +1421,7 @@ async function loadAnnouncementsList() {
     const fullAnnounceDocs = []; const fullSeenIds = new Set();
     [classSnap, schoolSnap].forEach(s => s.forEach(d => { if (!fullSeenIds.has(d.id)) { fullSeenIds.add(d.id); fullAnnounceDocs.push(d); } }));
     sortStudentAnnouncementsNewestFirst(fullAnnounceDocs);
+    gbMarkAnnouncementsSeen(classId); // 一覧を開いた = 確認済み (次回から新しい分だけ数える)
     list.innerHTML = '';
     if(fullAnnounceDocs.length === 0) { list.innerHTML = '<p class="text-gray-400">お知らせはありません</p>'; return; }
     fullAnnounceDocs.forEach(doc => {
@@ -1456,6 +1750,33 @@ async function checkDailyRecordFeature() {
     return dailyRecordEnabled;
 }
 
+// 健康観察の気分ラベル (絵文字だけでは伝わらないため文字でも示す)
+const MOOD_LABELS = { good: '😊 げんき', normal: '😐 ふつう', bad: '😫 つらい' };
+function moodLabel(mood) { return MOOD_LABELS[mood] || String(mood || ''); }
+
+// 送信済み画面に、送った内容 (気分・体温・コメント) を表示する
+function renderDailyDoneDetail(record) {
+    const el = document.getElementById('daily-done-detail');
+    if (!el) return;
+    if (!record) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+    const temp = record.temperature;
+    const tempText = (temp == null || temp === '') ? '（記録なし）' : (Number(temp).toFixed(1) + ' ℃');
+    el.innerHTML = '';
+    const head = document.createElement('p');
+    head.className = 'font-bold text-gray-700 mb-2';
+    head.textContent = '送信した内容';
+    el.appendChild(head);
+    [['気分', moodLabel(record.mood)], ['体温', tempText], ['コメント', record.comment || '（なし）']].forEach(pair => {
+        const row = document.createElement('p');
+        const label = document.createElement('strong');
+        label.textContent = pair[0] + ': ';
+        row.appendChild(label);
+        row.appendChild(document.createTextNode(String(pair[1])));
+        el.appendChild(row);
+    });
+    el.classList.remove('hidden');
+}
+
 async function checkDailySubmission() {
     try {
     // 旧SOS記録 (sos: true、機能廃止前の既存データ) は毎日の記録の提出では
@@ -1474,6 +1795,7 @@ async function checkDailySubmission() {
             const doneEl = document.getElementById('daily-done');
             if (formEl) formEl.classList.add('hidden');
             if (doneEl) doneEl.classList.remove('hidden');
+            renderDailyDoneDetail(d);
         }
     }
     // 「今日やること」の健康観察行にも同じ判定結果を渡す (追加クエリなし)
@@ -1500,19 +1822,29 @@ async function submitDaily() {
     const temp = Number(tempRaw);
     // 現実的な範囲外 (入力ミス・改変) は送信しない
     if (!Number.isFinite(temp) || temp < 30 || temp > 45) return showDialog("体温は30.0〜45.0℃の範囲で入力してね");
-    const comment = document.getElementById('daily-comment').value;
+    const comment = document.getElementById('daily-comment').value.trim();
     if (comment.length > 500) return showDialog("コメントは500文字以内で入力してね");
+    const confirmMsg = [
+        '次の内容で健康観察を送信しますか？',
+        '',
+        '気分: ' + moodLabel(selectedMood),
+        '体温: ' + temp.toFixed(1) + ' ℃',
+        'コメント: ' + (comment || '（なし）')
+    ].join('\n');
+    if (!await showConfirm(confirmMsg, { title: '送信の確認', okText: 'この内容で送信する' })) return;
+    const mood = selectedMood;
     const ok = await withBusy(document.getElementById('btn-submit-daily'), '送信中...', async () => {
         await db.collection('daily_records').add({
         studentId: currentUser.uid, studentName: userData.name, classId: primaryClassId, schoolId: userData.schoolId,
         tenantId: userData.tenantId,
-        mood: selectedMood, temperature: temp, comment: comment,
+        mood: mood, temperature: temp, comment: comment,
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
     });
     if (!ok) return;
     document.getElementById('daily-form').classList.add('hidden');
     document.getElementById('daily-done').classList.remove('hidden');
+    renderDailyDoneDetail({ mood: mood, temperature: temp, comment: comment });
     // 「今日やること」の健康観察行を提出済み表示に合わせる
     todayState.health = { submitted: true };
     renderTodayCard();
@@ -1538,6 +1870,7 @@ window.switchAttendTab = function(tab) {
     if (tab === 'absent') {
         const dateEl = document.getElementById('attend-date');
         if (dateEl && !dateEl.value) dateEl.value = gbLocalDateStr();
+        loadAttendanceHistory();
     }
 }
 
@@ -1547,23 +1880,167 @@ window.toggleSuspendDate = function(show) {
     if (container) container.classList.toggle('hidden', !show);
 };
 
+const ATTEND_TYPE_LABELS = { absent: '欠席', late: '遅刻', suspend: '出席停止', early: '早退', present: '出席' };
+function attendTypeLabel(type) { return ATTEND_TYPE_LABELS[type] || String(type || ''); }
+
+// YYYY-MM-DD を「12月21日（月）」形式にする (不正な値はそのまま返す)
+function formatAttendDate(dateStr) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr || '');
+    if (!m) return String(dateStr || '');
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    if (isNaN(d.getTime())) return String(dateStr);
+    return d.toLocaleDateString('ja-JP', { month: 'long', day: 'numeric', weekday: 'short' });
+}
+
+// 自分が送信した欠席・遅刻連絡の履歴を表示する。
+// 複合インデックスを要求しないよう studentId のみのクエリにし、並び替えは手元で行う
+// (連絡は頻繁ではないため件数は限られる。表示は直近10件)。
+async function loadAttendanceHistory() {
+    const list = document.getElementById('attendance-history');
+    if (!list) return;
+    if (isPreview) {
+        list.innerHTML = '<p class="text-gray-400 text-sm">プレビューでは履歴は表示されません</p>';
+        return;
+    }
+    if (!currentUser) return;
+    list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
+    try {
+        const snap = await db.collection('attendance').where('studentId', '==', currentUser.uid).get();
+        const docs = snap.docs.slice().sort((a, b) => {
+            const ta = a.data().createdAt, tb = b.data().createdAt;
+            const byCreated = ((tb && tb.toMillis) ? tb.toMillis() : 0) - ((ta && ta.toMillis) ? ta.toMillis() : 0);
+            if (byCreated !== 0) return byCreated;
+            return String(b.data().date || '').localeCompare(String(a.data().date || ''));
+        });
+        list.innerHTML = '';
+        if (!docs.length) {
+            list.innerHTML = '<p class="text-gray-400 text-sm italic">送信した連絡はまだありません</p>';
+            return;
+        }
+        const todayStr = gbLocalDateStr();
+        docs.slice(0, 10).forEach(doc => {
+            const d = doc.data();
+            const cancellable = typeof d.date === 'string' && d.date >= todayStr;
+            const div = document.createElement('div');
+            div.className = 'border border-gray-100 rounded-xl p-4 bg-gray-50';
+            const head = document.createElement('div');
+            head.className = 'flex flex-wrap items-center gap-2 mb-1';
+            const badge = document.createElement('span');
+            badge.className = 'text-xs px-2 py-1 rounded-full font-bold bg-red-100 text-red-700';
+            badge.textContent = attendTypeLabel(d.type);
+            head.appendChild(badge);
+            const dateEl = document.createElement('span');
+            dateEl.className = 'font-bold text-gray-800 text-sm';
+            dateEl.textContent = formatAttendDate(d.date) + (d.type === 'suspend' && d.suspendUntil ? ' 〜 ' + formatAttendDate(d.suspendUntil) : '');
+            head.appendChild(dateEl);
+            if (d.createdAt && d.createdAt.toDate) {
+                const sentEl = document.createElement('span');
+                sentEl.className = 'text-xs text-gray-400 ml-auto';
+                sentEl.textContent = '送信: ' + d.createdAt.toDate().toLocaleString('ja-JP');
+                head.appendChild(sentEl);
+            }
+            div.appendChild(head);
+            const reasonEl = document.createElement('p');
+            reasonEl.className = 'text-sm text-gray-600 whitespace-pre-wrap break-words';
+            reasonEl.textContent = '理由: ' + (d.reason || '（記録なし）');
+            div.appendChild(reasonEl);
+            if (cancellable) {
+                const cancelBtn = document.createElement('button');
+                cancelBtn.type = 'button';
+                cancelBtn.className = 'mt-3 text-sm font-bold text-red-600 border border-red-200 bg-white px-4 py-1.5 rounded-lg hover:bg-red-50 transition';
+                cancelBtn.textContent = 'この連絡を取り消す';
+                cancelBtn.addEventListener('click', () => cancelAttendance(doc.id, d));
+                div.appendChild(cancelBtn);
+            } else {
+                const note = document.createElement('p');
+                note.className = 'text-xs text-gray-400 mt-2';
+                note.textContent = '日付を過ぎた連絡は取り消せません。変更が必要な場合は先生に相談してください。';
+                div.appendChild(note);
+            }
+            list.appendChild(div);
+        });
+        if (docs.length > 10) {
+            const more = document.createElement('p');
+            more.className = 'text-xs text-gray-400';
+            more.textContent = 'ほか ' + (docs.length - 10) + ' 件の連絡があります（直近10件を表示）';
+            list.appendChild(more);
+        }
+    } catch (e) {
+        console.error(e);
+        showListError(list, '履歴の読み込みに失敗しました。通信環境を確認してください。', loadAttendanceHistory);
+    }
+}
+
+// 送信した連絡の取消 (本人の文書削除。Firestore ルールで本人・当日以降のみ許可する想定。
+// ルール未デプロイの環境では削除が拒否されるため、その旨を案内する)
+async function cancelAttendance(attendId, record) {
+    if (previewWriteBlocked()) return;
+    const label = formatAttendDate(record.date) + 'の' + attendTypeLabel(record.type) + '連絡';
+    const confirmMsg = [
+        label + 'を取り消しますか？',
+        '取り消すと先生の画面からもこの連絡が消えます。',
+        '',
+        '日付: ' + formatAttendDate(record.date) + (record.type === 'suspend' && record.suspendUntil ? ' 〜 ' + formatAttendDate(record.suspendUntil) : ''),
+        '区分: ' + attendTypeLabel(record.type),
+        '理由: ' + (record.reason || '（記録なし）')
+    ].join('\n');
+    if (!await showConfirm(confirmMsg, { title: '連絡の取り消し', danger: true, okText: label + 'を取り消す' })) return;
+    try {
+        await db.collection('attendance').doc(attendId).delete();
+    } catch (e) {
+        console.error(e);
+        await showDialog('取り消しに失敗しました。学校側の設定で取り消せない場合があります。先生に直接連絡してください。\n(' + (e && e.message ? e.message : e) + ')');
+        return;
+    }
+    showToast(label + 'を取り消しました');
+    loadAttendanceHistory();
+}
+
 window.submitAttendance = async function() {
     if (previewWriteBlocked()) return;
     const date = document.getElementById('attend-date').value;
-    const type = document.querySelector('input[name="attend-type"]:checked').value;
-    if(!date) return showDialog("日付を選択してね");
-    if (document.getElementById('attend-reason').value.length > 1000) return showDialog("理由は1000文字以内で入力してね");
+    const typeEl = document.querySelector('input[name="attend-type"]:checked');
+    const type = typeEl ? typeEl.value : '';
+    const reason = document.getElementById('attend-reason').value.trim();
+    const suspendUntil = document.getElementById('suspend-until').value;
+    const todayStr = gbLocalDateStr();
+    if (!date) return showDialog('日付を選択してね');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(new Date(date + 'T00:00:00').getTime())) return showDialog('日付の形式が正しくありません');
+    if (date < todayStr) return showDialog('過去の日付は選べません。今日以降の日付を選んでください。\n過去の欠席・遅刻について連絡が必要な場合は先生に相談してください。');
+    const maxDate = new Date(); maxDate.setFullYear(maxDate.getFullYear() + 1);
+    if (date > gbLocalDateStr(maxDate)) return showDialog('日付が1年以上先になっています。入力ミスがないか確かめてください');
+    if (!type) return showDialog('区分を選んでね');
+    if (!reason) return showDialog('理由を入力してね（必須です）');
+    if (reason.length > 1000) return showDialog('理由は1000文字以内で入力してね');
+    if (type === 'suspend') {
+        if (!suspendUntil) return showDialog('出席停止の終了日（いつまで休むか）を選んでね');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(suspendUntil) || isNaN(new Date(suspendUntil + 'T00:00:00').getTime())) return showDialog('終了日の形式が正しくありません');
+        if (suspendUntil < date) return showDialog('終了日が開始日より前になっています。日付を確かめてください');
+        if (suspendUntil > gbLocalDateStr(maxDate)) return showDialog('終了日が1年以上先になっています。入力ミスがないか確かめてください');
+    }
+    const confirmMsg = [
+        '次の内容で連絡を送信しますか？',
+        '',
+        '日付: ' + formatAttendDate(date) + (type === 'suspend' ? ' 〜 ' + formatAttendDate(suspendUntil) : ''),
+        '区分: ' + attendTypeLabel(type),
+        '理由: ' + reason
+    ].join('\n');
+    if (!await showConfirm(confirmMsg, { title: '連絡の確認', okText: 'この内容で送信する' })) return;
     const ok = await withBusy(document.getElementById('btn-submit-attendance'), '送信中...', async () => {
         await db.collection('attendance').add({
         studentId: currentUser.uid, studentName: userData.name, classId: primaryClassId, schoolId: userData.schoolId,
         tenantId: userData.tenantId,
-        date, type, reason: document.getElementById('attend-reason').value,
-        suspendUntil: type==='suspend' ? document.getElementById('suspend-until').value : null,
+        date, type, reason: reason,
+        suspendUntil: type === 'suspend' ? suspendUntil : null,
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
     });
     if (!ok) return;
-    await showDialog("送信しました");
+    // 二重送信を防ぐため理由・終了日は空に戻し、履歴に新しい連絡を表示する
+    document.getElementById('attend-reason').value = '';
+    document.getElementById('suspend-until').value = '';
+    showToast('連絡を送信しました（' + formatAttendDate(date) + '・' + attendTypeLabel(type) + '）');
+    loadAttendanceHistory();
 }
 
 function selectMood(mood, btn) {
@@ -1571,4 +2048,9 @@ function selectMood(mood, btn) {
     document.querySelectorAll('.mood-btn').forEach(b => b.classList.remove('selected', 'bg-yellow-100', 'bg-gray-100', 'bg-red-100'));
     const color = mood==='good' ? 'bg-yellow-100' : mood==='normal' ? 'bg-gray-100' : 'bg-red-100';
     btn.classList.add('selected', color);
+    // 「つらい」を選んだ時は、先生に伝えたいことが書けるようコメント欄を自動で開く
+    if (mood === 'bad') {
+        const details = document.getElementById('daily-comment-details');
+        if (details) details.open = true;
+    }
 }

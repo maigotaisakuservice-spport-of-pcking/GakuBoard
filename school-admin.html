@@ -25,20 +25,21 @@
     <title>学校管理 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20261221">
-    <script src="js/display-settings.js"></script>
-    <script src="js/dialog.js"></script>
-    <script src="js/escape.js"></script>
-    <script src="js/firebase-ready.js"></script>
-    <script src="js/firebase-config.js"></script>
-    <script src="js/field-crypto.js?v=20261221"></script>
-    <script type="module" src="js/firebase-init.js?v=20261221" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js"></script>
-    <script src="js/admin-mfa.js?v=20261221"></script>
-    <script src="js/admin-utils.js"></script>
-    <script src="js/ai-service.js"></script>
-    <script src="js/qa-data.js"></script>
-    <script src="js/support-ticket.js"></script>
+    <link rel="stylesheet" href="css/common.css?v=20261221b">
+    <script src="js/display-settings.js?v=20261221b"></script>
+    <script src="js/dialog.js?v=20261221b"></script>
+    <script src="js/common-ui.js?v=20261221b"></script>
+    <script src="js/escape.js?v=20261221b"></script>
+    <script src="js/firebase-ready.js?v=20261221b"></script>
+    <script src="js/firebase-config.js?v=20261221b"></script>
+    <script src="js/field-crypto.js?v=20261221b"></script>
+    <script type="module" src="js/firebase-init.js?v=20261221b" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/auth.js?v=20261221b"></script>
+    <script src="js/admin-mfa.js?v=20261221b"></script>
+    <script src="js/admin-utils.js?v=20261221b"></script>
+    <script src="js/ai-service.js?v=20261221b"></script>
+    <script src="js/qa-data.js?v=20261221b"></script>
+    <script src="js/support-ticket.js?v=20261221b"></script>
 </head>
 <body class="bg-gray-100 min-h-screen">
     <nav class="gb-header bg-green-700 text-white p-4 flex justify-between items-center">
@@ -57,11 +58,22 @@
             <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
         </div>
     </nav>
+    <!-- 対象バー (UX第2波): 現在地・対象を常時表示し、対象変更と戻るを置く -->
+    <div id="gb-target-bar" class="sticky top-0 z-40 bg-white border-b border-gray-300 shadow-sm">
+        <div class="container mx-auto px-8 py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+            <span class="text-gray-500">現在地: <strong id="gb-target-location" class="text-gray-800">ホーム</strong></span>
+            <span class="text-gray-500">対象: <strong id="gb-target-name" class="text-gray-800">読み込み中...</strong></span>
+            <span class="ml-auto flex gap-2">
+                <button type="button" id="gb-target-change" class="border border-green-700 text-green-700 px-3 py-1 rounded font-bold hover:bg-green-50">対象を変更</button>
+                <button type="button" id="gb-target-back" class="border border-gray-400 text-gray-700 px-3 py-1 rounded font-bold hover:bg-gray-100">← 戻る</button>
+            </span>
+        </div>
+    </div>
 
     <div class="container mx-auto p-8">
 
         <!-- Tabs -->
-        <div class="flex border-b border-gray-300 mb-6">
+        <div class="gb-admin-tabs flex border-b border-gray-300 mb-6">
             <button onclick="switchTab('manage')" id="tab-manage" class="px-6 py-2 bg-white border-t border-l border-r rounded-t text-green-700 font-bold">クラス・ユーザー管理</button>
             <button onclick="switchTab('invite')" id="tab-invite" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white">招待管理</button>
             <button onclick="switchTab('clubs')" id="tab-clubs" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white">部活動管理</button>
@@ -115,7 +127,7 @@
 
                     <div class="flex gap-4">
                         <div class="w-1/2">
-                            <label class="block text-gray-700 text-sm font-bold mb-2">ロール</label>
+                            <label class="block text-gray-700 text-sm font-bold mb-2">役割</label>
                             <select id="user-role" class="w-full border p-2 rounded">
                                 <option value="student">生徒</option>
                                 <option value="teacher">先生</option>
@@ -153,20 +165,39 @@
                 <div class="flex justify-between items-center mb-4">
                     <h3 class="text-lg font-bold">所属ユーザー一覧</h3>
                     <div class="flex gap-2">
-                        <select id="filter-class" class="border p-2 rounded text-sm" onchange="loadUsers()">
+                        <select id="filter-class" class="border p-2 rounded text-sm" onchange="loadUsers()" title="クラスで絞り込み（読み直します）">
                             <option value="">全クラス</option>
                         </select>
                         <button onclick="loadUsers()" class="text-blue-500 underline text-sm">更新</button>
                     </div>
                 </div>
+                <div class="flex flex-wrap items-center gap-2 mb-3">
+                    <input type="search" id="school-user-search" placeholder="名前・メールアドレスで検索" class="border p-2 rounded text-sm flex-grow" oninput="applySchoolUserFilter()">
+                    <select id="school-user-role-filter" class="border p-2 rounded text-sm" onchange="loadUsers()" title="役割で絞り込み（読み直します）">
+                        <option value="">すべての役割</option>
+                        <option value="student">生徒</option>
+                        <option value="teacher">先生</option>
+                        <option value="school_admin">学校管理者</option>
+                    </select>
+                    <select id="school-user-status-filter" class="border p-2 rounded text-sm" onchange="applySchoolUserFilter()" title="利用状態で絞り込み">
+                        <option value="">すべての状態</option>
+                        <option value="active">利用中</option>
+                        <option value="suspended">利用停止中</option>
+                    </select>
+                    <span id="school-user-filter-count" class="text-xs text-gray-500"></span>
+                </div>
+                <p class="text-xs text-gray-500 mb-2">条件に合うユーザーを最大500件まで表示します。クラス・役割で絞り込むと、その条件で読み直します。名前・メールアドレスの検索と状態の絞り込みは、表示中の最大500件の中だけが対象で、全件検索ではありません。</p>
+                <p id="school-user-filter-empty" class="hidden text-sm text-gray-500 py-2">表示中のユーザーの中に、検索・絞り込みに一致する人はいません（表示上限の外にいる可能性もあります。クラス・役割で絞り込んでください）</p>
+                <p class="text-sm text-gray-600 mb-3">「利用停止」はデータを残したままログインだけを止め、いつでも解除できます。「完全削除」はプロフィールと記録・提出物・発言などの関連データをすべて消し、元に戻せません（ログイン用アカウントは自動巡回で削除される対象になります）。</p>
                 <div class="overflow-x-auto">
-                    <table class="min-w-full text-sm">
+                    <table class="gb-sticky-actions min-w-full text-sm">
                         <thead class="bg-gray-100">
                             <tr class="bg-gray-100">
                                 <th class="p-2 text-left">名前</th>
-                                <th class="p-2 text-left">Email</th>
-                                <th class="p-2 text-left">ロール</th>
+                                <th class="p-2 text-left">メールアドレス</th>
+                                <th class="p-2 text-left">役割</th>
                                 <th class="p-2 text-left">クラス</th>
+                                <th class="p-2 text-left">状態</th>
                                 <th class="p-2 text-left">作成日時</th>
                                 <th class="p-2 text-left">操作</th>
                             </tr>
@@ -182,7 +213,8 @@
             <!-- Create Invite Section -->
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h3 class="text-lg font-bold mb-4">招待作成 (先生・生徒)</h3>
-                <p class="text-sm text-gray-500 mb-4">招待したメールアドレスの本人だけが、初回ログイン時にその役割・所属でアカウントを有効化できます。招待には氏名などの個人情報は保存されません。</p>
+                <p class="text-sm text-gray-500 mb-2">招待したメールアドレスの本人だけが、初回ログイン時にその役割・所属でアカウントを有効化できます。招待には氏名などの個人情報は保存されません。</p>
+                <p class="text-sm font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded p-3 mb-4">招待メールは送られません。ログイン画面のURLと「招待したメールアドレスで登録してください」という案内を、本人に別途伝えてください。招待の有効期限は作成から30日です（期限切れの招待は一覧で確認して、削除してから作り直してください）。</p>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                         <label class="block text-gray-700 text-sm font-bold mb-2">メールアドレス</label>
@@ -213,7 +245,7 @@
             <!-- CSV Bulk Invite -->
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h3 class="text-lg font-bold mb-4">CSVでまとめて処理（招待・利用停止・削除）</h3>
-                <p class="text-sm text-gray-500 mb-2">たくさんの先生・生徒を一度に招待したり、利用停止にしたり、削除したりできます。手順は次のとおりです。</p>
+                <p class="text-sm text-gray-500 mb-2">たくさんの先生・生徒を一度に招待したり、利用停止にしたり、削除したりできます。招待メールは送られませんので、登録の案内は本人に別途伝えてください（招待の有効期限は作成から30日です）。手順は次のとおりです。</p>
                 <ol class="text-sm text-gray-600 list-decimal list-inside mb-4 space-y-1">
                     <li>下のボタンからテンプレート（CSVファイル）をダウンロードします。</li>
                     <li>Excelなどで開き、例の行を消して、処理したい人の情報を入力します。1行が1人分です。</li>
@@ -270,12 +302,14 @@
                     <button onclick="loadInvites()" class="text-blue-500 underline text-sm">更新</button>
                 </div>
                 <div class="overflow-x-auto">
-                    <table class="min-w-full text-sm">
+                    <table class="gb-sticky-actions min-w-full text-sm">
                         <thead class="bg-gray-100">
                             <tr class="bg-gray-100">
                                 <th class="p-2 text-left">メールアドレス</th>
                                 <th class="p-2 text-left">役割</th>
                                 <th class="p-2 text-left">クラス</th>
+                                <th class="p-2 text-left">状態</th>
+                                <th class="p-2 text-left">有効期限</th>
                                 <th class="p-2 text-left">作成日時</th>
                                 <th class="p-2 text-left">操作</th>
                             </tr>
@@ -318,7 +352,7 @@
                             </select>
                         </div>
                         <div class="mb-2">
-                            <label class="text-xs font-bold">ロール:</label>
+                            <label class="text-xs font-bold">役割:</label>
                             <select id="source-role-select" class="w-full border p-1 rounded text-sm" onchange="loadStudentsForClubAdd()">
                                 <option value="student" selected>生徒</option>
                                 <option value="teacher">先生</option>
@@ -329,6 +363,14 @@
                         </div>
                         <button onclick="addMembersToClub()" class="w-full bg-green-600 text-white py-2 rounded text-sm font-bold hover:bg-green-700">選択した生徒を追加</button>
                     </div>
+                </div>
+                <div id="club-members-panel" class="hidden border rounded p-4 mt-6 bg-gray-50">
+                    <div class="flex justify-between items-center mb-2">
+                        <h4 class="font-bold text-gray-700">部員一覧: <span id="club-members-title"></span> <span id="club-members-count" class="text-sm text-gray-500"></span></h4>
+                        <button onclick="closeClubMembers()" class="text-sm text-gray-500 underline">閉じる</button>
+                    </div>
+                    <p class="text-xs text-gray-500 mb-3">「除名」はこの部活動への所属だけを外します。アカウントや記録データ、主クラスへの所属は消えません。</p>
+                    <ul id="club-members-list" class="divide-y divide-gray-200 bg-white border rounded"></ul>
                 </div>
             </div>
         </div>
@@ -344,7 +386,7 @@
                 </div>
                 <p id="ai-analyze-note" class="text-xs text-gray-500 mb-4 hidden"></p>
                 <p class="mb-2 text-sm text-gray-600">このタブは、体調不良の報告や先生からの通知など、学校管理者が確認・対応すべき生徒を確認する場所です。対応が終わったら各行の「対応済みにする」を押してください。</p>
-                <p class="mb-4 text-sm text-gray-600">体温が37.5℃を超えた生徒、気分が優れない生徒、および先生から通知された生徒が表示されます。(直近24時間)</p>
+                <p class="mb-4 text-sm text-gray-600">体温が37.5℃を超えた生徒、気分が優れない生徒、および先生から通知された生徒が表示されます。(直近24時間の記録を新しい順に最大100件まで読み込み、その中から該当者を表示します。記録が100件を超えると、それより古い記録の該当者は表示されません)</p>
 
                 <div class="overflow-x-auto">
                 <table class="w-full min-w-[900px] text-sm">
@@ -365,6 +407,59 @@
                     </tbody>
                 </table>
                 </div>
+            </div>
+        </div>
+
+        <!-- 通常お知らせ・アンケート (UX第2波で入口追加。緊急連絡とは別) -->
+        <div id="content-notice">
+            <div class="bg-white p-6 rounded shadow mb-8">
+                <h2 class="text-2xl font-bold text-gray-800 mb-2">通常お知らせ・アンケート</h2>
+                <p class="mb-4 text-sm text-gray-600">学校全体またはクラス宛てに、通常のお知らせやアンケートを作成できます。緊急の連絡は下の「緊急連絡」を使ってください。</p>
+                <details id="gb-normal-announce-details" class="border rounded p-4 mb-3">
+                    <summary class="font-bold cursor-pointer text-gray-800">＋ 通常お知らせを作成</summary>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4 mb-4">
+                        <div>
+                            <label class="block text-xs font-bold mb-1" for="normal-announce-target">宛先</label>
+                            <select id="normal-announce-target" class="w-full border p-2 rounded">
+                                <option value="">学校全体</option>
+                            </select>
+                        </div>
+                        <div class="md:col-span-2">
+                            <label class="block text-xs font-bold mb-1" for="normal-announce-title">件名</label>
+                            <input type="text" id="normal-announce-title" maxlength="200" placeholder="例: 保護者会のお知らせ" class="w-full border p-2 rounded">
+                        </div>
+                    </div>
+                    <div class="mb-4">
+                        <label class="block text-xs font-bold mb-1" for="normal-announce-body">本文</label>
+                        <textarea id="normal-announce-body" maxlength="10000" rows="4" placeholder="お知らせの内容を入力してください" class="w-full border p-2 rounded"></textarea>
+                    </div>
+                    <button id="btn-send-normal-announce" onclick="sendNormalAnnouncement()" class="bg-green-700 text-white px-6 py-2 rounded font-bold hover:bg-green-800 transition">通常お知らせを送信</button>
+                </details>
+                <details id="gb-survey-details" class="border rounded p-4">
+                    <summary class="font-bold cursor-pointer text-gray-800">＋ アンケートを作成</summary>
+                    <p class="text-sm text-gray-600 mt-3">アンケートはクラス宛てに作成します（生徒の画面には、所属クラスのアンケートが表示されます）。学校全体に聞きたい場合は、クラスごとに作成してください。</p>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4 mb-4">
+                        <div>
+                            <label class="block text-xs font-bold mb-1" for="survey-target-class">宛先クラス（必須）</label>
+                            <select id="survey-target-class" class="w-full border p-2 rounded">
+                                <option value="">クラスを選択してください</option>
+                            </select>
+                        </div>
+                        <div class="md:col-span-2">
+                            <label class="block text-xs font-bold mb-1" for="survey-title">タイトル</label>
+                            <input type="text" id="survey-title" maxlength="200" placeholder="例: 文化祭の出し物について" class="w-full border p-2 rounded">
+                        </div>
+                    </div>
+                    <div class="mb-4">
+                        <label class="block text-xs font-bold mb-1" for="survey-desc">説明（任意）</label>
+                        <textarea id="survey-desc" maxlength="2000" rows="2" placeholder="アンケートの説明を入力してください" class="w-full border p-2 rounded"></textarea>
+                    </div>
+                    <div class="mb-4">
+                        <label class="block text-xs font-bold mb-1" for="survey-options">選択肢（1行に1つ、2つ以上・20個まで）</label>
+                        <textarea id="survey-options" maxlength="4200" rows="4" placeholder="例:&#10;賛成&#10;反対&#10;どちらでもない" class="w-full border p-2 rounded"></textarea>
+                    </div>
+                    <button id="btn-create-survey" onclick="createSchoolSurvey()" class="bg-green-700 text-white px-6 py-2 rounded font-bold hover:bg-green-800 transition">アンケートを作成</button>
+                </details>
             </div>
         </div>
 
@@ -403,6 +498,7 @@
         <div id="content-gakutalk" class="hidden">
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h2 class="text-2xl font-bold text-gray-800 mb-4">GAKU-Talk 管理</h2>
+                <p id="gakutalk-state-note" class="text-sm font-bold text-gray-500 mb-2">GAKU-Talkの状態を確認中...</p>
                 <p class="text-sm text-gray-500 mb-6">全クラス・部活動のチャットルームにアクセスできます。</p>
                 <div id="gakutalk-group-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     <!-- Groups -->
@@ -486,9 +582,15 @@
             <div class="mb-4">
                 <label class="block text-sm font-bold text-gray-700 mb-1">標準の時間割</label>
                 <p class="text-xs text-gray-400 mb-2">曜日ごとの通常の時間割です。特定の日だけの変更は「時間割」ページから行います。</p>
+                <a id="settings-timetable-link" href="timetable.html" target="_blank" rel="noopener" class="inline-block text-sm font-bold text-blue-700 border border-blue-600 px-3 py-1 rounded hover:bg-blue-50 mb-2">時間割ページを開く（特定日の変更）</a>
                 <div id="settings-schedule-tabs" class="flex flex-wrap gap-1 mb-2"></div>
                 <div id="settings-schedule-rows" class="space-y-2"></div>
-                <button type="button" onclick="addSettingsScheduleRow('')" class="mt-2 text-sm text-blue-600 hover:text-blue-800">＋ 行を追加</button>
+                <datalist id="settings-subject-list"></datalist>
+                <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2">
+                    <button type="button" onclick="addSettingsScheduleRow('')" class="text-sm text-blue-600 hover:text-blue-800">＋ 行を追加</button>
+                    <button type="button" onclick="copyPrevSettingsScheduleDay()" class="text-sm text-blue-600 hover:text-blue-800">前日の内容をコピー</button>
+                </div>
+                <p class="text-xs text-gray-400 mt-1">空欄の時限は「空き」として残り、後ろの時限は繰り上がりません。科目は入力すると候補が出ます。土曜の時間割も設定できます。</p>
                 <p id="settings-schedule-note" class="text-xs text-gray-400 mt-1">読み込み中...</p>
             </div>
 
@@ -516,6 +618,27 @@
             <div class="flex justify-end gap-2">
                 <button onclick="document.getElementById('user-class-modal').classList.add('hidden')" class="bg-gray-300 px-4 py-2 rounded text-sm">キャンセル</button>
                 <button onclick="saveUserClassChange()" id="btn-save-user-class" class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">変更する</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Teacher Assigned Class Add Modal (UX第2波) -->
+    <div id="teacher-class-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden flex items-center justify-center z-50">
+        <div class="bg-white rounded p-6 w-full max-w-md mx-4 shadow-lg">
+            <h3 class="font-bold text-lg mb-4">先生の担当クラスを追加</h3>
+            <p class="text-sm text-gray-600 mb-1">対象の先生: <span id="teacher-class-target-name" class="font-bold text-gray-800"></span></p>
+            <p class="text-sm text-gray-600 mb-4">現在の担当クラス: <span id="teacher-class-current" class="font-bold text-gray-800">読み込み中...</span></p>
+            <input type="hidden" id="teacher-class-target-uid">
+            <div class="mb-4">
+                <label class="block text-sm font-bold text-gray-700 mb-1">追加する担当クラス</label>
+                <select id="teacher-class-select" class="w-full border p-2 rounded text-sm">
+                    <option value="">クラスを選択してください</option>
+                </select>
+                <p class="text-xs text-gray-400 mt-1">追加すると、この先生はそのクラスの生徒・課題・お知らせなどを担当できるようになります。主クラスは変わりません。</p>
+            </div>
+            <div class="flex justify-end gap-2">
+                <button onclick="document.getElementById('teacher-class-modal').classList.add('hidden')" class="bg-gray-300 px-4 py-2 rounded text-sm">キャンセル</button>
+                <button onclick="saveTeacherClassAdd()" id="btn-save-teacher-class" class="bg-green-700 text-white px-4 py-2 rounded text-sm hover:bg-green-800">担当クラスを追加</button>
             </div>
         </div>
     </div>
@@ -597,7 +720,7 @@
                 const tsMs = d => { const v = d.data().createdAt; if (v == null) return Number.MAX_SAFE_INTEGER; if (typeof v.toMillis === 'function') return v.toMillis(); if (typeof v.seconds === 'number') return v.seconds * 1000; const t = Date.parse(v); return isNaN(t) ? 0 : t; };
                 docs.sort((a, b) => tsMs(b) - tsMs(a));
                 list.innerHTML = '';
-                if (!docs.length) { list.innerHTML = '<p class="text-gray-400">送信済みの緊急連絡はありません</p>'; return; }
+                if (!docs.length) { list.innerHTML = '<p class="text-gray-400">送信済みの緊急連絡はありません。上のフォームから送信できます。</p>'; return; }
                 docs.slice(0, 20).forEach(doc => {
                     const d = doc.data();
                     const date = (d.createdAt && d.createdAt.toDate) ? d.createdAt.toDate().toLocaleString('ja-JP') : '';
@@ -644,6 +767,107 @@
             } catch (e) {
                 console.error(e);
                 await showDialog('送信に失敗しました: ' + (e && e.message ? e.message : e));
+            } finally {
+                btn.disabled = false;
+                btn.textContent = originalText;
+            }
+        }
+
+        // --- 通常お知らせ・アンケート (UX第2波: 学校管理にも入口) ---
+        // 通常お知らせ: announcements に urgent なしで書く (先生の通常お知らせと同じ形式)。
+        // アンケート: surveys に書く。生徒画面は所属クラスのアンケートだけを表示するため宛先クラス必須。
+        async function loadNoticeTargets() {
+            if (!window.classListCache) await loadClasses();
+            const announceSelect = document.getElementById('normal-announce-target');
+            const surveySelect = document.getElementById('survey-target-class');
+            if (!announceSelect || !surveySelect) return;
+            const prevA = announceSelect.value;
+            const prevS = surveySelect.value;
+            announceSelect.innerHTML = '<option value="">学校全体</option>';
+            surveySelect.innerHTML = '<option value="">クラスを選択してください</option>';
+            (window.classListCache || []).forEach(c => {
+                const o1 = document.createElement('option'); o1.value = c.id; o1.textContent = c.name; announceSelect.appendChild(o1);
+                const o2 = document.createElement('option'); o2.value = c.id; o2.textContent = c.name; surveySelect.appendChild(o2);
+            });
+            announceSelect.value = prevA;
+            surveySelect.value = prevS;
+        }
+
+        function openNoticeForm(kind) {
+            switchTab('contact');
+            const details = document.getElementById(kind === 'survey' ? 'gb-survey-details' : 'gb-normal-announce-details');
+            if (details) { details.open = true; details.scrollIntoView({ behavior: 'smooth' }); }
+        }
+
+        async function sendNormalAnnouncement() {
+            if (!currentSchoolId) return await showDialog('学校情報の読み込みが終わっていません。少し待ってから再度お試しください');
+            const title = document.getElementById('normal-announce-title').value.trim();
+            const body = document.getElementById('normal-announce-body').value.trim();
+            if (!title || !body) return await showDialog('件名と本文を入力してください');
+            const classId = document.getElementById('normal-announce-target').value || null;
+            const targetLabel = emergencyTargetLabel(classId);
+            if (!await showConfirm(`宛先「${targetLabel}」に通常お知らせを送信します。\n件名: ${title}\n\n送信しますか？`, { title: '通常お知らせの送信確認', okText: `${targetLabel}へ送信` })) return;
+            const btn = document.getElementById('btn-send-normal-announce');
+            btn.disabled = true;
+            const originalText = btn.textContent;
+            btn.textContent = '送信中...';
+            try {
+                const ref = await db.collection('announcements').add({
+                    classId: classId, // null = 学校全体宛て
+                    schoolId: currentSchoolId,
+                    tenantId: currentTenantId,
+                    title: title,
+                    body: body,
+                    createdBy: auth.currentUser.uid,
+                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                });
+                await gbAudit('announcement_send', 'announcement', ref.id, title, `宛先: ${targetLabel}`, { schoolId: currentSchoolId, tenantId: currentTenantId });
+                document.getElementById('normal-announce-title').value = '';
+                document.getElementById('normal-announce-body').value = '';
+                await showDialog('通常お知らせを送信しました');
+            } catch (e) {
+                console.error(e);
+                await showDialog('送信に失敗しました: ' + (e && e.message ? e.message : e));
+            } finally {
+                btn.disabled = false;
+                btn.textContent = originalText;
+            }
+        }
+
+        async function createSchoolSurvey() {
+            if (!currentSchoolId) return await showDialog('学校情報の読み込みが終わっていません。少し待ってから再度お試しください');
+            const classId = document.getElementById('survey-target-class').value;
+            const title = document.getElementById('survey-title').value.trim();
+            const description = document.getElementById('survey-desc').value.trim();
+            const options = document.getElementById('survey-options').value.split('\n').map(v => v.trim()).filter(v => v);
+            if (!classId) return await showDialog('宛先クラスを選んでください（アンケートはクラス宛てに作成します）');
+            if (!title || options.length < 2) return await showDialog('タイトルと2つ以上の選択肢が必要です');
+            if (options.length > 20 || options.some(o => o.length > 200)) return await showDialog('選択肢は20個まで、1つ200文字以内で入力してください');
+            const targetLabel = emergencyTargetLabel(classId);
+            if (!await showConfirm(`宛先「${targetLabel}」にアンケートを作成します。\nタイトル: ${title}\n選択肢: ${options.join(' / ')}\n\n作成しますか？`, { title: 'アンケートの作成確認', okText: `${targetLabel}へ作成` })) return;
+            const btn = document.getElementById('btn-create-survey');
+            btn.disabled = true;
+            const originalText = btn.textContent;
+            btn.textContent = '作成中...';
+            try {
+                const ref = await db.collection('surveys').add({
+                    classId: classId,
+                    schoolId: currentSchoolId,
+                    tenantId: currentTenantId,
+                    title: title,
+                    description: description,
+                    options: options,
+                    createdBy: auth.currentUser.uid,
+                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                });
+                await gbAudit('survey_create', 'survey', ref.id, title, `宛先: ${targetLabel}`, { schoolId: currentSchoolId, tenantId: currentTenantId });
+                document.getElementById('survey-title').value = '';
+                document.getElementById('survey-desc').value = '';
+                document.getElementById('survey-options').value = '';
+                await showDialog('アンケートを作成しました。集計結果は先生画面のアンケートから確認できます。');
+            } catch (e) {
+                console.error(e);
+                await showDialog('作成に失敗しました: ' + (e && e.message ? e.message : e));
             } finally {
                 btn.disabled = false;
                 btn.textContent = originalText;
@@ -697,7 +921,7 @@
         // 学校管理者は自校のお知らせ (先生が送った緊急連絡含む) を削除できる (ルール準拠)
         async function deleteEmergencyAnnouncement(announceId) {
             const d = emergencyDataMap[announceId] || {};
-            if (!await showConfirm(`緊急連絡「${d.title || ''}」を削除しますか？\n確認記録も一緒に削除され、元に戻せません。`)) return;
+            if (!await showConfirm(`緊急連絡「${d.title || ''}」を削除しますか？\n確認記録も一緒に削除され、元に戻せません。`, { danger: true, okText: d.title ? `「${d.title}」を削除する` : '緊急連絡を削除する' })) return;
             try {
                 const confSnap = await db.collection('announcements').doc(announceId).collection('confirmations').get();
                 if (!confSnap.empty) { const batch = db.batch(); confSnap.forEach(c => batch.delete(c.ref)); await batch.commit(); }
@@ -708,7 +932,7 @@
                 const cardEl = document.querySelector('#emergency-list [data-announce-id="' + announceId + '"]');
                 if (cardEl) cardEl.remove();
                 const listEl = document.getElementById('emergency-list');
-                if (listEl && !listEl.querySelector('[data-announce-id]')) listEl.innerHTML = '<p class="text-gray-400">送信済みの緊急連絡はありません</p>';
+                if (listEl && !listEl.querySelector('[data-announce-id]')) listEl.innerHTML = '<p class="text-gray-400">送信済みの緊急連絡はありません。上のフォームから送信できます。</p>';
                 await showDialog('削除しました');
                 await loadEmergencyAnnouncements();
             } catch (e) { console.error(e); await showDialog('削除に失敗しました（権限がない可能性があります）'); }
@@ -717,6 +941,26 @@
         async function loadGakuTalkGroups() {
             const list = document.getElementById('gakutalk-group-list');
             list.innerHTML = '読み込み中...';
+            // Talk OFF状態表示 (UX第2波): テナント設定がOFFなら、その旨を明示する。
+            // ON/OFFの切替はテナント管理者のみ (この画面では変更できない)。
+            const talkNote = document.getElementById('gakutalk-state-note');
+            if (talkNote && currentTenantId) {
+                try {
+                    const tenantDoc = await db.collection('tenants').doc(currentTenantId).get();
+                    const talkOn = tenantDoc.exists && tenantDoc.data().gakutalkEnabled === true;
+                    if (talkOn) {
+                        talkNote.textContent = 'GAKU-Talkは現在ONです（生徒・先生がチャットを使えます）。';
+                        talkNote.className = 'text-sm font-bold text-green-700 mb-2';
+                    } else {
+                        talkNote.textContent = 'GAKU-Talkは現在OFFです（テナント設定）。生徒・先生はチャットを使えません。ONにする場合はテナント管理者に依頼してください。';
+                        talkNote.className = 'text-sm font-bold text-red-600 bg-red-50 border border-red-200 rounded p-3 mb-2';
+                    }
+                } catch (e) {
+                    console.warn('GAKU-Talk状態の取得に失敗しました:', e);
+                    talkNote.textContent = 'GAKU-Talkの状態を確認できませんでした。';
+                    talkNote.className = 'text-sm font-bold text-gray-500 mb-2';
+                }
+            }
           try {
             const snap = await db.collection('classes').where('schoolId', '==', currentSchoolId).get();
             list.innerHTML = '';
@@ -971,6 +1215,12 @@
             if (!studentDmSettingLoaded) return await showDialog('学校設定を読み込めなかったため、変更できませんでした');
             const btn = document.getElementById('btn-student-dm-toggle');
             const newState = !currentAllowStudentDm;
+            // 影響範囲入りの確認 (UX第2波)。許可は特に明示する。
+            const dmSchoolName = (document.querySelector('#school-info h2').textContent || '').replace(/^学校:\s*/, '') || 'この学校';
+            const dmMsg = newState
+                ? '「' + dmSchoolName + '」で生徒同士のDMを許可しますか？\n\n影響範囲: この学校の生徒全員が、同じ学校の生徒と先生を介さずに1対1のDMを開始・送信できるようになります（他の学校の生徒とはDMできません）。\n禁止に戻すと、生徒同士の新規DMと送信は止まりますが、過去のDM履歴は消えません。'
+                : '「' + dmSchoolName + '」で生徒同士のDMを禁止しますか？\n\n影響範囲: この学校の生徒は、生徒同士のDMを新規に開始できなくなり、既存の生徒同士DMへの送信も止まります。先生・学校管理者とのDMと、クラス・部活動のチャットはそのまま使えます。過去のDM履歴は消えません。';
+            if (!await showConfirm(dmMsg, { title: '生徒同士のDM設定の確認', okText: newState ? '「' + dmSchoolName + '」で許可する' : '「' + dmSchoolName + '」で禁止する' })) return;
             if (btn) { btn.disabled = true; btn.textContent = '保存中...'; }
             try {
                 await db.collection('schools').doc(currentSchoolId).update({ allowStudentDm: newState });
@@ -1020,7 +1270,7 @@
                         <span class="ml-2 text-xs text-gray-400 border border-gray-300 rounded px-1">${termLabel}</span>
                     </div>
                     <div class="flex gap-2">
-                        <button data-gb-action="openClassSettings" data-gb-arg="${escapeHtml(doc.id)}" class="text-gray-500 hover:text-gray-700" title="設定"><i class="fas fa-cog"></i></button>
+                        <button data-gb-action="openClassSettings" data-gb-arg="${escapeHtml(doc.id)}" class="text-blue-700 text-xs font-bold border border-blue-600 px-2 py-1 rounded hover:bg-blue-50" title="クラス設定と標準の時間割を開く">設定・時間割</button>
                         <button data-gb-action="deleteClassFull" data-gb-arg="${escapeHtml(doc.id)}" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded hover:bg-red-50">削除 (全データ)</button>
                     </div>
                 `;
@@ -1037,9 +1287,10 @@
                 filterSelect.appendChild(filterOpt);
             });
             if (snap.empty) {
-                list.innerHTML = '<li class="gb-empty py-2 text-gray-500">クラスがありません</li>';
+                list.innerHTML = '<li class="gb-empty py-2 text-gray-500">クラスがありません。上の欄からクラスを作成してください。</li>';
             }
             window.classListCache = classes;
+            if (document.getElementById('normal-announce-target')) loadNoticeTargets();
           } catch (e) {
             console.error('Class list load error:', e);
             showLoadError(list, 'クラス一覧の読み込みに失敗しました', loadClasses);
@@ -1069,15 +1320,69 @@
         }
 
         async function deleteClassFull(id) {
-            if(!await showConfirm("警告: クラスを削除すると、所属する生徒全員とその記録データが削除されます。\n\n本当に削除しますか？")) return;
+            // クラス・部活動の両方から呼ばれる。対象名と人数を明示してから確認する。
+            // deleteClassAndData が消すのは「主クラス (classId) がこの対象」の
+            // ユーザーとその記録データ。部員の多くは主クラスが別にあるため、
+            // 部活動ではその区別を文面でも分けて出す。
             const cachedClass = (window.classListCache || []).find(c => c.id === id);
-            const className = cachedClass ? cachedClass.name : '';
+            let className = cachedClass ? cachedClass.name : '';
+            let classType = cachedClass ? 'class' : '';
+            try {
+                const d = await db.collection('classes').doc(id).get();
+                if (d.exists) {
+                    className = d.data().name || className;
+                    classType = d.data().type || classType || 'class';
+                }
+            } catch (e) { console.error('Class load error:', e); }
+            if (!className) {
+                await showDialog('対象の名前を取得できないため、削除を中止しました。一覧を再読み込みしてからやり直してください。');
+                return;
+            }
+            const isClub = classType === 'club';
+            const kindLabel = isClub ? '部活動' : 'クラス';
+            const snapOrNull = p => p.catch(() => null);
+            const primarySnap = await snapOrNull(db.collection('users')
+                .where('schoolId', '==', currentSchoolId)
+                .where('tenantId', '==', currentTenantId)
+                .where('classId', '==', id)
+                .get());
+            const primaryCount = primarySnap ? primarySnap.size : null;
+            let confirmMessage;
+            if (isClub) {
+                const memberSnap = await snapOrNull(db.collection('users')
+                    .where('schoolId', '==', currentSchoolId)
+                    .where('tenantId', '==', currentTenantId)
+                    .where('classIds', 'array-contains', id)
+                    .get());
+                const memberCountText = memberSnap ? `${memberSnap.size}人` : '取得できませんでした';
+                confirmMessage =
+                    `警告: 部活動「${className}」を削除しますか？\n` +
+                    `部員: ${memberCountText}\n\n` +
+                    `部活動自体のデータが削除され、元に戻せません。\n`;
+                if (primaryCount === null) {
+                    confirmMessage += '主クラスがこの部活動になっている人数は取得できませんでした。そのユーザーがいる場合は、ユーザー（プロフィール）と記録データも削除されます。\n';
+                } else if (primaryCount > 0) {
+                    confirmMessage += `うち主クラスがこの部活動になっている ${primaryCount} 人は、ユーザー（プロフィール）と、その毎日の記録・出欠記録などの記録データも削除されます。\n`;
+                } else {
+                    confirmMessage += '部員のユーザー（プロフィール）と記録データは削除されません。\n';
+                }
+                confirmMessage += '※ 部員の所属情報（この部活動への所属）は自動では消えません。';
+            } else {
+                const primaryCountText = primaryCount === null ? '取得できませんでした' : `${primaryCount}人`;
+                confirmMessage =
+                    `警告: クラス「${className}」を削除しますか？\n` +
+                    `所属者（主クラス）: ${primaryCountText}\n\n` +
+                    `所属ユーザーのユーザー（プロフィール）と、その毎日の記録・出欠記録などの記録データ、クラス自体のデータが削除され、元に戻せません。\n` +
+                    'ログインアカウント自体は削除されずに残ります。';
+            }
+            if (!await showConfirm(confirmMessage, { danger: true, okText: `「${className}」を削除する` })) return;
             try {
                 await deleteClassAndData(db, id);
-                await gbAudit('class_delete', 'class', id, className, '');
+                await gbAudit('class_delete', 'class', id, className, kindLabel);
                 loadClasses();
+                loadClubs();
                 loadUsers();
-                await showDialog("クラスと関連データを削除しました。");
+                await showDialog(`${kindLabel}「${className}」と関連データを削除しました。`);
             } catch(e) {
                 console.error(e);
                 await showDialog("削除エラー: " + e.message);
@@ -1110,11 +1415,23 @@
                     if (Array.isArray(scheduleData)) entries = scheduleData[d];
                     else if (Array.isArray(scheduleData[String(d)])) entries = scheduleData[String(d)];
                     if (Array.isArray(entries)) {
-                        settingsSchedule[String(d)] = entries.map(e => {
-                            if (typeof e === 'string') return { subject: e };
-                            if (e && typeof e === 'object') return { subject: e.subject || e.name || e.title || '' };
-                            return { subject: '' };
+                        // 空き時限 (period の飛び・空の科目) を保持して行に展開する
+                        const byPeriod = {};
+                        let max = 0;
+                        entries.forEach((e, i) => {
+                            let period = i + 1, subject = '';
+                            if (typeof e === 'string') subject = e;
+                            else if (e && typeof e === 'object') {
+                                subject = e.subject || e.name || e.title || '';
+                                if (e.period != null) period = e.period;
+                                else if (e.nth != null) period = e.nth;
+                            }
+                            byPeriod[period] = subject;
+                            if (period > max) max = period;
                         });
+                        const arr = [];
+                        for (let pp = 1; pp <= max; pp++) arr.push({ subject: byPeriod[pp] || '' });
+                        settingsSchedule[String(d)] = arr;
                     }
                 }
             }
@@ -1152,12 +1469,45 @@
             settingsSchedule[String(settingsScheduleDay)] = arr;
         }
 
+        // 科目候補: よく使う科目 + 設定済みの時間割で使われている科目
+        function refreshSettingsSubjectList() {
+            const list = document.getElementById('settings-subject-list');
+            if (!list) return;
+            const seen = new Set(['国語', '算数', '数学', '理科', '社会', '英語', '外国語', '音楽', '図工', '美術', '体育', '保健体育', '技術', '家庭', '情報', '道徳', '総合', '学活', 'ホームルーム', '書写', '生活', '給食', '清掃']);
+            Object.values(settingsSchedule).forEach(arr => (arr || []).forEach(e => {
+                const v = (e.subject || '').trim(); if (v) seen.add(v);
+            }));
+            list.innerHTML = '';
+            Array.from(seen).sort((a, b) => a.localeCompare(b, 'ja')).forEach(v => {
+                const opt = document.createElement('option');
+                opt.value = v;
+                list.appendChild(opt);
+            });
+        }
+
+        // 前日 (曜日タブの1つ前) の内容を今の曜日へコピーする。保存は通常の保存ボタンで。
+        async function copyPrevSettingsScheduleDay() {
+            flushSettingsScheduleDay();
+            const prevDay = (settingsScheduleDay + 6) % 7;
+            const src = settingsSchedule[String(prevDay)] || [];
+            if (!src.some(e => (e.subject || '').trim())) {
+                await showDialog(SCHEDULE_DAY_LABELS[prevDay] + '曜日に時間割が設定されていないため、コピーできませんでした。');
+                return;
+            }
+            const cur = settingsSchedule[String(settingsScheduleDay)] || [];
+            if (cur.some(e => (e.subject || '').trim())
+                    && !await showConfirm(SCHEDULE_DAY_LABELS[prevDay] + '曜日の内容で、' + SCHEDULE_DAY_LABELS[settingsScheduleDay] + '曜日の入力を置き換えますか？', { okText: '置き換える' })) return;
+            settingsSchedule[String(settingsScheduleDay)] = src.map(e => ({ subject: e.subject || '' }));
+            renderSettingsScheduleRows();
+        }
+
         function renderSettingsScheduleRows() {
             const wrap = document.getElementById('settings-schedule-rows');
             wrap.innerHTML = '';
             const arr = settingsSchedule[String(settingsScheduleDay)] || [];
             arr.forEach(e => addSettingsScheduleRow(e.subject || ''));
             renumberSettingsScheduleRows();
+            refreshSettingsSubjectList();
         }
 
         function addSettingsScheduleRow(subject) {
@@ -1170,13 +1520,24 @@
             input.type = 'text';
             input.className = 'sched-subject flex-grow border p-2 rounded text-sm';
             input.placeholder = '科目 (例: 国語)';
+            input.setAttribute('list', 'settings-subject-list');
             input.maxLength = 100;
             input.value = subject || '';
             const del = document.createElement('button');
             del.type = 'button';
             del.className = 'text-red-500 hover:text-red-700 text-sm flex-none px-1';
             del.textContent = '削除';
-            del.addEventListener('click', () => { row.remove(); renumberSettingsScheduleRows(); });
+            del.title = 'この時限を空欄にします（後ろの時限は繰り上がりません）';
+            del.addEventListener('click', () => {
+                // 空欄にしても後ろの時限が繰り上がらないよう行は残し、末尾の空欄行だけ取り除く
+                input.value = '';
+                const rows = Array.from(document.querySelectorAll('#settings-schedule-rows > div'));
+                for (let i = rows.length - 1; i > 0; i--) {
+                    const inp = rows[i].querySelector('.sched-subject');
+                    if (inp && !inp.value.trim()) rows[i].remove(); else break;
+                }
+                renumberSettingsScheduleRows();
+            });
             row.appendChild(label);
             row.appendChild(input);
             row.appendChild(del);
@@ -1188,22 +1549,25 @@
             document.querySelectorAll('#settings-schedule-rows .sched-period').forEach((el, i) => { el.textContent = (i + 1) + '限'; });
         }
 
-        // 保存形式に変換する (空の科目は落とし、時限は 1 から振り直す。エントリの無い曜日はキーごと省く)
+        // 保存形式に変換する (空欄の時限は subject:'' で時限番号を保持し、後ろを繰り上げない。
+        // 末尾の空欄と、科目が1つも無い曜日は省く)
         function buildSettingsScheduleForSave() {
             flushSettingsScheduleDay();
             const result = {};
             Object.keys(settingsSchedule).forEach(key => {
-                const entries = (settingsSchedule[key] || [])
-                    .map(e => (e.subject || '').trim())
-                    .filter(s => s)
-                    .map((s, i) => ({ period: i + 1, subject: s }));
-                if (entries.length) result[key] = entries;
+                const subjects = (settingsSchedule[key] || []).map(e => (e.subject || '').trim());
+                while (subjects.length && !subjects[subjects.length - 1]) subjects.pop();
+                if (subjects.some(s => s)) {
+                    result[key] = subjects.map((s, i) => ({ period: i + 1, subject: s }));
+                }
             });
             return result;
         }
 
         async function openClassSettings(classId, className) {
             document.getElementById('settings-class-id').value = classId;
+            const ttLink = document.getElementById('settings-timetable-link');
+            if (ttLink) ttLink.href = 'timetable.html?classId=' + encodeURIComponent(classId);
             // クラス名は文字列引数で受け取らず、キャッシュ/Firestore から取得して入力欄に表示する (onclick 文字列埋め込み廃止)
             const cachedClass = (window.classListCache || []).find(c => c.id === classId);
             document.getElementById('settings-class-name').value = className || (cachedClass ? cachedClass.name : '');
@@ -1292,9 +1656,145 @@
             }
         }
 
+        function schoolRoleLabelJa(role) {
+            switch (role) {
+                case 'student': return '生徒';
+                case 'teacher': return '先生';
+                case 'school_admin': return '学校管理者';
+                case 'tenant_admin': return 'テナント管理者';
+                case 'super_admin': return 'スーパー管理者';
+                default: return role || '-';
+            }
+        }
+
+        // 作成完了時のパスワード表示: この画面で一度だけ表示し、コピーできる。
+        function showCreatedPasswordOnce(title, email, pass) {
+            return new Promise(resolve => {
+                const overlay = document.createElement('div');
+                overlay.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;');
+                const box = document.createElement('div');
+                box.setAttribute('role', 'dialog');
+                box.setAttribute('aria-modal', 'true');
+                box.setAttribute('style', 'background:#fff;color:#1f2937;border-radius:0.75rem;box-shadow:0 20px 40px rgba(0,0,0,0.25);width:100%;max-width:28rem;padding:1.5rem;font-family:sans-serif;');
+                const h = document.createElement('div');
+                h.setAttribute('style', 'font-weight:bold;font-size:1.125rem;margin-bottom:0.75rem;');
+                h.textContent = title;
+                const note = document.createElement('p');
+                note.setAttribute('style', 'font-size:0.875rem;margin-bottom:0.75rem;');
+                note.textContent = 'ログイン情報はこの画面で一度だけ表示します。閉じると再表示できないので、本人へ安全な方法で伝えてください。';
+                const mkRow = (label, value) => {
+                    const wrap = document.createElement('div');
+                    wrap.setAttribute('style', 'margin-bottom:0.75rem;');
+                    const lab = document.createElement('div');
+                    lab.setAttribute('style', 'font-size:0.75rem;font-weight:bold;color:#4b5563;');
+                    lab.textContent = label;
+                    const row = document.createElement('div');
+                    row.setAttribute('style', 'display:flex;gap:0.5rem;align-items:center;');
+                    const input = document.createElement('input');
+                    input.type = 'text';
+                    input.readOnly = true;
+                    input.value = value;
+                    input.setAttribute('style', 'flex:1;border:1px solid #d1d5db;border-radius:0.375rem;padding:0.5rem;font-family:monospace;font-size:0.875rem;');
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.textContent = 'コピー';
+                    btn.setAttribute('style', 'border:1px solid #15803d;color:#166534;border-radius:0.375rem;padding:0.5rem 0.75rem;font-weight:bold;background:#fff;');
+                    btn.addEventListener('click', async () => {
+                        try {
+                            await navigator.clipboard.writeText(value);
+                            btn.textContent = 'コピーしました';
+                        } catch (e) {
+                            input.select();
+                            btn.textContent = '選択しました（手動でコピー）';
+                        }
+                    });
+                    row.appendChild(input);
+                    row.appendChild(btn);
+                    wrap.appendChild(lab);
+                    wrap.appendChild(row);
+                    return wrap;
+                };
+                const closeBtn = document.createElement('button');
+                closeBtn.type = 'button';
+                closeBtn.textContent = '閉じる（再表示できません）';
+                closeBtn.setAttribute('style', 'background:#15803d;color:#fff;border-radius:0.375rem;padding:0.5rem 1rem;font-weight:bold;width:100%;margin-top:0.5rem;');
+                const close = () => { overlay.remove(); resolve(); };
+                closeBtn.addEventListener('click', close);
+                // 一度だけ表示のため、背景クリックでは閉じない (閉じるボタンでのみ閉じる)
+                box.appendChild(h);
+                box.appendChild(note);
+                box.appendChild(mkRow('メールアドレス', email));
+                box.appendChild(mkRow('パスワード', pass));
+                box.appendChild(closeBtn);
+                overlay.appendChild(box);
+                document.body.appendChild(overlay);
+                closeBtn.focus();
+            });
+        }
+
+        function accountCreateFailureHint(e) {
+            const code = (e && e.code) || '';
+            const msg = (e && e.message) || String(e || '');
+            if (code === 'auth/email-already-in-use' || /already-in-use|already in use/i.test(msg)) {
+                return 'このメールアドレスのアカウントが既にあります。作り直す前に、所属ユーザー一覧で既存アカウントを確認してください。本人がパスワードを忘れている場合は、ログイン画面の再設定から手続きしてください。';
+            }
+            if (code === 'auth/weak-password' || /weak-password/i.test(msg)) {
+                return 'パスワードが短すぎます。6文字以上で入力し直してください。';
+            }
+            if (code === 'auth/invalid-email' || /invalid-email/i.test(msg)) {
+                return 'メールアドレスの形式を確認して、入力し直してください。';
+            }
+            return '入力内容はそのまま残してあります。通信環境を確認して、もう一度お試しください。';
+        }
+
+        // ユーザー一覧の検索・状態絞り込み (取得済み最大500件だけ対象、追加読み取りなし。
+        // クラス・役割の絞り込みは loadUsers() で条件付きで読み直す)
+        function applySchoolUserFilter() {
+            const input = document.getElementById('school-user-search');
+            const statusSel = document.getElementById('school-user-status-filter');
+            const q = input ? input.value.trim().toLowerCase() : '';
+            const status = statusSel ? statusSel.value : '';
+            let shown = 0, total = 0;
+            document.querySelectorAll('#users-list tr').forEach(row => {
+                if (!row.dataset.search) return;
+                total++;
+                const hit = (!q || row.dataset.search.indexOf(q) >= 0) && (!status || row.dataset.status === status);
+                row.style.display = hit ? '' : 'none';
+                if (hit) shown++;
+            });
+            const empty = document.getElementById('school-user-filter-empty');
+            if (empty) empty.classList.toggle('hidden', !((q || status) && total && !shown));
+            const count = document.getElementById('school-user-filter-count');
+            if (count) count.textContent = (q || status) ? (shown + ' / ' + total + ' 件') : '';
+        }
+
+        // 個別の利用停止・解除 (生徒・先生のみ。CSV一括処理の状態2/1と同じ意味)
+        async function toggleSchoolUserSuspended(uid) {
+            const target = schoolUsersCache[uid] || {};
+            if (auth.currentUser && uid === auth.currentUser.uid) return await showDialog('自分自身は利用停止にできません');
+            if (target.role !== 'student' && target.role !== 'teacher') {
+                return await showDialog('学校管理者が利用停止にできるのは、生徒と先生だけです。管理者の利用停止はテナント管理者に依頼してください。');
+            }
+            const label = target.name ? `${target.name} (${target.email || ''})` : (target.email || uid);
+            const next = !target.suspended;
+            const msg = next
+                ? `「${label}」を利用停止にしますか？\nデータは残したまま、ログインだけを止めます。いつでも解除できます。`
+                : `「${label}」の利用停止を解除しますか？\n解除すると、再びログインして使えるようになります。`;
+            if (!await showConfirm(msg, { okText: next ? '利用停止にする' : '利用停止を解除する' })) return;
+            try {
+                await db.collection('users').doc(uid).update({ suspended: next });
+                await gbAudit(next ? 'user_suspend' : 'user_activate', 'user', uid, target.name || '', target.email || '');
+                await showDialog(next ? `利用停止にしました: ${label}` : `利用停止を解除しました: ${label}`);
+                loadUsers();
+            } catch (e) {
+                console.error(e);
+                await showDialog('利用状態の変更に失敗しました。通信環境を確認して、もう一度お試しください。', { detail: e });
+            }
+        }
+
         async function createUserDirectly() {
-            const name = document.getElementById('user-name').value;
-            const email = document.getElementById('user-email').value;
+            const name = document.getElementById('user-name').value.trim();
+            const email = document.getElementById('user-email').value.trim();
             const role = document.getElementById('user-role').value;
             const classId = document.getElementById('user-class').value;
             const pass = document.getElementById('user-password').value;
@@ -1310,7 +1810,7 @@
 
             try {
                 await createAccountDirectly(db, email, pass, name, role, additionalData);
-                await showDialog(`ユーザーを作成しました。\nEmail: ${email}\nPass: ${pass}`);
+                await showCreatedPasswordOnce('ユーザーを作成しました', email, pass);
                 document.getElementById('user-name').value = '';
                 document.getElementById('user-email').value = '';
                 document.getElementById('user-password').value = '';
@@ -1318,14 +1818,14 @@
                 loadUsers();
             } catch (e) {
                 console.error(e);
-                await showDialog('作成失敗: ' + e.message);
+                await showDialog('ユーザーを作成できませんでした。\n\n' + accountCreateFailureHint(e), { detail: e });
             }
         }
 
         async function loadUsers() {
             const tbody = document.getElementById('users-list');
             const filterClassId = document.getElementById('filter-class').value;
-            tbody.innerHTML = '<tr><td colspan="6" class="gb-loading text-center py-4">読み込み中...</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="gb-loading text-center py-4">読み込み中...</td></tr>';
             try {
                 // Ensure tenantId is included to satisfy security rules
                 let query = db.collection('users')
@@ -1335,16 +1835,24 @@
                 if (filterClassId) {
                     query = query.where('classId', '==', filterClassId);
                 }
+                // 役割も条件付きで読み直す (上限500件の外にいる人も絞り込めば見つかる)
+                const roleFilterEl = document.getElementById('school-user-role-filter');
+                if (roleFilterEl && roleFilterEl.value) {
+                    query = query.where('role', '==', roleFilterEl.value);
+                }
                 const USER_LIST_LIMIT = 500;
                 const snap = await query.limit(USER_LIST_LIMIT).get();
                 tbody.innerHTML = '';
                 if (snap.empty) {
-                    tbody.innerHTML = '<tr><td colspan="6" class="gb-empty text-center py-4 text-gray-500">ユーザーがいません</td></tr>';
+                    tbody.innerHTML = '<tr><td colspan="7" class="gb-empty text-center py-4 text-gray-500">条件に合うユーザーがいません</td></tr>';
                     return;
                 }
                 snap.forEach(doc => {
                     const data = doc.data();
-                    schoolUsersCache[doc.id] = { name: data.name || data.displayName || '', email: data.email || '' };
+                    schoolUsersCache[doc.id] = {
+                        name: data.name || data.displayName || '', email: data.email || '',
+                        role: data.role || '', suspended: data.suspended === true
+                    };
                     let className = '-';
                     if (data.classId && window.classListCache) {
                         const cls = window.classListCache.find(c => c.id === data.classId);
@@ -1357,16 +1865,34 @@
                     const classChangeBtn = (data.role === 'student' || data.role === 'teacher')
                         ? `<button data-gb-action="openUserClassChange" data-gb-arg="${escapeHtml(doc.id)}" class="text-blue-600 text-xs border border-blue-500 px-2 py-1 rounded hover:bg-blue-50 mr-1">クラス変更</button>`
                         : '';
+                    const teacherClassAddBtn = (data.role === 'teacher')
+                        ? `<button data-gb-action="openTeacherClassAdd" data-gb-arg="${escapeHtml(doc.id)}" class="text-green-700 text-xs border border-green-600 px-2 py-1 rounded hover:bg-green-50 mr-1">担当クラス追加</button>`
+                        : '';
+                    // 利用停止・完全削除は生徒・先生のみ (ルール上も学校管理者が操作できるのはこの2役割)
+                    const isSuspended = data.suspended === true;
+                    const canManage = (data.role === 'student' || data.role === 'teacher') &&
+                        !(auth.currentUser && doc.id === auth.currentUser.uid);
+                    const suspendBtn = canManage
+                        ? (isSuspended
+                            ? `<button data-gb-action="toggleSchoolUserSuspended" data-gb-arg="${escapeHtml(doc.id)}" class="text-green-700 text-xs border border-green-600 px-2 py-1 rounded hover:bg-green-50 mr-1">利用停止を解除</button>`
+                            : `<button data-gb-action="toggleSchoolUserSuspended" data-gb-arg="${escapeHtml(doc.id)}" class="text-yellow-700 text-xs border border-yellow-600 px-2 py-1 rounded hover:bg-yellow-50 mr-1">利用停止</button>`)
+                        : '';
+                    const deleteBtn = canManage
+                        ? `<button data-gb-action="deleteUserFull" data-gb-arg="${escapeHtml(doc.id)}" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded hover:bg-red-50">完全削除</button>`
+                        : '';
                     const tr = document.createElement('tr');
                     tr.className = "border-b hover:bg-gray-50";
+                    tr.dataset.search = ((data.name || data.displayName || '') + ' ' + (data.email || '') + ' ' + doc.id).toLowerCase();
+                    tr.dataset.status = isSuspended ? 'suspended' : 'active';
                     tr.innerHTML = `
                         <td class="p-2"><div class="font-bold text-gray-800">${escapeHtml(data.name || data.displayName || '-')}</div><div class="text-gray-400 font-mono mt-0.5" style="font-size:10px">ID: ${escapeHtml(doc.id)}</div></td>
                         <td class="p-2 font-mono text-xs">${escapeHtml(data.email)}</td>
-                        <td class="p-2 text-xs uppercase bg-gray-100 rounded inline-block mt-2 mx-1">${escapeHtml(data.role)}</td>
+                        <td class="p-2"><span class="text-xs bg-gray-100 rounded px-2 py-1">${escapeHtml(schoolRoleLabelJa(data.role))}</span></td>
                         <td class="p-2 text-sm">${escapeHtml(className)}</td>
+                        <td class="p-2">${isSuspended ? '<span class="bg-yellow-100 text-yellow-800 text-xs font-bold px-2 py-1 rounded">利用停止中</span>' : '<span class="text-gray-500 text-xs">利用中</span>'}</td>
                         <td class="p-2 text-sm text-gray-500">${escapeHtml(createdAtText)}</td>
                         <td class="p-2">
-                            ${classChangeBtn}<button data-gb-action="deleteUserFull" data-gb-arg="${escapeHtml(doc.id)}" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded hover:bg-red-50">削除</button>
+                            ${classChangeBtn}${teacherClassAddBtn}${suspendBtn}${deleteBtn}
                         </td>
                     `;
                     tbody.appendChild(tr);
@@ -1374,30 +1900,58 @@
                 if (snap.size >= USER_LIST_LIMIT) {
                     // 上限に達した場合は無言で打ち切らず、その旨を表示する
                     const noteTr = document.createElement('tr');
-                    noteTr.innerHTML = `<td colspan="6" class="text-center py-3 text-xs text-gray-500">表示上限 (${USER_LIST_LIMIT}件) に達しています。表示されていないユーザーがいます。クラスで絞り込んでください。</td>`;
+                    noteTr.innerHTML = `<td colspan="7" class="text-center py-3 text-xs text-gray-500">表示上限 (${USER_LIST_LIMIT}件) に達しています。これより後のユーザーは表示されておらず、検索の対象にもなりません。クラス・役割で絞り込んでください。</td>`;
                     tbody.appendChild(noteTr);
                 }
+                applySchoolUserFilter();
             } catch (e) {
                 console.error("User list load error:", e);
-                showLoadError(tbody, '読み込みエラー (インデックス未作成の可能性があります)', loadUsers, 6);
+                showLoadError(tbody, 'ユーザー一覧を読み込めませんでした。通信環境を確認して、もう一度お試しください。', loadUsers, 7);
             }
         }
 
         async function deleteUserFull(uid) {
-            if (uid === auth.currentUser.uid) return await showDialog("自分自身を削除することはできません");
+            if (auth.currentUser && uid === auth.currentUser.uid) return await showDialog("自分自身は完全削除できません");
+            let target = schoolUsersCache[uid] || {};
+            if (!target.email || !target.role) {
+                try {
+                    const doc = await db.collection('users').doc(uid).get();
+                    if (doc.exists) {
+                        const d = doc.data();
+                        target = {
+                            name: d.name || d.displayName || '', email: d.email || '',
+                            role: d.role || '', suspended: d.suspended === true
+                        };
+                        schoolUsersCache[uid] = target;
+                    }
+                } catch (e) { console.error('Delete target load error:', e); }
+            }
+            if (target.role !== 'student' && target.role !== 'teacher') {
+                return await showDialog('学校管理者が完全削除できるのは、生徒と先生だけです。管理者の削除はテナント管理者に依頼してください。');
+            }
             // 削除の確認には名前・メールアドレス・ユーザーIDをすべて出す。
-            // 同じ名前・同じメールアドレスのアカウントが複数ある場合でも、取り違えを防ぐため。
-            const target = schoolUsersCache[uid] || {};
             const detail = target.name && target.email ? `${target.name} (${target.email})` : (target.name || target.email || uid);
-            if(!await showConfirm(`ユーザー「${detail}」と、そのユーザーの記録データを完全に削除しますか？\nユーザーID: ${uid}`)) return;
+            if (!await showConfirm(`ユーザー「${detail}」を完全削除しますか？\nユーザーID: ${uid}\n\n消えるもの: プロフィールと、その人の記録・提出物・発言などの関連データすべて。元に戻せません。\nログイン用アカウントは自動巡回で削除される対象になります。\n止めるだけなら、削除せず「利用停止」を使ってください。`, { danger: true, okText: `「${target.name || target.email || uid}」を完全削除する` })) return;
             try {
-                await deleteUserAndData(db, uid);
+                // 個別削除もCSV一括削除（状態0）と同じ全データ削除に統一する
+                const report = await gbCsvDeleteAllUserData(db, uid, {
+                    schoolId: currentSchoolId, tenantId: currentTenantId,
+                    targetSchoolId: currentSchoolId, executorRole: 'school_admin'
+                });
+                if (target.email) {
+                    try { await db.collection('whitelist').doc(target.email).delete(); } catch (e) { /* 招待が無い場合も含め続行 */ }
+                }
+                await db.collection('users').doc(uid).delete();
                 await gbAudit('user_delete', 'user', uid, target.name || '', target.email || '');
                 delete schoolUsersCache[uid];
                 loadUsers();
-            } catch(e) {
+                const deletedText = report.deleted.length ? report.deleted.map(x => `${x.label} ${x.count}件`).join('、') : '関連データなし';
+                const failedText = report.failed.length ? `\n※一部削除できませんでした: ${report.failed.map(x => x.label).join('、')}` : '';
+                await showDialog(`完全削除しました: ${detail}\n削除したデータ: ${deletedText}\nログイン用アカウントは自動巡回で削除される対象になります。${failedText}`);
+            } catch (e) {
                 console.error(e);
-                await showDialog("削除失敗: " + e.message);
+                await showDialog('完全削除に失敗しました。途中まで削除されている可能性があるため、一覧を再読み込みして残っているか確認してください。', { detail: e });
+                loadUsers();
             }
         }
 
@@ -1519,6 +2073,101 @@
             }
         }
 
+        // --- 先生の担当クラス追加 (UX第2波) ---
+        // 担当クラス = トップ classId (主クラス) + affiliations の各クラス。
+        // 追加分は yearType を付けずに affiliations へ足す (主クラスの付け替えで消えないように)。
+        // classIds も必ず同期する (先生の読み取り判定・名簿クエリ用)。
+        function teacherAssignedClassIds(data) {
+            const ids = [];
+            if (data.classId) ids.push(data.classId);
+            (Array.isArray(data.affiliations) ? data.affiliations : []).forEach(a => {
+                if (a && a.classId && a.yearType !== 'club' && !ids.includes(a.classId)) ids.push(a.classId);
+            });
+            return ids;
+        }
+
+        async function openTeacherClassAdd(uid) {
+            const modal = document.getElementById('teacher-class-modal');
+            const select = document.getElementById('teacher-class-select');
+            const nameEl = document.getElementById('teacher-class-target-name');
+            const currentEl = document.getElementById('teacher-class-current');
+            document.getElementById('teacher-class-target-uid').value = uid;
+            nameEl.textContent = '読み込み中...';
+            currentEl.textContent = '読み込み中...';
+            select.innerHTML = '<option value="">クラスを選択してください</option>';
+            modal.classList.remove('hidden');
+            try {
+                const doc = await db.collection('users').doc(uid).get();
+                if (!doc.exists) { await showDialog('ユーザーが見つかりませんでした'); modal.classList.add('hidden'); return; }
+                const data = doc.data();
+                if (data.role !== 'teacher') { await showDialog('担当クラスを追加できるのは先生だけです'); modal.classList.add('hidden'); return; }
+                nameEl.textContent = data.name || data.displayName || data.email || uid;
+                let classes = window.classListCache || [];
+                if (!classes.length) {
+                    const snap = await db.collection('classes').where('schoolId', '==', currentSchoolId).where('type', '==', 'class').get();
+                    snap.forEach(d => { if (d.data().type !== 'club') classes.push({ id: d.id, name: d.data().name }); });
+                }
+                const assignedIds = teacherAssignedClassIds(data);
+                const assignedNames = assignedIds.map(id => {
+                    const cls = classes.find(c => c.id === id);
+                    return cls ? cls.name : '(クラス名不明)';
+                });
+                currentEl.textContent = assignedNames.length ? assignedNames.join('、') : 'なし';
+                classes.forEach(c => {
+                    const opt = document.createElement('option');
+                    opt.value = c.id;
+                    opt.textContent = c.name + (assignedIds.includes(c.id) ? '（担当済み）' : '');
+                    opt.disabled = assignedIds.includes(c.id);
+                    select.appendChild(opt);
+                });
+            } catch (e) {
+                console.error(e);
+                await showDialog('ユーザー情報の読み込みに失敗しました: ' + e.message);
+                modal.classList.add('hidden');
+            }
+        }
+
+        async function saveTeacherClassAdd() {
+            const uid = document.getElementById('teacher-class-target-uid').value;
+            const select = document.getElementById('teacher-class-select');
+            const newClassId = select.value || null;
+            if (!newClassId) return await showDialog('追加する担当クラスを選んでください');
+            const newClassName = (select.options[select.selectedIndex].textContent || '').replace(/（担当済み）$/, '');
+            const btn = document.getElementById('btn-save-teacher-class');
+            try {
+                if (btn) btn.disabled = true;
+                // 保存直前に最新の所属を取り直す (開いてから他で変更されていた場合の上書き防止)
+                const doc = await db.collection('users').doc(uid).get();
+                if (!doc.exists) { await showDialog('ユーザーが見つかりませんでした'); return; }
+                const data = doc.data();
+                if (data.role !== 'teacher') { await showDialog('担当クラスを追加できるのは先生だけです'); return; }
+                if (teacherAssignedClassIds(data).includes(newClassId)) {
+                    await showDialog('このクラスはすでに担当クラスです');
+                    document.getElementById('teacher-class-modal').classList.add('hidden');
+                    return;
+                }
+                let affiliations = Array.isArray(data.affiliations) ? data.affiliations.slice() : [];
+                if (affiliations.length === 0 && data.classId) {
+                    affiliations = [{ schoolId: data.schoolId || currentSchoolId, classId: data.classId, role: data.role || null }];
+                }
+                affiliations.push({ schoolId: currentSchoolId, classId: newClassId, role: 'teacher' });
+                const update = { affiliations: affiliations, classIds: deriveClassIds(data.classId, affiliations) };
+                // 主クラスが無い先生は、追加したクラスを主クラスにもする (表示の取り違え防止)
+                if (!data.classId) { update.classId = newClassId; update.classIds = deriveClassIds(newClassId, affiliations); }
+                await db.collection('users').doc(uid).update(update);
+                const target = schoolUsersCache[uid] || {};
+                await gbAudit('teacher_class_add', 'user', uid, target.name || data.name || data.displayName || '', `担当クラス追加: ${newClassName}`, { schoolId: currentSchoolId, tenantId: currentTenantId });
+                document.getElementById('teacher-class-modal').classList.add('hidden');
+                await showDialog(`担当クラス「${newClassName}」を追加しました`);
+                loadUsers();
+            } catch (e) {
+                console.error(e);
+                await showDialog('担当クラスの追加に失敗しました: ' + e.message);
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
         // --- NEW: Portal Management ---
         async function loadSchoolPortalLinks() {
             const container = document.getElementById('portal-list');
@@ -1579,7 +2228,15 @@
         }
 
         async function deletePortalLink(id) {
-            if(!await showConfirm('削除しますか？')) return;
+            // 対象名を出してから確認する (取得できない場合はその旨を明示)
+            let linkTitle = '';
+            let linkUrl = '';
+            try {
+                const d = await db.collection('portal_links').doc(id).get();
+                if (d.exists) { linkTitle = d.data().title || ''; linkUrl = d.data().url || ''; }
+            } catch (e) { console.error('Portal link load error:', e); }
+            const targetLabel = linkTitle ? `「${linkTitle}」` : 'このポータルリンク（名前を取得できませんでした）';
+            if (!await showConfirm(`ポータルリンク${targetLabel}を削除しますか？${linkUrl ? `\n${linkUrl}` : ''}\n元に戻せません。`, { danger: true, okText: linkTitle ? `「${linkTitle}」を削除する` : 'このリンクを削除する' })) return;
             try {
                 await db.collection('portal_links').doc(id).delete();
             } catch (e) {
@@ -1692,13 +2349,18 @@
                 if (count === 0) {
                     list.innerHTML = '<tr><td colspan="8" class="p-4 text-center text-gray-500">該当者はいません (直近24時間)</td></tr>';
                 }
+                if (snap.size >= 100) {
+                    const noteTr = document.createElement('tr');
+                    noteTr.innerHTML = '<td colspan="8" class="p-3 text-center text-xs text-gray-500">読み込み上限 (100件) に達しています。直近24時間の記録が100件を超えているため、これより古い記録の該当者は表示されていません。</td>';
+                    list.appendChild(noteTr);
+                }
 
             } catch (e) {
                 console.error(e);
                 // D9: 複合インデックス未作成時は failed-precondition になる。その旨を明示する。
                 const idxMsg = (e && e.code === 'failed-precondition')
-                    ? '読み込みに失敗しました。検索用の複合インデックスが未作成の可能性があります。Firebase Console の Firestore「インデックス」から作成してください。'
-                    : '読み込みエラー';
+                    ? '要確認リストを読み込めませんでした。少し待ってから「更新」し直してください。直らない場合はテナント管理者に連絡してください。'
+                    : '要確認リストを読み込めませんでした。通信環境を確認して、もう一度お試しください。';
                 showLoadError(list, idxMsg, loadAlerts, 8);
             }
         }
@@ -1810,8 +2472,8 @@
             } catch(e) {
                 // D9: インデックス未作成時は failed-precondition になる。その旨を明示する。
                 const msg = (e && e.code === 'failed-precondition')
-                    ? 'AI分析エラー: 検索用の複合インデックスが未作成の可能性があります。Firebase Console の Firestore「インデックス」から作成してください。'
-                    : 'AI分析エラー: ' + e.message;
+                    ? 'AI分析を実行できませんでした。少し待ってからもう一度お試しください。直らない場合はテナント管理者に連絡してください。'
+                    : 'AI分析を実行できませんでした。通信環境を確認して、もう一度お試しください。';
                 await showDialog(msg);
             } finally {
                 btn.disabled = false;
@@ -1820,6 +2482,9 @@
         }
 
         // --- Club Management Functions ---
+        const clubNameCache = {}; // clubId → 部活名 (部員一覧の表示用)
+        let currentClubMembersId = null; // 部員一覧を開いている部活
+
         async function loadClubs() {
             const list = document.getElementById('club-list');
             const targetSelect = document.getElementById('target-club-select');
@@ -1832,15 +2497,19 @@
                 .where('type', '==', 'club')
                 .get();
 
-            if (snap.empty) { list.innerHTML = '<li class="p-3 text-sm text-gray-500">部活動はまだありません</li>'; }
+            if (snap.empty) { list.innerHTML = '<li class="p-3 text-sm text-gray-500">部活動はまだありません。上の欄から部活動を作成してください。</li>'; }
             snap.forEach(doc => {
                 const data = doc.data();
+                clubNameCache[doc.id] = data.name || '';
                 // List
                 const li = document.createElement('li');
                 li.className = 'p-3 flex justify-between items-center';
                 li.innerHTML = `
                     <span class="font-bold text-gray-700">${escapeHtml(data.name)}</span>
-                    <button data-gb-action="deleteClassFull" data-gb-arg="${escapeHtml(doc.id)}" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded">削除</button>
+                    <span class="flex gap-2">
+                        <button data-gb-action="loadClubMembers" data-gb-arg="${escapeHtml(doc.id)}" class="text-blue-700 text-xs font-bold border border-blue-600 px-2 py-1 rounded hover:bg-blue-50">部員一覧</button>
+                        <button data-gb-action="deleteClassFull" data-gb-arg="${escapeHtml(doc.id)}" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded">削除</button>
+                    </span>
                 `;
                 list.appendChild(li);
 
@@ -1854,6 +2523,95 @@
             console.error('Club list load error:', e);
             showLoadError(list, '部活動一覧の読み込みに失敗しました', loadClubs);
           }
+        }
+
+        // --- 部員一覧・除名 (UX第2波) ---
+        function closeClubMembers() {
+            currentClubMembersId = null;
+            const panel = document.getElementById('club-members-panel');
+            if (panel) panel.classList.add('hidden');
+        }
+
+        async function loadClubMembers(clubId) {
+            currentClubMembersId = clubId;
+            const panel = document.getElementById('club-members-panel');
+            const title = document.getElementById('club-members-title');
+            const count = document.getElementById('club-members-count');
+            const list = document.getElementById('club-members-list');
+            if (!panel || !list) return;
+            panel.classList.remove('hidden');
+            if (title) title.textContent = clubNameCache[clubId] || clubId;
+            if (count) count.textContent = '';
+            list.innerHTML = '<li class="p-3 text-sm text-gray-500">読み込み中...</li>';
+            panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            try {
+                // ルールの読み取り判定に合わせ schoolId で絞り、所属はクライアント側で判定する
+                // (部員追加の候補取得と同じ方式)。上限に達したらその旨を表示する。
+                const MEMBER_SCAN_LIMIT = 1000;
+                const snap = await db.collection('users')
+                    .where('schoolId', '==', currentSchoolId)
+                    .limit(MEMBER_SCAN_LIMIT)
+                    .get();
+                if (currentClubMembersId !== clubId) return; // 取得中に別の部活へ切り替わっていたら破棄
+                const members = [];
+                snap.forEach(doc => {
+                    const d = doc.data();
+                    const inClub = d.classId === clubId || (Array.isArray(d.affiliations) && d.affiliations.some(a => a && a.classId === clubId));
+                    if (inClub) members.push({ id: doc.id, name: d.name || d.displayName || '(名前なし)', email: d.email || '', role: d.role || '' });
+                });
+                members.sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+                if (count) count.textContent = '（' + members.length + '人）';
+                list.innerHTML = '';
+                if (!members.length) {
+                    list.innerHTML = '<li class="p-3 text-sm text-gray-500">部員はまだいません。「部員追加 (一括)」から追加できます。</li>';
+                    return;
+                }
+                members.forEach(m => {
+                    const li = document.createElement('li');
+                    li.className = 'p-3 flex justify-between items-center gap-2';
+                    const roleLabel = m.role === 'teacher' ? '先生' : m.role === 'student' ? '生徒' : m.role;
+                    li.innerHTML = `<span class="text-sm"><span class="font-bold text-gray-800">${escapeHtml(m.name)}</span> <span class="text-xs text-gray-500">${escapeHtml(roleLabel)}${m.email ? ' / ' + escapeHtml(m.email) : ''}</span></span>`;
+                    const btn = document.createElement('button');
+                    btn.className = 'text-red-600 text-xs font-bold border border-red-500 px-2 py-1 rounded hover:bg-red-50 flex-none';
+                    btn.textContent = '除名';
+                    btn.addEventListener('click', () => removeClubMember(clubId, m.id, m.name));
+                    li.appendChild(btn);
+                    list.appendChild(li);
+                });
+                if (snap.size >= MEMBER_SCAN_LIMIT) {
+                    const note = document.createElement('li');
+                    note.className = 'p-3 text-xs text-gray-500';
+                    note.textContent = '表示上限に達しているため、部員が全員表示されていない可能性があります。';
+                    list.appendChild(note);
+                }
+            } catch (e) {
+                console.error('Club members load error:', e);
+                showLoadError(list, '部員一覧の読み込みに失敗しました', () => loadClubMembers(clubId));
+            }
+        }
+
+        async function removeClubMember(clubId, uid, memberName) {
+            const clubName = clubNameCache[clubId] || clubId;
+            if (!await showConfirm(`「${memberName}」さんを「${clubName}」から除名しますか？\n\nこの部活動への所属だけを外します。アカウント・記録データ・主クラスへの所属は消えません。再度追加すれば戻せます。`,
+                { danger: true, okText: `「${memberName}」さんを除名する` })) return;
+            try {
+                const ref = db.collection('users').doc(uid);
+                await db.runTransaction(async t => {
+                    const doc = await t.get(ref);
+                    if (!doc.exists) throw new Error('ユーザーが見つかりませんでした');
+                    const data = doc.data();
+                    const aff = (Array.isArray(data.affiliations) ? data.affiliations : []).filter(a => !(a && a.classId === clubId));
+                    const update = { affiliations: aff, classIds: deriveClassIds(data.classId, aff) };
+                    // 主クラスがこの部活動になっている場合は主クラスも外す
+                    if (data.classId === clubId) { update.classId = null; update.classIds = deriveClassIds(null, aff); }
+                    t.update(ref, update);
+                });
+                await gbAudit('club_member_remove', 'class', clubId, clubName, `除名: ${memberName}`, { schoolId: currentSchoolId, tenantId: currentTenantId });
+                await loadClubMembers(clubId);
+            } catch (e) {
+                console.error(e);
+                await showDialog('除名に失敗しました: ' + (e && e.message ? e.message : e));
+            }
         }
 
         async function createClub() {
@@ -1992,6 +2750,7 @@
             try {
                 await Promise.all(promises);
                 await showDialog("追加しました (既に参加済みのユーザーはスキップされました)");
+                if (currentClubMembersId === clubId) loadClubMembers(clubId);
                 // Clear checks
                 checks.forEach(c => c.checked = false);
             } catch(e) {
@@ -2104,7 +2863,7 @@
                     throw new Error('招待を作成したはずが一覧で確認できませんでした。再読み込みして招待一覧を確認してください。');
                 }
                 await gbAudit('invite_create', 'invite', email, email, `役割: ${role === 'teacher' ? '先生' : '生徒'}`);
-                showInviteMessage(`招待を作成しました: ${email}`, true);
+                showInviteMessage(`招待を作成しました: ${email}（招待メールは送られません。ログイン画面のURLと、招待したメールアドレスで登録する案内を本人に伝えてください。有効期限は30日です）`, true);
                 emailInput.value = '';
                 loadInvites();
             } catch (e) {
@@ -2121,14 +2880,14 @@
 
         async function loadInvites() {
             const tbody = document.getElementById('invite-list');
-            tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4">読み込み中...</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4">読み込み中...</td></tr>';
             try {
                 const snap = await db.collection('whitelist')
                     .where('schoolId', '==', currentSchoolId)
                     .get();
 
                 if (snap.empty) {
-                    tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-gray-500">招待はありません</td></tr>';
+                    tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-gray-500">招待はありません。招待を作成するとここに表示されます。</td></tr>';
                     return;
                 }
 
@@ -2153,7 +2912,22 @@
                         const cls = window.classListCache.find(c => c.id === data.classId);
                         if (cls) className = cls.name;
                     }
-                    const createdAtText = data.createdAt ? data.createdAt.toDate().toLocaleString('ja-JP') : '-';
+                    const createdAtText = data.createdAt && data.createdAt.toDate ? data.createdAt.toDate().toLocaleString('ja-JP') : '-';
+                    // 招待の状態・有効期限 (UX第2波)。expiresAt は作成から30日 (v3.21)。
+                    let expiresText = '不明（旧形式の招待）';
+                    let statusText = '状態不明';
+                    let statusClass = 'text-gray-500';
+                    const expMs = data.expiresAt
+                        ? (typeof data.expiresAt.toMillis === 'function' ? data.expiresAt.toMillis()
+                            : typeof data.expiresAt.seconds === 'number' ? data.expiresAt.seconds * 1000
+                            : Date.parse(data.expiresAt))
+                        : NaN;
+                    if (!isNaN(expMs)) {
+                        expiresText = new Date(expMs).toLocaleDateString('ja-JP') + 'まで';
+                        const remainDays = Math.ceil((expMs - Date.now()) / (24 * 60 * 60 * 1000));
+                        if (remainDays > 0) { statusText = '有効（あと' + remainDays + '日）'; statusClass = 'text-green-700 font-bold'; }
+                        else { statusText = '期限切れ（削除して作り直してください）'; statusClass = 'text-red-600 font-bold'; }
+                    }
 
                     const tr = document.createElement('tr');
                     tr.className = 'border-b hover:bg-gray-50';
@@ -2169,6 +2943,14 @@
                     const tdClass = document.createElement('td');
                     tdClass.className = 'p-2 text-sm';
                     tdClass.textContent = className;
+
+                    const tdStatus = document.createElement('td');
+                    tdStatus.className = 'p-2 text-sm ' + statusClass;
+                    tdStatus.textContent = statusText;
+
+                    const tdExpires = document.createElement('td');
+                    tdExpires.className = 'p-2 text-sm text-gray-500';
+                    tdExpires.textContent = expiresText;
 
                     const tdCreated = document.createElement('td');
                     tdCreated.className = 'p-2 text-sm text-gray-500';
@@ -2186,18 +2968,20 @@
                     tr.appendChild(tdEmail);
                     tr.appendChild(tdRole);
                     tr.appendChild(tdClass);
+                    tr.appendChild(tdStatus);
+                    tr.appendChild(tdExpires);
                     tr.appendChild(tdCreated);
                     tr.appendChild(tdAction);
                     tbody.appendChild(tr);
                 });
             } catch (e) {
                 console.error('Invite list load error:', e);
-                showLoadError(tbody, '招待一覧の読み込みに失敗しました', loadInvites, 5);
+                showLoadError(tbody, '招待一覧の読み込みに失敗しました', loadInvites, 7);
             }
         }
 
         async function deleteInvite(email) {
-            if (!await showConfirm(`招待を取り消しますか？\n対象: ${email}\n取り消すと、このメールアドレスでは初回ログインできなくなります。`)) return;
+            if (!await showConfirm(`招待を取り消しますか？\n対象: ${email}\n取り消すと、このメールアドレスでは初回ログインできなくなります。`, { danger: true, okText: `「${email}」の招待を削除する` })) return;
             try {
                 await db.collection('whitelist').doc(email).delete();
                 await gbAudit('invite_delete', 'invite', email, email, '');
@@ -2569,8 +3353,16 @@
             if (nSuspend) parts.push(`利用停止 ${nSuspend}件`);
             if (nDelete) parts.push(`削除 ${nDelete}件`);
             let confirmText = `${parts.join('、')} を実行しますか？`;
-            if (nDelete) confirmText += '\n\n削除したデータは元に戻せません。';
-            if (!await showConfirm(confirmText)) return;
+            if (nDelete) {
+                const deleteTargets = targets.filter(r => r.action === 'delete' || r.action === 'invite_delete');
+                const names = deleteTargets.slice(0, 30).map(r =>
+                    '・' + (r.targetName ? `${r.targetName} (${r.email})` : r.email) +
+                    (r.action === 'invite_delete' ? '（招待の取り消し）' : ''));
+                confirmText += '\n\n完全削除の対象（元に戻せません）:\n' + names.join('\n') +
+                    (deleteTargets.length > 30 ? `\nほか ${deleteTargets.length - 30}件` : '');
+            }
+            // 削除を含む一括実行は破壊的操作として扱う
+            if (!await showConfirm(confirmText, nDelete ? { danger: true, okText: `削除${nDelete}件を含む${targets.length}件を実行する` } : {})) return;
 
             csvExecuting = true;
             renderCsvInvitePreview();
@@ -2796,6 +3588,8 @@ var summary=el('div','bg-white p-6 rounded shadow mb-8',
  '<p class="text-sm text-gray-600 mb-4">要確認 <span id="gb-home-alert-count" class="font-bold text-red-600">-</span> 件。緊急連絡の送信・確認状況は「連絡・チャット」から行えます。</p>'+
  '<div class="flex flex-wrap gap-2">'+
  '<button class="bg-red-600 text-white px-4 py-2 rounded font-bold" onclick="switchTab(\'emergency\')">緊急連絡を送る</button>'+
+ '<button class="bg-gray-100 px-4 py-2 rounded font-bold" onclick="openNoticeForm(\'announce\')">通常お知らせ</button>'+
+ '<button class="bg-gray-100 px-4 py-2 rounded font-bold" onclick="openNoticeForm(\'survey\')">アンケート</button>'+
  '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="stats.html" target="_blank" rel="noopener">今日の集計（出欠・健康）</a>'+
  '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="events.html" target="_blank" rel="noopener">学校行事</a></div>');
 panels.home.appendChild(summary);
@@ -2815,7 +3609,7 @@ var modal=el('div','gb-modal hidden');
 modal.id='gb-user-add-modal';
 modal.innerHTML='<div class="gb-modal-box"><div class="flex justify-between items-center mb-4"><h2 class="text-xl font-bold">ユーザーを追加</h2><button class="text-2xl" onclick="document.getElementById(\'gb-user-add-modal\').classList.add(\'hidden\')">&times;</button></div>'+
  '<div class="space-y-3">'+
- '<button class="w-full text-left border-2 border-green-600 rounded p-4 hover:bg-green-50" data-gb-add="invite"><span class="font-bold">招待する（推奨）</span><br><span class="text-sm text-gray-600">メールアドレスで招待し、本人が登録します。</span></button>'+
+ '<button class="w-full text-left border-2 border-green-600 rounded p-4 hover:bg-green-50" data-gb-add="invite"><span class="font-bold">招待する（推奨）</span><br><span class="text-sm text-gray-600">メールアドレスで招待し、本人が登録します。招待メールは送られません。</span></button>'+
  '<button class="w-full text-left border rounded p-4 hover:bg-gray-50" data-gb-add="csv"><span class="font-bold">CSVで一括</span><br><span class="text-sm text-gray-600">たくさんの人をまとめて招待・停止・削除します。</span></button>'+
  '<details class="border rounded p-4"><summary class="font-bold cursor-pointer">直接作成（上級者向け）</summary><p class="text-sm text-gray-600 my-2">管理者がパスワードを決めてアカウントを作ります。通常は招待を使ってください。</p><button class="bg-blue-600 text-white px-4 py-2 rounded" data-gb-add="direct">直接作成フォームを開く</button></details>'+
  '</div></div>';
@@ -2827,8 +3621,8 @@ modal.addEventListener('click',function(e){
  if(kind==='direct'){switchTab('manage');var d=document.getElementById('gb-direct-details');if(d){d.open=true;d.scrollIntoView({behavior:'smooth'});}}
  else{switchTab('invite');var card=U.cardByHeading(kind==='csv'?'CSVでまとめて':'招待作成');if(card){var det=card.querySelector('details.gb-collapse');if(det)det.open=true;card.scrollIntoView({behavior:'smooth'});}}
 });
-// 連絡・チャット
-move('content-emergency',panels.contact);move('content-gakutalk',panels.contact);
+// 連絡・チャット: 通常お知らせ・アンケート → 緊急連絡 → GAKU-Talk
+move('content-notice',panels.contact);move('content-emergency',panels.contact);move('content-gakutalk',panels.contact);
 // 設定: リンク + DM設定 + ポータル
 var links=el('div','bg-white p-6 rounded shadow mb-8',
  '<h2 class="text-xl font-bold mb-4">設定・その他</h2><div class="flex flex-wrap gap-2">'+
@@ -2853,10 +3647,10 @@ if(clubCard)U.collapseEl(clubCard.querySelector('div.flex.gap-2'),'＋ 部活動
 var portalCard=U.cardByHeading('学習ポータル設定');
 if(portalCard)U.collapseEl(portalCard.querySelector('div.grid'),'＋ リンクを追加');
 // 行メニュー
-U.menuify('class-list',['設定']);
+U.menuify('class-list',['設定・時間割']);
 U.menuify('users-list',['クラス変更']);
 U.menuify('invite-list',[]);
-U.menuify('club-list',[]);
+U.menuify('club-list',['部員一覧']);
 U.menuify('alert-list',['対応済みにする','未対応に戻す']);
 // バッジ
 function updateBadge(){
@@ -2877,7 +3671,23 @@ function updateBadge(){
 new MutationObserver(updateBadge).observe(document.getElementById('alert-list'),{childList:true,subtree:true});
 updateBadge();
 // タブ切替（旧名も受ける）
-var subOf={manage:'members',invite:'members',clubs:'members',alerts:'home',emergency:'contact',gakutalk:'contact',portal:'settings'};
+var subOf={manage:'members',invite:'members',clubs:'members',alerts:'home',notice:'contact',emergency:'contact',gakutalk:'contact',portal:'settings'};
+var subLabel={manage:'クラス・ユーザー一覧',invite:'招待・CSV',clubs:'部活動',alerts:'要確認',notice:'通常お知らせ・アンケート',emergency:'緊急連絡',gakutalk:'GAKU-Talk管理',portal:'学習ポータル'};
+var gbLoc=document.getElementById('gb-target-location');
+var gbName=document.getElementById('gb-target-name');
+var gbH2=document.querySelector('#school-info h2');
+function gbSyncTargetName(){if(gbName&&gbH2)gbName.textContent=gbH2.textContent.replace(/^学校:\s*/,'');}
+if(gbH2)new MutationObserver(gbSyncTargetName).observe(gbH2,{childList:true,characterData:true,subtree:true});
+gbSyncTargetName();
+var gbChange=document.getElementById('gb-target-change');
+if(gbChange)gbChange.onclick=function(){
+ // 学校管理者本人の対象は自校固定。テナント/スーパー管理者は学校を選び直せる。
+ var role=(typeof currentAdminProfile!=='undefined'&&currentAdminProfile)?currentAdminProfile.role:null;
+ if(role==='tenant_admin'||role==='super_admin'||new URLSearchParams(window.location.search).get('schoolId')){window.location.href='school-admin.html';return;}
+ if(typeof showDialog==='function')showDialog('対象の学校は所属校に固定されています。別の学校を開くにはテナント管理者またはスーパー管理者の権限が必要です。');
+};
+var gbBack=document.getElementById('gb-target-back');
+if(gbBack)gbBack.onclick=function(){if(window.history.length>1)window.history.back();else switchTab('home');};
 var currentSub='manage';
 window.switchTab=function(tabId){
  var main=subOf[tabId]||tabId;
@@ -2898,6 +3708,8 @@ window.switchTab=function(tabId){
  if(main==='home'&&typeof currentSchoolId!=='undefined'&&currentSchoolId)loadAlerts();
  if(tabId==='invite'){loadInviteClasses();loadInvites();}
  if(main==='settings')loadSchoolPortalLinks();
+ if(gbLoc)gbLoc.textContent=subLabel[tabId]||(mains.find(function(m){return m[0]===main;})||[])[1]||main;
+ if(main==='contact'&&typeof currentSchoolId!=='undefined'&&currentSchoolId)loadNoticeTargets();
  if(tabId==='emergency'||main==='contact')loadEmergencyTab();
  if(main==='contact')loadGakuTalkGroups();
  if(tabId==='clubs'){loadClubs();loadClassesForClub();}

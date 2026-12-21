@@ -76,29 +76,94 @@ var AUTH_ERROR_MESSAGES_JA = {
     'auth/invalid-action-code': 'リンクが無効です。再度お手続きください。',
     'auth/missing-email': 'メールアドレスを入力してください。',
     'auth/unauthorized-domain': 'このドメインからのログインは許可されていません。管理者にお問い合わせください。',
-    'auth/timeout': '処理がタイムアウトしました。通信環境を確認して再度お試しください。',
-    'auth/internal-error': 'サーバー内部でエラーが発生しました。時間をおいて再度お試しください。'
+    'auth/timeout': '処理に時間がかかりすぎました。通信環境を確認して再度お試しください。',
+    'auth/internal-error': 'うまくいきませんでした。時間をおいて再度お試しください。',
+    // アカウント情報の取得など、ログイン後の読み取りで出るコード
+    'permission-denied': 'この操作を行う権限がありません。一度ログインし直しても直らない場合は、学校の管理者に連絡してください。',
+    'unauthenticated': 'ログイン状態を確認できませんでした。一度ログアウトして、ログインし直してください。',
+    'unavailable': '通信がうまくいきませんでした。通信環境を確認して、少し待ってからもう一度お試しください。',
+    'deadline-exceeded': '処理に時間がかかりすぎました。通信環境を確認して、もう一度お試しください。',
+    'resource-exhausted': '利用が集中しているか、上限に達しています。時間をおいてからもう一度お試しください。',
+    'not-found': '対象が見つかりませんでした。ページを再読み込みして、もう一度お試しください。',
+    'already-exists': '同じものが既に登録されています。内容を確認してください。',
+    'invalid-argument': '入力内容を受け付けられませんでした。入力を確認して、もう一度お試しください。',
+    'failed-precondition': '今の状態ではこの操作ができません。ページを再読み込みして、もう一度お試しください。',
+    'aborted': '操作が途中で止まりました。もう一度お試しください。',
+    'cancelled': '操作がキャンセルされました。もう一度お試しください。',
+    'internal': 'うまくいきませんでした。時間をおいて再度お試しください。',
+    'unknown': 'うまくいきませんでした。時間をおいて再度お試しください。'
 };
 
 function authErrorMessageJa(error) {
     if (error && error.code && AUTH_ERROR_MESSAGES_JA[error.code]) {
         return AUTH_ERROR_MESSAGES_JA[error.code];
     }
-    var codeText = (error && error.code) ? '（' + error.code + '）' : '';
-    return 'エラーが発生しました。時間をおいて再度お試しください。' + codeText;
+    // 自前で投げた日本語メッセージはそのまま使う。
+    // 英語の生メッセージやエラーコードは本文に出さず、showAuthError の
+    // 「技術的な詳細」折りたたみへ回す (2026-12-21 UX修正第2波 担当F)。
+    if (error && error.message && /[ぁ-んァ-ヶ一-龠]/.test(error.message) && !error.code) {
+        return String(error.message);
+    }
+    return 'うまくいきませんでした。時間をおいて再度お試しください。' +
+        '直らない場合は、学校の管理者に連絡してください。';
+}
+
+// 技術詳細 (エラーコード・英語の生メッセージ) を折りたたみ用に取り出す
+function authErrorDetail(error) {
+    if (!error) return '';
+    if (typeof error === 'string') return error;
+    var parts = [];
+    if (error.code) parts.push(String(error.code));
+    if (error.message && /[A-Za-z]/.test(error.message) &&
+            !/[ぁ-んァ-ヶ一-龠]/.test(error.message)) {
+        parts.push(String(error.message));
+    }
+    return parts.join('\n');
 }
 
 // ------------------------------------------------------------
 // 画面表示ヘルパー（login.html 以外の画面でも auth.js が読み込まれるため、
 // 要素が無い場合は alert にフォールバックする）
 // ------------------------------------------------------------
-function showAuthError(message) {
+// message は「何が起きたか＋次にすること」。error を渡すと、エラーコード等の
+// 技術詳細を折りたたみで添える (本文には英語の生メッセージを出さない)。
+function showAuthError(message, error) {
     var errorDiv = document.getElementById('error-message');
+    // 本文に英語の生エラーが混ざっていたら共通変換で分離する (js/dialog.js)
+    var text = message == null ? '' : String(message);
+    var detail = authErrorDetail(error);
+    if (window.gbNormalizeErrorMessage) {
+        var normalized = window.gbNormalizeErrorMessage(text, detail || undefined);
+        text = normalized.text;
+        detail = normalized.detail;
+    }
     if (errorDiv) {
-        errorDiv.textContent = message;
+        errorDiv.textContent = '';
+        var body = document.createElement('div');
+        body.style.whiteSpace = 'pre-wrap';
+        body.textContent = text;
+        errorDiv.appendChild(body);
+        if (detail) {
+            var detailsEl = document.createElement('details');
+            detailsEl.style.marginTop = '0.5rem';
+            detailsEl.style.fontSize = '0.8125rem';
+            var summaryEl = document.createElement('summary');
+            summaryEl.textContent = '技術的な詳細（問い合わせのときに使います）';
+            summaryEl.style.cursor = 'pointer';
+            var detailBody = document.createElement('div');
+            detailBody.style.whiteSpace = 'pre-wrap';
+            detailBody.style.overflowWrap = 'anywhere';
+            detailBody.style.marginTop = '0.25rem';
+            detailBody.textContent = detail;
+            detailsEl.appendChild(summaryEl);
+            detailsEl.appendChild(detailBody);
+            errorDiv.appendChild(detailsEl);
+        }
         errorDiv.classList.remove('hidden');
+    } else if (window.showDialog) {
+        window.showDialog(text, detail ? { detail: detail } : undefined);
     } else {
-        alert(message);
+        alert(text);
     }
 }
 
@@ -115,6 +180,8 @@ function showAuthInfo(message) {
     if (infoDiv) {
         infoDiv.textContent = message;
         infoDiv.classList.remove('hidden');
+    } else if (window.showDialog) {
+        window.showDialog(message);
     } else {
         alert(message);
     }
@@ -139,7 +206,7 @@ function hideAuthInfo() {
 // ------------------------------------------------------------
 var AUTH_ACTION_BUTTON_IDS = [
     'login-btn', 'register-btn', 'google-btn', 'microsoft-btn',
-    'verify-resend-btn', 'reset-btn', 'other-methods-toggle'
+    'verify-resend-btn', 'reset-btn'
 ];
 var _authOperationInProgress = false;
 var _authNavigatingAway = false;
@@ -398,7 +465,7 @@ function resetCaptcha() {
 
 function checkCaptchaOrWarn() {
     if (hasCaptchaToken()) return true;
-    showAuthError('ロボット認証（hCaptcha）を完了してください。');
+    showAuthError('ロボットでないことの確認を完了してください。');
     return false;
 }
 
@@ -465,7 +532,7 @@ function ensureAdminMfa(user, profile) {
     if (!_adminMfaLoadPromise) {
         _adminMfaLoadPromise = new Promise(function (resolve, reject) {
             var s = document.createElement('script');
-            s.src = 'js/admin-mfa.js';
+            s.src = 'js/admin-mfa.js?v=20261221f';
             s.onload = resolve;
             s.onerror = reject;
             document.head.appendChild(s);
@@ -479,11 +546,11 @@ function ensureAdminMfa(user, profile) {
     });
 }
 function checkProfileAccess(profile) {
-    if (!profile) return 'プロフィールが見つかりませんでした。学校の管理者に連絡してください。';
+    if (!profile) return 'アカウント情報が見つかりませんでした。学校の管理者に連絡してください。';
     if (profile.locked === true) return LOCKED_MESSAGE;
     if (profile.suspended === true) return SUSPENDED_MESSAGE;
     if (profile.role === 'parent') return PARENT_ACCOUNT_CLOSED_MESSAGE;
-    if (GB_ALLOWED_ROLES.indexOf(profile.role) === -1) return '不明なロールです。管理者にお問い合わせください。';
+    if (GB_ALLOWED_ROLES.indexOf(profile.role) === -1) return 'アカウントの種類を確認できませんでした。学校の管理者に連絡してください。';
     return null;
 }
 
@@ -535,7 +602,7 @@ function buildProfileData(user, invite, name) {
 async function createProfileFromInvite(user, invite, name) {
     var profile = buildProfileData(user, invite, name);
     if (!window.FieldCrypto) {
-        throw new Error('暗号化モジュールを読み込めないため登録できません。再読み込みしてください。');
+        throw new Error('データを安全に扱う仕組みを読み込めないため登録できません。ページを再読み込みして、もう一度お試しください。');
     }
     if (GB_ADMIN_ROLES.indexOf(invite.role) !== -1) {
         var mfaOk = await ensureAdminMfa(user, { role: invite.role });
@@ -544,8 +611,8 @@ async function createProfileFromInvite(user, invite, name) {
     if (profile.tenantId) window.FieldCrypto.setCurrentTenant(profile.tenantId);
     var gotKey = await window.FieldCrypto.ensureKey(user, profile.tenantId);
     if (!gotKey) {
-        throw new Error('暗号化キーを取得できないため登録できません。' +
-            '管理者にテナント鍵の発行を依頼してから、再度ログインしてください。');
+        throw new Error('データを安全に扱う準備ができていないため登録できません。' +
+            '学校の管理者に利用開始の手続きを依頼してから、再度ログインしてください。');
     }
     await db.collection('users').doc(user.uid).set(profile);
     try {
@@ -610,7 +677,7 @@ async function handleResendVerificationInner() {
         showAuthInfo('確認メールを再送しました。メール内のリンクを開いてからログインしてください。');
     } catch (error) {
         console.error('Resend verification failed:', error);
-        showAuthError('確認メールの再送に失敗しました: ' + authErrorMessageJa(error));
+        showAuthError('確認メールの再送に失敗しました。' + authErrorMessageJa(error), error);
     }
 }
 
@@ -664,7 +731,7 @@ async function handleLoginInner() {
     hideAuthInfo();
 
     if (!isValidEmail(email)) {
-        showAuthError('メールアドレスの形式が正しくありません。');
+        showAuthError('メールアドレスの形式が正しくありません。入力を確認してください。');
         return;
     }
     if (!password) {
@@ -680,8 +747,8 @@ async function handleLoginInner() {
     } catch (error) {
         console.error("Login failed:", error);
         var captchaJustShown = recordAuthFailure();
-        showAuthError('ログインに失敗しました: ' + authErrorMessageJa(error)
-            + (captchaJustShown ? ' ロボット認証が表示されました。完了してから再度お試しください。' : ''));
+        showAuthError('ログインに失敗しました。' + authErrorMessageJa(error)
+            + (captchaJustShown ? ' ロボットでないことの確認が表示されました。完了してから再度お試しください。' : ''), error);
         resetCaptcha();
     }
 }
@@ -753,7 +820,7 @@ async function handleRegisterInner() {
             createdUser = null; // 削除済み（catch 側の孤立アカウント掃除を二重に走らせない）
             var captchaJustShown = recordAuthFailure();
             showAuthError(rejectMessage
-                + (captchaJustShown ? ' ロボット認証が表示されました。完了してから再度お試しください。' : ''));
+                + (captchaJustShown ? ' ロボットでないことの確認が表示されました。完了してから再度お試しください。' : ''));
             resetCaptcha();
             return;
         }
@@ -785,8 +852,8 @@ async function handleRegisterInner() {
             await clearLocalUserData({ skipFirestore: true });
         }
         var captchaJustShownOnError = recordAuthFailure();
-        showAuthError('登録に失敗しました: ' + authErrorMessageJa(error)
-            + (captchaJustShownOnError ? ' ロボット認証が表示されました。完了してから再度お試しください。' : ''));
+        showAuthError('登録に失敗しました。' + authErrorMessageJa(error)
+            + (captchaJustShownOnError ? ' ロボットでないことの確認が表示されました。完了してから再度お試しください。' : ''), error);
         resetCaptcha();
     }
 }
@@ -816,7 +883,7 @@ async function handleOAuthLoginInner(provider, providerLabel, button) {
     } catch (error) {
         // ソーシャルログインの失敗・キャンセルでは失敗カウンタを増やさない
         console.error(providerLabel + " Login failed:", error);
-        showAuthError(providerLabel + 'ログインに失敗しました: ' + authErrorMessageJa(error));
+        showAuthError(providerLabel + 'ログインに失敗しました。' + authErrorMessageJa(error), error);
         resetCaptcha();
     }
 }
@@ -860,7 +927,7 @@ async function handlePasswordResetInner() {
     hideAuthInfo();
 
     if (!isValidEmail(email)) {
-        showAuthError('パスワード再設定用のメールアドレスの形式が正しくありません。');
+        showAuthError('メールアドレスの形式が正しくありません。入力を確認してください。');
         return;
     }
 
@@ -869,7 +936,7 @@ async function handlePasswordResetInner() {
         showAuthInfo('パスワード再設定用のメールを送信しました。メール内のリンクから新しいパスワードを設定してください。');
     } catch (error) {
         console.error("Password reset failed:", error);
-        showAuthError('パスワード再設定メールの送信に失敗しました: ' + authErrorMessageJa(error));
+        showAuthError('パスワード再設定メールの送信に失敗しました。' + authErrorMessageJa(error), error);
     }
 }
 
@@ -1012,12 +1079,12 @@ async function redirectBasedOnRole(deleteUninvited) {
             default:
                 // parent・不明ロールは上の共通チェックで弾かれるため通常ここには来ない
                 console.error("Unknown role:", role);
-                await forceSignOutWithCleanup('不明なロールです。管理者にお問い合わせください。');
+                await forceSignOutWithCleanup('アカウントの種類を確認できませんでした。学校の管理者に連絡してください。');
         }
 
     } catch (error) {
         console.error("Error fetching user profile:", error);
-        showAuthError('プロフィール情報の取得に失敗しました: ' + authErrorMessageJa(error));
+        showAuthError('アカウント情報の取得に失敗しました。' + authErrorMessageJa(error), error);
     }
 }
 
@@ -1057,7 +1124,7 @@ function deleteIndexedDbByName(name) {
 // （キー・IndexedDB の消去は行う）。
 async function clearLocalUserData(options) {
     var opts = options || {};
-    var userDataKeyPrefixes = ['gakutalk:', 'gtdraft:', 'gb-sos-last-sent:', 'gb-key-reload:', 'gb-allkeys-reload:'];
+    var userDataKeyPrefixes = ['gakutalk:', 'gtdraft:', 'gb-sos-last-sent:', 'gb-key-reload:', 'gb-allkeys-reload:', 'gb-last-class:'];
     var userDataExactKeys = ['gb-qa-role', 'gb-role', 'gb_role', 'gakuboard-role', 'userRole', 'role', '_gb_tk_v1', '_gb_tk_tenant_v1', '_gb_mfa_v1'];
     if (window.FieldCrypto) window.FieldCrypto.clearKeys();
     if (window.AdminMfa) window.AdminMfa.clear();
@@ -1140,7 +1207,7 @@ async function handleLogout() {
     } catch (error) {
         console.error('Logout failed:', error);
         _logoutInProgress = false;
-        showAuthError('ログアウトに失敗しました。通信環境を確認して、もう一度お試しください。');
+        showAuthError('ログアウトに失敗しました。通信環境を確認して、もう一度お試しください。', error);
         return;
     }
     await clearLocalUserData();

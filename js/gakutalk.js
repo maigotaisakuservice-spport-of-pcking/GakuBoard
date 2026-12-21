@@ -307,15 +307,43 @@ function gtResetAnnounceFilter() {
     if (announceOnly) gtSetAnnounceOnly(false);
     else gtSetAnnounceOnly(false); // 表示側の残留も確実に消す
 }
+
+// 削除確認のボタン文言用に長い対象名を切り詰める
+function gtShortName(name, fallback) {
+    const s = String(name || '').trim() || fallback || '';
+    return s.length > 30 ? s.slice(0, 30) + '…' : s;
+}
+// 送信欄近くの「送信先」表示と入力欄プレースホルダを現在のチャンネルに合わせる。
+// 同名チャンネル (一般など) がクラスごとに存在するため、クラス名も併記する。
+// 追加の読み取りはしない (表示済みの selected-group-name を使う)。
+function gtUpdateSendTarget(chanName) {
+    const el = document.getElementById('gt-send-target');
+    const input = document.getElementById('msg-input');
+    if (!chanName) {
+        if (el) el.textContent = '送信先：チャンネルを選択してください';
+        if (input) input.placeholder = 'メッセージを入力...';
+        return;
+    }
+    if (isDmMode) {
+        if (el) el.textContent = `送信先：${chanName}さん（DM）`;
+        if (input) input.placeholder = `${chanName}さんへメッセージを入力...`;
+        return;
+    }
+    const groupEl = document.getElementById('selected-group-name');
+    const groupName = groupEl ? groupEl.textContent.trim() : '';
+    const target = groupName && groupName !== 'グループ名' ? `${groupName} #${chanName}` : `#${chanName}`;
+    if (el) el.textContent = `送信先：${target}`;
+    if (input) input.placeholder = `${target} へメッセージを入力...`;
+}
 let replyTarget = null;         // {id, senderName, text}
 let pendingMentions = {};      // name -> uid (補完で選んだメンション)
 let pendingChannelSelect = null; // {chanId, msgId} (ブックマーク/ディープリンク用)
 let pendingJumpId = null;
 let isDmMode = false;
-let isInvitedMode = false;      // v3.10: 招待されたチャネル (クラス外) を表示中か
-let gtInvitedChannels = {};     // v3.10: channelId -> 招待されたチャネルの文書データ
-let gtChannelsById = {};        // v3.10: channelId -> チャネル文書データ (一覧で見た分。招待可否判定とメンバー表示の元)
-let gtClassNameCache = {};      // v3.10: classId -> クラス名 (招待チャネルの所属表示用)
+let isInvitedMode = false;      // v3.10: 招待されたチャンネル (クラス外) を表示中か
+let gtInvitedChannels = {};     // v3.10: channelId -> 招待されたチャンネルの文書データ
+let gtChannelsById = {};        // v3.10: channelId -> チャンネル文書データ (一覧で見た分。招待可否判定とメンバー表示の元)
+let gtClassNameCache = {};      // v3.10: classId -> クラス名 (招待チャンネルの所属表示用)
 let gtDmPartnerUid = null;
 let gtAllowStudentDm = false;          // 学校設定 allowStudentDm。未読込・失敗時は安全側の禁止
 let gtStudentDmSettingPromise = null;  // 学校設定は表示時に1回だけ読む
@@ -1049,10 +1077,10 @@ async function gtCreateOrOpenDm(partnerUid, partnerName, partnerRole) {
 }
 
 // ============================================================
-// クラスをまたぐチャネル招待 (v3.10): 同じテナント内の別クラスのユーザーが
-// channels.memberUids に招待されたチャネル。ホームクラスのチャネルは
+// クラスをまたぐチャンネル招待 (v3.10): 同じテナント内の別クラスのユーザーが
+// channels.memberUids に招待されたチャンネル。ホームクラスのチャンネルは
 // 従来のグループ画面で扱うため、ここでは「自分の所属クラスではない
-// チャネル」だけを対象にする。リスナーは張らない (負荷制約)。
+// チャンネル」だけを対象にする。リスナーは張らない (負荷制約)。
 //
 // 【v3.10 追補2: 一覧取得を索引方式に変更】当初は channels への
 // 「tenantId 一致 + memberUids array-contains」クエリ1本で一覧を引いたが、
@@ -1063,7 +1091,7 @@ async function gtCreateOrOpenDm(partnerUid, partnerName, partnerRole) {
 // 証明不能で 403 になり続け、dmIndex 方式へ再設計された前例と同一の原因。
 // フォールバックの array-contains 単独クエリも同じ理由で拒否される)。
 // そのため DM と同じく、本人の索引 users/{uid}/channelIndex を読み、
-// チャネル文書は単独 get で取得する方式に変えた。単独 get は実文書で
+// チャンネル文書は単独 get で取得する方式に変えた。単独 get は実文書で
 // ルールが評価されるため、招待メンバーは channelInvitedMemberDoc() で
 // 必ず読める。索引の正はあくまで channels.memberUids で、索引は
 // 招待・取り消し・退出のタイミングで付随的に維持する。
@@ -1073,7 +1101,7 @@ function gtIsInvitedMember(data) {
         && data.memberUids.includes(currentUser.uid));
 }
 
-// このチャネルへ招待できるか (作成者本人、またはスタッフ)。
+// このチャンネルへ招待できるか (作成者本人、またはスタッフ)。
 // 実際に許可される範囲はルール v3.10 (channelMembersUpdateAllowed) が決める。
 // userData.schoolId はログイン時に実効値へ正規化済み。
 function gtCanInvite(data) {
@@ -1125,12 +1153,12 @@ function gtSetChannelIndex(ownerUid, channelId, data) {
         channelName: (data && data.name) || '',
         classId: (data && data.classId) || '',
         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-    }, { merge: true }).catch(e => console.warn('チャネル索引の書き込みに失敗しました:', e));
+    }, { merge: true }).catch(e => console.warn('チャンネル索引の書き込みに失敗しました:', e));
 }
 
 function gtDeleteChannelIndex(ownerUid, channelId) {
     return gtChannelIndexCol(ownerUid).doc(channelId).delete()
-        .catch(e => console.warn('チャネル索引の削除に失敗しました:', e));
+        .catch(e => console.warn('チャンネル索引の削除に失敗しました:', e));
 }
 
 async function loadInvitedChannels() {
@@ -1144,7 +1172,7 @@ async function loadInvitedChannels() {
         return;
     }
     try {
-        // 一覧は本人の索引だけを読み、チャネル文書は単独 get で取得する
+        // 一覧は本人の索引だけを読み、チャンネル文書は単独 get で取得する
         // (channels への memberUids 一覧クエリは使わない。理由はこの
         // セクション冒頭のコメントを参照)。
         const idxSnap = await gtChannelIndexCol(currentUser.uid).get();
@@ -1162,13 +1190,13 @@ async function loadInvitedChannels() {
                     stale = data.type === 'dm' || !gtIsInvitedMember(data)
                         || data.tenantId !== userData.tenantId;
                 } else {
-                    stale = true; // チャネル自体が削除されている
+                    stale = true; // チャンネル自体が削除されている
                 }
             } catch (e) {
                 // 権限喪失 (招待取り消し等) の場合は索引を掃除する。
                 // それ以外の一時的な失敗では索引を残し、表示だけ見送る。
                 stale = !!(e && (e.code === 'permission-denied' || e.code === 'not-found'));
-                if (!stale) console.warn('招待チャネルの取得に失敗しました:', channelId, e);
+                if (!stale) console.warn('招待チャンネルの取得に失敗しました:', channelId, e);
             }
             if (stale) {
                 gtDeleteChannelIndex(currentUser.uid, channelId);
@@ -1197,8 +1225,8 @@ async function loadInvitedChannels() {
                 <div class="flex items-center gap-2 min-w-0">
                     <span class="text-xs font-bold px-2 py-1 rounded bg-purple-50 text-purple-600">招待</span>
                     <div class="min-w-0">
-                        <p class="font-bold text-gray-800 truncate"># ${escapeHtml(data.name || 'チャネル')}</p>
-                        <p class="text-xs text-gray-400 truncate">${escapeHtml(className || 'クラス')} のチャネル</p>
+                        <p class="font-bold text-gray-800 truncate"># ${escapeHtml(data.name || 'チャンネル')}</p>
+                        <p class="text-xs text-gray-400 truncate">${escapeHtml(className || 'クラス')} のチャンネル</p>
                     </div>
                 </div>
                 <span id="invited-badge-${escapeHtml(id)}"></span>
@@ -1214,7 +1242,7 @@ async function loadInvitedChannels() {
         gtSaveUnreadCache();
         gtUpdateTitleBadge();
     } catch (e) {
-        console.warn('招待されたチャネルの読み込みに失敗しました:', e);
+        console.warn('招待されたチャンネルの読み込みに失敗しました:', e);
         section.classList.add('hidden');
     }
 }
@@ -1233,7 +1261,7 @@ function enterInvitedChannel(chanId) {
     document.getElementById('group-list-screen').classList.add('hidden');
     document.getElementById('chat-screen').classList.remove('hidden');
     const className = gtClassNameCache[data.classId] || '';
-    document.getElementById('selected-group-name').textContent = className ? `${className}（招待）` : '招待されたチャネル';
+    document.getElementById('selected-group-name').textContent = className ? `${className}（招待）` : '招待されたチャンネル';
     document.getElementById('btn-add-channel').classList.add('hidden');
     document.getElementById('btn-start-meeting').classList.add('hidden');
 
@@ -1245,7 +1273,7 @@ function enterInvitedChannel(chanId) {
     const btn = document.createElement('button');
     btn.className = "flex-grow text-left px-3 py-2 rounded text-sm font-medium transition bg-indigo-50 text-indigo-700 font-bold flex items-center justify-between gap-1";
     const nameSpan = document.createElement('span');
-    nameSpan.textContent = `# ${data.name || 'チャネル'}`;
+    nameSpan.textContent = `# ${data.name || 'チャンネル'}`;
     const badgeSpan = document.createElement('span');
     badgeSpan.id = 'chan-badge-' + chanId;
     badgeSpan.innerHTML = gtBadgeHtml(gtUnread[chanId] || 0, !!gtMuted[chanId]);
@@ -1254,7 +1282,7 @@ function enterInvitedChannel(chanId) {
     div.appendChild(btn);
     list.appendChild(div);
 
-    selectChannel(chanId, data.name || 'チャネル');
+    selectChannel(chanId, data.name || 'チャンネル');
 }
 
 function enterDm(chanId) {
@@ -1370,6 +1398,7 @@ function exitGroup() {
     if (chanUnsubscribe) chanUnsubscribe();
     if (readsUnsubscribe) readsUnsubscribe();
     if (typingInterval) { clearInterval(typingInterval); typingInterval = null; }
+    gtUpdateSendTarget(null);
     document.getElementById('chat-screen').classList.add('hidden');
     document.getElementById('group-list-screen').classList.remove('hidden');
     loadGroups();
@@ -1412,12 +1441,12 @@ function loadChannels(groupId) {
 
     if (chanUnsubscribe) chanUnsubscribe();
 
-    // ルール v3: チャネル文書に schoolId が無いと、配下メッセージの所属判定 (親チャネルの schoolId 照合) が通らない
+    // ルール v3: チャンネル文書に schoolId が無いと、配下メッセージの所属判定 (親チャンネルの schoolId 照合) が通らない
     const hasSchoolFilter = !!userData.schoolId;
     let chanQuery = db.collection('channels').where('classId', '==', groupId);
     if (hasSchoolFilter) chanQuery = chanQuery.where('schoolId', '==', userData.schoolId);
     // 学校を持たない tenant_admin は schoolId 絞り込みが付かず classId のみになる。
-    // その場合ルールは「自テナントのチャネルである」ことをクエリ条件から証明
+    // その場合ルールは「自テナントのチャンネルである」ことをクエリ条件から証明
     // できないため一覧全体が拒否される。schoolId と同じ並びで tenantId 絞り
     // 込みを加え、ルールの tenant 分岐を証明できる形にする。
     if (userData.role === 'tenant_admin' && userData.tenantId) chanQuery = chanQuery.where('tenantId', '==', userData.tenantId);
@@ -1439,16 +1468,16 @@ function loadChannels(groupId) {
             if (snap.empty) {
                 // Auto create "一般" if teacher
                 if (userData.role === 'teacher' || userData.role === 'school_admin') {
-                    list.innerHTML = '<p class="text-xs text-gray-400">チャネルを作成中...</p>';
+                    list.innerHTML = '<p class="text-xs text-gray-400">チャンネルを作成中...</p>';
                     // 作成の完了 (サーバー確定) を待ってから選択する。未確定の
-                    // ローカル文書のまま選択すると、親チャネル文書がサーバーに
+                    // ローカル文書のまま選択すると、親チャンネル文書がサーバーに
                     // 存在せず rules の get が評価エラーになり、メッセージ
                     // 読み込みで一度だけ権限エラーが表示されるため。
                     const ref = await createDefaultChannel(groupId);
                     if (ref && !currentChannelId) selectChannel(ref.id, '一般');
                 } else {
-                    // 生徒等はチャネルを作成できないため、自動作成を待つ表示にはしない
-                    list.innerHTML = '<p class="text-xs text-gray-400">先生がチャネルを作成するまでお待ちください</p>';
+                    // 生徒等はチャンネルを作成できないため、自動作成を待つ表示にはしない
+                    list.innerHTML = '<p class="text-xs text-gray-400">先生がチャンネルを作成するまでお待ちください</p>';
                 }
                 return;
             }
@@ -1460,6 +1489,10 @@ function loadChannels(groupId) {
                 gtChannelsById[doc.id] = data;
                 gtChannelTopics[doc.id] = data.topic || '';
                 gtChannelNames[doc.id] = data.name || '';
+                if (currentChannelId === doc.id && !isDmMode && data.name) {
+                    document.getElementById('current-channel-name').textContent = `# ${data.name}`;
+                    gtUpdateSendTarget(data.name);
+                }
                 const div = document.createElement('div');
                 div.className = "flex items-center group";
                 div.dataset.chanId = doc.id;
@@ -1492,7 +1525,7 @@ function loadChannels(groupId) {
                     const delBtn = document.createElement('button');
                     delBtn.className = "opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-600 px-1 text-xs transition";
                     delBtn.innerHTML = "×";
-                    delBtn.onclick = (e) => { e.stopPropagation(); deleteChannel(doc.id); };
+                    delBtn.onclick = (e) => { e.stopPropagation(); deleteChannel(doc.id, data.name); };
 
                     div.appendChild(editBtn);
                     div.appendChild(delBtn);
@@ -1514,7 +1547,7 @@ function loadChannels(groupId) {
 
             if (!currentChannelId && !snap.empty) {
                 // サーバー未確定 (hasPendingWrites) の文書は自動選択しない。
-                // 親チャネル文書がサーバーに存在しない間は rules の get が
+                // 親チャンネル文書がサーバーに存在しない間は rules の get が
                 // 評価エラーになり、メッセージ読み込みで権限エラーが出るため
                 // (手動作成直後の自動選択でも同種の競合が起きる)。
                 const first = snap.docs.find(d => !(d.metadata && d.metadata.hasPendingWrites));
@@ -1522,7 +1555,7 @@ function loadChannels(groupId) {
             }
         }, err => {
             console.error(err);
-            list.innerHTML = '<p class="text-xs text-red-500">チャネルの読み込みに失敗しました: ' + escapeHtml(err.message) + '</p>';
+            list.innerHTML = '<p class="text-xs text-red-500">チャンネルの読み込みに失敗しました: ' + escapeHtml(err.message) + '</p>';
         });
     };
     subscribeChannels(chanQuery, false);
@@ -1544,11 +1577,11 @@ async function gtToggleMute(chanId) {
     if (currentGroupId && !isDmMode) loadChannels(currentGroupId);
 }
 
-// 既定チャネル「一般」の自動作成。schoolId は作成者の値ではなく対象クラス文書から引く。
-// 作成者の schoolId が null のまま書かれると、配下メッセージの所属判定 (親チャネルの
+// 既定チャンネル「一般」の自動作成。schoolId は作成者の値ではなく対象クラス文書から引く。
+// 作成者の schoolId が null のまま書かれると、配下メッセージの所属判定 (親チャンネルの
 // schoolId 照合) が通らず読み書きできなくなるため。クラス文書から引けない場合のみ
 // 実効 schoolId にフォールバックする。
-// 戻り値: 作成したチャネルの DocumentReference (失敗時は null)。呼び出し側は
+// 戻り値: 作成したチャンネルの DocumentReference (失敗時は null)。呼び出し側は
 // サーバー確定後に選択できるよう、この完了を await すること。
 async function createDefaultChannel(groupId) {
     let schoolId = gtEffectiveSchoolId(userData);
@@ -1571,13 +1604,13 @@ async function createDefaultChannel(groupId) {
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
     } catch (e) {
-        console.error('既定チャネルの自動作成に失敗しました:', e);
+        console.error('既定チャンネルの自動作成に失敗しました:', e);
         return null;
     }
 }
 
 async function createNewChannel() {
-    const name = (await showInputDialog("チャネル名を入力してください", { title: 'チャネルの作成', placeholder: '例: 連絡事項', okText: '作成' }) || '').trim();
+    const name = (await showInputDialog("チャンネル名を入力してください", { title: 'チャンネルの作成', placeholder: '例: 連絡事項', okText: '作成' }) || '').trim();
     if (!name) return;
     try {
         await db.collection('channels').add({
@@ -1597,7 +1630,7 @@ async function createNewChannel() {
 }
 
 async function editChannel(id, oldName) {
-    const name = (await showInputDialog("チャネル名を変更", { title: 'チャネル名の変更', defaultValue: oldName, okText: '変更' }) || '').trim();
+    const name = (await showInputDialog("チャンネル名を変更", { title: 'チャンネル名の変更', defaultValue: oldName, okText: '変更' }) || '').trim();
     if (!name || name === oldName) return;
     try {
         await db.collection('channels').doc(id).update({ name: name });
@@ -1606,11 +1639,12 @@ async function editChannel(id, oldName) {
     }
 }
 
-async function deleteChannel(id) {
-    if (!(await showConfirm("チャネルを削除しますか？メッセージも全て削除されます。"))) return;
+async function deleteChannel(id, name) {
+    const chanName = gtShortName(name || gtChannelNames[id], 'このチャンネル');
+    if (!(await showConfirm(`チャンネル「#${chanName}」を削除しますか？メッセージも全て削除され、元に戻せません。`, { danger: true, okText: `「#${chanName}」を削除` }))) return;
     try {
         // 確認文のとおり、配下の messages サブコレクションを全て削除してから
-        // チャネル文書を削除する。件数が多い場合に備え、バッチ上限 (500件)
+        // チャンネル文書を削除する。件数が多い場合に備え、バッチ上限 (500件)
         // 未満の 400 件ずつに分割して確実に消す。
         const msgsRef = db.collection('channels').doc(id).collection('messages');
         while (true) {
@@ -1645,6 +1679,7 @@ function selectChannel(chanId, chanName) {
     gtUpdateReplyBanner();
     msgLimit = pendingJumpId ? 500 : 100;
     document.getElementById('current-channel-name').textContent = isDmMode ? chanName : `# ${chanName}`;
+    gtUpdateSendTarget(chanName);
 
     // チャンネルの説明 (強化17)
     const topicEl = document.getElementById('channel-topic');
@@ -1678,6 +1713,7 @@ function selectChannel(chanId, chanName) {
     // 下書きの復元 (強化9)
     const input = document.getElementById('msg-input');
     input.value = gtLoadDraft(chanId);
+    gtAutoGrowComposer();
     gtUpdateDmComposerState();
 
     loadMessages(chanId);
@@ -2217,7 +2253,7 @@ async function gtCopyMessageLink(msgId) {
         : `${base}?group=${encodeURIComponent(currentGroupId)}&channel=${encodeURIComponent(currentChannelId)}&message=${encodeURIComponent(msgId)}`;
     try {
         await navigator.clipboard.writeText(url);
-        await showDialog('メッセージへのリンクをコピーしました');
+        showToast('メッセージへのリンクをコピーしました');
     } catch (e) {
         await showDialog('リンクは次のとおりです:\n' + url);
     }
@@ -2239,7 +2275,9 @@ async function gtSaveEdit(msgId) {
 }
 
 async function gtDeleteMessage(msgId) {
-    if (!(await showConfirm('このメッセージを削除しますか？'))) return;
+    const msg = currentMessages.find(m => m.id === msgId);
+    const excerpt = gtShortName(msg && msg.data && (msg.data.text || (msg.data.poll && msg.data.poll.question)), 'このメッセージ');
+    if (!(await showConfirm(`メッセージ「${excerpt}」を削除しますか？\n元に戻せません。`, { danger: true, okText: `「${excerpt}」を削除` }))) return;
     try {
         await db.collection('channels').doc(currentChannelId).collection('messages').doc(msgId).delete();
     } catch (e) {
@@ -2275,6 +2313,7 @@ async function sendMessage() {
 
     const chanId = currentChannelId;
     input.value = '';
+    gtAutoGrowComposer();
     gtClearDraft(chanId);
     const sendBtn = document.getElementById('btn-send-message');
     if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = '送信中...'; }
@@ -2602,7 +2641,7 @@ function renderBookmarksPanel() {
                 const g = gtLastGroups.find(x => x.id === bm.groupId);
                 enterGroup(bm.groupId, bm.groupName || (g ? g.name : 'グループ'));
             } else if (gtInvitedChannels[bm.channelId]) {
-                // v3.10: 招待チャネル内のブックマーク
+                // v3.10: 招待チャンネル内のブックマーク
                 enterInvitedChannel(bm.channelId);
             }
         };
@@ -2662,10 +2701,10 @@ function renderReceipts() {
 }
 
 // ============================================================
-// チャネルのメンバー管理 (v3.10): 招待・招待メンバーの削除・本人の退出。
+// チャンネルのメンバー管理 (v3.10): 招待・招待メンバーの削除・本人の退出。
 // 招待はメールアドレス指定で、検索は users への1クエリ。users の read
 // ルール上、証明できる範囲はロールで異なる:
-//   - super_admin / tenant_admin: email + テナント (チャネルの tenantId)
+//   - super_admin / tenant_admin: email + テナント (チャンネルの tenantId)
 //   - 学校管理者: 自校のユーザーまでしか証明できないため schoolId も
 //     付ける (同じ学校内なら別クラスでも招待できる。他校のユーザーの
 //     招待はテナント管理者が行う)
@@ -2744,7 +2783,7 @@ function renderMembersPanel(statusMsg) {
     const data = gtCurrentChannelData();
     body.innerHTML = '';
     if (!data) {
-        body.innerHTML = '<p class="text-sm text-gray-400">チャネル情報を読み込めませんでした</p>';
+        body.innerHTML = '<p class="text-sm text-gray-400">チャンネル情報を読み込めませんでした</p>';
         return;
     }
     const canInvite = gtCanInvite(data);
@@ -2823,7 +2862,7 @@ function renderMembersPanel(statusMsg) {
         && !gtLastGroups.some(g => g.id === data.classId)) {
         const leave = document.createElement('button');
         leave.className = "w-full text-sm border border-red-200 text-red-600 rounded-lg px-3 py-2 hover:bg-red-50";
-        leave.textContent = 'このチャネルから退出する';
+        leave.textContent = 'このチャンネルから退出する';
         leave.onclick = () => gtLeaveChannel();
         body.appendChild(leave);
     }
@@ -2878,7 +2917,8 @@ async function gtInviteByEmail(rawEmail) {
 async function gtRemoveMember(uid, name) {
     const data = gtCurrentChannelData();
     if (!data || !currentChannelId) return;
-    if (!(await showConfirm(`${name} さんをこのチャネルの招待メンバーから外しますか？`))) return;
+    const memberName = gtShortName(name, 'このメンバー');
+    if (!(await showConfirm(`${memberName} さんをこのチャンネルの招待メンバーから外しますか？`, { danger: true, okText: `${memberName}さんを外す` }))) return;
     try {
         const mn = Object.assign({}, (data.memberNames && typeof data.memberNames === 'object') ? data.memberNames : {}); delete mn[uid];
         const update = { memberUids: firebase.firestore.FieldValue.arrayRemove(uid), memberNames: mn };
@@ -2896,7 +2936,8 @@ async function gtRemoveMember(uid, name) {
 async function gtLeaveChannel() {
     const data = gtCurrentChannelData();
     if (!data || !currentChannelId) return;
-    if (!(await showConfirm('このチャネルから退出しますか？再度参加するには招待が必要です。'))) return;
+    const leaveName = gtShortName(data.name || gtChannelNames[currentChannelId], 'このチャンネル');
+    if (!(await showConfirm(`チャンネル「#${leaveName}」から退出しますか？再度参加するには招待が必要です。`, { danger: true, okText: `「#${leaveName}」から退出` }))) return;
     const chanId = currentChannelId;
     try {
         const mn2 = Object.assign({}, (data.memberNames && typeof data.memberNames === 'object') ? data.memberNames : {}); delete mn2[currentUser.uid];
@@ -2969,6 +3010,15 @@ async function gtEditTopic() {
     }
 }
 
+// メッセージ入力欄 (textarea) を内容に合わせて伸ばす (最大は CSS の max-height)。
+// 改行は Shift+Enter (タッチ端末では改行キー)。送信は Enter か「送信」ボタン。
+function gtAutoGrowComposer() {
+    const input = document.getElementById('msg-input');
+    if (!input || input.tagName !== 'TEXTAREA') return;
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 128) + 'px';
+}
+
 // ============================================================
 // 入力欄まわりの初期化 (一度だけ)
 // ============================================================
@@ -2995,6 +3045,7 @@ function initComposer() {
         input.selectionStart = input.selectionEnd = pos;
         pendingMentions[name] = uid;
         closeMentionPopup();
+        gtAutoGrowComposer();
     };
 
     const updateMentionPopup = () => {
@@ -3039,16 +3090,19 @@ function initComposer() {
             }
             if (e.key === 'Escape') { closeMentionPopup(); return; }
         }
-        // Enter 送信。日本語IMEの変換確定 Enter (isComposing 中) では送信しない。
-        // Shift+Enter は送信しない (将来の複数行化でも改行として残す)。
+        // Enter 送信 (キーボード端末)。日本語IMEの変換確定 Enter (isComposing 中) では送信しない。
+        // Shift+Enter は改行。タッチ端末 (pointer: coarse) では Enter も改行にし、
+        // 送信は明示した「送信」ボタンで行う (誤送信防止)。
         if (e.key !== 'Enter' || e.shiftKey) return;
         if (e.isComposing || e.keyCode === 229) return;
+        if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return;
         e.preventDefault();
         sendMessage();
     });
 
     let draftTimer = null;
     input.addEventListener('input', () => {
+        gtAutoGrowComposer();
         gtPingTyping();
         if (draftTimer) clearTimeout(draftTimer);
         draftTimer = setTimeout(gtSaveDraft, 300);
@@ -3103,6 +3157,7 @@ function initComposer() {
             try { localStorage.setItem('gakutalk:recentEmojis', JSON.stringify(recents)); } catch (e) { /* 無視 */ }
             renderEmojis();
             gtSaveDraft();
+            gtAutoGrowComposer();
         };
         return b;
     };
