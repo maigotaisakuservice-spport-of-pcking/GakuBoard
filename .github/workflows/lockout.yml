@@ -51,7 +51,7 @@ on:
         options:
           - tenant
           - school
-applicant_uid:
+      applicant_uid:
         description: '申請者UID (lock のみ)'
         required: false
         type: string
