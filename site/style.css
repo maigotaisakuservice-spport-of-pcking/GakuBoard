@@ -130,3 +130,39 @@ small{color:var(--muted)}
 
 input,select{max-width:100%;box-sizing:border-box}
 @media (forced-colors:active){.logo{background:none;color:CanvasText;-webkit-text-fill-color:CanvasText}}
+
+/* 読みやすさ改善 2026-12-23: 文字を大きく濃く、行を短く、余白を整理 */
+body{font-size:17px;color:#1f2937;line-height:1.9;letter-spacing:.01em}
+p,h2,h3,li,td,th{line-break:strict;text-wrap:pretty}
+main{max-width:900px;padding:48px 22px 72px}
+main>p{max-width:44em}
+.card{padding:28px 30px}
+.card p{line-height:1.9}
+h2{margin:48px 0 22px;line-height:1.4}
+h3{font-size:1.18rem;line-height:1.55;margin-bottom:12px}
+small{color:#4b5563;font-size:.92rem;line-height:1.75}
+.banner{font-size:.96rem;line-height:1.65;padding:11px 16px}
+nav a{font-size:1rem;padding:8px 13px}
+.hero{padding:76px 20px 84px}
+.hero h1{color:#fff}
+.hero p{max-width:720px;color:#fff;font-size:1.14rem;font-weight:550;line-height:1.85;text-shadow:0 2px 14px rgba(15,23,42,.45)}
+.btn.sub{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.85)}
+.grid .card p{line-height:1.85}
+th,td{padding:15px 18px;line-height:1.7}
+footer{color:#d1d5db}
+footer small{color:#b8c0cf}
+.dark{color:#f3f4f6}
+.dark .card{color:#e5e7eb}
+@media (max-width:720px){
+  body{font-size:16.5px}
+  header.site{justify-content:flex-start;text-align:left;padding:10px 14px;gap:6px 12px}
+  nav{gap:2px;flex-wrap:nowrap;overflow-x:auto;width:100%;justify-content:flex-start;padding-bottom:2px;scrollbar-width:none}
+  nav::-webkit-scrollbar{display:none}
+  nav a{white-space:nowrap;padding:7px 8px;font-size:.94rem}
+  .banner{font-size:.9rem;padding:10px 12px}
+  .hero{padding:52px 18px 60px}
+  .hero p{font-size:1.05rem;text-align:left}
+  main{padding:36px 16px 60px}
+  .card{padding:23px 20px}
+  .btn{max-width:340px}
+}
