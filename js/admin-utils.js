@@ -110,6 +110,12 @@ async function createAccountDirectly(primaryDb, email, password, displayName, ro
         // 3. Update Profile (DisplayName)
         await newUser.updateProfile({ displayName: displayName });
 
+        // 3.5 確認メールを送る (2026-12-24): 管理者はメール未確認だと MFA
+        // コードが送られずログインできないため、作成時点で確認メールを出す。
+        // 送信失敗で作成自体は失敗させない (ログイン時の再送案内で救える)。
+        try { await newUser.sendEmailVerification(); }
+        catch (e) { console.warn('確認メールの送信に失敗しました:', e); }
+
         // 4. Create User Document in Firestore (Primary App - as Admin)
         const uid = newUser.uid;
         const userDoc = {

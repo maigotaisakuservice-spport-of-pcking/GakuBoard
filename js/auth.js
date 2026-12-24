@@ -1014,6 +1014,17 @@ async function redirectBasedOnRole(deleteUninvited) {
             return;
         }
 
+        // 管理者でメール未確認 (直接作成された管理者など) は、MFA コードが
+        // 送られず行き止まりになるため、先に確認案内＋再送ボタンを出す
+        // (2026-12-24)。サインイン状態のまま止めるので再送が押せる。
+        if (GB_ADMIN_ROLES.indexOf(userData.role) !== -1 && isPasswordProviderUser(user)) {
+            if (typeof user.reload === 'function') { try { await user.reload(); } catch (e) { /* 判定は続ける */ } }
+            if (!user.emailVerified) {
+                showVerificationNotice();
+                return;
+            }
+        }
+
         // 管理者 MFA: メール確認コード通過前は管理画面へ進ませない
         if (GB_ADMIN_ROLES.indexOf(userData.role) !== -1) {
             var mfaOk = await ensureAdminMfa(user, userData);
