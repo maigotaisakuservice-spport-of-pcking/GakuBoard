@@ -1055,10 +1055,14 @@
                         <a class="text-blue-600 underline" href="mailto:${encodeURIComponent(d.email || '').replace(/%40/g, '@')}">${escapeHtml(d.email || '')}</a> /
                         テナントID: ${escapeHtml(d.tenantId || '')}${d.schoolId ? ' / 学校ID: ' + escapeHtml(d.schoolId) : ''}
                     </p>
-                    <div class="flex justify-end mt-2">
+                    <div class="flex justify-end gap-2 mt-2">
                         <button data-ticket-id="${escapeHtml(doc.id)}" data-next-status="${isOpen ? 'closed' : 'open'}"
                             class="support-ticket-toggle text-sm font-bold px-3 py-1 rounded ${isOpen ? 'bg-green-600 text-white hover:bg-green-700' : 'border border-gray-400 text-gray-600 hover:bg-gray-100'}">
                             ${isOpen ? '対応済みにする' : '未対応に戻す'}
+                        </button>
+                        <button data-ticket-id="${escapeHtml(doc.id)}" data-subject="${escapeHtml(d.subject || '(件名なし)')}"
+                            class="support-ticket-delete text-sm font-bold px-3 py-1 rounded border border-red-500 text-red-700 hover:bg-red-50">
+                            削除する
                         </button>
                     </div>`;
                 list.appendChild(card);
@@ -1072,6 +1076,9 @@
             if (countEl) countEl.textContent = openCount > 0 ? `（未対応 ${openCount}件）` : '';
             list.querySelectorAll('.support-ticket-toggle').forEach(btn => {
                 btn.addEventListener('click', () => toggleSupportTicketStatus(btn));
+            });
+            list.querySelectorAll('.support-ticket-delete').forEach(btn => {
+                btn.addEventListener('click', () => deleteSupportTicket(btn));
             });
             applySupportTicketFilter();
         }
@@ -1410,6 +1417,23 @@
             } catch (e) {
                 console.error(e);
                 await showDialog('緊急停止に失敗しました: ' + (e.message || e));
+            }
+        }
+
+        // サポートチケット削除 (2026-12-24): ルール上 delete は super_admin と
+        // 作成者本人に許可済み。誤削除防止に件名を再掲して確認する。
+        async function deleteSupportTicket(btn) {
+            const ticketId = btn.getAttribute('data-ticket-id');
+            const subject = btn.getAttribute('data-subject') || '(件名なし)';
+            if (!await showConfirm('サポートチケット「' + subject + '」を削除しますか？\n削除すると元に戻せません。', { danger: true, okText: '削除する' })) return;
+            btn.disabled = true;
+            try {
+                await db.collection('supportTickets').doc(ticketId).delete();
+                await loadSupportTickets();
+            } catch (e) {
+                console.error(e);
+                btn.disabled = false;
+                await showDialog('チケットの削除に失敗しました: ' + (e.message || e));
             }
         }
 
