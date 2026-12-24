@@ -390,7 +390,8 @@ return { ok: false, message: limitMessage(gasResult.detail || '')};
 }
 if (!gasResult || gasResult.ok!== true) {
 console.error('support ticket GAS notify rejected:', gasResult);
-return { ok: true, message: '問い合わせを受け付けました（通知に失敗した可能性があります）。返信はメールでお送りします。'};
+var reasonCode = (gasResult && gasResult.reason) ? '（理由コード: ' + gasResult.reason + '）' : '';
+return { ok: true, message: '問い合わせを受け付けました（通知に失敗した可能性があります' + reasonCode + '）。返信はメールでお送りします。'};
 }
 return { ok: true, message: '問い合わせを受け付けました。受付完了のメールをお送りしました。返信はメールでお送りします。'};
 }
