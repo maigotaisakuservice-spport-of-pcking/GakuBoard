@@ -2427,7 +2427,8 @@ switchTab('schools');
   function sync(){var n=document.getElementById('gb-target-name');var h=document.querySelector('#tenant-info h2');if(n&&h&&h.textContent&&h.textContent.indexOf('読み込み中')!==0)n.textContent=h.textContent.replace(/^テナント:\s*/,'');}
   setInterval(sync,500);sync();
   var b=document.getElementById('gb-target-back');
-  if(b)b.addEventListener('click',function(){if(new URLSearchParams(window.location.search).get('tenantId')){window.location.href='super-admin.html';}else if(window.history.length>1){window.history.back();}});
+  var tid=new URLSearchParams(window.location.search).get('tenantId');if(tid)try{sessionStorage.setItem('gb-last-tenant-id',tid);}catch(e){}
+  if(b)b.addEventListener('click',function(){if(tid){window.location.href='super-admin.html';}else if(window.history.length>1){window.history.back();}});
 })();
 </script>
 </body>
