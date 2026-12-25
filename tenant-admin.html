@@ -38,7 +38,7 @@
     <script src="js/admin-utils.js?v=20261225"></script>
     <script src="js/ai-service.js?v=20261221b"></script>
     <script src="js/qa-data.js?v=20261221b"></script>
-    <script src="js/support-ticket.js?v=20261224"></script>
+    <script src="js/support-ticket.js?v=20261225"></script>
 </head>
 <body class="bg-gray-100 min-h-screen">
     <nav class="gb-header bg-indigo-800 text-white p-4 flex justify-between items-center">
@@ -733,7 +733,7 @@
                 await createAccountDirectly(db, adminEmail, adminPass, adminName, 'school_admin', {
                     tenantId: currentTenantId, schoolId: schoolId
                 });
-
+                await gbAudit('user_create', 'user', adminEmail, adminName, '役割: school_admin', { schoolId: schoolId, tenantId: currentTenantId });
                 await showCreatedPasswordOnce('学校管理者を追加しました', adminEmail, adminPass);
                 document.getElementById('existing-admin-name').value = '';
                 document.getElementById('existing-admin-email').value = '';
@@ -818,6 +818,7 @@
                 await db.collection('tenants').doc(currentTenantId).set({
                     gakutalkEnabled: newState
                 }, { merge: true });
+                await gbAudit('gakutalk_setting_change', 'tenant', currentTenantId, '', `GAKU-Talkを${newState ? 'ON' : 'OFF'}に変更`);
                 updateGakuTalkToggleUI(newState);
             } catch(e) {
                 await showDialog("更新失敗: " + e.message);
@@ -1365,6 +1366,7 @@
                 await db.collection('schools').doc(schoolId).update({
                     'features.dailyRecord': newState
                 });
+                await gbAudit('daily_record_setting_change', 'school', schoolId, '', `健康観察を${newState ? '有効' : '無効'}に変更`, { schoolId: schoolId });
                 loadSchools();
             } catch (e) {
                 console.error(e);
@@ -1465,6 +1467,7 @@
                 if (type === 'users') note = await exportUsersCsv();
                 else if (type === 'classes') note = await exportClassesCsv();
                 else note = await exportStatsCsv();
+                await gbAudit('data_export', 'tenant', currentTenantId, '', `種類: ${type}${note ? ' / ' + note : ''}`);
                 status.textContent = 'ダウンロードしました' + (note ? ` (${note})` : '');
             } catch (e) {
                 console.error('Export error:', e);
@@ -1674,7 +1677,7 @@
             if (!title || !url) return await showDialog('タイトルとURLは必須です');
 
             try {
-                await db.collection('portal_links').add({
+                const portalRef = await db.collection('portal_links').add({
                     tenantId: currentTenantId,
                     isTenantWide: true,
                     // No schoolId or classId
@@ -1682,6 +1685,7 @@
                     createdBy: auth.currentUser.uid,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
+                await gbAudit('portal_link_create', 'portal_link', portalRef.id, title, url);
                 document.getElementById('portal-title').value = '';
                 document.getElementById('portal-url').value = '';
                 document.getElementById('portal-icon').value = '';
@@ -1703,6 +1707,7 @@
             if (!await showConfirm(`ポータルリンク${targetLabel}を削除しますか？${linkUrl ? `\n${linkUrl}` : ''}\n元に戻せません。`, { danger: true, okText: linkTitle ? `「${linkTitle}」を削除する` : 'このリンクを削除する' })) return;
             try {
                 await db.collection('portal_links').doc(id).delete();
+                await gbAudit('portal_link_delete', 'portal_link', id, linkTitle, linkUrl);
             } catch (e) {
                 console.error(e);
                 await showDialog('削除に失敗しました: ' + (e && e.message ? e.message : e));

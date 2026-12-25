@@ -632,6 +632,7 @@
                     'tenant_admin',
                     { tenantId: tenantId }
                 );
+                await gbAudit('user_create', 'user', email, name, '役割: tenant_admin', { tenantId: tenantId });
                 await showCreatedPasswordOnce('管理者を追加しました', email, pass);
                 document.getElementById('direct-admin-name').value = '';
                 document.getElementById('direct-admin-email').value = '';
@@ -1304,6 +1305,7 @@
             btn.disabled = true;
             try {
                 const data = await postLockoutGas({ action: 'judge', incidentId: incidentId, decision: decision });
+                await gbAudit('lockout_judge', 'incident', incidentId, tenantName, `判断: ${label}`, { tenantId: d.tenantId || null, schoolId: d.schoolId || null });
                 await showDialog(`「${label}」を受け付けました。${data.detail ? '\n' + data.detail : ''}\n処理の完了は「更新」で確認してください。`);
                 await loadIncidents();
             } catch (e) {
@@ -1434,6 +1436,7 @@
                     scope: schoolId ? 'school' : 'tenant',
                     reason: reason.trim()
                 });
+                await gbAudit('lockout_direct', 'tenant', tenantId, tenantName, `範囲: ${scopeText} / 理由: ${reason.trim()}`, { tenantId: tenantId, schoolId: schoolId || null });
                 await showDialog(`緊急停止を受け付けました。${data.detail ? '\n' + data.detail : ''}\n状態は「要確認」で確認してください。`);
                 await loadIncidents();
             } catch (e) {
@@ -1451,6 +1454,7 @@
             btn.disabled = true;
             try {
                 await db.collection('supportTickets').doc(ticketId).delete();
+                await gbAudit('support_ticket_delete', 'support_ticket', ticketId, subject, '');
                 await loadSupportTickets();
             } catch (e) {
                 console.error(e);
@@ -1465,6 +1469,7 @@
             btn.disabled = true;
             try {
                 await db.collection('supportTickets').doc(ticketId).update({ status: nextStatus });
+                await gbAudit('support_ticket_status_change', 'support_ticket', ticketId, '', `状態: ${nextStatus}`);
                 await loadSupportTickets();
             } catch (e) {
                 console.error(e);

@@ -39,7 +39,7 @@
     <script src="js/admin-utils.js?v=20261225"></script>
     <script src="js/ai-service.js?v=20261221b"></script>
     <script src="js/qa-data.js?v=20261221b"></script>
-    <script src="js/support-ticket.js?v=20261224"></script>
+    <script src="js/support-ticket.js?v=20261225"></script>
 </head>
 <body class="bg-gray-100 min-h-screen">
     <nav class="gb-header bg-green-700 text-white p-4 flex justify-between items-center">
@@ -1810,6 +1810,7 @@
 
             try {
                 await createAccountDirectly(db, email, pass, name, role, additionalData);
+                await gbAudit('user_create', 'user', email, name, `役割: ${role}`, { schoolId: currentSchoolId, tenantId: currentTenantId });
                 await showCreatedPasswordOnce('ユーザーを作成しました', email, pass);
                 document.getElementById('user-name').value = '';
                 document.getElementById('user-email').value = '';
@@ -2209,7 +2210,7 @@
             if (!title || !url) return await showDialog('タイトルとURLは必須です');
 
             try {
-                await db.collection('portal_links').add({
+                const portalRef = await db.collection('portal_links').add({
                     schoolId: currentSchoolId,
                     tenantId: currentTenantId,
                     isSchoolWide: true,
@@ -2218,6 +2219,7 @@
                     createdBy: auth.currentUser.uid,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
+                await gbAudit('portal_link_create', 'portal_link', portalRef.id, title, url, { schoolId: currentSchoolId, tenantId: currentTenantId });
                 document.getElementById('portal-title').value = '';
                 document.getElementById('portal-url').value = '';
                 document.getElementById('portal-icon').value = '';
@@ -2239,6 +2241,7 @@
             if (!await showConfirm(`ポータルリンク${targetLabel}を削除しますか？${linkUrl ? `\n${linkUrl}` : ''}\n元に戻せません。`, { danger: true, okText: linkTitle ? `「${linkTitle}」を削除する` : 'このリンクを削除する' })) return;
             try {
                 await db.collection('portal_links').doc(id).delete();
+                await gbAudit('portal_link_delete', 'portal_link', id, linkTitle, linkUrl, { schoolId: currentSchoolId, tenantId: currentTenantId });
             } catch (e) {
                 console.error(e);
                 await showDialog('削除に失敗しました: ' + (e && e.message ? e.message : e));
@@ -2386,7 +2389,7 @@
             const data = { status, handledAt: firebase.firestore.FieldValue.serverTimestamp() };
             if (status === 'unhandled') { data.handledBy = null; data.handledByName = null; }
             else { data.handledBy = auth.currentUser.uid; data.handledByName = adminDisplayName(); }
-            try { await db.collection('daily_records').doc(recordId).update(data); loadAlerts(); }
+            try { await db.collection('daily_records').doc(recordId).update(data); await gbAudit('alert_handling_change', 'daily_record', recordId, '', `対応状況: ${status}`, { schoolId: currentSchoolId, tenantId: currentTenantId }); loadAlerts(); }
             catch (e) { console.error(e); await showDialog('対応状況の更新に失敗しました'); }
         }
 
@@ -2394,7 +2397,7 @@
             const d = alertRecordMap[recordId] || {};
             const data = { handledBy: auth.currentUser.uid, handledByName: adminDisplayName(), handledAt: firebase.firestore.FieldValue.serverTimestamp() };
             if (!d.status || d.status === 'unhandled') data.status = 'in_progress';
-            try { await db.collection('daily_records').doc(recordId).update(data); loadAlerts(); }
+            try { await db.collection('daily_records').doc(recordId).update(data); await gbAudit('alert_handler_assign', 'daily_record', recordId, '', `担当: ${adminDisplayName()}`, { schoolId: currentSchoolId, tenantId: currentTenantId }); loadAlerts(); }
             catch (e) { console.error(e); await showDialog('担当者の設定に失敗しました'); }
         }
 
@@ -2402,7 +2405,7 @@
             const d = alertRecordMap[recordId] || {};
             const note = await showInputDialog('対応メモを入力してください（空にするとメモを消します）', { title: '対応メモ', defaultValue: d.handlingNote || '', okText: '保存' });
             if (note === null) return;
-            try { await db.collection('daily_records').doc(recordId).update({ handlingNote: note }); loadAlerts(); }
+            try { await db.collection('daily_records').doc(recordId).update({ handlingNote: note }); await gbAudit('alert_note_update', 'daily_record', recordId, '', note ? '対応メモを更新' : '対応メモを削除', { schoolId: currentSchoolId, tenantId: currentTenantId }); loadAlerts(); }
             catch (e) { console.error(e); await showDialog('メモの保存に失敗しました'); }
         }
 
@@ -2618,7 +2621,7 @@
             const name = document.getElementById('new-club-name').value;
             if(!name) return;
             try {
-                await db.collection('classes').add({
+                const clubRef = await db.collection('classes').add({
                     name: name,
                     type: 'club',
                     termType: 'indefinite', // 部活動は常に無期限扱い
@@ -2626,6 +2629,7 @@
                     tenantId: currentTenantId,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
+                await gbAudit('club_create', 'class', clubRef.id, name, '', { schoolId: currentSchoolId, tenantId: currentTenantId });
                 document.getElementById('new-club-name').value = '';
                 loadClubs();
             } catch(e) {
@@ -2749,6 +2753,7 @@
 
             try {
                 await Promise.all(promises);
+                await gbAudit('club_member_add', 'class', clubId, '', `${checks.length}人を追加`, { schoolId: currentSchoolId, tenantId: currentTenantId });
                 await showDialog("追加しました (既に参加済みのユーザーはスキップされました)");
                 if (currentClubMembersId === clubId) loadClubMembers(clubId);
                 // Clear checks

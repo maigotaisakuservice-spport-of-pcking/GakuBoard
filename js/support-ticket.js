@@ -367,6 +367,7 @@ status: 'open',
 createdAt: window.firebase.firestore.FieldValue.serverTimestamp()
 };
 var ref = await db.collection('supportTickets').add(ticket);
+if (typeof gbAudit === 'function') await gbAudit('support_ticket_create', 'support_ticket', ref.id, form.subject, 'カテゴリ: ' + form.category, { tenantId: profile.tenantId, schoolId: ticket.schoolId });
 
 if (!SUPPORT_TICKET_GAS_URL) {
 // GAS 未設定: チケット作成のみで完了 (上限カウント・通知は無し)
