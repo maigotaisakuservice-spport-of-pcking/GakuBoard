@@ -122,6 +122,26 @@ async function appendHistory(db, incidentId, action, note, extraFields = {}) {
     history: FieldValue.arrayUnion(historyEntry(action, note)),
     updatedAt: FieldValue.serverTimestamp(),
   });
+  // 監査ログにも残す (2026-12-25)。案件を削除しても経緯が auditLogs に残る。
+  try {
+    const snap = await db.doc(`incidents/${incidentId}`).get();
+    const d = snap.exists ? snap.data() : {};
+    await db.collection('auditLogs').add({
+      actorUid: 'github-actions',
+      actorName: '緊急ロックアウト',
+      actorRole: 'system',
+      action: 'lockout_' + action,
+      targetType: 'incident',
+      targetId: incidentId,
+      targetName: d.tenantId || '',
+      detail: String(note || '').slice(0, 500),
+      schoolId: d.schoolId || null,
+      tenantId: d.tenantId || null,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  } catch (e) {
+    console.warn('監査ログ記録に失敗 (処理は継続):', e.message);
+  }
 }
 
 async function loadIncident(db, incidentId) {
