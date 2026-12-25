@@ -1,0 +1,44 @@
+name: audit-archive
+
+# 監査ログ月次アーカイブ: auditLogs を Google Drive「GakuBoard(削除厳禁)」へ
+# 保存してから Firestore 側を削除する。保存失敗時は削除しない。
+# 事前準備: Drive フォルダを gakuboard-lockout@gakuboard.iam.gserviceaccount.com
+# に「編集者」で共有しておくこと。
+
+on:
+  schedule:
+    # 毎月1日 18:00 UTC = 翌 03:00 JST
+    - cron: '0 18 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: audit-archive
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+      - name: Install dependencies
+        working-directory: tools/audit-archive
+        run: npm ci --ignore-scripts
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          workload_identity_provider: 'projects/503011631132/locations/global/workloadIdentityPools/github-pool/providers/github-provider'
+          service_account: 'gakuboard-lockout@gakuboard.iam.gserviceaccount.com'
+      - name: Archive audit logs
+        run: node tools/audit-archive/archive.mjs
