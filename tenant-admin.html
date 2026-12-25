@@ -256,8 +256,8 @@
                 <h3 class="text-lg font-bold mb-4">CSVでまとめて処理（招待・利用停止・削除）</h3>
                 <p class="text-sm text-gray-500 mb-2">テナント内の学校の先生・生徒を一度に招待したり、利用停止にしたり、削除したりできます。手順は次のとおりです。</p>
                 <ol class="text-sm text-gray-600 list-decimal list-inside mb-4 space-y-1">
-                    <li>下のボタンからテンプレート（CSVファイル）をダウンロードします。</li>
-                    <li>Excelなどで開き、例の行を消して、処理したい人の情報を入力します。1行が1人分です。</li>
+                    <li>下のボタンからテンプレート（Excelファイル：説明シート＋入力シート）をダウンロードします。</li>
+                    <li>「説明」シートを読んで、「入力」シートの例の行を消して情報を入力し、「入力」シートをCSV UTF-8で保存します。1行が1人分です。</li>
                     <li>ファイルを選ぶと、できる処理と問題のある行が表示されます。</li>
                     <li>内容を確認して「実行」を押します。処理できた人は「テナント内ユーザー一覧」に反映されます。</li>
                 </ol>
@@ -274,7 +274,7 @@
                     </ul>
                 </div>
                 <div class="flex flex-wrap items-center gap-3 mb-4">
-                    <a href="tools/invite-template-tenant.csv" download class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 text-sm font-bold">テンプレートをダウンロード</a>
+                    <a href="tools/invite-template-tenant.xlsx" download class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 text-sm font-bold">テンプレートをダウンロード</a>
                     <label for="tcsv-file" class="bg-gray-200 text-gray-700 px-4 py-2 rounded hover:bg-gray-300 text-sm font-bold cursor-pointer">
                         ファイルを選択
                     </label>
@@ -2400,7 +2400,7 @@ if(gbChange)gbChange.onclick=function(){
  if(typeof showDialog==='function')showDialog('対象テナントは所属テナントに固定されています。別のテナントを開くにはスーパー管理者の権限が必要です。学校を選び直す場合は「学校」タブの一覧から開いてください。');
 };
 var gbBack=document.getElementById('gb-target-back');
-if(gbBack)gbBack.onclick=function(){if(window.history.length>1)window.history.back();else switchTab('schools');};
+if(gbBack)gbBack.onclick=function(){if(new URLSearchParams(window.location.search).get('tenantId')){window.location.href='super-admin.html';return;}if(window.history.length>1)window.history.back();else switchTab('schools');};
 window.switchTab=function(tabId){
  var map={school:'schools',portal:'apps'};var main=map[tabId]||tabId;
  if(gbLoc){var cur=mains.find(function(m){return m[0]===main;});gbLoc.textContent=cur?cur[1]:main;}
