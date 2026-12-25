@@ -3,7 +3,7 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3.26（要デプロイ）
+// GakuBoard 修正版 Firestore ルール v3.27（要デプロイ）
 // v3.26 (2026-12-25, 再検査対応): participants/reads の許可キー・型検証、
 // テナント/学校/クラス更新の変更キー限定・型検証、招待 expiresAt 上限
 // (request.time + 31日)、confirmations confirmedAt 型検証。クイズ生徒
@@ -3566,8 +3566,12 @@ allow delete: if isSuperAdmin() || (!isBlocked() && ((isAuthenticated() && ('uid
 match /incidents/{incidentId} {
 // read: スーパー管理者のみ (申請者本人にも開かない。状態はメールで通知する)。
 allow read: if isSuperAdmin();
-// create / delete: クライアント全面禁止 (Actions の Admin SDK が書く)。
-allow create, delete: if false;
+// create: クライアント全面禁止 (Actions の Admin SDK が書く)。
+allow create: if false;
+// delete: 終了した案件 (unlocked / rejected) のみスーパー管理者が削除可 (2026-12-25)。
+// 監査ログ (auditLogs) は別コレクションのため記録は残る。
+allow delete: if isSuperAdmin()
+&& resource.data.state in ['unlocked', 'rejected'];
 // update: スーパー管理者のみ。変更できるのは判断記録 (state / history /
 // updatedAt) だけで、tenantId / schoolId / scope / 申請者などの所属・
 // 申請情報は不変 (diff の affectedKeys で限定)。

@@ -1181,6 +1181,10 @@
                         <span class="w-full text-xs text-gray-500 text-right">復元（復号）＝データを元に戻す（遮断は続く。戻したら「解除」で通常へ）。暗号化したまま解除はできません。</span>`;
                 } else if (state === 'encrypting' || state === 'restoring') {
                     actionsHtml = `<span class="text-xs text-gray-500">処理中です。完了後に「更新」で再読み込みしてください。</span>`;
+                } else if (state === 'unlocked' || state === 'rejected') {
+                    actionsHtml = `
+                        <button data-incident-id="${escapeHtml(doc.id)}" class="incident-delete-btn text-sm font-bold px-3 py-1 rounded border border-red-400 text-red-700 hover:bg-red-50">この案件を削除</button>
+                        <span class="w-full text-xs text-gray-500 text-right">終了した案件だけ削除できます。監査ログには記録が残ります。</span>`;
                 } else if (state === 'applied') {
                     actionsHtml = `<span class="text-xs text-gray-500">遮断処理中です。完了後に「更新」で再読み込みしてください。</span>`;
                 } else if (state === 'failed') {
@@ -1222,6 +1226,24 @@
             if (countEl) countEl.textContent = openCount > 0 ? `（要対応 ${openCount}件）` : '';
             list.querySelectorAll('.incident-judge-btn').forEach(btn => {
                 btn.addEventListener('click', () => judgeIncident(btn));
+            });
+            list.querySelectorAll('.incident-delete-btn').forEach(btn => {
+                btn.addEventListener('click', async () => {
+                    const id = btn.dataset.incidentId;
+                    const d = incidentDataMap[id] || {};
+                    if (!await showConfirm('終了した緊急ロックアウト案件を削除します。\n対象: ' + (tenantsCache[d.tenantId] || d.tenantId || '') + '\n監査ログには削除の記録が残ります。', { title: '案件の削除確認', danger: true, okText: '削除する' })) return;
+                    btn.disabled = true;
+                    try {
+                        await db.collection('incidents').doc(id).delete();
+                        if (typeof gbAudit === 'function') await gbAudit('incident_delete', 'incident', id, tenantsCache[d.tenantId] || d.tenantId || '', '終了した緊急ロックアウト案件を削除', { tenantId: d.tenantId || null, schoolId: d.schoolId || null });
+                        showToast('案件を削除しました。');
+                        loadIncidents();
+                    } catch (e) {
+                        console.error(e);
+                        showToast('削除に失敗しました。');
+                        btn.disabled = false;
+                    }
+                });
             });
         }
 
