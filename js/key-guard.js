@@ -9,7 +9,7 @@
     var ADMIN_ROLES = ['super_admin', 'tenant_admin', 'school_admin'];
 
     window.gbEnsureKey = async function (user, profile) {
-        if (!user || !profile) return true;
+        if (!user || !profile) return false; // プロフィール取得失敗時は fail-closed
         if (!window.FieldCrypto) return false; // モジュール不在時は fail-closed
         var tid = profile.tenantId ||
             ((Array.isArray(profile.affiliations) && profile.affiliations[0]) || {}).tenantId;
@@ -23,7 +23,7 @@
                 return !!all.ok;
             }
         }
-        if (!tid) return true;
+        if (!tid) return false; // 所属テナント不明時は鍵を確保できないため fail-closed
         return await window.FieldCrypto.ensureKey(user, tid);
     };
 })();

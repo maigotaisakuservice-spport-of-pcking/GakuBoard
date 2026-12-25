@@ -1226,7 +1226,7 @@ async function performSubmitAssignment() {
     document.getElementById('submit-modal').classList.add('hidden');
     // 再取得 (キャッシュが古く提出がまだ見えない場合がある) を待たず、
     // カードのバッジと提出URLを即時に切り替える
-    const cardEl = document.querySelector('#assignment-list [data-assignment-id="' + assignId + '"]');
+    const cardEl = document.querySelector('#assignment-list [data-assignment-id="' + CSS.escape(String(assignId)) + '"]');
     if (cardEl) {
         cardEl.classList.remove('border-blue-100');
         cardEl.classList.add('border-green-100');

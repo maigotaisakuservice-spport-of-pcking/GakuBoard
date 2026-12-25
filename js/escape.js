@@ -42,7 +42,7 @@
     // カンマ・引用符・改行を含む場合は引用符で囲む。
     window.gbCsvCell = function (value) {
         var s = (value === null || value === undefined) ? '' : String(value);
-        var dangerous = /^[=+\-@\t\r|%]/.test(s) || /^ +[=+\-@|%]/.test(s);
+        var dangerous = /^\s*[=+\-@|%]/.test(s);
         var pureNumber = /^[+-]?(\d+\.?\d*|\.\d+)$/.test(s.trim());
         if (dangerous && !pureNumber) s = "'" + s;
         return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
@@ -70,7 +70,9 @@
         revokeAIUser: true, grantAIUser: true,
         toggleStudentDmSetting: true, viewSchoolAdmins: true,
         renameSchool: true, toggleDailyRecord: true, deleteSchoolFull: true,
-        sendPasswordResetForUser: true, deleteUser: true
+        sendPasswordResetForUser: true, deleteUser: true,
+        openTeacherClassAdd: true, toggleSchoolUserSuspended: true,
+        loadClubMembers: true, toggleTenantUserSuspended: true
     };
     if (typeof document !== 'undefined' && !window.__gbActionDelegationInstalled) {
         window.__gbActionDelegationInstalled = true;

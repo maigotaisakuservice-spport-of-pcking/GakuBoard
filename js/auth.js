@@ -426,9 +426,11 @@ function refreshCaptchaGate() {
         // ログイン/登録へ戻った時点でこの関数が再び表示を判定する）。
         var loginSection = document.getElementById('login-section');
         var registerSection = document.getElementById('register-section');
+        var resetSection = document.getElementById('reset-section');
         var authSectionVisible = (!loginSection && !registerSection)
             || (loginSection && !loginSection.classList.contains('hidden'))
-            || (registerSection && !registerSection.classList.contains('hidden'));
+            || (registerSection && !registerSection.classList.contains('hidden'))
+            || (resetSection && !resetSection.classList.contains('hidden'));
         var showSection = required && authSectionVisible;
         section.classList.toggle('hidden', !showSection);
         section.classList.toggle('flex', showSection);
@@ -930,9 +932,14 @@ async function handlePasswordResetInner() {
         showAuthError('メールアドレスの形式が正しくありません。入力を確認してください。');
         return;
     }
+    // メール爆撃対策: 失敗カウンタが閾値以上なら hCaptcha 必須。
+    // 再設定メールの送信自体もカウンタに数え、連送でゲートが掛かるようにする。
+    if (!checkCaptchaOrWarn()) return;
 
     try {
         await auth.sendPasswordResetEmail(email);
+        recordAuthFailure();
+        resetCaptcha();
         showAuthInfo('パスワード再設定用のメールを送信しました。メール内のリンクから新しいパスワードを設定してください。');
     } catch (error) {
         console.error("Password reset failed:", error);
@@ -1190,6 +1197,10 @@ async function forceSignOutWithCleanup(message, options) {
             await auth.signOut();
         } catch (error) {
             console.error('Forced sign-out failed:', error);
+            // signOut 失敗時も暗号化鍵と MFA トークンだけは消す (共有端末対策)
+            try { if (window.FieldCrypto) window.FieldCrypto.clearKeys(); } catch (e) {}
+            try { if (window.AdminMfa) window.AdminMfa.clear(); } catch (e) {}
+            try { sessionStorage.removeItem('_gb_tk_v1'); sessionStorage.removeItem('_gb_tk_tenant_v1'); sessionStorage.removeItem('_gb_mfa_v1'); } catch (e) {}
             showAuthError((message ? message + '\n' : '')
                 + 'サインアウトに失敗しました。通信環境を確認して、ページを再読み込みしてください。');
             return false;
@@ -1217,6 +1228,10 @@ async function handleLogout() {
         await auth.signOut();
     } catch (error) {
         console.error('Logout failed:', error);
+        // signOut 失敗時も暗号化鍵と MFA トークンだけは消す (共有端末対策)
+        try { if (window.FieldCrypto) window.FieldCrypto.clearKeys(); } catch (e) {}
+        try { if (window.AdminMfa) window.AdminMfa.clear(); } catch (e) {}
+        try { sessionStorage.removeItem('_gb_tk_v1'); sessionStorage.removeItem('_gb_tk_tenant_v1'); sessionStorage.removeItem('_gb_mfa_v1'); } catch (e) {}
         _logoutInProgress = false;
         showAuthError('ログアウトに失敗しました。通信環境を確認して、もう一度お試しください。', error);
         return;

@@ -334,7 +334,7 @@ function gbCsvCell(v) {
     if (__gbCsvCellShared) return __gbCsvCellShared(v);
     // escape.js が読まれていない場合のフォールバック (共通実装と同じ判定)
     let s = (v === null || v === undefined) ? '' : String(v);
-    const dangerous = /^[=+\-@\t\r|%]/.test(s) || /^ +[=+\-@|%]/.test(s);
+    const dangerous = /^\s*[=+\-@|%]/.test(s);
     const pureNumber = /^[+-]?(\d+\.?\d*|\.\d+)$/.test(s.trim());
     if (dangerous && !pureNumber) s = "'" + s;
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;

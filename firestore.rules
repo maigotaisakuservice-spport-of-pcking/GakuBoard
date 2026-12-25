@@ -3,7 +3,13 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3.25（要デプロイ）
+// GakuBoard 修正版 Firestore ルール v3.26（要デプロイ）
+// v3.26 (2026-12-25, 再検査対応): participants/reads の許可キー・型検証、
+// テナント/学校/クラス更新の変更キー限定・型検証、招待 expiresAt 上限
+// (request.time + 31日)、confirmations confirmedAt 型検証。クイズ生徒
+// 読み取りへの status 条件は、生徒一覧クエリ (classId のみ) が証明不能で
+// 全拒否になるため見送り (クライアントのクエリ変更と同時が必須)。
+// v3.25 (2026-12-21, 生徒送信系の改善):
 // v3.25 (2026-12-21, 生徒送信系の改善): (1) assignments/*/submissions の
 // 平文 url 検証を https のみから http / https 両対応に変更 (create / update
 // の2箇所。クライアントのURL形式チェックと揃える。暗号文 url は従来どおり)。
@@ -1714,6 +1720,14 @@ return !(name in data) || data[name] == null
 : data[name].size() <= plainMax));
 }
 
+// v3.26: 任意フィールドの型検証ヘルパー (無い/null は許容)
+function optBool(data, name) {
+return !(name in data) || data[name] == null || (data[name] is bool);
+}
+function optTimestamp(data, name) {
+return !(name in data) || data[name] == null || (data[name] is timestamp);
+}
+
 // 必須・非空の文字列フィールド (supportTickets subject/body/email 用)。
 // 暗号文は最小長47のため非空は自明で、上限だけ encCap で見る。
 function reqEncStrMax(data, name, plainMax) {
@@ -1818,6 +1832,17 @@ allow read: if isSuperAdmin() || (!isBlocked() && ((hasUserDoc() && ('tenantId' 
 // 双方向の2句で強制する。usageEnabled のみの設定（aiSettings 新規作成でも contractEnabled を
 // 含まないもの）は従来どおり許可される。
 allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && ((isTenantAdminOf(tenantId)
+// v3.26: 変更キーを既知フィールドに限定し型検証 (既存の未知フィールドは
+// 触らなければ従来どおり残せる)
+&& request.resource.data.diff(resource.data).affectedKeys()
+.hasOnly(['name', 'gakutalkEnabled', 'aiSettings'])
+&& optStrMax(request.resource.data, 'name', 500)
+&& optBool(request.resource.data, 'gakutalkEnabled')
+&& (!('aiSettings' in request.resource.data) || request.resource.data.aiSettings == null
+|| ((request.resource.data.aiSettings is map)
+&& request.resource.data.aiSettings.keys().hasOnly(['usageEnabled', 'contractEnabled'])
+&& optBool(request.resource.data.aiSettings, 'usageEnabled')
+&& optBool(request.resource.data.aiSettings, 'contractEnabled')))
 && (
 // contractEnabled は tenant_admin には作らせない・消させない・変えさせない
 (!('aiSettings' in request.resource.data) || !('contractEnabled' in request.resource.data.aiSettings)
@@ -1848,12 +1873,29 @@ allow write: if isSuperAdmin();
 
 match /schools/{schoolId} {
 allow read: if isSuperAdmin() || (!isBlocked() && ((hasUserDoc() && ('tenantId' in userData()) && ('tenantId' in resource.data) && userData().tenantId == resource.data.tenantId)));
-allow create: if isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate() && ((hasRole('tenant_admin') && newDocTenantIsMine())));
+allow create: if isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate()
+&& request.resource.data.keys().hasOnly(['name', 'tenantId', 'features', 'createdAt', 'allowStudentDm', 'createdBy', 'authorId'])
+&& optStrMax(request.resource.data, 'name', 500)
+&& optBool(request.resource.data, 'allowStudentDm')
+&& (!('features' in request.resource.data) || request.resource.data.features == null
+|| ((request.resource.data.features is map)
+&& request.resource.data.features.keys().hasOnly(['dailyRecord'])
+&& optBool(request.resource.data.features, 'dailyRecord')))
+&& ((hasRole('tenant_admin') && newDocTenantIsMine())));
 // v3.5 (A-5): tenant_admin の update では tenantId の不変を必須にする（他テナントへの移籍防止）
 // v3.6 追補3: school_admin は自校について allowStudentDm だけを変更できる
 // (diff の affectedKeys で当該フィールド以外への波及を防ぐ)。
 allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && ((isTenantAdminOf(resource.data.tenantId)
-&& request.resource.data.tenantId == resource.data.tenantId)
+&& request.resource.data.tenantId == resource.data.tenantId
+// v3.26: 変更キー限定・型検証
+&& request.resource.data.diff(resource.data).affectedKeys()
+.hasOnly(['name', 'features', 'allowStudentDm', 'tenantId'])
+&& optStrMax(request.resource.data, 'name', 500)
+&& optBool(request.resource.data, 'allowStudentDm')
+&& (!('features' in request.resource.data) || request.resource.data.features == null
+|| ((request.resource.data.features is map)
+&& request.resource.data.features.keys().hasOnly(['dailyRecord'])
+&& optBool(request.resource.data.features, 'dailyRecord'))))
 || (isSchoolAdminOf(schoolId)
 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['allowStudentDm'])
 && ('allowStudentDm' in request.resource.data)
@@ -1870,7 +1912,17 @@ allow read: if isSuperAdmin() || (!isBlocked() && (docSchoolIsMine() || (hasRole
 // (自校) のみ変更可とし、先生・テナント管理者は不変 (外部送信先すり替え防止)。
 allow update: if isSuperAdmin() || (!isBlocked() && affiliationFieldsUnchanged()
 && creatorFieldsUnchanged() && request.resource.data.keys().size() <= 50
+// v3.26: 変更キー限定・型検証 (webhookUrl は削除のみ従来どおり)
+&& request.resource.data.diff(resource.data).affectedKeys()
+.hasOnly(['name', 'type', 'termType', 'schedule', 'webhookUrl', 'schoolId', 'tenantId'])
 && optStrMax(request.resource.data, 'name', 500)
+&& (!('type' in request.resource.data) || request.resource.data.type == null
+|| request.resource.data.type in ['class', 'club'])
+&& (!('termType' in request.resource.data) || request.resource.data.termType == null
+|| request.resource.data.termType in ['school_year', 'indefinite'])
+&& (!('schedule' in request.resource.data) || request.resource.data.schedule == null
+|| ((request.resource.data.schedule is map)
+&& request.resource.data.schedule.keys().size() <= 7))
 // v3.21 確認: 旧 webhookUrl は値の変更不可・削除のみ可 (移設先は
 // private_config/webhook)。create でも禁止済み (下記)。
 && (!('webhookUrl' in request.resource.data) || fieldUnchanged('webhookUrl'))
@@ -1880,6 +1932,14 @@ allow update: if isSuperAdmin() || (!isBlocked() && affiliationFieldsUnchanged()
 && fieldUnchanged('webhookUrl'))));
 allow create: if isSuperAdmin() || (!isBlocked() && !('webhookUrl' in request.resource.data)
 && creatorFieldsValidOnCreate() && optStrMax(request.resource.data, 'name', 500)
+&& request.resource.data.keys().hasOnly(['name', 'type', 'termType', 'schoolId', 'tenantId', 'createdAt', 'schedule', 'createdBy', 'authorId'])
+&& (!('type' in request.resource.data) || request.resource.data.type == null
+|| request.resource.data.type in ['class', 'club'])
+&& (!('termType' in request.resource.data) || request.resource.data.termType == null
+|| request.resource.data.termType in ['school_year', 'indefinite'])
+&& (!('schedule' in request.resource.data) || request.resource.data.schedule == null
+|| ((request.resource.data.schedule is map)
+&& request.resource.data.schedule.keys().size() <= 7))
 && (((hasRole('tenant_admin') && newDocTenantIsMine()
 && ('schoolId' in request.resource.data) && schoolTenantMatches(request.resource.data.schoolId, userData().tenantId))
 || (hasRole('school_admin') && newDocSchoolIsMine() && newDocTenantIsMine()
@@ -2395,6 +2455,7 @@ allow create: if !isBlocked() && (hasUserDoc()
 // クライアント側の expiresAt 追加と同時デプロイが必須 (冒頭コメント参照)。
 && request.resource.data.keys().hasOnly(['email', 'role', 'schoolId', 'tenantId', 'classId', 'createdAt', 'createdBy', 'expiresAt'])
 && ('expiresAt' in request.resource.data) && (request.resource.data.expiresAt is timestamp)
+&& request.resource.data.expiresAt <= request.time + duration.value(31, 'd')
 && ('createdBy' in request.resource.data) && request.resource.data.createdBy == request.auth.uid
 && (!('classId' in request.resource.data) || request.resource.data.classId == null
 || classSchoolMatches(request.resource.data.classId, request.resource.data.schoolId))
@@ -2415,6 +2476,7 @@ allow update: if !isBlocked() && (hasUserDoc()
 // クライアント側の expiresAt 追加と同時デプロイが必須 (冒頭コメント参照)。
 && request.resource.data.keys().hasOnly(['email', 'role', 'schoolId', 'tenantId', 'classId', 'createdAt', 'createdBy', 'expiresAt'])
 && ('expiresAt' in request.resource.data) && (request.resource.data.expiresAt is timestamp)
+&& request.resource.data.expiresAt <= request.time + duration.value(31, 'd')
 && ('createdBy' in request.resource.data) && request.resource.data.createdBy == request.auth.uid
 && (!('classId' in request.resource.data) || request.resource.data.classId == null
 || classSchoolMatches(request.resource.data.classId, request.resource.data.schoolId))
@@ -3029,6 +3091,13 @@ allow read: if !isBlocked() && (isAuthenticated() && hasUserDoc() && (
 && get(/databases/$(database)/documents/users/$(readerUid)).data.schoolId == userData().schoolId)
 ));
 allow create, update: if !isBlocked() && (request.auth.uid == readerUid
+// v3.26: 許可キー・型検証 (userName は暗号化対象)
+&& request.resource.data.keys().hasOnly(['lastReadAt', 'typingAt', 'userName', 'role'])
+&& optTimestamp(request.resource.data, 'lastReadAt')
+&& optTimestamp(request.resource.data, 'typingAt')
+&& optEncStrMax(request.resource.data, 'userName', 200)
+&& (!('role' in request.resource.data) || request.resource.data.role == null
+|| request.resource.data.role in ['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin', 'parent'])
 && (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
 // v3.10: 招待メンバーが自分の既読・入力中を書ける（未読バッジを消すため必須）
 || channelInvitedMember(channelId)));
@@ -3115,7 +3184,26 @@ allow read: if isSuperAdmin() || (!isBlocked() && ((exists(/databases/$(database
 // (生徒の先生なりすまし・待機室迂回防止)。participantId は PeerJS の ID の
 // ため uid とは一致しない (本人性は userId フィールドで担保する)。
 allow create: if !isBlocked() && (hasUserDoc() && hasValidRole()
-&& request.resource.data.keys().size() <= 30
+// v3.26: 許可キー・型検証 (name/caption/displayName/email は暗号化対象)
+&& request.resource.data.keys().hasOnly(['userId', 'uid', 'name', 'displayName', 'email', 'isTeacher', 'isCameraOn', 'isMicOn', 'handRaised', 'isSharing', 'waiting', 'lastActive', 'raisedAt', 'caption', 'captionAt', 'lastReaction'])
+&& optEncStrMax(request.resource.data, 'name', 200)
+&& optEncStrMax(request.resource.data, 'displayName', 200)
+&& optEncStrMax(request.resource.data, 'email', 254)
+&& optEncStrMax(request.resource.data, 'caption', 2000)
+&& optBool(request.resource.data, 'isCameraOn')
+&& optBool(request.resource.data, 'isMicOn')
+&& optBool(request.resource.data, 'handRaised')
+&& optBool(request.resource.data, 'isSharing')
+&& optBool(request.resource.data, 'waiting')
+&& optTimestamp(request.resource.data, 'lastActive')
+&& optTimestamp(request.resource.data, 'raisedAt')
+&& optTimestamp(request.resource.data, 'captionAt')
+&& (!('lastReaction' in request.resource.data) || request.resource.data.lastReaction == null
+|| ((request.resource.data.lastReaction is map)
+&& request.resource.data.lastReaction.keys().hasOnly(['emoji', 'at'])
+&& optStrMax(request.resource.data.lastReaction, 'emoji', 16)
+&& (!('at' in request.resource.data.lastReaction)
+|| (request.resource.data.lastReaction.at is number))))
 && ('userId' in request.resource.data) && request.resource.data.userId == request.auth.uid
 && (!('uid' in request.resource.data) || request.resource.data.uid == request.auth.uid)
 && ('isTeacher' in request.resource.data)
@@ -3123,6 +3211,26 @@ allow create: if !isBlocked() && (hasUserDoc() && hasValidRole()
 || hasRole('tenant_admin') || hasRole('super_admin'))
 && meetingParentIsMine(meetingId));
 allow update: if !isBlocked() && (isAuthenticated() && hasUserDoc()
+// v3.26: create と同じ許可キー・型検証
+&& request.resource.data.keys().hasOnly(['userId', 'uid', 'name', 'displayName', 'email', 'isTeacher', 'isCameraOn', 'isMicOn', 'handRaised', 'isSharing', 'waiting', 'lastActive', 'raisedAt', 'caption', 'captionAt', 'lastReaction'])
+&& optEncStrMax(request.resource.data, 'name', 200)
+&& optEncStrMax(request.resource.data, 'displayName', 200)
+&& optEncStrMax(request.resource.data, 'email', 254)
+&& optEncStrMax(request.resource.data, 'caption', 2000)
+&& optBool(request.resource.data, 'isCameraOn')
+&& optBool(request.resource.data, 'isMicOn')
+&& optBool(request.resource.data, 'handRaised')
+&& optBool(request.resource.data, 'isSharing')
+&& optBool(request.resource.data, 'waiting')
+&& optTimestamp(request.resource.data, 'lastActive')
+&& optTimestamp(request.resource.data, 'raisedAt')
+&& optTimestamp(request.resource.data, 'captionAt')
+&& (!('lastReaction' in request.resource.data) || request.resource.data.lastReaction == null
+|| ((request.resource.data.lastReaction is map)
+&& request.resource.data.lastReaction.keys().hasOnly(['emoji', 'at'])
+&& optStrMax(request.resource.data.lastReaction, 'emoji', 16)
+&& (!('at' in request.resource.data.lastReaction)
+|| (request.resource.data.lastReaction.at is number))))
 && fieldUnchanged('userId') && fieldUnchanged('isTeacher') && fieldUnchanged('uid') && (
 (('userId' in resource.data) && request.auth.uid == resource.data.userId)
 || isSuperAdmin()
@@ -3180,7 +3288,11 @@ allow read: if isSuperAdmin() || (!isBlocked() && (request.auth.uid == uid
 allow create, update: if !isBlocked() && (hasValidRole()
 && request.auth.uid == uid
 && announceSchoolIsMine(announceId)
-&& request.resource.data.keys().hasOnly(['confirmedAt']));
+&& request.resource.data.keys().hasOnly(['confirmedAt'])
+// v3.26: confirmedAt は timestamp 必須・未来時刻禁止 (正規は serverTimestamp)
+&& ('confirmedAt' in request.resource.data)
+&& (request.resource.data.confirmedAt is timestamp)
+&& request.resource.data.confirmedAt <= request.time);
 // v3.7 (CSV 一括削除の後片付け): read と同じ所属条件で管理者も削除できる (従来は super_admin のみ)
 allow delete: if isSuperAdmin() || (!isBlocked() && ((announceDocExists(announceId)
 && staffClassScope(get(/databases/$(database)/documents/announcements/$(announceId)).data))
