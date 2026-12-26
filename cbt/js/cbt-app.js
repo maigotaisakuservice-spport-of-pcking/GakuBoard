@@ -125,14 +125,23 @@ var cbtTaking = null;     // 受験中の状態
 var cbtBootDone = false;
 
 function isStaff() {
-    return cbtProfile && ['teacher', 'school_admin', 'super_admin'].indexOf(cbtProfile.role) !== -1;
+    return cbtProfile && ['teacher', 'school_admin', 'tenant_admin', 'super_admin'].indexOf(cbtProfile.role) !== -1;
 }
+var cbtScopeClasses = [];  // 配信範囲の展開候補 (先生は自校全クラス)
 function className(classId) {
-    var c = cbtClasses.find(function (x) { return x.id === classId; });
+    var c = cbtClasses.find(function (x) { return x.id === classId; })
+        || cbtScopeClasses.find(function (x) { return x.id === classId; });
     return c ? (c.name || '(名称未設定)') : classId;
 }
 function examClassNames(exam) {
     return (exam.classIds || []).map(className).join('、') || '対象クラス未設定';
+}
+// 一覧・詳細用の配信範囲表示。範囲系は保存ラベル、クラス指定は現在の
+// クラス名から組み立てる (改名に追従させるため)。
+function examScopeText(exam) {
+    var label = window.CbtApi ? CbtApi.scopeLabelOf(exam) : '';
+    if (label) return label + '（' + (exam.classIds || []).length + 'クラス）';
+    return examClassNames(exam);
 }
 
 // ---------------------------------------------------------------
@@ -259,7 +268,7 @@ window.__firebaseReady.then(function () {
             document.getElementById('cbt-back-link').href = backMap[cbtProfile.role] || '../index.html';
 
             // 管理者は MFA 通過後でないと鍵が渡らない (本体と同じ作法)
-            if (['school_admin', 'super_admin'].indexOf(cbtProfile.role) !== -1
+            if (['school_admin', 'tenant_admin', 'super_admin'].indexOf(cbtProfile.role) !== -1
                 && typeof ensureAdminMfa === 'function') {
                 var mfaOk = await ensureAdminMfa(user, cbtProfile);
                 if (!mfaOk) {
@@ -279,7 +288,8 @@ window.__firebaseReady.then(function () {
                 return;
             }
             var roleLabels = {
-                teacher: '先生', school_admin: '学校管理者', super_admin: 'super_admin', student: '生徒'
+                teacher: '先生', school_admin: '学校管理者', tenant_admin: 'テナント管理者',
+                super_admin: 'super_admin', student: '生徒'
             };
             document.getElementById('cbt-role-label').textContent =
                 (cbtProfile.name || '') + '（' + (roleLabels[cbtProfile.role] || cbtProfile.role) + '）';
@@ -380,7 +390,7 @@ function renderTeacherList() {
         card.appendChild(statusBadge(exam.status));
         card.appendChild(el('span', 'cbt-badge cbt-badge-info', MODE_LABELS[exam.mode] || exam.mode || ''));
         var meta = el('span', 'text-xs text-gray-500');
-        meta.textContent = examClassNames(exam)
+        meta.textContent = '配信範囲: ' + examScopeText(exam)
             + ' ・ ' + (exam.questionCount || 0) + '問 ' + (exam.totalPoints || 0) + '点'
             + ' ・ ' + fmtDateTime(tsMs(exam.startsAt)) + ' 〜 ' + fmtDateTime(tsMs(exam.endsAt))
             + (exam.durationMin ? ' ・ 制限' + exam.durationMin + '分' : ' ・ 制限なし')
@@ -599,6 +609,9 @@ function editorStateFromExam(exam, key) {
             description: exam.description || '',
             mode: exam.mode || 'check',
             classIds: (exam.classIds || []).slice(),
+            scopeType: exam.scopeType || 'classes',
+            scopeGrade: (typeof exam.scopeGrade === 'number') ? exam.scopeGrade : null,
+            scopeLabel: exam.scopeLabel || '',
             startsAt: tsMs(exam.startsAt),
             endsAt: tsMs(exam.endsAt),
             durationMin: exam.durationMin || 0,
@@ -635,6 +648,8 @@ function blankEditorState() {
         data: {
             title: '', description: '', mode: 'check',
             classIds: cbtClasses.length === 1 ? [cbtClasses[0].id] : [],
+            scopeType: cbtProfile.role === 'tenant_admin' ? 'tenant' : 'classes',
+            scopeGrade: null, scopeLabel: '',
             startsAt: now, endsAt: now + 7 * 24 * 3600 * 1000,
             durationMin: 50, shuffleQuestions: false, shuffleChoices: false,
             partialCreditMulti: false, maxAttempts: 1,
@@ -663,6 +678,11 @@ async function openEditor(exam) {
         } else {
             state = blankEditorState();
         }
+        try {
+            cbtScopeClasses = await CbtApi.listScopeClasses(cbtProfile);
+        } catch (e) {
+            cbtScopeClasses = cbtClasses;
+        }
         var local = readLocal(editorDraftKey(state.examId));
         if (local && local.state && local.state.data) {
             state = local.state;
@@ -671,6 +691,11 @@ async function openEditor(exam) {
                 + '。サーバーへ保存するまで他の端末では開けません。';
         }
         cbtEditor = state;
+        // 新規作成で範囲系が初期選択 (テナント管理者) の場合は先に展開する
+        if (!state.examId && !restoredNote && state.data.scopeType
+            && state.data.scopeType !== 'classes') {
+            applyScopeSelection();
+        }
         renderEditor(restoredNote);
     } catch (e) {
         section.innerHTML = '';
@@ -689,7 +714,7 @@ function renderReadOnlyEditor(exam) {
     }));
     section.appendChild(el('p', 'font-bold text-gray-800 mb-1', exam.title || '(タイトルなし)'));
     var meta = el('p', 'text-sm text-gray-500 mb-4');
-    meta.textContent = (MODE_LABELS[exam.mode] || exam.mode) + ' ・ ' + examClassNames(exam)
+    meta.textContent = (MODE_LABELS[exam.mode] || exam.mode) + ' ・ 配信範囲: ' + examScopeText(exam)
         + ' ・ ' + (exam.questionCount || 0) + '問 ' + (exam.totalPoints || 0) + '点'
         + ' ・ ' + fmtDateTime(tsMs(exam.startsAt)) + ' 〜 ' + fmtDateTime(tsMs(exam.endsAt));
     section.appendChild(meta);
@@ -725,6 +750,7 @@ function renderReadOnlyEditor(exam) {
 var editorDraftTimer = null;
 function scheduleEditorDraftSave() {
     if (!cbtEditor) return;
+    if (typeof updateEditorSummary === 'function') updateEditorSummary();
     if (editorDraftTimer) clearTimeout(editorDraftTimer);
     editorDraftTimer = setTimeout(function () {
         if (!cbtEditor) return;
@@ -738,9 +764,11 @@ function scheduleEditorDraftSave() {
     }, 300);
 }
 
-function fieldWrap(labelText, input, helpText) {
+function fieldWrap(labelText, input, helpText, required) {
     var wrap = el('div', 'cbt-field');
-    wrap.appendChild(el('label', '', labelText));
+    var label = el('label', '', labelText);
+    if (required) label.appendChild(el('span', 'cbt-required', '必須'));
+    wrap.appendChild(label);
     wrap.appendChild(input);
     if (helpText) wrap.appendChild(el('p', 'cbt-help', helpText));
     return wrap;
@@ -796,10 +824,127 @@ function checkRow(labelText, checked, onChange, helpText) {
     return wrap;
 }
 
+// ---------------------------------------------------------------
+// 配信範囲 (クラス指定 / 学年 / 学校全体 / テナント全体)
+// 保存時は classIds へ展開する。権限設計:
+//   先生: クラス指定・学年 (担当クラス分だけ。ルールで担当外は不可)
+//   学校管理者: クラス指定・学年・学校全体 (自校)
+//   テナント管理者: テナント全体のみ
+//   super_admin: 全部 (展開候補は読み込めたクラス範囲内)
+// ---------------------------------------------------------------
+function scopeOptionsForRole() {
+    var role = cbtProfile.role;
+    var all = [
+        { value: 'classes', label: 'クラス指定', desc: '対象クラスを1つずつ選びます' },
+        { value: 'grade', label: '学年ごと', desc: '選んだ学年のクラス全部が対象です' },
+        { value: 'school', label: '学校全体', desc: '自校の全クラスが対象です（部活動を除く）' },
+        { value: 'tenant', label: 'テナント全体', desc: '組織内の全学校・全クラスが対象です（部活動を除く）' }
+    ];
+    var allowed = role === 'teacher' ? ['classes', 'grade']
+        : role === 'school_admin' ? ['classes', 'grade', 'school']
+        : role === 'tenant_admin' ? ['tenant']
+        : ['classes', 'grade', 'school', 'tenant'];
+    return all.filter(function (o) { return allowed.indexOf(o.value) !== -1; });
+}
+
+function editorAffiliationId(key) {
+    if (cbtEditor && cbtEditor[key]) return cbtEditor[key];
+    if (cbtProfile && cbtProfile[key]) return cbtProfile[key];
+    var seen = {};
+    cbtScopeClasses.forEach(function (c) { if (c[key]) seen[c[key]] = true; });
+    var list = Object.keys(seen);
+    return list.length === 1 ? list[0] : null;
+}
+
+function gradesAvailable() {
+    var schoolId = cbtProfile.role === 'tenant_admin' ? null : editorAffiliationId('schoolId');
+    var seen = {};
+    cbtScopeClasses.forEach(function (c) {
+        if (c.type === 'club') return;
+        if (schoolId && c.schoolId !== schoolId) return;
+        var g = CbtApi.gradeOfClassName(c.name);
+        if (g !== null) seen[g] = true;
+    });
+    return Object.keys(seen).map(Number).sort(function (a, b) { return a - b; });
+}
+
+// 現在の scopeType / scopeGrade から classIds と表示ラベルを展開し直す。
+function applyScopeSelection() {
+    var d = cbtEditor.data;
+    if (d.scopeType === 'classes') {
+        d.scopeLabel = '';
+        return;
+    }
+    var opts = {
+        schoolId: editorAffiliationId('schoolId'),
+        tenantId: editorAffiliationId('tenantId')
+    };
+    if (cbtProfile.role === 'teacher') {
+        // 先生は担当クラスしか対象にできない (ルールでも検証される)。
+        opts.restrictToIds = cbtClasses.map(function (c) { return c.id; });
+    }
+    var expanded = CbtApi.expandScope(cbtScopeClasses, d.scopeType, d.scopeGrade, opts);
+    d.classIds = expanded.classIds;
+    d.scopeLabel = expanded.label;
+}
+
+function currentScopeSummary() {
+    var d = cbtEditor.data;
+    if (d.scopeType === 'classes') {
+        if (!d.classIds.length) return '対象クラス未選択';
+        return d.classIds.map(className).join('、') + '（' + d.classIds.length + 'クラス）';
+    }
+    var label = d.scopeLabel || CbtApi.scopeLabelOf(d) || '配信範囲';
+    return label + '（' + d.classIds.length + 'クラス）';
+}
+
+function editorSection(number, title, desc) {
+    var section = el('div', 'cbt-editor-section');
+    var head = el('div', 'cbt-editor-section-head');
+    head.appendChild(el('span', 'cbt-editor-step', String(number)));
+    var titles = el('div', '');
+    titles.appendChild(el('h4', 'cbt-editor-section-title', title));
+    if (desc) titles.appendChild(el('p', 'cbt-editor-section-desc', desc));
+    head.appendChild(titles);
+    section.appendChild(head);
+    return section;
+}
+
+function updateEditorSummary() {
+    var box = document.getElementById('cbt-editor-summary-body');
+    if (!box || !cbtEditor) return;
+    var d = cbtEditor.data;
+    var total = cbtEditor.questions.reduce(function (s, q) { return s + (q.points || 0); }, 0);
+    var rows = [
+        ['タイトル', d.title || '（未入力）'],
+        ['配信範囲', currentScopeSummary()],
+        ['問題', cbtEditor.questions.length + '問 ・ 合計 ' + total + '点'],
+        ['実施期間', fmtDateTime(d.startsAt) + ' 〜 ' + fmtDateTime(d.endsAt)],
+        ['制限時間', d.durationMin ? d.durationMin + '分' : '制限なし'],
+        ['結果公開', PUBLISH_LABELS[d.publishMode] || d.publishMode]
+    ];
+    box.innerHTML = '';
+    rows.forEach(function (pair) {
+        var row = el('div', 'cbt-summary-row');
+        row.appendChild(el('span', 'cbt-summary-key', pair[0]));
+        row.appendChild(el('span', 'cbt-summary-value', pair[1]));
+        box.appendChild(row);
+    });
+    if (d.classIds.length > CbtApi.LIMITS.classIds) {
+        box.appendChild(el('p', 'cbt-summary-warn',
+            '対象が ' + d.classIds.length + ' クラスで上限（' + CbtApi.LIMITS.classIds
+            + 'クラス）を超えています。このままでは保存できません。配信範囲を狭めてください。'));
+    } else if (!d.classIds.length) {
+        box.appendChild(el('p', 'cbt-summary-warn',
+            '対象クラスが選ばれていません。公開するには配信範囲の設定が必要です。'));
+    }
+}
+
 function renderEditor(restoredNote) {
     var section = document.getElementById('cbt-editor');
     section.innerHTML = '';
     var d = cbtEditor.data;
+    if (!d.scopeType) { d.scopeType = 'classes'; d.scopeGrade = null; d.scopeLabel = ''; }
     section.appendChild(sectionHead(cbtEditor.examId ? '試験を編集（下書き）' : '新しい試験を作る', function () {
         scheduleEditorDraftSave();
         hideSections(['cbt-editor']);
@@ -813,20 +958,19 @@ function renderEditor(restoredNote) {
     errorBox.id = 'cbt-editor-errors';
     section.appendChild(errorBox);
 
-    // --- 基本設定 ---
-    section.appendChild(el('h4', 'font-bold text-gray-700 mb-2', '基本設定'));
-    section.appendChild(fieldWrap('タイトル（必須・100字まで）',
-        textInput(d.title, 100, function (v) { d.title = v; }, '例: 数学 確認テスト（第3章）')));
+    // --- 1. 基本情報 ---
+    var basic = editorSection(1, '基本情報', '生徒に見えるタイトルと試験の種類を決めます。');
+    basic.appendChild(fieldWrap('タイトル（100字まで）',
+        textInput(d.title, 100, function (v) { d.title = v; }, '例: 数学 確認テスト（第3章）'),
+        null, true));
     var desc = el('textarea', 'cbt-textarea');
     desc.rows = 2;
     desc.maxLength = 2000;
     desc.value = d.description || '';
     desc.placeholder = '生徒への説明（任意）。開始前確認画面に表示されます';
     desc.addEventListener('input', function () { d.description = desc.value; scheduleEditorDraftSave(); });
-    section.appendChild(fieldWrap('説明', desc));
-
-    var grid = el('div', 'cbt-grid-3');
-    grid.appendChild(fieldWrap('モード', selectInput([
+    basic.appendChild(fieldWrap('説明', desc));
+    basic.appendChild(fieldWrap('モード', selectInput([
         { value: 'quiz', label: '小テスト（日々の確認）' },
         { value: 'check', label: '確認テスト（単元末など）' },
         { value: 'exam', label: '定期考査相当（教室監督と併用）' }
@@ -835,38 +979,133 @@ function renderEditor(restoredNote) {
         applyModeDefaults(v);
         renderEditor('');
     }), 'モードで制限時間・再受験・結果公開の既定値が変わります。'));
+    section.appendChild(basic);
+
+    // --- 2. 配信範囲 ---
+    var scope = editorSection(2, '配信範囲', 'この試験を受けられる生徒の範囲を決めます。範囲は保存時に対象クラスへ展開されます。');
+    var scopeGrid = el('div', 'cbt-scope-grid');
+    scopeOptionsForRole().forEach(function (opt) {
+        var card = el('label', 'cbt-scope-card' + (d.scopeType === opt.value ? ' cbt-scope-card-on' : ''));
+        var radio = el('input', '');
+        radio.type = 'radio';
+        radio.name = 'cbt-scope-type';
+        radio.value = opt.value;
+        radio.checked = d.scopeType === opt.value;
+        radio.addEventListener('change', function () {
+            if (!radio.checked) return;
+            d.scopeType = opt.value;
+            if (d.scopeType === 'grade' && !d.scopeGrade) {
+                var grades = gradesAvailable();
+                d.scopeGrade = grades.length ? grades[0] : null;
+            }
+            applyScopeSelection();
+            scheduleEditorDraftSave();
+            renderEditor('');
+        });
+        card.appendChild(radio);
+        var texts = el('span', '');
+        texts.appendChild(el('span', 'cbt-scope-card-label', opt.label));
+        texts.appendChild(el('span', 'cbt-scope-card-desc', opt.desc));
+        card.appendChild(texts);
+        scopeGrid.appendChild(card);
+    });
+    var scopeField = el('div', 'cbt-field');
+    var scopeLabelEl = el('label', '', '配信のしかた');
+    scopeLabelEl.appendChild(el('span', 'cbt-required', '必須'));
+    scopeField.appendChild(scopeLabelEl);
+    scopeField.appendChild(scopeGrid);
+    if (cbtProfile.role === 'teacher') {
+        scopeField.appendChild(el('p', 'cbt-help',
+            '先生アカウントでは担当クラスだけが対象になります。学校全体・テナント全体への配信は学校管理者・テナント管理者に依頼してください。'));
+    } else if (cbtProfile.role === 'tenant_admin') {
+        scopeField.appendChild(el('p', 'cbt-help',
+            'テナント管理者はテナント全体配信専用です。クラス単位・学校単位の試験は各校の先生・学校管理者が作ります。'));
+    }
+    scope.appendChild(scopeField);
+
+    if (d.scopeType === 'grade') {
+        var grades = gradesAvailable();
+        if (!grades.length) {
+            scope.appendChild(el('p', 'cbt-warn-box',
+                'クラス名から学年を判定できませんでした。学年配信はクラス名が「1年A組」のような形式のときに使えます。クラス指定で選んでください。'));
+        } else {
+            if (!d.scopeGrade || grades.indexOf(d.scopeGrade) === -1) d.scopeGrade = grades[0];
+            scope.appendChild(fieldWrap('学年', selectInput(grades.map(function (g) {
+                return { value: String(g), label: g + '学年' };
+            }), String(d.scopeGrade), function (v) {
+                d.scopeGrade = Number(v);
+                applyScopeSelection();
+                scheduleEditorDraftSave();
+                renderEditor('');
+            }), 'クラス名の先頭（例「1年A組」の1年）で判定しています。判定できないクラス名のクラスは含まれません。', true));
+        }
+    }
+
+    if (d.scopeType === 'classes') {
+        var classField = el('div', 'cbt-field');
+        var classLabelEl = el('label', '', '対象クラス（複数可・最大' + CbtApi.LIMITS.classIds + '）');
+        classLabelEl.appendChild(el('span', 'cbt-required', '必須'));
+        classField.appendChild(classLabelEl);
+        if (!cbtClasses.length) {
+            classField.appendChild(el('p', 'text-sm text-red-500', '選べるクラスがありません。所属クラスが設定されているか学校管理者に確認してください。'));
+        }
+        var classGrid = el('div', 'cbt-class-grid');
+        cbtClasses.forEach(function (c) {
+            classGrid.appendChild(checkRow(c.name || '(名称未設定)', d.classIds.indexOf(c.id) !== -1, function (checked) {
+                if (checked) {
+                    if (d.classIds.length >= CbtApi.LIMITS.classIds) {
+                        showDialog('対象クラスは' + CbtApi.LIMITS.classIds + 'クラスまでです');
+                        renderEditor('');
+                        return;
+                    }
+                    if (d.classIds.indexOf(c.id) === -1) d.classIds.push(c.id);
+                } else {
+                    d.classIds = d.classIds.filter(function (id) { return id !== c.id; });
+                }
+                updateEditorSummary();
+            }));
+        });
+        classField.appendChild(classGrid);
+        classField.appendChild(el('p', 'cbt-help', '選んだクラスの生徒だけがこの試験を見て受験できます。'));
+        scope.appendChild(classField);
+    } else {
+        var derived = el('div', 'cbt-field');
+        derived.appendChild(el('label', '', '対象クラス（自動で決まります）'));
+        if (d.classIds.length) {
+            var chips = el('div', 'cbt-chip-wrap');
+            d.classIds.forEach(function (id) {
+                chips.appendChild(el('span', 'cbt-chip', className(id)));
+            });
+            derived.appendChild(chips);
+        } else {
+            derived.appendChild(el('p', 'text-sm text-red-500',
+                '対象クラスがありません。範囲の選び直しや、クラス構成の確認が必要です。'));
+        }
+        derived.appendChild(el('p', 'cbt-help',
+            '合計 ' + d.classIds.length + ' クラスが対象です。クラス構成が変わった場合は「展開し直す」で最新の構成に合わせられます（保存済みの対象は自動では変わりません）。'));
+        derived.appendChild(btn('現在のクラス構成で展開し直す', 'gb-btn gb-btn-sm', function () {
+            applyScopeSelection();
+            scheduleEditorDraftSave();
+            renderEditor('');
+        }, '今のクラス一覧から対象クラスを決め直します'));
+        scope.appendChild(derived);
+    }
+    section.appendChild(scope);
+
+    // --- 3. 実施・公開設定 ---
+    var settings = editorSection(3, '実施・公開設定', '実施期間、制限時間、結果の見せ方を決めます。');
+    var grid = el('div', 'cbt-grid-2');
     var startsInput = el('input', 'cbt-input');
     startsInput.type = 'datetime-local';
     startsInput.value = toLocalInputValue(d.startsAt);
     startsInput.addEventListener('change', function () { d.startsAt = fromLocalInputValue(startsInput.value); scheduleEditorDraftSave(); });
-    grid.appendChild(fieldWrap('実施開始日時', startsInput, 'この日時より前は受験できません。'));
+    grid.appendChild(fieldWrap('実施開始日時', startsInput, 'この日時より前は受験できません。', true));
     var endsInput = el('input', 'cbt-input');
     endsInput.type = 'datetime-local';
     endsInput.value = toLocalInputValue(d.endsAt);
     endsInput.addEventListener('change', function () { d.endsAt = fromLocalInputValue(endsInput.value); scheduleEditorDraftSave(); });
-    grid.appendChild(fieldWrap('実施終了日時', endsInput, 'この日時を過ぎると開始・提出できません。'));
-    section.appendChild(grid);
-
-    // 対象クラス
-    var classField = el('div', 'cbt-field');
-    classField.appendChild(el('label', '', '対象クラス（複数可・最大10）'));
-    if (!cbtClasses.length) {
-        classField.appendChild(el('p', 'text-sm text-red-500', '選べるクラスがありません。所属クラスが設定されているか学校管理者に確認してください。'));
-    }
-    var classGrid = el('div', 'flex flex-wrap gap-x-4 gap-y-1');
-    cbtClasses.forEach(function (c) {
-        classGrid.appendChild(checkRow(c.name || '(名称未設定)', d.classIds.indexOf(c.id) !== -1, function (checked) {
-            if (checked) {
-                if (d.classIds.length >= 10) { showDialog('対象クラスは10クラスまでです'); renderEditor(''); return; }
-                if (d.classIds.indexOf(c.id) === -1) d.classIds.push(c.id);
-            } else {
-                d.classIds = d.classIds.filter(function (id) { return id !== c.id; });
-            }
-        }));
-    });
-    classField.appendChild(classGrid);
-    classField.appendChild(el('p', 'cbt-help', '選んだクラスの生徒だけがこの試験を見て受験できます。'));
-    section.appendChild(classField);
+    grid.appendChild(fieldWrap('実施終了日時', endsInput, 'この日時を過ぎると開始・提出できません。', true));
+    settings.appendChild(grid);
 
     var grid2 = el('div', 'cbt-grid-3');
     grid2.appendChild(fieldWrap('制限時間（分）',
@@ -889,7 +1128,7 @@ function renderEditor(restoredNote) {
             : d.publishMode === 'scheduled'
                 ? '指定日時を過ぎると点数が見えるようになります（正解は結果公開操作の後です）。'
                 : '「結果を公開する」操作をするまで点数・正解は見えません。'));
-    section.appendChild(grid2);
+    settings.appendChild(grid2);
 
     if (d.publishMode === 'scheduled') {
         var publishInput = el('input', 'cbt-input');
@@ -897,10 +1136,10 @@ function renderEditor(restoredNote) {
         publishInput.value = toLocalInputValue(d.publishAt);
         publishInput.style.maxWidth = '20rem';
         publishInput.addEventListener('change', function () { d.publishAt = fromLocalInputValue(publishInput.value); scheduleEditorDraftSave(); });
-        section.appendChild(fieldWrap('結果公開日時', publishInput));
+        settings.appendChild(fieldWrap('結果公開日時', publishInput, null, true));
     }
 
-    var checks = el('div', 'cbt-grid-2 mb-2');
+    var checks = el('div', 'cbt-grid-2');
     checks.appendChild(checkRow('問題順をシャッフルする', d.shuffleQuestions, function (v) { d.shuffleQuestions = v; },
         '生徒ごとに問題の並びが変わります。'));
     checks.appendChild(checkRow('選択肢順をシャッフルする', d.shuffleChoices, function (v) { d.shuffleChoices = v; },
@@ -909,31 +1148,33 @@ function renderEditor(restoredNote) {
         '正解選択の割合から誤選択の割合を引いた分だけ得点します（下限0点）。'));
     checks.appendChild(checkRow('結果公開時に正解・解説も公開する', d.showAnswers, function (v) { d.showAnswers = v; },
         'オフにすると点数だけ公開し、正解・解説は出しません。'));
-    section.appendChild(checks);
+    settings.appendChild(checks);
 
     if (d.mode === 'exam') {
-        section.appendChild(el('p', 'cbt-warn-box',
+        settings.appendChild(el('p', 'cbt-warn-box',
             '定期考査相当モードの注意: ブラウザだけでは試験中の不正を完全には防げません。画面離脱の記録は残りますが、教室での監督と併用してください。'));
     }
+    section.appendChild(settings);
 
-    // --- 問題作成 ---
-    var qHead = el('div', 'flex flex-wrap items-center gap-2 mt-6 mb-2');
-    qHead.appendChild(el('h4', 'font-bold text-gray-700', '問題'));
+    // --- 4. 問題 ---
+    var questionsSection = editorSection(4, '問題', '正解は生徒からは見えない場所に別々に保存されます。記述問題は自動採点されず、先生が採点画面で手採点します。');
+    var qHead = el('div', 'flex flex-wrap items-center gap-2 mb-2');
     var totalNote = el('span', 'text-sm text-gray-500');
     totalNote.id = 'cbt-editor-total';
     qHead.appendChild(totalNote);
     qHead.appendChild(el('span', 'flex-grow'));
-    qHead.appendChild(btn('問題バンクから追加', 'gb-btn gb-btn-sm', openBankModal,
-        '自校の問題バンクに保存した問題を選んで追加します'));
-    section.appendChild(qHead);
-    section.appendChild(el('p', 'text-xs text-gray-400 mb-3',
-        '正解は生徒からは見えない場所に別々に保存されます。記述問題は自動採点されず、先生が採点画面で手採点します。'));
+    if (cbtProfile.role !== 'tenant_admin') {
+        qHead.appendChild(btn('問題バンクから追加', 'gb-btn gb-btn-sm', openBankModal,
+            '自校の問題バンクに保存した問題を選んで追加します'));
+    }
+    questionsSection.appendChild(qHead);
     var qWrap = el('div', '');
     qWrap.id = 'cbt-editor-questions';
-    section.appendChild(qWrap);
+    questionsSection.appendChild(qWrap);
+    section.appendChild(questionsSection);
     renderEditorQuestions();
 
-    var addRow = el('div', 'flex flex-wrap gap-2 mb-6');
+    var addRow = el('div', 'flex flex-wrap gap-2 mb-2');
     Object.keys(TYPE_LABELS).forEach(function (type) {
         addRow.appendChild(btn('＋ ' + TYPE_LABELS[type] + 'を追加', 'text-sm text-blue-600 hover:text-blue-800 px-2 py-1', function () {
             if (cbtEditor.questions.length >= 100) { showDialog('問題は100問までです'); return; }
@@ -942,10 +1183,14 @@ function renderEditor(restoredNote) {
             scheduleEditorDraftSave();
         }, TYPE_LABELS[type] + 'の問題を末尾に追加します'));
     });
-    section.appendChild(addRow);
+    questionsSection.appendChild(addRow);
 
-    // --- 保存操作 ---
-    var actions = el('div', 'flex flex-wrap gap-2 pt-2 border-t border-gray-200');
+    // --- 5. 保存前サマリーと保存操作 ---
+    var summary = editorSection(5, '保存前の確認', 'この内容で保存・公開されます。');
+    var summaryBody = el('div', 'cbt-summary');
+    summaryBody.id = 'cbt-editor-summary-body';
+    summary.appendChild(summaryBody);
+    var actions = el('div', 'flex flex-wrap gap-2 pt-3 mt-1 border-t border-gray-200');
     var saveBtn = btn('下書きを保存', 'bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700', function () {
         saveEditor(false, saveBtn);
     }, 'サーバーに下書きとして保存します。生徒にはまだ見えません');
@@ -971,8 +1216,10 @@ function renderEditor(restoredNote) {
         cbtEditor = blankEditorState();
         renderEditor('');
     }, '自動保存された入力内容を消します'));
-    section.appendChild(actions);
+    summary.appendChild(actions);
+    section.appendChild(summary);
     updateEditorTotal();
+    updateEditorSummary();
 }
 
 function applyModeDefaults(mode) {
@@ -1182,22 +1429,30 @@ function editorPayload() {
         if (q.explanation) explanations[q.qid] = q.explanation;
     });
     // 対象クラスの学校・テナントを特定する (super_admin・複数校所属対策)。
-    // クラスが複数校にまたがる場合は保存を止める。
+    // テナント全体配信以外でクラスが複数校にまたがる場合は保存を止める。
     var schoolIds = {};
     var tenantIds = {};
+    var firstSchoolId = null;
     d.classIds.forEach(function (id) {
-        var c = cbtClasses.find(function (x) { return x.id === id; });
+        var c = cbtClasses.find(function (x) { return x.id === id; })
+            || cbtScopeClasses.find(function (x) { return x.id === id; });
         if (c) {
-            if (c.schoolId) schoolIds[c.schoolId] = true;
+            if (c.schoolId) { schoolIds[c.schoolId] = true; if (!firstSchoolId) firstSchoolId = c.schoolId; }
             if (c.tenantId) tenantIds[c.tenantId] = true;
         }
     });
     var schoolList = Object.keys(schoolIds);
     var tenantList = Object.keys(tenantIds);
+    var scopeType = d.scopeType || 'classes';
     return {
         data: {
             title: d.title, description: d.description, mode: d.mode,
             classIds: d.classIds.slice(),
+            scopeType: scopeType,
+            scopeGrade: scopeType === 'grade' ? d.scopeGrade : null,
+            // クラス指定のラベルは保存しない (表示時に現在のクラス名から
+            // 組み立てる。平文フィールドにクラス名を複製しないため)。
+            scopeLabel: scopeType === 'classes' ? '' : (d.scopeLabel || ''),
             startsAt: d.startsAt, endsAt: d.endsAt,
             durationMin: d.durationMin,
             shuffleQuestions: d.shuffleQuestions, shuffleChoices: d.shuffleChoices,
@@ -1205,9 +1460,10 @@ function editorPayload() {
             publishMode: d.publishMode, publishAt: d.publishAt,
             showAnswers: d.showAnswers,
             questions: questions,
-            schoolId: schoolList.length === 1 ? schoolList[0] : (cbtEditor.schoolId || cbtProfile.schoolId || null),
+            schoolId: schoolList.length === 1 ? schoolList[0]
+                : (cbtEditor.schoolId || cbtProfile.schoolId || firstSchoolId || null),
             tenantId: tenantList.length === 1 ? tenantList[0] : (cbtEditor.tenantId || cbtProfile.tenantId || null),
-            multiSchool: schoolList.length > 1
+            multiSchool: scopeType !== 'tenant' && schoolList.length > 1
         },
         keyData: { answers: answers, explanations: explanations }
     };
@@ -1227,6 +1483,8 @@ function publishCheckResult() {
         warnings.push('結果公開日時が過去になっています（採点後すぐ点数が見えます）');
     }
     if (d.mode === 'quiz' && d.durationMin === 0) warnings.push('制限時間なしの設定です');
+    if (d.scopeType === 'tenant') warnings.push('テナント全体配信です。組織内の全学校の生徒が受験できます');
+    if (d.scopeType === 'school') warnings.push('学校全体配信です。自校の全クラスの生徒が受験できます');
     cbtEditor.questions.forEach(function (q, i) {
         if (q.type === 'essay' && !(typeof q.answer === 'string' && q.answer.trim())) {
             warnings.push('問題' + (i + 1) + '（記述）の模範解答・採点観点が未入力です');
@@ -1462,7 +1720,7 @@ async function openGrading(exam) {
         var data = await CbtApi.getGradingData(exam);
         var roster = [];
         try {
-            roster = await CbtApi.listRoster(data.exam.classIds || []);
+            roster = await CbtApi.listRoster(data.exam.classIds || [], data.exam);
         } catch (e) {
             console.warn('名簿の読み込みに失敗しました', e);
         }
@@ -1539,6 +1797,7 @@ function renderGrading() {
     section.appendChild(sectionHead('採点・受験者: ' + (exam.title || ''), function () {
         hideSections(['cbt-grading']);
     }));
+    section.appendChild(el('p', 'text-sm text-gray-500 mb-3', '配信範囲: ' + examScopeText(exam)));
     var byUid = latestGradableAttempts();
     var gradableCount = Object.keys(byUid).length;
     var savedCount = Object.keys(cbtGrading.scores).length;
@@ -1940,6 +2199,7 @@ function renderAnalysis() {
     section.appendChild(sectionHead('分析: ' + (exam.title || ''), function () {
         hideSections(['cbt-analysis']);
     }));
+    section.appendChild(el('p', 'text-sm text-gray-500 mb-3', '配信範囲: ' + examScopeText(exam)));
     var actions = el('div', 'flex flex-wrap gap-2 mb-4');
     actions.appendChild(btn('再読み込み', 'gb-btn gb-btn-sm', function () { openAnalysis(exam); },
         '受験記録と点数を読み込み直します'));
@@ -2242,7 +2502,7 @@ function openPrestart(exam) {
     if (exam.description) section.appendChild(el('p', 'text-sm text-gray-600 mb-3', exam.description));
     var table = el('table', 'cbt-table mb-4');
     var tbody = el('tbody', '');
-    [
+    (CbtApi.scopeLabelOf(exam) ? [['配信範囲', CbtApi.scopeLabelOf(exam)]] : []).concat([
         ['モード', MODE_LABELS[exam.mode] || exam.mode],
         ['問題数・配点', (exam.questionCount || 0) + '問 ・ ' + (exam.totalPoints || 0) + '点'],
         ['実施期間', fmtDateTimeFull(tsMs(exam.startsAt)) + ' 〜 ' + fmtDateTimeFull(tsMs(exam.endsAt))],
@@ -2251,7 +2511,7 @@ function openPrestart(exam) {
             ? '無制限（受験済み ' + state.finished.length + '回）'
             : exam.maxAttempts + '回まで（受験済み ' + state.finished.length + '回）'],
         ['結果公開', PUBLISH_LABELS[exam.publishMode] || exam.publishMode]
-    ].forEach(function (pair) {
+    ]).forEach(function (pair) {
         var tr = el('tr', '');
         tr.appendChild(el('th', '', pair[0]));
         tr.appendChild(el('td', '', pair[1]));

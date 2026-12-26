@@ -456,3 +456,102 @@ li.cbt-step-done .cbt-step-mark { color: #22392f; }
 @media (prefers-color-scheme: dark) {
     .cbt-splash-steps li.cbt-step-done { color: rgba(248, 250, 252, 0.85); }
 }
+
+/* 試験作成画面: セクション分け・配信範囲・保存前サマリー */
+.cbt-editor-section {
+    border: 1px solid #e5e7eb;
+    border-radius: 0.75rem;
+    background: #fff;
+    padding: 1rem 1.25rem 0.5rem;
+    margin-bottom: 1.25rem;
+}
+.cbt-editor-section-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid #f3f4f6;
+}
+.cbt-editor-step {
+    flex: none;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 9999px;
+    background: #2563eb;
+    color: #fff;
+    font-size: 0.9rem;
+    font-weight: bold;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 0.1rem;
+}
+.cbt-editor-section-title { font-size: 1.05rem; font-weight: bold; color: #1f2937; margin: 0; }
+.cbt-editor-section-desc { font-size: 0.82rem; color: #6b7280; margin: 0.15rem 0 0; }
+.cbt-required {
+    display: inline-block;
+    margin-left: 0.45rem;
+    padding: 0.05rem 0.45rem;
+    border-radius: 9999px;
+    background: #fef2f2;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+    font-size: 0.7rem;
+    font-weight: bold;
+    vertical-align: 0.12em;
+}
+.cbt-scope-grid { display: grid; grid-template-columns: 1fr; gap: 0.6rem; }
+@media (min-width: 768px) { .cbt-scope-grid { grid-template-columns: 1fr 1fr; } }
+.cbt-scope-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    border: 1.5px solid #d1d5db;
+    border-radius: 0.6rem;
+    padding: 0.7rem 0.85rem;
+    cursor: pointer;
+    background: #fff;
+}
+.cbt-scope-card:hover { border-color: #93c5fd; }
+.cbt-scope-card-on { border-color: #2563eb; background: #eff6ff; }
+.cbt-scope-card input { margin-top: 0.2rem; flex: none; }
+.cbt-scope-card-label { display: block; font-weight: bold; font-size: 0.95rem; color: #1f2937; }
+.cbt-scope-card-desc { display: block; font-size: 0.8rem; color: #6b7280; margin-top: 0.1rem; }
+.cbt-class-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+    gap: 0.15rem 1rem;
+}
+.cbt-chip-wrap { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.4rem; }
+.cbt-chip {
+    display: inline-block;
+    padding: 0.15rem 0.6rem;
+    border-radius: 9999px;
+    background: #e0e7ff;
+    color: #3730a3;
+    font-size: 0.82rem;
+}
+.cbt-summary { border: 1px solid #e5e7eb; border-radius: 0.6rem; overflow: hidden; }
+.cbt-summary-row {
+    display: flex;
+    gap: 1rem;
+    padding: 0.55rem 0.85rem;
+    font-size: 0.9rem;
+    border-bottom: 1px solid #f3f4f6;
+}
+.cbt-summary-row:last-child { border-bottom: none; }
+.cbt-summary-key { flex: none; width: 6.5rem; font-weight: bold; color: #4b5563; }
+.cbt-summary-value { color: #1f2937; overflow-wrap: anywhere; }
+.cbt-summary-warn {
+    margin: 0;
+    padding: 0.55rem 0.85rem;
+    font-size: 0.85rem;
+    color: #991b1b;
+    background: #fef2f2;
+    border-top: 1px solid #fecaca;
+}
+@media (max-width: 480px) {
+    .cbt-editor-section { padding: 0.85rem 0.85rem 0.35rem; }
+    .cbt-summary-key { width: 5rem; }
+}

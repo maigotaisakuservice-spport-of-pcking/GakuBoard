@@ -46,7 +46,11 @@
         questions: 100,
         choicesMin: 2,
         choicesMax: 8,
-        classIds: 10,
+        // 配信範囲 (学年/学校/テナント) は保存時に classIds へ展開するため
+        // 上限は学年・学校全体を収められる 60。ルール側 cbtClassIdsShape /
+        // cbtStudentClassInExam の上限と一致させること。
+        classIds: 60,
+        classes: 300,
         leaveEvents: 50,
         title: 100,
         questionText: 2000,
@@ -55,6 +59,10 @@
     var MODES = ['quiz', 'check', 'exam'];
     var QUESTION_TYPES = ['single', 'multi', 'short', 'number', 'essay'];
     var PUBLISH_MODES = ['immediate', 'manual', 'scheduled'];
+    // 配信範囲。保存時に classIds へ展開し、生徒側クエリ
+    // (classIds array-contains) とルールの所属判定は変えない。
+    // scopeType 無しの既存試験は 'classes' として扱う。
+    var SCOPE_TYPES = ['classes', 'grade', 'school', 'tenant'];
 
     // ---------------------------------------------------------------
     // 小物 (純粋関数含む)
@@ -115,7 +123,84 @@
     }
 
     function isStaff(profile) {
-        return !!profile && ['teacher', 'school_admin', 'super_admin'].indexOf(profile.role) !== -1;
+        return !!profile && ['teacher', 'school_admin', 'tenant_admin', 'super_admin'].indexOf(profile.role) !== -1;
+    }
+
+    // クラス名から学年を判定する。クラス文書に学年フィールドは無く、
+    // クラス名の正規形は「1年A組」(school-admin / rollover の例示)。
+    // 全角数字は NFKC で半角化し、先頭の「N年」(任意で高/中/小の前置)
+    // だけを学年とみなす。判定できない名前は null (学年候補に出さない)。
+    function gradeOfClassName(name) {
+        if (!name) return null;
+        var t = String(name);
+        if (typeof t.normalize === 'function') t = t.normalize('NFKC');
+        var m = t.match(/^\s*(?:高|中|小)?\s*([0-9]{1,2})\s*年/);
+        if (!m) return null;
+        var g = parseInt(m[1], 10);
+        return (g >= 1 && g <= 12) ? g : null;
+    }
+
+    function isClubClass(c) { return !!c && c.type === 'club'; }
+
+    // 配信範囲を classIds へ展開する純粋関数。
+    // classes: 展開候補のクラス一覧 ({id,name,type,schoolId,tenantId})
+    // opts: { schoolId, tenantId, restrictToIds }
+    //   restrictToIds がある場合 (先生の学年配信) はその集合内だけに絞る。
+    // 戻り値: { classIds, label, totalInScope, partial }
+    //   label は表示用 (例「1学年全体」「学校全体」「テナント全体」)。
+    //   partial=true は範囲内の一部しか対象にできていない場合。
+    function expandScope(classes, scopeType, grade, opts) {
+        opts = opts || {};
+        var list = (Array.isArray(classes) ? classes : []).filter(function (c) {
+            return c && c.id && !isClubClass(c);
+        });
+        var inScope;
+        var label;
+        if (scopeType === 'grade') {
+            inScope = list.filter(function (c) {
+                return gradeOfClassName(c.name) === grade
+                    && (!opts.schoolId || c.schoolId === opts.schoolId);
+            });
+            label = grade + '学年全体';
+        } else if (scopeType === 'school') {
+            inScope = list.filter(function (c) {
+                return !opts.schoolId || c.schoolId === opts.schoolId;
+            });
+            label = '学校全体';
+        } else if (scopeType === 'tenant') {
+            inScope = list.filter(function (c) {
+                return !opts.tenantId || c.tenantId === opts.tenantId;
+            });
+            label = 'テナント全体';
+        } else {
+            return { classIds: [], label: '', totalInScope: 0, partial: false };
+        }
+        var total = inScope.length;
+        var picked = inScope;
+        if (Array.isArray(opts.restrictToIds)) {
+            picked = inScope.filter(function (c) { return opts.restrictToIds.indexOf(c.id) !== -1; });
+        }
+        var partial = picked.length < total;
+        if (partial && scopeType === 'grade') label = grade + '学年（担当クラス）';
+        else if (partial) label = label + '（一部）';
+        return {
+            classIds: picked.map(function (c) { return c.id; }),
+            label: label,
+            totalInScope: total,
+            partial: partial
+        };
+    }
+
+    // 試験の配信範囲表示ラベル。classes は保存ラベルが古くなりうるため
+    // 呼び出し側でクラス名から組み立てる想定で、ここでは範囲系だけ返す。
+    function scopeLabelOf(exam) {
+        if (!exam) return '';
+        var type = SCOPE_TYPES.indexOf(exam.scopeType) !== -1 ? exam.scopeType : 'classes';
+        if (type === 'classes') return '';
+        if (exam.scopeLabel) return String(exam.scopeLabel);
+        if (type === 'grade') return (exam.scopeGrade || '') + '学年全体';
+        if (type === 'school') return '学校全体';
+        return 'テナント全体';
     }
 
     function snapToObj(doc) {
@@ -357,10 +442,18 @@
             ? Math.round(data.durationMin) : def.durationMin;
         var maxAttempts = (typeof data.maxAttempts === 'number' && isFinite(data.maxAttempts))
             ? Math.round(data.maxAttempts) : def.maxAttempts;
+        var scopeType = SCOPE_TYPES.indexOf(data.scopeType) !== -1 ? data.scopeType : 'classes';
+        var scopeGrade = (scopeType === 'grade'
+            && typeof data.scopeGrade === 'number' && data.scopeGrade >= 1 && data.scopeGrade <= 12)
+            ? Math.round(data.scopeGrade) : null;
         return {
             classIds: Array.isArray(data.classIds)
                 ? data.classIds.filter(function (v, i, a) { return v && a.indexOf(v) === i; }).slice(0, LIMITS.classIds)
                 : [],
+            scopeType: scopeType,
+            scopeGrade: scopeGrade,
+            // 表示用ラベルは平文でよい (範囲の種別・学年だけで個人情報を含まない)。
+            scopeLabel: String(data.scopeLabel || '').slice(0, 100),
             mode: mode,
             startsAt: toTimestamp(tsMs(data.startsAt)),
             endsAt: toTimestamp(tsMs(data.endsAt)),
@@ -383,6 +476,9 @@
     // 構造上の不備 (下書き保存でも止めるもの) を返す。
     function structuralErrors(norm) {
         var errors = [];
+        if (norm.classIds.length > LIMITS.classIds) {
+            errors.push('対象クラスが上限（' + LIMITS.classIds + 'クラス）を超えています。配信範囲を狭めてください');
+        }
         if (norm.durationMin < 0 || norm.durationMin > 600) errors.push('制限時間は0〜600分で設定してください');
         if (norm.mode !== 'quiz' && norm.durationMin < 1) errors.push('確認テスト・定期考査相当では制限時間（1分以上）が必要です');
         if (norm.maxAttempts < 0 || norm.maxAttempts > 5) errors.push('再受験回数は0〜5回で設定してください');
@@ -407,7 +503,14 @@
     function publishErrors(exam, keyAnswers) {
         var errors = structuralErrors(normalizeExamData(exam));
         if (!String(exam.title || '').trim()) errors.push('タイトルを入力してください');
-        if (!Array.isArray(exam.classIds) || !exam.classIds.length) errors.push('対象クラスを1つ以上選んでください');
+        if (!Array.isArray(exam.classIds) || !exam.classIds.length) {
+            errors.push(exam.scopeType && exam.scopeType !== 'classes'
+                ? '配信範囲の対象クラスがありません。範囲の選び直しが必要です'
+                : '対象クラスを1つ以上選んでください');
+        }
+        if (Array.isArray(exam.classIds) && exam.classIds.length > LIMITS.classIds) {
+            errors.push('対象クラスが上限（' + LIMITS.classIds + 'クラス）を超えています。配信範囲を狭めてください');
+        }
         var questions = Array.isArray(exam.questions) ? exam.questions : [];
         if (!questions.length) errors.push('問題を1つ以上追加してください');
         questions.forEach(function (q, i) {
@@ -470,7 +573,7 @@
             tenantId: aff.tenantId, schoolId: aff.schoolId,
             contractEnabled: false, featureEnabled: false
         };
-        if (!profile || ['student', 'teacher', 'school_admin', 'super_admin'].indexOf(profile.role) === -1) {
+        if (!profile || ['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin'].indexOf(profile.role) === -1) {
             base.message = 'このアカウントではCBTを利用できません。';
             return Promise.resolve(base);
         }
@@ -480,6 +583,29 @@
             base.contractEnabled = true;
             base.featureEnabled = true;
             return Promise.resolve(base);
+        }
+        // テナント管理者はテナント全体配信専用。所属校が無いことがあるため
+        // 学校単位の利用トグルは見ず、テナント契約だけで判定する。
+        // (配信先の各学校の利用トグルは生徒側の有効判定で効く)
+        if (profile.role === 'tenant_admin') {
+            if (!aff.tenantId) {
+                base.reason = 'no-affiliation';
+                base.message = '所属（組織）が設定されていないためCBTを利用できません。';
+                return Promise.resolve(base);
+            }
+            return db.collection('tenants').doc(aff.tenantId).get().then(function (doc) {
+                var tenant = doc.exists ? doc.data() : null;
+                base.contractEnabled = !!(tenant && tenant.cbtSettings && tenant.cbtSettings.contractEnabled === true);
+                base.featureEnabled = base.contractEnabled;
+                if (!base.contractEnabled) {
+                    base.reason = 'contract-off';
+                    base.message = 'GakuCabinetはこの組織では契約が有効になっていません。';
+                } else {
+                    base.enabled = true;
+                    base.reason = 'available';
+                }
+                return base;
+            });
         }
         if (!aff.tenantId || !aff.schoolId) {
             base.reason = 'no-affiliation';
@@ -585,6 +711,11 @@
                 .where('createdBy', '==', uidOf(profile))
                 .limit(LIMITS.examsTeacher).get()
                 .then(function (snap) { return snap.docs.map(snapToObj); });
+        } else if (profile.role === 'tenant_admin' && profile.tenantId) {
+            queryPromise = db.collection('cbtExams')
+                .where('tenantId', '==', profile.tenantId)
+                .limit(LIMITS.examsTeacher).get()
+                .then(function (snap) { return snap.docs.map(snapToObj); });
         } else if (profile.role === 'school_admin' || (profile.role === 'super_admin' && profile.schoolId)) {
             queryPromise = db.collection('cbtExams')
                 .where('schoolId', '==', profile.schoolId)
@@ -650,6 +781,9 @@
             tenantId: tenantId,
             schoolId: schoolId,
             classIds: norm.classIds,
+            scopeType: norm.scopeType,
+            scopeGrade: norm.scopeGrade,
+            scopeLabel: norm.scopeLabel,
             mode: norm.mode,
             status: 'draft',
             startsAt: norm.startsAt,
@@ -715,6 +849,9 @@
             if (errors.length) throw new Error(errors.join('\n'));
             var update = {
                 classIds: norm.classIds,
+                scopeType: norm.scopeType,
+                scopeGrade: norm.scopeGrade,
+                scopeLabel: norm.scopeLabel,
                 mode: norm.mode,
                 startsAt: norm.startsAt,
                 endsAt: norm.endsAt,
@@ -996,7 +1133,9 @@
                 var doc = {
                     examId: examId,
                     tenantId: fresh.tenantId,
-                    schoolId: fresh.schoolId,
+                    // テナント全体配信では生徒の所属校を記録する
+                    // (通常配信では試験の学校と一致する)。
+                    schoolId: affiliationOf(profile).schoolId || fresh.schoolId,
                     classId: classId,
                     studentUid: uidOf(profile),
                     attemptNo: attemptNo,
@@ -1251,7 +1390,7 @@
                 fetchKey(examId),
                 listAttempts(examId),
                 fetchScores(examId),
-                rosterForClasses(fresh.classIds || [], fresh.schoolId, fresh.tenantId)
+                rosterForClasses(fresh.classIds || [], fresh.schoolId, fresh.tenantId, fresh.scopeType)
             ]).then(function (res) {
                 return { exam: fresh, key: res[0], attempts: res[1], scores: res[2], roster: res[3] };
             });
@@ -1279,14 +1418,14 @@
             });
         } else if (profile.role === 'school_admin' || (profile.role === 'super_admin' && profile.schoolId)) {
             promise = db.collection('classes').where('schoolId', '==', profile.schoolId)
-                .limit(LIMITS.bank).get()
+                .limit(LIMITS.classes).get()
                 .then(function (snap) { return snap.docs.map(snapToObj); });
         } else if (profile.role === 'super_admin') {
-            promise = db.collection('classes').limit(LIMITS.bank).get()
+            promise = db.collection('classes').limit(LIMITS.classes).get()
                 .then(function (snap) { return snap.docs.map(snapToObj); });
         } else if (profile.role === 'tenant_admin' && profile.tenantId) {
             promise = db.collection('classes').where('tenantId', '==', profile.tenantId)
-                .limit(LIMITS.bank).get()
+                .limit(LIMITS.classes).get()
                 .then(function (snap) { return snap.docs.map(snapToObj); });
         } else {
             return Promise.resolve([]);
@@ -1299,10 +1438,33 @@
         });
     }
 
+    // 配信範囲の展開候補クラス。先生は担当クラスしか listClasses に
+    // 出ないため、学年の全体像 (担当分が一部かどうか) を知るには
+    // 自校の全クラスが要る (classes の read は自校分が許可されている)。
+    // 学校管理者・テナント管理者・super_admin は listClasses と同じ範囲。
+    function listScopeClasses(profile) {
+        if (!profile) return Promise.resolve([]);
+        var aff = affiliationOf(profile);
+        if (profile.role === 'teacher' && aff.schoolId) {
+            return db.collection('classes').where('schoolId', '==', aff.schoolId)
+                .limit(LIMITS.classes).get()
+                .then(function (snap) {
+                    var classes = snap.docs.map(snapToObj);
+                    classes.sort(function (a, b) {
+                        return String(a.name || '').localeCompare(String(b.name || ''), 'ja');
+                    });
+                    return classes;
+                }, function () { return listClasses(profile); });
+        }
+        return listClasses(profile);
+    }
+
     // クラス名簿。quiz.js の qzLoadRoster と同じ取得方法:
     // classId 主クエリ + classIds array-contains の併合 (証明失敗時は主のみ)。
     // 戻り値の各生徒には rosterClassId (対象クラス) を付ける。
-    function rosterForClasses(classIds, schoolId, tenantId) {
+    // scopeType='tenant' のときは学校をまたぐため schoolId 条件を外し、
+    // tenantId 条件だけで絞る (テナント管理者の users read 証明に合わせる)。
+    function rosterForClasses(classIds, schoolId, tenantId, scopeType) {
         var ids = (Array.isArray(classIds) ? classIds : []).slice(0, LIMITS.classIds);
         if (!ids.length) return Promise.resolve([]);
         return Promise.all(ids.map(function (classId) {
@@ -1318,17 +1480,18 @@
                     byId[doc.id] = student;
                 }
             };
-            var main = db.collection('users')
-                .where('classId', '==', classId)
-                .where('schoolId', '==', schoolId)
+            var tenantWide = scopeType === 'tenant';
+            var mainQuery = db.collection('users').where('classId', '==', classId);
+            if (!tenantWide) mainQuery = mainQuery.where('schoolId', '==', schoolId);
+            var main = mainQuery
                 .where('tenantId', '==', tenantId)
                 .where('role', '==', 'student')
                 .limit(LIMITS.rosterPerClass).get()
                 .then(function (snap) { snap.forEach(addDoc); });
             return main.then(function () {
-                return db.collection('users')
-                    .where('classIds', 'array-contains', classId)
-                    .where('schoolId', '==', schoolId)
+                var subQuery = db.collection('users').where('classIds', 'array-contains', classId);
+                if (!tenantWide) subQuery = subQuery.where('schoolId', '==', schoolId);
+                return subQuery
                     .where('tenantId', '==', tenantId)
                     .where('role', '==', 'student')
                     .limit(LIMITS.rosterPerClass).get()
@@ -1355,9 +1518,14 @@
     }
 
     // 名簿取得 (クラスIDだけから学校・テナントを引いて取得する)。
-    function listRoster(classIds) {
+    // exam を渡すとその schoolId / tenantId / scopeType を使う
+    // (テナント全体配信では先頭クラスの学校で絞らないため)。
+    function listRoster(classIds, exam) {
         var ids = (Array.isArray(classIds) ? classIds : []).slice(0, LIMITS.classIds);
         if (!ids.length) return Promise.resolve([]);
+        if (exam && exam.tenantId) {
+            return rosterForClasses(ids, exam.schoolId, exam.tenantId, exam.scopeType);
+        }
         return Promise.all(ids.map(function (id) {
             return db.collection('classes').doc(id).get();
         })).then(function (docs) {
@@ -1374,6 +1542,10 @@
         MODES: MODES,
         QUESTION_TYPES: QUESTION_TYPES,
         PUBLISH_MODES: PUBLISH_MODES,
+        SCOPE_TYPES: SCOPE_TYPES,
+        gradeOfClassName: gradeOfClassName,
+        expandScope: expandScope,
+        scopeLabelOf: scopeLabelOf,
         tsMs: tsMs,
         isResultsVisible: isResultsVisible,
         publishErrors: publishErrors,
@@ -1402,6 +1574,7 @@
         voidAttempt: voidAttempt,
         getAnalysisData: getAnalysisData,
         listClasses: listClasses,
+        listScopeClasses: listScopeClasses,
         listRoster: listRoster,
         gradeAttempt: gradeAttempt,
         normalizeShortAnswer: normalizeShortAnswer

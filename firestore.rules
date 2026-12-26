@@ -3,7 +3,12 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3.28（要デプロイ）
+// GakuBoard 修正版 Firestore ルール v3.29（要デプロイ）
+// v3.29 (2026-12-26, GakuCabinet 配信範囲): cbtExams に scopeType /
+// scopeGrade / scopeLabel を追加、classIds 上限 10→60 (学年・学校・
+// テナント全体配信の展開先)、先生の担当検証を集合差分化、
+// tenant_admin にテナント全体配信 (scopeType='tenant') の作成・
+// 採点・削除を許可し、受験・採点の学校一致をその場合だけ緩和。
 // v3.28 (2026-12-26, GakuBoard CBT A案): cbtExams (+key/scores) /
 // cbtAttempts / cbtQuestionBank を新設。tenants.cbtSettings (aiSettings と
 // 同型。contractEnabled は tenant_admin が作る・消す・変える不可の双方向
@@ -1684,8 +1689,10 @@ return data.get(name, null) == null
 || ((data[name] is string) && data[name].size() <= maxLen);
 }
 
-// classIds の形: 文字列のリスト、1〜10 件、各要素は空でない文字列。
-// ルール言語ではリストを走査できないため要素を展開して検証する
+// classIds の形: 文字列のリスト、1〜60 件 (配信範囲の展開先)。
+// ルール言語ではリストを走査できないため先頭10要素だけ型を展開検証し、
+// 11要素目以降の所属検証は cbtClassIdsAllMine (集合差分) と
+// cbtClassIdsAllInSchool (先頭10件) + 受験・採点側の学校一致で担保する。
 function cbtClassIdStrAt(data, i) {
 return data.classIds.size() <= i
 || ((data.classIds[i] is string)
@@ -1694,7 +1701,7 @@ return data.classIds.size() <= i
 
 function cbtClassIdsShape(data) {
 return (data.get('classIds', null) is list)
-&& data.classIds.size() >= 1 && data.classIds.size() <= 10
+&& data.classIds.size() >= 1 && data.classIds.size() <= 60
 && cbtClassIdStrAt(data, 0) && cbtClassIdStrAt(data, 1)
 && cbtClassIdStrAt(data, 2) && cbtClassIdStrAt(data, 3)
 && cbtClassIdStrAt(data, 4) && cbtClassIdStrAt(data, 5)
@@ -1702,19 +1709,11 @@ return (data.get('classIds', null) is list)
 && cbtClassIdStrAt(data, 8) && cbtClassIdStrAt(data, 9);
 }
 
-// classIds の全要素が自分の担当/所属クラスか (先生の作成・更新用。
-// affiliations は書き込み時に所属校範囲で検証済みのため、ここで
-function cbtClassIdMineAt(data, i) {
-return data.classIds.size() <= i || amMemberOfClass(data.classIds[i]);
-}
-
+// classIds の全要素が自分の担当/所属クラスか (先生の作成・更新用)。
+// 集合差分で全要素を一度に検証する (要素展開より小さく、get() 不要)。
 function cbtClassIdsAllMine(data) {
 return cbtClassIdsShape(data)
-&& cbtClassIdMineAt(data, 0) && cbtClassIdMineAt(data, 1)
-&& cbtClassIdMineAt(data, 2) && cbtClassIdMineAt(data, 3)
-&& cbtClassIdMineAt(data, 4) && cbtClassIdMineAt(data, 5)
-&& cbtClassIdMineAt(data, 6) && cbtClassIdMineAt(data, 7)
-&& cbtClassIdMineAt(data, 8) && cbtClassIdMineAt(data, 9);
+&& data.classIds.toSet().difference(myClassIdList().toSet()).size() == 0;
 }
 
 // classIds の全要素が指定校のクラスか (学校管理者の作成・変更用。
@@ -1753,7 +1752,7 @@ return (hasUserDoc() && ('affiliations' in userData())
 // (classIds array-contains 自クラス) で証明できるよう、各分岐は
 function cbtStudentClassInExam(data) {
 return (data.get('classIds', null) is list)
-&& data.classIds.size() <= 10
+&& data.classIds.size() <= 60
 && (((userData().get('classId', null) is string)
 && userData().classId != '' && userData().classId in data.classIds)
 || cbtAffInExam(data, 0)
@@ -1790,7 +1789,9 @@ return hasRole('school_admin')
 }
 
 function cbtStaffOfExamData(data) {
-return cbtCreatorTeacherOf(data) || cbtSchoolAdminOfData(data);
+return cbtCreatorTeacherOf(data) || cbtSchoolAdminOfData(data)
+|| (hasRole('tenant_admin') && ('tenantId' in data)
+&& myTenantIdMatches(data.tenantId));
 }
 
 // 親試験文書経由の判定 (key / scores / 受験記録の先生一覧用)。
@@ -1819,10 +1820,17 @@ return data.keys().hasOnly(['tenantId', 'schoolId', 'classIds', 'mode',
 'shuffleChoices', 'partialCreditMulti', 'maxAttempts', 'publishMode',
 'publishAt', 'showAnswers', 'questionCount', 'totalPoints', 'createdBy',
 'createdAt', 'updatedAt', 'schemaVersion', 'title', 'description',
-'questions', 'publishedAnswers', 'publishedExplanations', 'authorName'])
+'questions', 'publishedAnswers', 'publishedExplanations', 'authorName',
+'scopeType', 'scopeGrade', 'scopeLabel'])
 && cbtStrReq(data, 'tenantId', 128)
 && cbtStrReq(data, 'schoolId', 128)
 && cbtClassIdsShape(data)
+&& (data.get('scopeType', null) == null
+|| data.scopeType in ['classes', 'grade', 'school', 'tenant'])
+&& (data.get('scopeGrade', null) == null
+|| ((data.scopeGrade is int)
+&& data.scopeGrade >= 1 && data.scopeGrade <= 12))
+&& cbtStrOpt(data, 'scopeLabel', 100)
 && data.get('mode', null) in ['quiz', 'check', 'exam']
 && data.get('status', null) in ['draft', 'open', 'closed', 'published']
 && (data.get('startsAt', null) is timestamp)
@@ -3051,11 +3059,16 @@ allow create: if isSuperAdmin() || (!isBlocked()
 || newData().publishedExplanations == null
 || newData().publishedExplanations == '')
 && myTenantIdMatches(newData().tenantId)
-&& mySchoolIdMatches(newData().schoolId)
-&& ((hasRole('teacher') && cbtClassIdsAllMine(newData()))
-|| (hasRole('school_admin')
+&& ((hasRole('teacher') && mySchoolIdMatches(newData().schoolId)
+&& newData().get('scopeType', 'classes') != 'tenant'
+&& cbtClassIdsAllMine(newData()))
+|| (hasRole('school_admin') && mySchoolIdMatches(newData().schoolId)
+&& newData().get('scopeType', 'classes') != 'tenant'
 && cbtClassIdsAllInSchool(newData(),
-newData().schoolId))));
+newData().schoolId))
+|| (hasRole('tenant_admin')
+&& newData().get('scopeType', '') == 'tenant'
+&& cbtClassIdsShape(newData()))));
 // update: 作成者の先生・学校管理者 (自校) のみ。状態遷移と公開後
 // 不変条件は cbtExamUpdateValid。draft から open へ進む場合は正解 key
 allow update: if isSuperAdmin() || (!isBlocked()
@@ -3065,17 +3078,25 @@ allow update: if isSuperAdmin() || (!isBlocked()
 && (docData().status != 'draft'
 || newData().status != 'open'
 || exists(/databases/$(database)/documents/cbtExams/$(examId)/key/answerKey))
-&& ((hasRole('teacher') && cbtClassIdsAllMine(newData()))
+&& ((hasRole('teacher')
+&& newData().get('scopeType', 'classes') != 'tenant'
+&& cbtClassIdsAllMine(newData()))
 || (hasRole('school_admin')
+&& newData().get('scopeType', 'classes') != 'tenant'
 && (fieldUnchanged('classIds')
 || cbtClassIdsAllInSchool(newData(),
-newData().schoolId)))));
+newData().schoolId)))
+|| (hasRole('tenant_admin')
+&& newData().get('scopeType', '') == 'tenant'
+&& cbtClassIdsShape(newData()))));
 // delete: 先生は自分の draft のみ。学校管理者は自校分を削除できる
 // (受験記録がある試験の削除は学校管理者のみ、という設計の近似。
 allow delete: if isSuperAdmin() || (!isBlocked() && (
 (hasRole('teacher') && cbtCreatorTeacherOf(docData())
 && docData().get('status', '') == 'draft')
-|| cbtSchoolAdminOfData(docData())));
+|| cbtSchoolAdminOfData(docData())
+|| (hasRole('tenant_admin') && ('tenantId' in docData())
+&& myTenantIdMatches(docData().tenantId))));
 
 // 正解 (answerKey)。read / write とも作成者の先生・学校管理者 (自校)
 // と super_admin のみ。生徒・tenant_admin には分岐自体が無い。
@@ -3144,9 +3165,10 @@ allow create, update: if isSuperAdmin() || (!isBlocked()
 && cbtEncOpt(newData(), 'answers', 200000)
 && pmUserDocExists(studentUid)
 && ('schoolId' in userDataOf(studentUid))
-&& ('schoolId' in cbtExamData(examId))
+&& (cbtExamData(examId).get('scopeType', '') == 'tenant'
+|| (('schoolId' in cbtExamData(examId))
 && userDataOf(studentUid).schoolId
-== cbtExamData(examId).schoolId);
+== cbtExamData(examId).schoolId)));
 allow delete: if cbtStaffReadAllowed(examId);
 }
 }
@@ -3185,11 +3207,12 @@ in cbtExamData(newData().examId).classIds
 && ('tenantId' in cbtExamData(newData().examId))
 && newData().tenantId
 == cbtExamData(newData().examId).tenantId
-&& ('schoolId' in cbtExamData(newData().examId))
-&& newData().schoolId
-== cbtExamData(newData().examId).schoolId
 && myTenantIdMatches(newData().tenantId)
 && mySchoolIdMatches(newData().schoolId)
+&& (cbtExamData(newData().examId).get('scopeType', '') == 'tenant'
+|| (('schoolId' in cbtExamData(newData().examId))
+&& newData().schoolId
+== cbtExamData(newData().examId).schoolId))
 && ('maxAttempts' in cbtExamData(newData().examId))
 && (cbtExamData(newData().examId).maxAttempts is int)
 && newData().attemptNo
