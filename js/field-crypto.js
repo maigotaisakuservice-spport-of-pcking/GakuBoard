@@ -47,6 +47,8 @@
         // CBT (2026-12-26)。サブコレクション key は既存小テストと共用のため
         // explanations を追加する。voidReason は受験無効化の理由。
         cbtExams: ['title', 'description', 'questions', 'publishedAnswers', 'publishedExplanations', 'authorName'],
+        content: ['questions'],
+        published: ['answers', 'explanations'],
         cbtAttempts: ['answers', 'studentName', 'voidReason'],
         cbtQuestionBank: ['text', 'choices', 'answer', 'explanation', 'authorName'],
         supportTickets: ['subject', 'body', 'email', 'name', 'senderName'],

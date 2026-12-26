@@ -3,7 +3,15 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3.30（要デプロイ）
+// GakuBoard 修正版 Firestore ルール v3.31（要デプロイ）
+// v3.31 (2026-12-26, GakuCabinet セキュリティチェック10パス対応):
+// C1 式数上限 (1000式) 超過で CBT 正規操作が全滅していた問題を、
+// let 束縛とロール分岐の短絡で解消。H1 問題文・公開正解を
+// content/published サブ文書へ分離し開始前・公開前の漏洩を防止。
+// H2 契約・学校利用トグルをルール強制。H3 先生の CBT 重要操作の
+// 監査ログ許可。H4 tenant_admin は scopeType='tenant' のみ。
+// M1 問題バンクは作成者・学校管理者のみ改変可 (useCount のみ他先生可)。
+// 管理者配信は get() 予算のため scopeChunkIds 最大7件 (56クラス)。
 // v3.30 (2026-12-26, 画面共有+GakuCabinet配信範囲の全検証):
 // studentCanShare 許可時の生徒発表を activities update で許可
 // (従来は全面拒否で生徒発表が必ず失敗)。あわせて GakuCabinet の
@@ -1470,12 +1478,11 @@ return (hasUserDoc() && ('affiliations' in userData())
 // classIds との hasAny 判定用。欠落・型不正でも評価エラーにならない。
 function myClassIdList() {
 return hasUserDoc()
-? (((userData().get('classId', null) is string)
-&& userData().classId != '') ? [userData().classId] : [])
-+ myAffClassIdListAt(0) + myAffClassIdListAt(1) + myAffClassIdListAt(2)
-+ myAffClassIdListAt(3) + myAffClassIdListAt(4) + myAffClassIdListAt(5)
-+ myAffClassIdListAt(6) + myAffClassIdListAt(7) + myAffClassIdListAt(8)
-+ myAffClassIdListAt(9)
+? ((userData().get('classIds', null) is list
+&& userData().classIds.size() > 0) ? userData().classIds
+: ((userData().get('classId', null) is string
+&& userData().classId != '') ? [userData().classId]
+: myAffClassIdListAt(0)))
 : [];
 }
 
@@ -1674,370 +1681,723 @@ return ('answers' in data)
 || (isEncValue(data.answers) && data.answers.size() <= 200000));
 }
 
-// ===== v3.28 追加ヘルパー (GakuBoard CBT) =====
+// ===== v3.31 CBT ヘルパー (式数上限対応で全面軽量化) =====
+// 従来は hasRole/isBlocked/myTenantIdMatches 等が呼ぶたびに users 文書
+// の get() パス式を再展開し、さらに検証ヘルパーの重複呼び出しで
+// 1判定1000式上限を超えて正規操作が全滅していた (2026-12-26 実測)。
+// v3.31 は let 束縛で本人文書・対象文書を1回だけ取得し、ロール分岐は
+// 安い判定 (role 一致) を先頭に置いて短絡させる。あわせて:
+//  H1 問題文は content/questions、正解公開は published/answers へ分離
+//     (試験文書の questions/publishedAnswers は新規書込みで空必須。
+//     旧形式のインライン問題は開始時刻前・正解は公開条件成立前に
+//     生徒が読めないよう read 側でもガードする)
+//  H2 契約 (tenants.cbtSettings.contractEnabled) と学校利用
+//     (schools.features.cbt) をルールで強制 (super_admin のみ例外。
+//     tenant_admin は契約のみ。削除等の後片付けはトグルOFFでも可)
+//  H4 tenant_admin は scopeType='tenant' 試験のみ。作成・更新時は
+//     schoolId の学校が自テナントかも検証する
+// get() 予算 (1判定10件): チャンク作成=本人+クラス8+テナント1=10、
+// 管理者試験作成=本人+チャンク最大7+テナント1+学校1=10。そのため
+// scopeChunkIds は最大7件 (管理者配信は最大56クラス。先生は60)。
 
-// 任意の暗号化フィールド: 欠落・null・空文字、または上限内の暗号文のみ。
-function cbtEncOpt(data, name, cap) {
-return data.get(name, null) == null || data[name] == ''
-|| (isEncValue(data[name]) && data[name].size() <= cap);
+function cbtMe() {
+return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
 }
-
-// 必須の暗号化フィールド: 上限内の暗号文のみ (平文・欠落・null は不可)。
-function cbtEncReq(data, name, cap) {
-return (name in data) && isEncValue(data[name]) && data[name].size() <= cap;
+function cbtAff0(me, name) {
+let a = me.get('affiliations', []);
+return (a is list && a.size() > 0 && a[0] is map) ? a[0].get(name, null) : null;
 }
-
-// 必須の平文文字列 (ID・種別など。暗号化対象ではないもの)。
-function cbtStrReq(data, name, maxLen) {
-return (name in data) && (data[name] is string)
-&& data[name].size() > 0 && data[name].size() <= maxLen;
+function cbtMyTenant(me) { return me.get('tenantId', cbtAff0(me, 'tenantId')); }
+function cbtMySchool(me) { return me.get('schoolId', cbtAff0(me, 'schoolId')); }
+function cbtAlive(me) {
+return me.get('locked', false) != true && me.get('suspended', false) != true;
 }
-
-// 任意の平文文字列 (欠落・null・空文字は可)。
-function cbtStrOpt(data, name, maxLen) {
-return data.get(name, null) == null
-|| ((data[name] is string) && data[name].size() <= maxLen);
+function cbtAffClass(aff, i) {
+return (aff is list && aff.size() > i && aff[i] is map
+&& aff[i].get('classId', '') is string && aff[i].classId != '')
+? [aff[i].classId] : [];
 }
-
-// classIds の形: 文字列のリスト、1〜60 件 (配信範囲の展開先)。
-// 型の展開検証は先頭10要素までだが、所属検証は全要素行う:
-// 先生は cbtClassIdsAllMine (担当集合との差分)、管理者系は
-// cbtChunksCover (検証済みチャンクの和集合一致)。
-function cbtClassIdStrAt(data, i) {
-return data.classIds.size() <= i
-|| ((data.classIds[i] is string)
-&& data.classIds[i].size() > 0 && data.classIds[i].size() <= 128);
+function cbtMyClassIds(me) {
+return (me.get('classIds', null) is list && me.classIds.size() > 0)
+? me.classIds
+: (me.get('classId', null) is string && me.classId != '')
+? [me.classId] : cbtAffClass(me.get('affiliations', []), 0);
 }
-
-function cbtClassIdsShape(data) {
-return (data.get('classIds', null) is list)
-&& data.classIds.size() >= 1 && data.classIds.size() <= 60
-&& cbtClassIdStrAt(data, 0) && cbtClassIdStrAt(data, 1)
-&& cbtClassIdStrAt(data, 2) && cbtClassIdStrAt(data, 3)
-&& cbtClassIdStrAt(data, 4) && cbtClassIdStrAt(data, 5)
-&& cbtClassIdStrAt(data, 6) && cbtClassIdStrAt(data, 7)
-&& cbtClassIdStrAt(data, 8) && cbtClassIdStrAt(data, 9);
+function cbtContractOn(tenantId) {
+let t = get(/databases/$(database)/documents/tenants/$(tenantId)).data;
+return t.get('cbtSettings', {}).get('contractEnabled', false) == true;
 }
-
-// classIds の全要素が自分の担当/所属クラスか (先生の作成・更新用)。
-// 集合差分で全要素を一度に検証する (要素展開より小さく、get() 不要)。
-function cbtClassIdsAllMine(data) {
-return cbtClassIdsShape(data)
-&& data.classIds.toSet().difference(myClassIdList().toSet()).size() == 0;
+function cbtToggleOn(tenantId, schoolId) {
+return cbtContractOn(tenantId)
+&& (schoolId == null
+|| get(/databases/$(database)/documents/schools/$(schoolId)).data
+.get('features', {}).get('cbt', false) == true);
 }
-
-// 検証済みチャンク (cbtScopeChunks): 対象クラスを8件ずつに分け、
-// チャンク作成時に全要素の所属 (テナント一致、学校指定時は学校も
-// 一致) を検証して不変文書として保存する。試験側はチャンクIDの
-// リスト (最大8件で60クラス分) を持ち、和集合が classIds と
-// 完全一致する場合のみ許可することで、get() 上限 (1判定10件。
-// チャンク作成=クラス8件+本人、試験作成=チャンク8件+本人) の
-// 範囲で全要素の所属を検証する。チャンクは更新不可・削除は
-// super_admin のみのため、作成後に中身を差し替えて他校クラスを
-// 正当化することはできない。
-function cbtChunkData(chunkId) {
-return get(/databases/$(database)/documents/cbtScopeChunks/$(chunkId)).data;
+function cbtSchoolTenantOk(schoolId, tenantId) {
+return schoolId is string
+&& get(/databases/$(database)/documents/schools/$(schoolId)).data
+.get('tenantId', '') == tenantId;
 }
-
-function cbtChunkScopeOk(data, i) {
-return data.scopeChunkIds.size() <= i
-|| ((data.scopeChunkIds[i] is string)
-&& cbtChunkData(data.scopeChunkIds[i]).get('tenantId', '') == data.tenantId
-&& (data.get('scopeType', 'classes') == 'tenant'
-? cbtChunkData(data.scopeChunkIds[i]).get('schoolId', null) == null
-: cbtChunkData(data.scopeChunkIds[i]).get('schoolId', '') == data.schoolId));
+function cbtEncOpt(d, name, cap) {
+let v = d.get(name, null);
+return v == null || v == ''
+|| (v is string && v.size() >= 47 && v.size() <= cap
+&& (v[0:7] == 'enc:v2:' || v[0:8] == 'enc:v2j:'));
 }
-
-function cbtChunkClassSet(data, i) {
-return ((data.get('scopeChunkIds', null) is list)
-&& data.scopeChunkIds.size() > i
-&& (data.scopeChunkIds[i] is string)
-&& (cbtChunkData(data.scopeChunkIds[i]).get('classIds', null) is list))
-? cbtChunkData(data.scopeChunkIds[i]).classIds.toSet() : [].toSet();
+function cbtEncReq(d, name, cap) {
+let v = d.get(name, null);
+return v is string && v.size() >= 47 && v.size() <= cap
+&& (v[0:7] == 'enc:v2:' || v[0:8] == 'enc:v2j:');
 }
-
-function cbtChunkUnion(data) {
-return cbtChunkClassSet(data, 0).union(cbtChunkClassSet(data, 1))
-.union(cbtChunkClassSet(data, 2)).union(cbtChunkClassSet(data, 3))
-.union(cbtChunkClassSet(data, 4)).union(cbtChunkClassSet(data, 5))
-.union(cbtChunkClassSet(data, 6)).union(cbtChunkClassSet(data, 7));
+function cbtStr(d, name, maxLen) {
+let v = d.get(name, null);
+return v is string && v.size() > 0 && v.size() <= maxLen;
 }
-
-// classIds の全要素が検証済みチャンクで覆われ、余分も無いか
-// (学校管理者・テナント管理者・super_admin の作成・対象変更・
-// 公開用)。チャンクのテナント/学校も試験と一致すること。
-function cbtChunksCover(data) {
-return cbtClassIdsShape(data)
-&& (data.get('scopeChunkIds', null) is list)
-&& data.scopeChunkIds.size() >= 1 && data.scopeChunkIds.size() <= 8
-&& cbtChunkScopeOk(data, 0) && cbtChunkScopeOk(data, 1)
-&& cbtChunkScopeOk(data, 2) && cbtChunkScopeOk(data, 3)
-&& cbtChunkScopeOk(data, 4) && cbtChunkScopeOk(data, 5)
-&& cbtChunkScopeOk(data, 6) && cbtChunkScopeOk(data, 7)
-&& data.classIds.toSet().difference(cbtChunkUnion(data)).size() == 0
-&& cbtChunkUnion(data).difference(data.classIds.toSet()).size() == 0;
+function cbtInt(d, name, minV, maxV) {
+let v = d.get(name, null);
+return v is int && v >= minV && v <= maxV;
 }
-
-// チャンク内のクラス1件が、チャンクのテナント (学校指定時は
-// 学校も) に属するか。クラス文書の tenantId / schoolId で判定。
-function cbtChunkClassOk(data, i) {
-return data.classIds.size() <= i
-|| (classDocExists(data.classIds[i])
-&& classData(data.classIds[i]).get('tenantId', '') == data.tenantId
-&& (data.get('schoolId', null) == null
-|| classData(data.classIds[i]).get('schoolId', '') == data.schoolId));
+function cbtEmpty(d, name) {
+let v = d.get(name, null);
+return v == null || v == '';
 }
-
-function cbtChunkValid(data) {
-return data.keys().hasOnly(['tenantId', 'schoolId', 'classIds',
-'createdBy', 'createdAt'])
-&& cbtStrReq(data, 'tenantId', 128)
-&& (data.get('schoolId', null) == null
-|| cbtStrReq(data, 'schoolId', 128))
-&& (data.get('classIds', null) is list)
-&& data.classIds.size() >= 1 && data.classIds.size() <= 8
-&& cbtClassIdStrAt(data, 0) && cbtClassIdStrAt(data, 1)
-&& cbtClassIdStrAt(data, 2) && cbtClassIdStrAt(data, 3)
-&& cbtClassIdStrAt(data, 4) && cbtClassIdStrAt(data, 5)
-&& cbtClassIdStrAt(data, 6) && cbtClassIdStrAt(data, 7)
-&& cbtStrReq(data, 'createdBy', 128)
-&& (data.get('createdAt', null) is timestamp)
-&& cbtChunkClassOk(data, 0) && cbtChunkClassOk(data, 1)
-&& cbtChunkClassOk(data, 2) && cbtChunkClassOk(data, 3)
-&& cbtChunkClassOk(data, 4) && cbtChunkClassOk(data, 5)
-&& cbtChunkClassOk(data, 6) && cbtChunkClassOk(data, 7);
-}
-
-// 試験更新で対象クラスの再検証が要るか。対象変更時と、
-// 下書き→公開の遷移時 (旧ルールで作られた下書きに他校クラスが
-// 混ざっていても公開前に全検証する)。対象不変の締切・結果公開・
-// 期限延長は再検証なしで従来どおり通す。
-function cbtNeedsScopeVerify() {
-return !fieldUnchanged('classIds')
-|| (docData().get('status', '') == 'draft'
-&& newData().get('status', '') == 'open');
-}
-
-// 自分の affiliations[i].classId (無ければ空文字)。
-function cbtAffClassId(i) {
-return (hasUserDoc() && ('affiliations' in userData())
-&& (userData().affiliations is list)
-&& userData().affiliations.size() > i
-&& (userData().affiliations[i] is map)
-&& ('classId' in userData().affiliations[i])
-&& (userData().affiliations[i].classId is string))
-? userData().affiliations[i].classId : '';
-}
-
-// 生徒の自クラスが試験の classIds に含まれるか。一覧クエリ
-// (classIds array-contains 自クラス) で証明できるよう、各分岐は
-function cbtStudentClassInExam(data) {
-return (data.get('classIds', null) is list)
-&& data.classIds.size() <= 60
-&& (((userData().get('classId', null) is string)
-&& userData().classId != '' && userData().classId in data.classIds)
-|| cbtAffInExam(data, 0)
-|| cbtAffInExam(data, 1)
-|| cbtAffInExam(data, 2)
-|| cbtAffInExam(data, 3)
-|| cbtAffInExam(data, 4)
-|| cbtAffInExam(data, 5)
-|| cbtAffInExam(data, 6)
-|| cbtAffInExam(data, 7)
-|| cbtAffInExam(data, 8)
-|| cbtAffInExam(data, 9));
-}
-
-function cbtExamExists(examId) {
-return exists(/databases/$(database)/documents/cbtExams/$(examId));
-}
-
-function cbtExamData(examId) {
-return get(/databases/$(database)/documents/cbtExams/$(examId)).data;
-}
-
-// 試験データ data に対する先生・学校管理者の権限。
-// 先生は作成者本人かつ現所属校が試験の学校と一致する場合のみ
-function cbtCreatorTeacherOf(data) {
-return hasRole('teacher')
-&& fieldIsSelf(data, 'createdBy')
-&& ('schoolId' in data) && mySchoolIdMatches(data.schoolId);
-}
-
-function cbtSchoolAdminOfData(data) {
-return hasRole('school_admin')
-&& ('schoolId' in data) && mySchoolIdMatches(data.schoolId);
-}
-
-function cbtStaffOfExamData(data) {
-return cbtCreatorTeacherOf(data) || cbtSchoolAdminOfData(data)
-|| (hasRole('tenant_admin') && ('tenantId' in data)
-&& myTenantIdMatches(data.tenantId));
-}
-
-// 親試験文書経由の判定 (key / scores / 受験記録の先生一覧用)。
-// 受験記録の一覧クエリ (examId == 試験ID) では examId が具体値になる
-function cbtStaffOfExam(examId) {
-return cbtExamExists(examId) && cbtStaffOfExamData(cbtExamData(examId));
-}
-
-// 結果公開用の正解・解説 (publishedAnswers / publishedExplanations) を
-function cbtPublishedAnswersAllowed(data) {
-return (emptyField(data, 'publishedAnswers')
-&& emptyField(data, 'publishedExplanations'))
-|| (data.get('status', '') == 'published')
-|| (data.get('status', '') == 'closed'
-&& data.get('publishMode', '') == 'immediate')
-|| (data.get('publishMode', '') == 'scheduled'
-&& (data.get('publishAt', null) is timestamp)
-&& data.publishAt <= request.time);
-}
-
-// 試験文書のスキーマ検証 (create / update 共通)。
-// 平文はクエリ・ルール判定に必要な項目のみ、内容は暗号文必須。
-function cbtExamValid(data) {
-return data.keys().hasOnly(['tenantId', 'schoolId', 'classIds', 'mode',
+// 試験文書スキーマ。questions / publishedAnswers / publishedExplanations
+// は新規書込みでは空必須 (実体は content / published サブ文書)。
+// 旧形式文書の更新時にここで空化が強制され、移行が進む。
+function cbtExamValid(d) {
+return d.keys().hasOnly(['tenantId', 'schoolId', 'classIds', 'mode',
 'status', 'startsAt', 'endsAt', 'durationMin', 'shuffleQuestions',
 'shuffleChoices', 'partialCreditMulti', 'maxAttempts', 'publishMode',
 'publishAt', 'showAnswers', 'questionCount', 'totalPoints', 'createdBy',
 'createdAt', 'updatedAt', 'schemaVersion', 'title', 'description',
 'questions', 'publishedAnswers', 'publishedExplanations', 'authorName',
 'scopeType', 'scopeGrade', 'scopeLabel', 'scopeChunkIds'])
-&& cbtStrReq(data, 'tenantId', 128)
-&& cbtStrReq(data, 'schoolId', 128)
-&& cbtClassIdsShape(data)
-&& (data.get('scopeType', null) == null
-|| data.scopeType in ['classes', 'grade', 'school', 'tenant'])
-&& (data.get('scopeGrade', null) == null
-|| ((data.scopeGrade is int)
-&& data.scopeGrade >= 1 && data.scopeGrade <= 12))
-&& cbtStrOpt(data, 'scopeLabel', 100)
-&& (data.get('scopeChunkIds', null) == null
-|| ((data.scopeChunkIds is list) && data.scopeChunkIds.size() <= 8))
-&& data.get('mode', null) in ['quiz', 'check', 'exam']
-&& data.get('status', null) in ['draft', 'open', 'closed', 'published']
-&& (data.get('startsAt', null) is timestamp)
-&& (data.get('endsAt', null) is timestamp)
-&& data.endsAt >= data.startsAt
-&& intRange(data, 'durationMin', 0, 600)
-&& (data.get('shuffleQuestions', null) is bool)
-&& (data.get('shuffleChoices', null) is bool)
-&& (data.get('partialCreditMulti', null) is bool)
-&& intRange(data, 'maxAttempts', 0, 5)
-&& data.get('publishMode', null) in ['immediate', 'manual', 'scheduled']
-&& optTimestamp(data, 'publishAt')
-&& (data.publishMode != 'scheduled'
-|| ((data.get('publishAt', null) is timestamp)))
-&& (data.get('showAnswers', null) is bool)
-&& intRange(data, 'questionCount', 1, 100)
-&& (data.get('totalPoints', null) is number)
-&& data.totalPoints > 0 && data.totalPoints <= 10000
-&& cbtStrReq(data, 'createdBy', 128)
-&& (data.get('createdAt', null) is timestamp)
-&& (data.get('updatedAt', null) is timestamp)
-&& intRange(data, 'schemaVersion', 1, 100)
-&& cbtEncReq(data, 'title', encCap(100))
-&& cbtEncOpt(data, 'description', encCap(5000))
-&& cbtEncReq(data, 'questions', 600000)
-&& cbtEncOpt(data, 'publishedAnswers', 200000)
-&& cbtEncOpt(data, 'publishedExplanations', 600000)
-&& cbtEncOpt(data, 'authorName', encCap(200))
-&& cbtPublishedAnswersAllowed(data);
+&& d.get('tenantId', null) is string && d.tenantId.size() <= 128
+&& d.get('schoolId', null) is string && d.schoolId.size() <= 128
+&& d.get('classIds', null) is list
+&& d.classIds.size() >= 1 && d.classIds.size() <= 60
+&& d.get('mode', null) in ['quiz', 'check', 'exam']
+&& d.get('status', null) in ['draft', 'open', 'closed', 'published']
+&& d.get('startsAt', null) is timestamp
+&& d.get('endsAt', null) is timestamp && d.endsAt >= d.startsAt
+&& d.get('durationMin', null) is int
+&& d.durationMin >= 0 && d.durationMin <= 600
+&& d.get('maxAttempts', null) is int
+&& d.maxAttempts >= 0 && d.maxAttempts <= 5
+&& d.get('publishMode', null) in ['immediate', 'manual', 'scheduled']
+&& (d.publishMode != 'scheduled'
+|| d.get('publishAt', null) is timestamp)
+&& d.get('showAnswers', null) is bool
+&& d.get('questionCount', null) is int
+&& d.questionCount >= 1 && d.questionCount <= 100
+&& d.get('createdBy', null) is string
+&& d.get('title', null) is string && d.title.size() >= 47
+&& d.title.size() <= 656 && d.title[0:7] == 'enc:v2:'
+&& cbtEncOpt(d, 'description', 20256)
+&& d.get('questions', null) == null
+&& d.get('publishedAnswers', null) == null
+&& d.get('publishedExplanations', null) == null
+&& cbtEncOpt(d, 'authorName', 1056);
 }
-
-// 試験の状態遷移と公開後不変条件 (update 用)。
-// 遷移: draft -> open / closed、open -> closed / published、
-function cbtExamUpdateValid() {
-return fieldUnchanged('tenantId') && fieldUnchanged('schoolId')
-&& fieldUnchanged('createdBy') && fieldUnchanged('createdAt')
-&& fieldUnchanged('schemaVersion')
-&& (('status' in docData()) && ('status' in newData()))
-&& ((docData().status == 'draft'
-&& newData().status in ['draft', 'open', 'closed'])
-|| (docData().status == 'open'
-&& newData().status in ['open', 'closed', 'published'])
-|| (docData().status == 'closed'
-&& newData().status in ['closed', 'published'])
-|| (docData().status == 'published'
-&& newData().status == 'published'))
-&& (docData().status == 'draft'
-|| (newData().diff(docData()).affectedKeys()
-.hasOnly(['status', 'endsAt', 'publishedAnswers',
-'publishedExplanations', 'updatedAt'])
-&& ('endsAt' in docData()) && ('endsAt' in newData())
-&& newData().endsAt >= docData().endsAt));
+function cbtChunkClasses(chunkId, d) {
+let c = get(/databases/$(database)/documents/cbtScopeChunks/$(chunkId)).data;
+return (c.get('tenantId', '') == d.tenantId
+&& (d.get('scopeType', '') == 'tenant'
+? c.get('schoolId', null) == null
+: c.get('schoolId', '') == d.schoolId)
+&& c.get('classIds', null) is list) ? c.classIds.toSet() : [].toSet();
 }
-
-// 受験記録のスキーマ検証 (create / update 共通)。
-// questionOrder は qid のリスト (100 件まで、各要素は文字列)、
-function cbtStrListAt(data, name, i) {
-return data[name].size() <= i
-|| ((data[name][i] is string) && data[name][i].size() <= 128);
+function cbtChunkSetAt(d, i) {
+let ids = d.get('scopeChunkIds', []);
+return (ids is list && ids.size() > i && ids[i] is string)
+? cbtChunkClasses(ids[i], d) : [].toSet();
 }
-
-function cbtAttemptValid(data) {
-return data.keys().hasOnly(['examId', 'tenantId', 'schoolId', 'classId',
+function cbtChunksCover(d) {
+let ids = d.get('scopeChunkIds', null);
+return ids is list && ids.size() >= 1 && ids.size() <= 7
+&& d.classIds.toSet() == cbtChunkSetAt(d, 0).union(cbtChunkSetAt(d, 1))
+.union(cbtChunkSetAt(d, 2)).union(cbtChunkSetAt(d, 3))
+.union(cbtChunkSetAt(d, 4)).union(cbtChunkSetAt(d, 5))
+.union(cbtChunkSetAt(d, 6));
+}
+function cbtChunkClassOk(d, i) {
+return d.classIds.size() <= i
+|| (d.classIds[i] is string
+&& get(/databases/$(database)/documents/classes/$(d.classIds[i])).data
+.get('tenantId', '') == d.tenantId
+&& (d.get('schoolId', null) == null
+|| get(/databases/$(database)/documents/classes/$(d.classIds[i])).data
+.get('schoolId', '') == d.schoolId));
+}
+function cbtChunkValid(d) {
+return d.keys().hasOnly(['tenantId', 'schoolId', 'classIds',
+'createdBy', 'createdAt'])
+&& cbtStr(d, 'tenantId', 128)
+&& (d.get('schoolId', null) == null || cbtStr(d, 'schoolId', 128))
+&& d.get('classIds', null) is list
+&& d.classIds.size() >= 1 && d.classIds.size() <= 8
+&& cbtStr(d, 'createdBy', 128)
+&& d.get('createdAt', null) is timestamp
+&& cbtChunkClassOk(d, 0) && cbtChunkClassOk(d, 1)
+&& cbtChunkClassOk(d, 2) && cbtChunkClassOk(d, 3)
+&& cbtChunkClassOk(d, 4) && cbtChunkClassOk(d, 5)
+&& cbtChunkClassOk(d, 6) && cbtChunkClassOk(d, 7);
+}
+// 試験 exam に対するスタッフ権限 (トグル判定は別)。
+function cbtStaff(me, exam) {
+let role = me.get('role', '');
+return (role == 'teacher' && exam.get('createdBy', '') == request.auth.uid
+&& cbtMyTenant(me) == exam.get('tenantId', null)
+&& cbtMySchool(me) == exam.get('schoolId', null))
+|| (role == 'school_admin'
+&& cbtMyTenant(me) == exam.get('tenantId', null)
+&& cbtMySchool(me) == exam.get('schoolId', null))
+|| (role == 'tenant_admin' && exam.get('scopeType', '') == 'tenant'
+&& cbtMyTenant(me) == exam.get('tenantId', null));
+}
+function cbtStaffToggle(me, exam) {
+return me.get('role', '') == 'tenant_admin'
+? cbtContractOn(exam.tenantId)
+: cbtToggleOn(exam.tenantId, exam.schoolId);
+}
+function cbtExamOf(examId) {
+return get(/databases/$(database)/documents/cbtExams/$(examId)).data;
+}
+// 結果 (正解) が生徒に見える状態か。scheduled は締切後かつ時刻到達後
+// のみ (受付中のまま時刻が過ぎても漏らさない)。
+function cbtAnswersVisible(exam) {
+return exam.get('status', '') == 'published'
+|| (exam.get('status', '') == 'closed'
+&& (exam.get('publishMode', '') == 'immediate'
+|| (exam.get('publishMode', '') == 'scheduled'
+&& exam.get('publishAt', null) is timestamp
+&& exam.publishAt <= request.time)));
+}
+function cbtExamReadStaff() {
+let me = cbtMe();
+let d = resource.data;
+return me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && cbtStaff(me, d) && cbtStaffToggle(me, d));
+}
+function cbtExamReadStudent() {
+let me = cbtMe();
+let d = resource.data;
+return me.get('role', '') == 'student' ? (cbtAlive(me)
+&& d.status in ['open', 'closed', 'published']
+&& d.tenantId == me.tenantId
+&& d.classIds.hasAny(me.classIds)
+&& d.questions == null
+&& d.publishedAnswers == null
+&& d.publishedExplanations == null
+&& cbtToggleOn(d.tenantId, me.schoolId)) : false;
+}
+function cbtExamReadStudentLegacy() {
+let me = cbtMe();
+let d = resource.data;
+return me.get('role', '') == 'student' ? (cbtAlive(me)
+&& d.status in ['open', 'closed', 'published']
+&& d.tenantId == me.tenantId
+&& d.classIds.hasAny(me.classIds)
+&& d.startsAt <= request.time
+&& d.publishedAnswers == null
+&& d.publishedExplanations == null
+&& cbtToggleOn(d.tenantId, me.schoolId)) : false;
+}
+function cbtExamCreateTeacher() {
+let me = cbtMe();
+let d = request.resource.data;
+return me.get('role', '') == 'teacher' ? (cbtAlive(me)
+&& d.get('createdBy', '') == request.auth.uid
+&& d.get('status', '') == 'draft' && cbtExamValid(d)
+&& cbtMyTenant(me) == d.tenantId && cbtMySchool(me) == d.schoolId
+&& d.get('scopeType', 'classes') != 'tenant'
+&& d.classIds.toSet().difference(cbtMyClassIds(me).toSet()).size() == 0
+&& cbtToggleOn(d.tenantId, d.schoolId)) : false;
+}
+function cbtExamCreateSchoolAdmin() {
+let me = cbtMe();
+let d = request.resource.data;
+return me.get('role', '') == 'school_admin' ? (cbtAlive(me)
+&& d.get('createdBy', '') == request.auth.uid
+&& d.get('status', '') == 'draft' && cbtExamValid(d)
+&& cbtMyTenant(me) == d.tenantId && cbtMySchool(me) == d.schoolId
+&& d.get('scopeType', 'classes') != 'tenant'
+&& cbtChunksCover(d) && cbtToggleOn(d.tenantId, d.schoolId)) : false;
+}
+function cbtExamCreateTenantAdmin() {
+let me = cbtMe();
+let d = request.resource.data;
+return me.get('role', '') == 'tenant_admin' ? (cbtAlive(me)
+&& d.get('createdBy', '') == request.auth.uid
+&& d.get('status', '') == 'draft' && cbtExamValid(d)
+&& cbtMyTenant(me) == d.tenantId
+&& d.get('scopeType', '') == 'tenant'
+&& cbtSchoolTenantOk(d.schoolId, d.tenantId)
+&& cbtChunksCover(d) && cbtContractOn(d.tenantId)) : false;
+}
+function cbtExamCreateSuper() {
+let me = cbtMe();
+let d = request.resource.data;
+return me.get('role', '') == 'super_admin'
+&& d.get('createdBy', '') == request.auth.uid
+&& d.get('status', '') == 'draft' && cbtExamValid(d)
+&& cbtChunksCover(d);
+}
+function cbtExamUpdateCommon(examId) {
+let old = resource.data;
+let d = request.resource.data;
+return cbtExamValid(d)
+&& old.get('tenantId', null) == d.tenantId
+&& old.get('schoolId', null) == d.schoolId
+&& old.get('createdBy', null) == d.createdBy
+&& ((old.get('status', '') == 'draft'
+&& d.status in ['draft', 'open', 'closed'])
+|| (old.get('status', '') == 'open'
+&& d.status in ['open', 'closed', 'published'])
+|| (old.get('status', '') == 'closed'
+&& d.status in ['closed', 'published'])
+|| (old.get('status', '') == 'published' && d.status == 'published'))
+&& (old.get('status', '') == 'draft'
+|| (d.diff(old).affectedKeys().hasOnly(['status', 'endsAt', 'updatedAt',
+'questions', 'publishedAnswers', 'publishedExplanations'])
+&& d.endsAt >= old.endsAt))
+&& (!(old.get('status', '') == 'draft' && d.status == 'open')
+|| (exists(/databases/$(database)/documents/cbtExams/$(examId)/key/answerKey)
+&& exists(/databases/$(database)/documents/cbtExams/$(examId)/content/questions)));
+}
+function cbtNeedsVerify() {
+let old = resource.data;
+let d = request.resource.data;
+return old.get('classIds', null) != d.get('classIds', null)
+|| (old.get('status', '') == 'draft' && d.get('status', '') == 'open');
+}
+function cbtExamUpdateTeacher(examId) {
+let me = cbtMe();
+let d = request.resource.data;
+return me.get('role', '') == 'teacher' ? (cbtAlive(me)
+&& cbtStaff(me, resource.data)
+&& d.get('scopeType', 'classes') != 'tenant'
+&& cbtExamUpdateCommon(examId)
+&& (!cbtNeedsVerify()
+|| d.classIds.toSet().difference(cbtMyClassIds(me).toSet()).size() == 0)
+&& cbtToggleOn(d.tenantId, d.schoolId)) : false;
+}
+function cbtExamUpdateSchoolAdmin(examId) {
+let me = cbtMe();
+let d = request.resource.data;
+return me.get('role', '') == 'school_admin' ? (cbtAlive(me)
+&& cbtStaff(me, resource.data)
+&& d.get('scopeType', 'classes') != 'tenant'
+&& cbtExamUpdateCommon(examId)
+&& (!cbtNeedsVerify() || cbtChunksCover(d))
+&& cbtToggleOn(d.tenantId, d.schoolId)) : false;
+}
+function cbtExamUpdateTenantAdmin(examId) {
+let me = cbtMe();
+let d = request.resource.data;
+return me.get('role', '') == 'tenant_admin' ? (cbtAlive(me)
+&& resource.data.get('scopeType', '') == 'tenant'
+&& d.get('scopeType', '') == 'tenant'
+&& cbtMyTenant(me) == d.tenantId
+&& cbtExamUpdateCommon(examId)
+&& cbtSchoolTenantOk(d.schoolId, d.tenantId)
+&& (!cbtNeedsVerify() || cbtChunksCover(d))
+&& cbtContractOn(d.tenantId)) : false;
+}
+function cbtExamUpdateSuper(examId) {
+let me = cbtMe();
+let d = request.resource.data;
+return me.get('role', '') == 'super_admin'
+&& cbtExamUpdateCommon(examId)
+&& (!cbtNeedsVerify() || cbtChunksCover(d));
+}
+function cbtExamDelete() {
+let me = cbtMe();
+let d = resource.data;
+return me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && cbtStaff(me, d)
+&& (me.get('role', '') != 'teacher' || d.get('status', '') == 'draft'));
+}
+// サブ文書 (key/content/published/scores) のスタッフ判定。
+function cbtSubStaff(examId, needToggle) {
+let me = cbtMe();
+let exam = cbtExamOf(examId);
+return me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && cbtStaff(me, exam)
+&& (!needToggle || cbtStaffToggle(me, exam)));
+}
+function cbtContentRead(examId) {
+let me = cbtMe();
+let exam = cbtExamOf(examId);
+return me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && (
+(cbtStaff(me, exam) && cbtStaffToggle(me, exam))
+|| (me.get('role', '') == 'student'
+&& exam.get('status', null) in ['open', 'closed', 'published']
+&& exam.get('startsAt', null) is timestamp
+&& exam.startsAt <= request.time
+&& cbtMyTenant(me) == exam.get('tenantId', null)
+&& exam.get('classIds', []) is list
+&& exam.classIds.hasAny(cbtMyClassIds(me))
+&& cbtToggleOn(exam.tenantId, cbtMySchool(me)))));
+}
+function cbtContentWrite(examId) {
+let me = cbtMe();
+let exam = cbtExamOf(examId);
+let d = request.resource.data;
+return d.keys().hasOnly(['questions', 'updatedAt'])
+&& cbtEncReq(d, 'questions', 600000)
+&& (d.get('updatedAt', null) == null || d.updatedAt is timestamp)
+&& (me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && cbtStaff(me, exam) && cbtStaffToggle(me, exam)))
+&& exam.get('status', '') == 'draft';
+}
+function cbtKeyWrite(examId) {
+let me = cbtMe();
+let exam = cbtExamOf(examId);
+let d = request.resource.data;
+return d.keys().hasOnly(['answers', 'explanations', 'createdAt', 'updatedAt'])
+&& cbtEncReq(d, 'answers', 200000)
+&& cbtEncOpt(d, 'explanations', 600000)
+&& (d.get('createdAt', null) == null || d.createdAt is timestamp)
+&& (d.get('updatedAt', null) == null || d.updatedAt is timestamp)
+&& (me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && cbtStaff(me, exam) && cbtStaffToggle(me, exam)))
+&& exam.get('status', '') == 'draft';
+}
+function cbtPublishedRead(examId) {
+let me = cbtMe();
+let exam = cbtExamOf(examId);
+return me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && (
+(cbtStaff(me, exam) && cbtStaffToggle(me, exam))
+|| (me.get('role', '') == 'student'
+&& exam.get('showAnswers', false) == true
+&& cbtAnswersVisible(exam)
+&& cbtMyTenant(me) == exam.get('tenantId', null)
+&& exam.get('classIds', []) is list
+&& exam.classIds.hasAny(cbtMyClassIds(me))
+&& cbtToggleOn(exam.tenantId, cbtMySchool(me)))));
+}
+function cbtPublishedWrite(examId) {
+let me = cbtMe();
+let exam = cbtExamOf(examId);
+let d = request.resource.data;
+return d.keys().hasOnly(['answers', 'explanations', 'updatedAt'])
+&& cbtEncReq(d, 'answers', 200000)
+&& cbtEncOpt(d, 'explanations', 600000)
+&& (d.get('updatedAt', null) == null || d.updatedAt is timestamp)
+&& exam.get('showAnswers', false) == true
+&& exam.get('status', null) in ['closed', 'published']
+&& (me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && cbtStaff(me, exam) && cbtStaffToggle(me, exam)));
+}
+function cbtScoreRead(examId, studentUid) {
+let me = cbtMe();
+let exam = cbtExamOf(examId);
+return me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && (
+(cbtStaff(me, exam) && cbtStaffToggle(me, exam))
+|| (me.get('role', '') == 'student'
+&& request.auth.uid == studentUid
+&& cbtMyTenant(me) == exam.get('tenantId', null)
+&& (exam.get('status', '') == 'published'
+|| (exam.get('status', '') == 'closed'
+&& exam.get('publishMode', '') == 'scheduled'
+&& exam.get('publishAt', null) is timestamp
+&& exam.publishAt <= request.time)
+|| (exam.get('publishMode', '') == 'immediate'
+&& resource.data.get('status', '') == 'final'))
+&& cbtToggleOn(exam.tenantId, cbtMySchool(me)))));
+}
+function cbtScoreWrite(examId, studentUid) {
+let me = cbtMe();
+let exam = cbtExamOf(examId);
+let d = request.resource.data;
+let stu = get(/databases/$(database)/documents/users/$(studentUid)).data;
+return d.keys().hasOnly(['studentId', 'attemptNo', 'gradedAt', 'gradedBy',
+'status', 'updatedAt', 'score', 'maxScore', 'perQuestion', 'comments',
+'studentName', 'comment', 'feedback', 'answers'])
+&& d.get('studentId', '') == studentUid
+&& cbtInt(d, 'attemptNo', 1, 20)
+&& d.get('gradedAt', null) is timestamp
+&& d.get('gradedBy', '') == request.auth.uid
+&& d.get('status', null) in ['auto', 'manual_pending', 'final']
+&& (d.get('updatedAt', null) == null || d.updatedAt is timestamp)
+&& cbtEncOpt(d, 'score', 512)
+&& (d.status != 'final' || cbtEncReq(d, 'score', 512))
+&& cbtEncOpt(d, 'maxScore', 512)
+&& cbtEncOpt(d, 'perQuestion', 200000)
+&& cbtEncOpt(d, 'comments', 200000)
+&& cbtEncOpt(d, 'studentName', 1056)
+&& cbtEncOpt(d, 'comment', 8256)
+&& cbtEncOpt(d, 'feedback', 8256)
+&& cbtEncOpt(d, 'answers', 200000)
+&& stu.get('tenantId', cbtAff0(stu, 'tenantId')) == exam.get('tenantId', null)
+&& (exam.get('scopeType', '') == 'tenant'
+|| stu.get('schoolId', cbtAff0(stu, 'schoolId')) == exam.get('schoolId', null))
+&& exam.get('status', '') != 'draft'
+&& (me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && cbtStaff(me, exam) && cbtStaffToggle(me, exam)));
+}
+function cbtAttemptValid(d) {
+return d.keys().hasOnly(['examId', 'tenantId', 'schoolId', 'classId',
 'studentUid', 'attemptNo', 'status', 'startedAt', 'deadlineAt',
 'submittedAt', 'questionOrder', 'choiceOrder', 'leaveEvents',
 'schemaVersion', 'answers', 'studentName', 'updatedAt', 'voidedAt',
 'voidedBy', 'voidReason'])
-&& cbtStrReq(data, 'examId', 256)
-&& cbtStrReq(data, 'tenantId', 128)
-&& cbtStrReq(data, 'schoolId', 128)
-&& cbtStrReq(data, 'classId', 128)
-&& cbtStrReq(data, 'studentUid', 128)
-&& intRange(data, 'attemptNo', 1, 20)
-&& data.get('status', null) in ['in_progress', 'submitted', 'expired', 'voided']
-&& (data.get('startedAt', null) is timestamp)
-&& (data.get('deadlineAt', null) is timestamp)
-&& optTimestamp(data, 'submittedAt')
-&& (data.get('questionOrder', null) is list)
-&& data.questionOrder.size() >= 1 && data.questionOrder.size() <= 100
-&& cbtStrListAt(data, 'questionOrder', 0)
-&& cbtStrListAt(data, 'questionOrder', 1)
-&& cbtStrListAt(data, 'questionOrder', 2)
-&& cbtStrListAt(data, 'questionOrder', 3)
-&& cbtStrListAt(data, 'questionOrder', 4)
-&& cbtStrListAt(data, 'questionOrder', 5)
-&& cbtStrListAt(data, 'questionOrder', 6)
-&& cbtStrListAt(data, 'questionOrder', 7)
-&& cbtStrListAt(data, 'questionOrder', 8)
-&& cbtStrListAt(data, 'questionOrder', 9)
-&& (data.get('choiceOrder', null) == null
-|| (((data.choiceOrder is map) || (data.choiceOrder is list))
-&& data.choiceOrder.size() <= 100))
-&& (data.get('leaveEvents', null) == null
-|| ((data.leaveEvents is list) && data.leaveEvents.size() <= 50))
-&& intRange(data, 'schemaVersion', 1, 100)
-&& cbtEncOpt(data, 'answers', 600000)
-&& cbtEncOpt(data, 'studentName', encCap(200))
-&& optTimestamp(data, 'updatedAt')
-&& optTimestamp(data, 'voidedAt')
-&& cbtStrOpt(data, 'voidedBy', 128)
-&& cbtEncOpt(data, 'voidReason', encCap(500));
+&& d.get('examId', null) is string
+&& d.get('tenantId', null) is string
+&& d.get('schoolId', null) is string
+&& d.get('classId', null) is string
+&& d.get('studentUid', null) is string
+&& d.get('attemptNo', null) is int
+&& d.attemptNo >= 1 && d.attemptNo <= 20
+&& d.get('status', null) in ['in_progress', 'submitted', 'expired', 'voided']
+&& d.get('startedAt', null) is timestamp
+&& d.get('deadlineAt', null) is timestamp
+&& d.get('questionOrder', null) is list
+&& d.questionOrder.size() >= 1 && d.questionOrder.size() <= 100
+&& (d.get('leaveEvents', null) == null
+|| (d.leaveEvents is list && d.leaveEvents.size() <= 50))
+&& cbtEncOpt(d, 'answers', 600000)
+&& cbtEncOpt(d, 'studentName', 1056)
+&& cbtEncOpt(d, 'voidReason', 2256);
 }
-
-// 問題バンク文書のスキーマ検証 (create / update 共通)。
-function cbtBankValid(data) {
-return data.keys().hasOnly(['tenantId', 'schoolId', 'subject', 'unit',
+function cbtAttemptRead() {
+let me = cbtMe();
+let d = resource.data;
+return me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && (
+(me.get('role', '') == 'student'
+&& d.get('studentUid', '') == request.auth.uid)
+|| cbtStaff(me, cbtExamOf(d.get('examId', '')))));
+}
+function cbtAttemptCreate(attemptId) {
+let me = cbtMe();
+let d = request.resource.data;
+let exam = cbtExamOf(d.get('examId', ''));
+return me.get('role', '') == 'student' && cbtAlive(me)
+&& cbtAttemptValid(d)
+&& d.studentUid == request.auth.uid
+&& attemptId == d.examId + '_' + request.auth.uid
++ '_' + string(d.attemptNo)
+&& exam.get('status', '') == 'open'
+&& exam.get('startsAt', null) is timestamp
+&& exam.startsAt <= request.time
+&& exam.get('endsAt', null) is timestamp
+&& request.time <= exam.endsAt
+&& exam.get('classIds', []) is list
+&& d.classId in exam.classIds
+&& d.classId in cbtMyClassIds(me)
+&& d.tenantId == exam.get('tenantId', null)
+&& cbtMyTenant(me) == d.tenantId
+&& cbtMySchool(me) == d.schoolId
+&& (exam.get('scopeType', '') == 'tenant'
+|| d.schoolId == exam.get('schoolId', null))
+&& exam.get('maxAttempts', null) is int
+&& d.attemptNo <= (exam.maxAttempts == 0 ? 20 : exam.maxAttempts)
+&& d.startedAt == request.time
+&& d.deadlineAt >= d.startedAt
+&& d.deadlineAt <= exam.endsAt + duration.value(60, 's')
+&& exam.get('durationMin', null) is int
+&& (exam.durationMin == 0
+|| d.deadlineAt <= request.time
++ duration.value(exam.durationMin, 'm') + duration.value(60, 's'))
+&& exam.get('questionCount', null) is int
+&& d.questionOrder.size() == exam.questionCount
+&& d.status == 'in_progress'
+&& d.get('submittedAt', null) == null
+&& d.get('voidedAt', null) == null
+&& cbtEmpty(d, 'voidedBy') && cbtEmpty(d, 'voidReason')
+&& cbtToggleOn(d.tenantId, d.schoolId);
+}
+function cbtAttemptUpdate() {
+let me = cbtMe();
+let old = resource.data;
+let d = request.resource.data;
+return me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && cbtAttemptValid(d)
+&& old.get('examId', null) == d.examId
+&& old.get('tenantId', null) == d.tenantId
+&& old.get('schoolId', null) == d.schoolId
+&& old.get('classId', null) == d.classId
+&& old.get('studentUid', null) == d.studentUid
+&& old.get('attemptNo', null) == d.attemptNo
+&& old.get('startedAt', null) == d.startedAt
+&& old.get('questionOrder', null) == d.questionOrder
+&& old.get('choiceOrder', null) == d.get('choiceOrder', null)
+&& old.get('schemaVersion', null) == d.schemaVersion
+&& (
+(me.get('role', '') == 'student'
+&& old.get('studentUid', '') == request.auth.uid
+&& old.get('status', '') == 'in_progress'
+&& d.status in ['in_progress', 'submitted', 'expired']
+&& old.get('deadlineAt', null) is timestamp
+&& request.time <= old.deadlineAt + duration.value(60, 's')
+&& d.diff(old).affectedKeys().hasOnly(['answers', 'leaveEvents',
+'updatedAt', 'studentName', 'status', 'submittedAt', 'deadlineAt'])
+&& (d.deadlineAt == old.deadlineAt
+|| (d.deadlineAt <= old.deadlineAt && d.deadlineAt >= old.startedAt))
+&& (d.status == 'in_progress'
+? d.get('submittedAt', null) == null
+: d.get('submittedAt', null) == request.time)
+&& d.get('voidedAt', null) == null && cbtEmpty(d, 'voidedBy')
+&& cbtToggleOn(d.tenantId, d.schoolId))
+|| (cbtStaff(me, cbtExamOf(old.get('examId', '')))
+&& old.get('status', null) in ['in_progress', 'submitted', 'expired']
+&& d.status == 'voided'
+&& d.diff(old).affectedKeys().hasOnly(['status', 'voidedAt',
+'voidedBy', 'voidReason', 'updatedAt'])
+&& d.get('voidedAt', null) is timestamp
+&& d.get('voidedBy', '') == request.auth.uid
+&& cbtStaffToggle(me, cbtExamOf(old.get('examId', ''))))));
+}
+function cbtAttemptDelete() {
+let me = cbtMe();
+let d = resource.data;
+return me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && (
+(me.get('role', '') == 'school_admin'
+&& cbtMyTenant(me) == d.get('tenantId', null)
+&& cbtMySchool(me) == d.get('schoolId', null))
+|| (me.get('role', '') == 'tenant_admin'
+&& cbtMyTenant(me) == d.get('tenantId', null)
+&& cbtExamOf(d.get('examId', '')).get('scopeType', '') == 'tenant')));
+}
+function cbtBankValid(d) {
+return d.keys().hasOnly(['tenantId', 'schoolId', 'subject', 'unit',
 'type', 'createdBy', 'createdAt', 'updatedAt', 'useCount', 'text',
 'choices', 'answer', 'explanation', 'authorName'])
-&& cbtStrReq(data, 'tenantId', 128)
-&& cbtStrReq(data, 'schoolId', 128)
-&& cbtStrReq(data, 'subject', 100)
-&& cbtStrOpt(data, 'unit', 100)
-&& cbtStrReq(data, 'type', 32)
-&& cbtStrReq(data, 'createdBy', 128)
-&& (data.get('createdAt', null) is timestamp)
-&& optTimestamp(data, 'updatedAt')
-&& (data.get('useCount', null) == null
-|| ((data.useCount is int)
-&& data.useCount >= 0 && data.useCount <= 1000000))
-&& cbtEncReq(data, 'text', encCap(2000))
-&& cbtEncOpt(data, 'choices', 30000)
-&& cbtEncOpt(data, 'answer', 30000)
-&& cbtEncOpt(data, 'explanation', encCap(5000))
-&& cbtEncOpt(data, 'authorName', encCap(200));
+&& cbtStr(d, 'tenantId', 128) && cbtStr(d, 'schoolId', 128)
+&& cbtStr(d, 'subject', 100)
+&& (d.get('unit', null) == null
+|| (d.unit is string && d.unit.size() <= 100))
+&& cbtStr(d, 'type', 32) && cbtStr(d, 'createdBy', 128)
+&& d.get('createdAt', null) is timestamp
+&& (d.get('updatedAt', null) == null || d.updatedAt is timestamp)
+&& (d.get('useCount', null) == null
+|| (d.useCount is int && d.useCount >= 0 && d.useCount <= 1000000))
+&& cbtEncReq(d, 'text', 8256)
+&& cbtEncOpt(d, 'choices', 30000)
+&& cbtEncOpt(d, 'answer', 30000)
+&& cbtEncOpt(d, 'explanation', 20256)
+&& cbtEncOpt(d, 'authorName', 1056);
+}
+function cbtBankScope(me, d) {
+return cbtMyTenant(me) == d.get('tenantId', null)
+&& cbtMySchool(me) == d.get('schoolId', null);
+}
+function cbtBankRead() {
+let me = cbtMe();
+let d = resource.data;
+return me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && me.get('role', null) in ['teacher', 'school_admin']
+&& cbtBankScope(me, d) && cbtToggleOn(d.tenantId, d.schoolId));
+}
+function cbtBankCreate() {
+let me = cbtMe();
+let d = request.resource.data;
+return me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && me.get('role', null) in ['teacher', 'school_admin']
+&& cbtBankValid(d) && d.createdBy == request.auth.uid
+&& cbtBankScope(me, d)
+&& (d.get('useCount', null) == null || d.useCount == 0)
+&& cbtToggleOn(d.tenantId, d.schoolId));
+}
+function cbtBankUpdate() {
+let me = cbtMe();
+let old = resource.data;
+let d = request.resource.data;
+return me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && me.get('role', null) in ['teacher', 'school_admin']
+&& cbtBankScope(me, old) && cbtBankValid(d)
+&& old.get('tenantId', null) == d.tenantId
+&& old.get('schoolId', null) == d.schoolId
+&& old.get('createdBy', null) == d.createdBy
+&& old.get('createdAt', null) == d.createdAt
+&& (d.get('useCount', null) == old.get('useCount', null)
+|| (old.get('useCount', null) is int && d.get('useCount', null) is int
+&& d.useCount >= old.useCount && d.useCount <= old.useCount + 10)
+|| (old.get('useCount', null) == null
+&& d.get('useCount', null) is int && d.useCount <= 10))
+&& (old.get('createdBy', '') == request.auth.uid
+|| me.get('role', '') == 'school_admin'
+|| d.diff(old).affectedKeys().hasOnly(['useCount', 'updatedAt']))
+&& cbtToggleOn(old.tenantId, old.schoolId));
+}
+function cbtBankDelete() {
+let me = cbtMe();
+let d = resource.data;
+return me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && cbtBankScope(me, d)
+&& (me.get('role', '') == 'school_admin'
+|| (me.get('role', '') == 'teacher'
+&& d.get('createdBy', '') == request.auth.uid)));
+}
+function cbtChunkRead() {
+let me = cbtMe();
+let d = resource.data;
+return me.get('role', '') == 'super_admin'
+|| (cbtAlive(me) && cbtMyTenant(me) == d.get('tenantId', null)
+&& (me.get('role', '') == 'tenant_admin'
+|| (me.get('role', '') == 'school_admin'
+&& d.get('schoolId', null) != null
+&& cbtMySchool(me) == d.schoolId)));
+}
+function cbtChunkCreate() {
+let me = cbtMe();
+let d = request.resource.data;
+let role = me.get('role', '');
+return d.get('createdBy', '') == request.auth.uid && cbtChunkValid(d) && (
+role == 'super_admin'
+|| (cbtAlive(me) && cbtMyTenant(me) == d.tenantId
+&& cbtContractOn(d.tenantId) && (
+(role == 'school_admin' && d.get('schoolId', null) != null
+&& cbtMySchool(me) == d.schoolId)
+|| (role == 'tenant_admin' && d.get('schoolId', null) == null))));
+}
+// 監査ログ作成 (H3: 先生は CBT 重要操作のみ自校範囲で許可)。
+// 既存の管理者分岐の意味は変えず、let 束縛で式数だけ削減した。
+function cbtAuditStr(d, name, maxLen) {
+let v = d.get(name, null);
+return v == null || (v is string
+&& (isEncValue(v) ? v.size() <= maxLen * 4 + 256 : v.size() <= maxLen));
+}
+function auditCreate() {
+let me = cbtMe();
+let d = request.resource.data;
+let role = me.get('role', '');
+return (role == 'super_admin' || cbtAlive(me))
+&& d.get('actorUid', '') == request.auth.uid
+&& d.get('actorRole', '') == role
+&& d.get('actorName', null) is string
+&& (isEncValue(d.actorName)
+|| (me.get('name', null) is string
+&& (isEncValue(me.name) || d.actorName == me.name))
+|| (me.get('displayName', null) is string
+&& (isEncValue(me.displayName) || d.actorName == me.displayName))
+|| (me.get('name', null) == null && me.get('displayName', null) == null
+&& d.actorName == ''))
+&& d.get('createdAt', null) == request.time
+&& d.keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action',
+'targetType', 'targetId', 'targetName', 'detail', 'schoolId',
+'tenantId', 'createdAt'])
+&& cbtAuditStr(d, 'action', 100) && cbtAuditStr(d, 'targetType', 100)
+&& cbtAuditStr(d, 'targetId', 200) && cbtAuditStr(d, 'targetName', 200)
+&& cbtAuditStr(d, 'detail', 1000) && cbtAuditStr(d, 'actorName', 100)
+&& (role == 'super_admin'
+|| (role == 'tenant_admin' && cbtMyTenant(me) == d.get('tenantId', null)
+&& (d.get('schoolId', null) == null
+|| cbtSchoolTenantOk(d.schoolId, d.tenantId)))
+|| (role == 'school_admin' && cbtMySchool(me) == d.get('schoolId', null)
+&& cbtMyTenant(me) == d.get('tenantId', null))
+|| (role == 'teacher'
+&& d.get('action', null) in ['cbt_exam_publish', 'cbt_exam_close',
+'cbt_results_publish', 'cbt_exam_delete', 'cbt_regrade',
+'cbt_attempt_void']
+&& cbtMyTenant(me) == d.get('tenantId', null)
+&& cbtMySchool(me) == d.get('schoolId', null)));
 }
 
 
@@ -2124,9 +2484,6 @@ return isSuperAdmin() || (!isBlocked() && (docClassReadable() || (hasRole('tenan
 function classBoardReadAllowed(classId) {
 return isSuperAdmin() || (!isBlocked() && (classBoardIsMine(classId)));
 }
-function cbtStaffReadAllowed(examId) {
-return isSuperAdmin() || (!isBlocked() && cbtStaffOfExam(examId));
-}
 function classPostCreateAllowed(classId) {
 return isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate()
 && contentTextValid(newData())
@@ -2190,9 +2547,6 @@ return !(name in newData())
 }
 function emptyField(data, name) {
 return data.get(name, '') == '' || data.get(name, '') == null;
-}
-function cbtAffInExam(data, i) {
-return cbtAffClassId(i) != '' && cbtAffClassId(i) in data.classIds;
 }
 
 
@@ -2299,7 +2653,10 @@ allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && 
 || ((newData().features is map)
 && newData().features.keys().hasOnly(['dailyRecord', 'cbt'])
 && optBool(newData().features, 'dailyRecord')
-&& optBool(newData().features, 'cbt'))))
+&& optBool(newData().features, 'cbt')))
+&& (newData().get('features', {}).get('cbt', false) != true
+|| docData().get('features', {}).get('cbt', false) == true
+|| cbtContractOn(docData().tenantId)))
 || (isSchoolAdminOf(schoolId)
 && newData().diff(docData()).affectedKeys()
 .hasOnly(['allowStudentDm', 'features'])
@@ -2326,7 +2683,10 @@ allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && 
 || (('features' in newData())
 && (newData().features is map)
 && ('dailyRecord' in newData().features)
-&& newData().features.dailyRecord == docData().features.dailyRecord)))))));
+&& newData().features.dailyRecord == docData().features.dailyRecord)))
+&& (newData().get('features', {}).get('cbt', false) != true
+|| docData().get('features', {}).get('cbt', false) == true
+|| cbtContractOn(docData().tenantId))))));
 allow delete: if isSuperAdmin();
 }
 
@@ -3127,335 +3487,75 @@ allow delete: if isSuperAdmin() || (!isBlocked() && ((docStaffClassScope()
 // (テナント分)・super_admin のみで、自分の管轄外のクラスは
 // チャンクに入れられない (自己昇格不可)。
 match /cbtScopeChunks/{chunkId} {
-allow read: if isSuperAdmin() || (!isBlocked() && (
-(hasRole('school_admin') && myTenantIdMatches(docData().tenantId)
-&& docData().get('schoolId', null) != null
-&& mySchoolIdMatches(docData().schoolId))
-|| (hasRole('tenant_admin')
-&& myTenantIdMatches(docData().tenantId))));
-allow create: if !isBlocked()
-&& cbtChunkValid(newData())
-&& newData().createdBy == myUid()
-&& ((hasRole('school_admin') && myTenantIdMatches(newData().tenantId)
-&& newData().get('schoolId', null) != null
-&& mySchoolIdMatches(newData().schoolId))
-|| (hasRole('tenant_admin') && myTenantIdMatches(newData().tenantId)
-&& newData().get('schoolId', null) == null)
-|| isSuperAdmin());
+allow read: if cbtChunkRead();
+allow create: if cbtChunkCreate();
 allow update: if false;
 allow delete: if isSuperAdmin();
 }
 
-// --- CBT (v3.28 新設) ---
-// 正解は cbtExams/{examId}/key/answerKey、点数は
-
+// --- CBT (v3.28 新設、v3.31 で式数・分離・トグル強制) ---
+// 問題文は content/questions、正解は key/answerKey、結果公開用の
+// 正解・解説は published/answers、点数は scores/{studentUid}。
+// 試験文書自体はメタ情報のみ (title/description は暗号文)。
+// 【一覧クエリの形 (証明可能性のため必須)】
+//  生徒: classIds array-contains 自クラス + status in [open,closed,
+//        published] + tenantId == 自テナント + questions == null +
+//        publishedAnswers == null + publishedExplanations == null
+//        (旧形式インライン問題は startsAt <= now の第2クエリで拾う)
+//  先生: createdBy == 自分 + tenantId == 自テナント + schoolId == 自校
+//  学校管理者: schoolId == 自校 + tenantId == 自テナント
+//  テナント管理者: tenantId == 自テナント + scopeType == 'tenant'
+//  受験記録 (先生): examId == 試験ID。問題バンク: schoolId+tenantId。
 match /cbtExams/{examId} {
-// read: 作成者の先生 (自校)・学校管理者 (自校)・super_admin と、
-// 自クラスが対象で公開中 (open / closed / published) の生徒のみ。
-allow read: if isSuperAdmin() || (!isBlocked() && (
-cbtStaffOfExamData(docData())
-|| (hasRole('student') && ('status' in docData())
-&& docData().status in ['open', 'closed', 'published']
-&& cbtStudentClassInExam(docData()))));
-// create: 作成者は本人、所属は自分の範囲内、対象クラスは全要素
-// 検証 (先生=担当集合との差分、管理者系・super_admin=検証済み
-// チャンクの和集合一致。super_admin も無条件許可にしない)。
-allow create: if !isBlocked()
-&& cbtExamValid(newData())
-&& newData().createdBy == myUid()
-&& newData().status == 'draft'
-&& (!('publishedAnswers' in newData())
-|| newData().publishedAnswers == null
-|| newData().publishedAnswers == '')
-&& (!('publishedExplanations' in newData())
-|| newData().publishedExplanations == null
-|| newData().publishedExplanations == '')
-&& ((hasRole('teacher') && myTenantIdMatches(newData().tenantId)
-&& mySchoolIdMatches(newData().schoolId)
-&& newData().get('scopeType', 'classes') != 'tenant'
-&& cbtClassIdsAllMine(newData()))
-|| (hasRole('school_admin') && myTenantIdMatches(newData().tenantId)
-&& mySchoolIdMatches(newData().schoolId)
-&& newData().get('scopeType', 'classes') != 'tenant'
-&& cbtChunksCover(newData()))
-|| (hasRole('tenant_admin') && myTenantIdMatches(newData().tenantId)
-&& newData().get('scopeType', '') == 'tenant'
-&& cbtChunksCover(newData()))
-|| (isSuperAdmin() && cbtChunksCover(newData())));
-// update: 状態遷移と公開後不変条件は cbtExamUpdateValid。draft
-// から open へ進む場合は正解 key の存在必須。対象クラスの変更時と
-// 公開時は全要素を再検証 (cbtNeedsScopeVerify)。対象不変の締切・
-// 結果公開・期限延長は再検証なし (既存試験を止めない)。
-allow update: if !isBlocked()
-&& cbtExamValid(newData())
-&& cbtExamUpdateValid()
-&& (docData().status != 'draft'
-|| newData().status != 'open'
-|| exists(/databases/$(database)/documents/cbtExams/$(examId)/key/answerKey))
-&& ((hasRole('teacher') && cbtCreatorTeacherOf(docData())
-&& newData().get('scopeType', 'classes') != 'tenant'
-&& (!cbtNeedsScopeVerify() || cbtClassIdsAllMine(newData())))
-|| (hasRole('school_admin') && cbtSchoolAdminOfData(docData())
-&& newData().get('scopeType', 'classes') != 'tenant'
-&& (!cbtNeedsScopeVerify() || cbtChunksCover(newData())))
-|| (hasRole('tenant_admin') && myTenantIdMatches(docData().tenantId)
-&& docData().get('scopeType', '') == 'tenant'
-&& newData().get('scopeType', '') == 'tenant'
-&& (!cbtNeedsScopeVerify() || cbtChunksCover(newData())))
-|| (isSuperAdmin()
-&& (!cbtNeedsScopeVerify() || cbtChunksCover(newData()))));
-// delete: 先生は自分の draft のみ。学校管理者は自校分を削除できる
-// (受験記録がある試験の削除は学校管理者のみ、という設計の近似。
-allow delete: if isSuperAdmin() || (!isBlocked() && (
-(hasRole('teacher') && cbtCreatorTeacherOf(docData())
-&& docData().get('status', '') == 'draft')
-|| cbtSchoolAdminOfData(docData())
-|| (hasRole('tenant_admin') && ('tenantId' in docData())
-&& myTenantIdMatches(docData().tenantId))));
+allow read: if cbtExamReadStaff();
+allow read: if cbtExamReadStudent();
+allow read: if cbtExamReadStudentLegacy();
+allow create: if cbtExamCreateTeacher();
+allow create: if cbtExamCreateSchoolAdmin();
+allow create: if cbtExamCreateTenantAdmin();
+allow create: if cbtExamCreateSuper();
+allow update: if cbtExamUpdateTeacher(examId);
+allow update: if cbtExamUpdateSchoolAdmin(examId);
+allow update: if cbtExamUpdateTenantAdmin(examId);
+allow update: if cbtExamUpdateSuper(examId);
+allow delete: if cbtExamDelete();
 
-// 正解 (answerKey)。read / write とも作成者の先生・学校管理者 (自校)
-// と super_admin のみ。生徒・tenant_admin には分岐自体が無い。
+match /content/{contentId} {
+allow read: if contentId == 'questions' && cbtContentRead(examId);
+allow create, update: if contentId == 'questions'
+&& cbtContentWrite(examId);
+allow delete: if cbtSubStaff(examId, false);
+}
 match /key/{keyId} {
-allow read: if cbtStaffReadAllowed(examId);
-allow create, update: if isSuperAdmin() || (!isBlocked()
-&& keyId == 'answerKey'
-&& cbtStaffOfExam(examId)
-&& ('status' in cbtExamData(examId))
-&& cbtExamData(examId).status == 'draft'
-&& newKeysOnly(['answers', 'explanations',
-'createdAt', 'updatedAt'])
-&& cbtEncReq(newData(), 'answers', 200000)
-&& cbtEncOpt(newData(), 'explanations', 600000)
-&& optTimestamp(newData(), 'createdAt')
-&& optTimestamp(newData(), 'updatedAt'));
-allow delete: if cbtStaffReadAllowed(examId);
+allow read: if keyId == 'answerKey' && cbtSubStaff(examId, true);
+allow create, update: if keyId == 'answerKey' && cbtKeyWrite(examId);
+allow delete: if cbtSubStaff(examId, false);
 }
-
-// 点数 (scores)。文書ID = 生徒の uid。
-// read: 作成者の先生・学校管理者 (自校) と super_admin。生徒本人は
+match /published/{publishedId} {
+allow read: if publishedId == 'answers' && cbtPublishedRead(examId);
+allow create, update: if publishedId == 'answers'
+&& cbtPublishedWrite(examId);
+allow delete: if cbtSubStaff(examId, false);
+}
 match /scores/{studentUid} {
-allow read: if isSuperAdmin() || (!isBlocked() && (cbtStaffOfExam(examId)
-|| (hasRole('student') && myUid() == studentUid
-&& cbtExamExists(examId) && (
-(('status' in cbtExamData(examId))
-&& cbtExamData(examId).status == 'published')
-|| (('publishMode' in cbtExamData(examId))
-&& cbtExamData(examId).publishMode == 'scheduled'
-&& ('publishAt' in cbtExamData(examId))
-&& (cbtExamData(examId).publishAt is timestamp)
-&& cbtExamData(examId).publishAt <= request.time)
-|| (('publishMode' in cbtExamData(examId))
-&& cbtExamData(examId).publishMode == 'immediate'
-&& docData().get('status', '') == 'final')))));
-allow create, update: if isSuperAdmin() || (!isBlocked()
-&& cbtStaffOfExam(examId)
-&& ('status' in cbtExamData(examId))
-&& cbtExamData(examId).status != 'draft'
-&& newKeysOnly(['studentId', 'attemptNo',
-'gradedAt', 'gradedBy', 'status', 'updatedAt', 'score', 'maxScore',
-'perQuestion', 'comments', 'studentName', 'comment', 'feedback',
-'answers'])
-&& ('studentId' in newData())
-&& newData().studentId == studentUid
-&& ('attemptNo' in newData())
-&& (newData().attemptNo is int)
-&& newData().attemptNo >= 1
-&& newData().attemptNo <= 20
-&& ('gradedAt' in newData())
-&& (newData().gradedAt is timestamp)
-&& cbtStrReq(newData(), 'gradedBy', 128)
-&& newData().gradedBy == myUid()
-&& ('status' in newData())
-&& newData().status in ['auto', 'manual_pending', 'final']
-&& optTimestamp(newData(), 'updatedAt')
-&& cbtEncOpt(newData(), 'score', 512)
-&& (newData().status != 'final'
-|| cbtEncReq(newData(), 'score', 512))
-&& cbtEncOpt(newData(), 'maxScore', 512)
-&& cbtEncOpt(newData(), 'perQuestion', 200000)
-&& cbtEncOpt(newData(), 'comments', 200000)
-&& cbtEncOpt(newData(), 'studentName', encCap(200))
-&& cbtEncOpt(newData(), 'comment', encCap(2000))
-&& cbtEncOpt(newData(), 'feedback', encCap(2000))
-&& cbtEncOpt(newData(), 'answers', 200000)
-&& pmUserDocExists(studentUid)
-&& ('schoolId' in userDataOf(studentUid))
-&& (cbtExamData(examId).get('scopeType', '') == 'tenant'
-|| (('schoolId' in cbtExamData(examId))
-&& userDataOf(studentUid).schoolId
-== cbtExamData(examId).schoolId)));
-allow delete: if cbtStaffReadAllowed(examId);
+allow read: if cbtScoreRead(examId, studentUid);
+allow create, update: if cbtScoreWrite(examId, studentUid);
+allow delete: if cbtSubStaff(examId, false);
 }
 }
 
-// 受験記録。文書ID = examId + '_' + studentUid + '_' + attemptNo の
-// 決定的IDで二重開始を防ぐ。
 match /cbtAttempts/{attemptId} {
-// read: 本人の生徒、作成者の先生、学校管理者 (自校)、super_admin。
-// 先生・学校管理者の一覧クエリ (examId == 試験ID) は親試験文書の
-allow read: if isSuperAdmin() || (!isBlocked() && (
-(hasRole('student') && ('studentUid' in docData())
-&& docData().studentUid == myUid())
-|| (('examId' in docData())
-&& cbtStaffOfExam(docData().examId))));
-// create: 生徒本人のみ。試験が open で実施期間内、対象クラスに所属し、
-// 学校・テナントが試験と一致すること。attemptNo は上限内
-allow create: if !isBlocked() && hasRole('student')
-&& cbtAttemptValid(newData())
-&& newData().studentUid == myUid()
-&& attemptId == newData().examId + '_'
-+ myUid() + '_' + string(newData().attemptNo)
-&& cbtExamExists(newData().examId)
-&& ('status' in cbtExamData(newData().examId))
-&& cbtExamData(newData().examId).status == 'open'
-&& ('startsAt' in cbtExamData(newData().examId))
-&& (cbtExamData(newData().examId).startsAt is timestamp)
-&& cbtExamData(newData().examId).startsAt <= request.time
-&& ('endsAt' in cbtExamData(newData().examId))
-&& (cbtExamData(newData().examId).endsAt is timestamp)
-&& request.time <= cbtExamData(newData().examId).endsAt
-&& ('classIds' in cbtExamData(newData().examId))
-&& (cbtExamData(newData().examId).classIds is list)
-&& newData().classId
-in cbtExamData(newData().examId).classIds
-&& amMemberOfClass(newData().classId)
-&& ('tenantId' in cbtExamData(newData().examId))
-&& newData().tenantId
-== cbtExamData(newData().examId).tenantId
-&& myTenantIdMatches(newData().tenantId)
-&& mySchoolIdMatches(newData().schoolId)
-&& (cbtExamData(newData().examId).get('scopeType', '') == 'tenant'
-|| (('schoolId' in cbtExamData(newData().examId))
-&& newData().schoolId
-== cbtExamData(newData().examId).schoolId))
-&& ('maxAttempts' in cbtExamData(newData().examId))
-&& (cbtExamData(newData().examId).maxAttempts is int)
-&& newData().attemptNo
-<= (cbtExamData(newData().examId).maxAttempts == 0
-? 20 : cbtExamData(newData().examId).maxAttempts)
-&& newData().startedAt == request.time
-&& newData().deadlineAt >= newData().startedAt
-&& newData().deadlineAt
-<= cbtExamData(newData().examId).endsAt + duration.value(60, 's')
-&& ('durationMin' in cbtExamData(newData().examId))
-&& (cbtExamData(newData().examId).durationMin is int)
-&& (cbtExamData(newData().examId).durationMin == 0
-|| newData().deadlineAt <= request.time
-+ duration.value(cbtExamData(newData().examId).durationMin, 'm')
-+ duration.value(60, 's'))
-&& ('questionCount' in cbtExamData(newData().examId))
-&& (cbtExamData(newData().examId).questionCount is int)
-&& newData().questionOrder.size()
-== cbtExamData(newData().examId).questionCount
-&& newData().status == 'in_progress'
-&& (!('submittedAt' in newData())
-|| newData().submittedAt == null)
-&& (!('voidedAt' in newData())
-|| newData().voidedAt == null)
-&& (!('voidedBy' in newData())
-|| newData().voidedBy == null
-|| newData().voidedBy == '')
-&& (!('voidReason' in newData())
-|| newData().voidReason == null
-|| newData().voidReason == '');
-// update: 本人は in_progress の間、回答・離脱記録・更新時刻・氏名
-// (再暗号化) と提出遷移 (submitted / expired、submittedAt はサーバー
-allow update: if isSuperAdmin() || (!isBlocked()
-&& cbtAttemptValid(newData())
-&& fieldUnchanged('examId') && fieldUnchanged('tenantId')
-&& fieldUnchanged('schoolId') && fieldUnchanged('classId')
-&& fieldUnchanged('studentUid') && fieldUnchanged('attemptNo')
-&& fieldUnchanged('startedAt')
-&& fieldUnchanged('questionOrder') && fieldUnchanged('choiceOrder')
-&& fieldUnchanged('schemaVersion')
-&& ((hasRole('student')
-&& ('studentUid' in docData())
-&& docData().studentUid == myUid()
-&& ('status' in docData())
-&& docData().status == 'in_progress'
-&& newData().status
-in ['in_progress', 'submitted', 'expired']
-&& ('deadlineAt' in docData())
-&& (docData().deadlineAt is timestamp)
-&& request.time <= docData().deadlineAt + duration.value(60, 's')
-&& newData().diff(docData()).affectedKeys()
-.hasOnly(['answers', 'leaveEvents', 'updatedAt', 'studentName',
-'status', 'submittedAt', 'deadlineAt'])
-// deadlineAt の確定修正は短縮のみ許可 (延長不可)
-&& (fieldUnchanged('deadlineAt')
-|| (('deadlineAt' in newData())
-&& (newData().deadlineAt is timestamp)
-&& newData().deadlineAt <= docData().deadlineAt
-&& ('startedAt' in docData())
-&& newData().deadlineAt >= docData().startedAt))
-&& (newData().status == 'in_progress'
-? (!('submittedAt' in newData())
-|| newData().submittedAt == null)
-: (('submittedAt' in newData())
-&& newData().submittedAt == request.time))
-&& (!('voidedAt' in newData())
-|| newData().voidedAt == null)
-&& (!('voidedBy' in newData())
-|| newData().voidedBy == null
-|| newData().voidedBy == ''))
-|| (('examId' in docData()) && cbtStaffOfExam(docData().examId)
-&& ('status' in docData())
-&& docData().status in ['in_progress', 'submitted', 'expired']
-&& newData().status == 'voided'
-&& newData().diff(docData()).affectedKeys()
-.hasOnly(['status', 'voidedAt', 'voidedBy', 'voidReason', 'updatedAt'])
-&& ('voidedAt' in newData())
-&& (newData().voidedAt is timestamp)
-&& ('voidedBy' in newData())
-&& newData().voidedBy == myUid())));
-// delete: 学校管理者 (自校) と super_admin のみ (後片付け用)。
-allow delete: if isSuperAdmin() || (!isBlocked()
-&& hasRole('school_admin') && ('schoolId' in docData())
-&& mySchoolIdMatches(docData().schoolId));
+allow read: if cbtAttemptRead();
+allow create: if cbtAttemptCreate(attemptId);
+allow update: if cbtAttemptUpdate();
+allow delete: if cbtAttemptDelete();
 }
 
-// 問題バンク。自校の先生・学校管理者のみ読み書き可 (他校・他テナント
-// からは読めない)。削除は作成者の先生・学校管理者のみ。
 match /cbtQuestionBank/{questionId} {
-allow read: if isSuperAdmin() || (!isBlocked()
-&& (roleIn(['teacher', 'school_admin']))
-&& ('schoolId' in docData())
-&& mySchoolIdMatches(docData().schoolId));
-allow create: if isSuperAdmin() || (!isBlocked()
-&& (roleIn(['teacher', 'school_admin']))
-&& cbtBankValid(newData())
-&& newData().createdBy == myUid()
-&& myTenantIdMatches(newData().tenantId)
-&& mySchoolIdMatches(newData().schoolId)
-&& (!('useCount' in newData())
-|| newData().useCount == null
-|| newData().useCount == 0));
-allow update: if isSuperAdmin() || (!isBlocked()
-&& (roleIn(['teacher', 'school_admin']))
-&& ('schoolId' in docData())
-&& mySchoolIdMatches(docData().schoolId)
-&& cbtBankValid(newData())
-&& fieldUnchanged('tenantId') && fieldUnchanged('schoolId')
-&& fieldUnchanged('createdBy') && fieldUnchanged('createdAt')
-// useCount は減らせず、一度に増やせるのは 10 まで (水増し防止)
-&& (fieldUnchanged('useCount')
-|| (('useCount' in docData())
-&& (docData().useCount is int)
-&& ('useCount' in newData())
-&& (newData().useCount is int)
-&& newData().useCount >= docData().useCount
-&& newData().useCount <= docData().useCount + 10)
-|| (( docData().get('useCount', null) == null)
-&& ('useCount' in newData())
-&& (newData().useCount is int)
-&& newData().useCount <= 10)));
-allow delete: if isSuperAdmin() || (!isBlocked() && (
-(hasRole('teacher') && ('createdBy' in docData())
-&& docData().createdBy == myUid()
-&& ('schoolId' in docData())
-&& mySchoolIdMatches(docData().schoolId))
-|| (hasRole('school_admin') && ('schoolId' in docData())
-&& mySchoolIdMatches(docData().schoolId))));
+allow read: if cbtBankRead();
+allow create: if cbtBankCreate();
+allow update: if cbtBankUpdate();
+allow delete: if cbtBankDelete();
 }
 
 // --- GAKU-Talk: Channels & Messages ---
@@ -3969,34 +4069,7 @@ allow delete: if contentDeleteAllowed();
 
 match /auditLogs/{logId} {
 allow read: if isSuperAdmin() || (!isBlocked() && (docAdminScope()));
-// v3.18 (M-8): actorName は自分のプロフィール名と一致必須。所属の組も検証する
-// (tenant_admin は schoolId が自テナントの学校であること、school_admin は
-allow create: if !isBlocked() && (hasUserDoc()
-&& ('actorUid' in newData()) && newData().actorUid == myUid()
-&& ('actorRole' in newData()) && ('role' in userData())
-&& newData().actorRole == userData().role
-&& ('actorName' in newData())
-// v3.23: actorName かプロフィール氏名が暗号文なら一致検証をスキップ
-&& (isEncValue(newData().actorName)
-|| (('name' in userData()) && (isEncValue(userData().name)
-|| newData().actorName == userData().name))
-|| (('displayName' in userData()) && (isEncValue(userData().displayName)
-|| newData().actorName == userData().displayName))
-|| (!('name' in userData()) && !('displayName' in userData()) && newData().actorName == ''))
-&& ('createdAt' in newData()) && newData().createdAt == request.time
-&& newKeysOnly(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'targetName', 'detail', 'schoolId', 'tenantId', 'createdAt'])
-// v3.19: action/detail 等の型・長さ制限 (監査捏造の肥大化防止)
-&& newStrMax('action', 100)
-&& newStrMax('targetType', 100)
-&& newStrMax('targetId', 200)
-&& newStrMax('targetName', 200)
-&& newStrMax('detail', 1000)
-&& newEncMax('actorName', 100)
-&& (isSuperAdmin()
-|| (hasRole('tenant_admin') && newDocTenantIsMine()
-&& (newData().get('schoolId', null) == null
-|| schoolTenantMatches(newData().schoolId, userData().tenantId)))
-|| (hasRole('school_admin') && newDocSchoolIsMine() && newDocTenantIsMine())));
+allow create: if auditCreate();
 allow update: if false;
 allow delete: if isSuperAdmin();
 }

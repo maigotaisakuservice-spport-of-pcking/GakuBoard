@@ -575,7 +575,14 @@ function readLocal(key) {
         var raw = localStorage.getItem(key);
         if (!raw) return null;
         var v = JSON.parse(raw);
-        return (v && typeof v === 'object') ? v : null;
+        if (!v || typeof v !== 'object') return null;
+        // 下書き・回答の端末保存は7日で失効させる (共有端末対策)
+        if (typeof v.savedAt === 'number'
+            && Date.now() - v.savedAt > 7 * 24 * 3600 * 1000) {
+            localStorage.removeItem(key);
+            return null;
+        }
+        return v;
     } catch (e) { return null; }
 }
 function writeLocal(key, value) {
@@ -2302,6 +2309,9 @@ function renderAnalysis() {
 function csvCell(v) {
     if (typeof window.gbCsvCell === 'function') return window.gbCsvCell(v);
     var s = (v === null || v === undefined) ? '' : String(v);
+    // 数式インジェクション対策 (escape.js 未読込時のフォールバック)
+    if (/^\s*[=+\-@|%\t\r]/.test(s)
+        && !/^[+-]?(\d+\.?\d*|\.\d+)$/.test(s.trim())) s = "'" + s;
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 
