@@ -290,8 +290,12 @@
     // ---------------------------------------------------------------
     var keys = {};
     var cacheUid = null;      // 鍵キャッシュの所有者 uid
-    var cacheExp = 0;         // 鍵キャッシュの期限 (ms epoch)
-    var KEY_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // MFA トークン期限以下
+    var cacheExp = 0;         // 鍵キャッシュの期限 (ms epoch)。最終取得 + TTL
+    var cacheFetchedAt = 0;   // GAS から最後に鍵を取得した時刻 (ms epoch)
+    // キャッシュ鍵の有効期間: 最終取得から12時間 (MFA トークン期限以下)。
+    // GAS 障害時はこの期間内だけキャッシュ鍵で継続し、期限切れは遮断する。
+    // 期間を延ばすのは GAS からの再取得成功時だけ (bindUser では延ばさない)。
+    var KEY_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
     var currentTenantId = null;
     var noKeyTenants = {};
 
@@ -308,6 +312,8 @@
             }
             cacheUid = obj.uid;
             cacheExp = obj.exp;
+            cacheFetchedAt = (typeof obj.fetchedAt === 'number' && obj.fetchedAt > 0)
+                ? obj.fetchedAt : Math.max(0, obj.exp - KEY_CACHE_TTL_MS);
             Object.keys(obj.keys).forEach(function (tid) {
                 var k = b64decode(obj.keys[tid]);
                 if (k.length === 32) keys[tid] = k;
@@ -317,7 +323,7 @@
     function saveCache() {
         try {
             if (!cacheUid) return;
-            var obj = { uid: cacheUid, exp: cacheExp, keys: {} };
+            var obj = { uid: cacheUid, exp: cacheExp, fetchedAt: cacheFetchedAt, keys: {} };
             Object.keys(keys).forEach(function (tid) { obj.keys[tid] = b64encode(keys[tid]); });
             sessionStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
         } catch (e) { /* ignore */ }
@@ -357,7 +363,8 @@
         if (cacheUid && cacheUid !== uid) clearKeys();
         if (cacheExp && cacheExp <= Date.now()) clearKeys();
         cacheUid = uid;
-        if (!cacheExp || cacheExp <= Date.now()) cacheExp = Date.now() + KEY_CACHE_TTL_MS;
+        // 期限はここでは延ばさない。延ばすのは GAS からの取得成功時
+        // (setKey) だけにし、「最終取得から TTL」を守る。
         persistCurrentTenant();
     }
     function cacheValidFor(uid) {
@@ -392,7 +399,20 @@
         if (k.length !== 32) throw new Error('field-crypto: invalid key length');
         keys[tenantId] = k;
         delete noKeyTenants[tenantId];
+        // 取得成功の時刻を起点に期限を更新する (GAS 障害時の継続判定用)。
+        cacheFetchedAt = Date.now();
+        cacheExp = cacheFetchedAt + KEY_CACHE_TTL_MS;
         saveCache();
+    }
+
+    // GAS に届かない・拒否された場合のキャッシュ継続可否。
+    // 所有者が一致し、最終取得から TTL 内で、対象テナントの鍵がある
+    // 場合だけ true。別ユーザー・期限切れ・鍵なしは従来どおり遮断する。
+    function cacheUsableFor(user, tenantId) {
+        var uid = user && user.uid;
+        if (!uid || !cacheValidFor(uid)) return false;
+        if (tenantId) return !!keys[tenantId];
+        return !!(currentTenantId && keys[currentTenantId]);
     }
 
     // GAS 呼び出し共通: 応答が返らない場合に Promise が永久に解決せず
@@ -451,10 +471,22 @@
             }
             lastKeyError = (data && (data.reason || data.detail)) || 'unknown';
             console.warn('FieldCrypto getKey failed:', lastKeyError);
+            // GAS 障害・一時拒否でも、所有者一致かつ最終取得から TTL 内の
+            // キャッシュ鍵があれば継続する (期限切れ・別ユーザーは遮断)。
+            // GAS が明示した noKey / tenant-mismatch では継続しない
+            // (上の分岐で return 済み)。
+            if (cacheUsableFor(user, tenantId)) {
+                lastKeyError = 'gas-unreachable-using-cache';
+                return true;
+            }
             return false;
         }).catch(function (e) {
             lastKeyError = String(e && e.message || e);
             console.warn('FieldCrypto getKey error:', lastKeyError);
+            if (cacheUsableFor(user, tenantId)) {
+                lastKeyError = 'gas-unreachable-using-cache';
+                return true;
+            }
             return false;
         });
     }
@@ -465,8 +497,9 @@
     var allKeysPromise = null;
     var allKeysUid = null;
     var allKeysPending = false;
-    function ensureAllKeys(user) {
+    function ensureAllKeys(user, opts) {
         if (user && user.uid) bindUser(user.uid);
+        if (opts && opts.force && !allKeysPending) allKeysPromise = null;
         // 解決済み Promise の使い回しは、鍵がまだ有効に保持されている
         // 場合だけにする (期限切れ・消去後に「取得済み」と誤認しない)
         if (allKeysPromise && allKeysUid === (user && user.uid)
@@ -488,6 +521,14 @@
                 lastKeyError = (data && (data.reason || data.detail)) || 'unknown';
                 console.warn('FieldCrypto getAllKeys failed:', lastKeyError);
                 allKeysPromise = null; // MFA 通過後などに再試行できるようにする
+                // GAS 障害時: 所有者一致かつ TTL 内のキャッシュ鍵があれば
+                // 継続する (degraded。未発行テナントの有無は不明のため
+                // missing は空で返し、発行UI側は再確認を促す)。
+                if (cacheValidFor(user && user.uid) && Object.keys(keys).length) {
+                    lastKeyError = 'gas-unreachable-using-cache';
+                    return { ok: true, degraded: true, count: Object.keys(keys).length,
+                        newly: 0, missing: [], corrupt: [] };
+                }
                 return { ok: false, count: 0, newly: 0, missing: [], corrupt: [] };
             }
             var newly = 0;
@@ -502,6 +543,11 @@
             lastKeyError = String(e && e.message || e);
             console.warn('FieldCrypto getAllKeys error:', lastKeyError);
             allKeysPromise = null;
+            if (cacheValidFor(user && user.uid) && Object.keys(keys).length) {
+                lastKeyError = 'gas-unreachable-using-cache';
+                return { ok: true, degraded: true, count: Object.keys(keys).length,
+                    newly: 0, missing: [], corrupt: [] };
+            }
             return { ok: false, count: 0, newly: 0, missing: [], corrupt: [] };
         });
         return allKeysPromise;
@@ -523,6 +569,7 @@
         keys = {};
         cacheUid = null;
         cacheExp = 0;
+        cacheFetchedAt = 0;
         allKeysPromise = null;
         allKeysUid = null;
         allKeysPending = false;
@@ -735,6 +782,20 @@
             return Object.keys(keys).length > 0;
         },
         cacheOwnerUid: function () { return cacheUid; },
+        // 鍵キャッシュの状態 (発行UI・障害時の案内表示用)。鍵自体は含めない。
+        KEY_CACHE_TTL_MS: KEY_CACHE_TTL_MS,
+        cacheStatus: function (uid) {
+            expireCacheIfNeeded();
+            return {
+                ownerUid: cacheUid,
+                ownerMatches: !!uid && cacheUid === uid,
+                fetchedAt: cacheFetchedAt || null,
+                expiresAt: cacheExp || null,
+                remainingMs: cacheExp ? Math.max(0, cacheExp - Date.now()) : 0,
+                tenantIds: Object.keys(keys),
+                usable: !!uid && cacheValidFor(uid) && Object.keys(keys).length > 0
+            };
+        },
         encryptLocalDraft: encryptLocalDraft,
         decryptLocalDraft: decryptLocalDraft,
         lastKeyError: function () { return lastKeyError; },

@@ -1,5 +1,9 @@
 // 監査ログ閲覧ページ (第3波-b)
 // 管理操作の記録 (auditLogs) を、自分の管理範囲分だけ期間を絞って表示する。
+// 記録側は js/admin-utils.js の gbAudit / gbAuditStrict と
+// js/cbt-api.js の audit、js/quiz.js の qzAuditDuplicate で、
+// v3.33 から auditCounters 増分と同一トランザクションで書く
+// (大量投入レート制限)。このページは閲覧専用で書込みはしない。
 // ページを開いただけでは読まず、「表示する」を押したときに範囲内の分だけ読む。
 // 購読・定期取得はしない。
 
@@ -43,7 +47,36 @@ const AUDIT_ACTION_LABELS = {
     cbt_results_publish: 'GakuCabinet結果の公開',
     cbt_exam_delete: 'GakuCabinet試験の削除',
     cbt_attempt_void: 'GakuCabinet受験の無効化',
-    cbt_regrade: 'GakuCabinet再採点'
+    cbt_regrade: 'GakuCabinet再採点',
+    // v3.33 棚卸しで不足していた既存 action のラベルを追加
+    // (ルールの許可リストと一致させる。表示のみで記録側は不変)
+    announcement_send: 'お知らせの送信',
+    emergency_announcement_delete: '緊急連絡の削除',
+    survey_create: 'アンケートの作成',
+    user_create: 'ユーザーの作成',
+    teacher_class_add: '先生の担当クラス追加',
+    portal_link_create: 'ポータルリンクの作成',
+    portal_link_delete: 'ポータルリンクの削除',
+    alert_handling_change: '要対応記録の対応状況変更',
+    alert_handler_assign: '要対応記録の担当設定',
+    alert_note_update: '要対応記録のメモ更新',
+    club_create: '部活動・グループの作成',
+    club_member_add: '部活動・グループのメンバー追加',
+    club_member_remove: '部活動・グループのメンバー除名',
+    gakutalk_setting_change: 'GAKU-Talk設定の変更',
+    daily_record_setting_change: '健康観察設定の変更',
+    data_export: 'データのエクスポート',
+    support_ticket_create: 'サポートチケットの作成',
+    support_ticket_status_change: 'サポートチケットの状態変更',
+    support_ticket_delete: 'サポートチケットの削除',
+    incident_delete: '緊急ロックアウト案件の削除',
+    lockout_judge: '緊急ロックアウトの判断',
+    lockout_direct: '緊急ロックアウトの直接実行',
+    cbt_exam_duplicate: 'GakuCabinet試験の複製',
+    cbt_exam_migrate: 'GakuCabinet旧形式試験の移行',
+    quiz_duplicate: '小テストの複製',
+    quiz_duplicate_to_cbt: '小テストのGakuCabinetへの複製',
+    tenant_key_issue: '暗号化鍵の発行'
 };
 
 const AUDIT_ROLE_LABELS = {

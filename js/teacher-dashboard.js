@@ -129,6 +129,7 @@ let todayAnnounceClassId = null;  // お知らせサマリを取得済みのク�
 let todayLastUpdatedAt = null;    // 「今日やること」の最終取得時刻 (ms)。要対応行とカード見出しに表示
 let todayCbtClassId = null;       // CBTサマリを取得済みのクラス (二重取得防止)
 let cbtAvailabilityPromise = null; // CbtApi.getAvailability の結果キャッシュ (学校単位の判定なのでクラス切替では読み直さない)
+let cbtAvailabilityError = false;  // 有効判定自体の失敗 (契約OFFと区別して件数行に理由を出す)
 
 // classes 文書の schedule フィールドから「今日の時間割」を取り出す。
 // 形式は第2波で正式に決めるため、ここでは寛容に解釈する:
@@ -289,14 +290,28 @@ function renderTodayCard() {
             shown++;
         }
     }
-    // CBT の採点待ち等 (対応が必要な件数がある時だけ最小1行。0件では出さない)
-    if (st.cbt && !st.cbt.skip && !st.cbt.error && st.cbt.count > 0) {
+    // CBT の採点待ち等 (対応が必要な件数がある時だけ最小1行。0件では出さない。
+    // 取得失敗時は静かに消さず理由・再試行・導線を明示する)
+    if (st.cbt && !st.cbt.skip && st.cbt.error) {
+        rowsEl.appendChild(buildTodayRow('fa-pen-to-square', {
+            text: 'GakuCabinetの対応件数を読み込めませんでした', error: true,
+            subText: (st.cbt.indexBuilding
+                ? 'インデックス作成中のため件数を表示できません。'
+                : '通信環境を確認してください。')
+                + 'タップするとGakuCabinetを開いて直接確認できます',
+            onRetry: () => loadTodayCbt(true),
+            onClick: () => { window.open('cbt/', '_blank', 'noopener'); }
+        }));
+        shown++;
+    } else if (st.cbt && !st.cbt.skip && st.cbt.count > 0) {
         const isGrading = /grad|採点/.test(String(st.cbt.kind || ''));
+        const countLabel = (st.cbt.truncated ? '少なくとも ' : '') + st.cbt.count;
         rowsEl.appendChild(buildTodayRow('fa-pen-to-square', {
             text: isGrading
-                ? 'GakuCabinetの採点待ちが ' + st.cbt.count + ' 件あります'
-                : 'GakuCabinetで対応が必要な試験が ' + st.cbt.count + ' 件あります',
-            subText: st.cbt.items.join('、') + (st.cbt.more ? ' ほか' : ''),
+                ? 'GakuCabinetの採点待ちが ' + countLabel + ' 件あります'
+                : 'GakuCabinetで対応が必要な試験が ' + countLabel + ' 件あります',
+            subText: (st.cbt.approximate ? 'インデックス作成中のため概数表示です。' : '')
+                + st.cbt.items.join('、') + (st.cbt.more ? ' ほか' : ''),
             onClick: () => { window.open('cbt/', '_blank', 'noopener'); }
         }));
         shown++;
@@ -498,7 +513,7 @@ async function checkCbtAvailability(force) {
         setCbtNavVisible(false);
         return false;
     }
-    if (force) cbtAvailabilityPromise = null;
+    if (force) { cbtAvailabilityPromise = null; cbtAvailabilityError = false; }
     if (!cbtAvailabilityPromise) {
         const profile = cbtProfile();
         cbtAvailabilityPromise = (async () => {
@@ -508,6 +523,7 @@ async function checkCbtAvailability(force) {
                 return !!(a && (a.available === true || a.enabled === true));
             } catch (e) {
                 console.warn('CBT availability check failed:', e);
+                cbtAvailabilityError = true;
                 return false;
             }
         })();
@@ -518,7 +534,8 @@ async function checkCbtAvailability(force) {
 }
 
 // CBTサマリ (採点待ち等): availability が ON の時だけ getTodaySummary を呼ぶ。
-// 失敗しても行を出さないだけで、既存の今日やることはそのまま表示する。
+// 契約/利用 OFF の時だけ行を出さない。取得失敗時はエラー行を出す。
+// インデックス構築中は CbtApi 側の概数フォールバックを表示する。
 async function loadTodayCbt(force) {
     if (!currentUser || !currentProfile) { todayState.cbt = { skip: true }; renderTodayCard(); return; }
     if (!force && todayCbtClassId === currentClassId && todayState.cbt && !todayState.cbt.error) return;
@@ -528,7 +545,7 @@ async function loadTodayCbt(force) {
         const available = await checkCbtAvailability(force);
         if (classId !== currentClassId) return;
         if (!available || typeof CbtApi.getTodaySummary !== 'function') {
-            todayState.cbt = { skip: true };
+            todayState.cbt = cbtAvailabilityError ? { error: true } : { skip: true };
             renderTodayCard();
             return;
         }
@@ -549,12 +566,19 @@ async function loadTodayCbt(force) {
             count: count,
             kind: (summary && summary.kind) || ((summary && summary.gradingPendingCount > 0) ? 'grading' : ''),
             items: items.slice(0, 2).map(it => (typeof it === 'string' ? it : (it && it.title)) || '(タイトルなし)'),
-            more: count > 2
+            more: count > 2,
+            approximate: !!(summary && summary.approximate),
+            truncated: !!(summary && summary.truncated),
+            indexBuilding: !!(summary && summary.indexBuilding)
         };
     } catch (e) {
         console.warn('CBT today summary failed:', e);
         if (classId !== currentClassId) return;
-        todayState.cbt = { skip: true };
+        todayState.cbt = {
+            error: true,
+            indexBuilding: !!(e && (String(e.code || '').indexOf('failed-precondition') !== -1
+                || /requires an index|FAILED_PRECONDITION/i.test(String(e.message || e))))
+        };
     }
     renderTodayCard();
 }

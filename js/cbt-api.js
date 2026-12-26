@@ -21,8 +21,11 @@
 // することをルールで証明する (最大60クラス)。先生は担当集合
 // との差分で全検証されるためチャンク不要。scopeChunkIds /
 // チャンク文書はIDのみで個人情報を含まないため暗号化対象外。
-// 作成回数は cbtCounters で制限する (試験20・バンク100・
-// チャンク60件/24時間、文書IDは uid.seq.gen)。
+// 作成回数は cbtCounters で制限する (v3.33 ロール別・24時間窓:
+// 試験 先生40/管理者100、バンク 先生200/学校管理者500、
+// チャンク 管理者300。文書IDは uid.seq.gen)。監査ログも
+// auditCounters 増分と同一トランザクションで書く (v3.33、
+// 6時間窓で先生600・学校管理者3000・テナント/スーパー6000)。
 //
 // profile の形: users/{uid} の data() に uid を付けたもの
 //   { uid, role, name, tenantId, schoolId, classId, classIds, affiliations }
@@ -54,10 +57,11 @@
         myAttempts: 100,
         // 名簿は1クラス60人まで (分析の取得上限を抑える)。
         rosterPerClass: 60,
-        // v3.32 M7 作成回数上限 (24時間窓、ルール側カウンタと一致)。
-        createExamsPerDay: 20,
-        createBankPerDay: 100,
-        createChunksPerDay: 60,
+        // v3.33 作成回数上限の代表値 (24時間窓・ロール別。実際の
+        // 上限は RATE_FIELDS の caps がルール側カウンタと一致する)。
+        createExamsPerDay: 40,
+        createBankPerDay: 200,
+        createChunksPerDay: 300,
         questions: 100,
         choicesMin: 2,
         choicesMax: 8,
@@ -375,12 +379,78 @@
     // ---------------------------------------------------------------
     // 監査ログ (H3): 先生の CBT 重要操作もルールで許可される。
     // 記録失敗を握り潰さずエラーとして伝える (fail-closed)。
+    // v3.33: 本体 gbAudit と同じ仕組みに統一する。auditCounters
+    // を監査文書と同一トランザクションで増分し、文書IDを
+    // uid.seq.gen 形式にする。ルールが6時間窓・ロール別上限
+    // (先生600・学校管理者3000・テナント/スーパー管理者6000)
+    // を強制するため、単独 add やバッチでも迂回できない。
+    // super_admin も対象外にしない。
     // ---------------------------------------------------------------
+    var AUDIT_WINDOW_MS = 6 * 3600e3;
+    var AUDIT_CAPS = { teacher: 600, school_admin: 3000, tenant_admin: 6000, super_admin: 6000 };
+    var auditCounterEnsuredUid = null;
+    var auditQueue = Promise.resolve();
+
+    function ensureAuditCounter(uid) {
+        if (auditCounterEnsuredUid === uid) return Promise.resolve();
+        var ref = db.collection('auditCounters').doc(uid);
+        return ref.get().then(function (snap) {
+            if (snap.exists) { auditCounterEnsuredUid = uid; return undefined; }
+            return ref.set({
+                count: 0, gen: 0, windowStart: serverTs(), updatedAt: serverTs()
+            }).then(function () { auditCounterEnsuredUid = uid; }, function () {
+                // 同時作成の競合なら既に存在する。トランザクション
+                // 側で読めなければそちらで失敗として伝える。
+                auditCounterEnsuredUid = uid;
+            });
+        });
+    }
+
+    function auditWrite(profile, data) {
+        var uid = uidOf(profile);
+        return ensureAuditCounter(uid).then(function () {
+            var counterRef = db.collection('auditCounters').doc(uid);
+            var cap = AUDIT_CAPS[profile && profile.role] || 600;
+            return db.runTransaction(function (tx) {
+                return tx.get(counterRef).then(function (snap) {
+                    if (!snap.exists) {
+                        throw new Error('監査ログ用カウンタを初期化できませんでした。再試行してください。');
+                    }
+                    var counter = snap.data() || {};
+                    var winMs = tsMs(counter.windowStart);
+                    // 端末時計が進んでいる場合に窓リセットを早取り
+                    // しないよう30秒の余裕を見る。
+                    var expired = winMs === null
+                        || winMs <= Date.now() - AUDIT_WINDOW_MS - 30000;
+                    var seq = expired ? 1 : (counter.count || 0) + 1;
+                    var gen = expired ? (counter.gen || 0) + 1 : (counter.gen || 0);
+                    if (seq > cap) {
+                        throw new Error('監査ログの記録上限（6時間で' + cap
+                            + '件）に達しています。時間をおいてから再試行してください。');
+                    }
+                    var ref = db.collection('auditLogs').doc(uid + '.' + seq + '.' + gen);
+                    return tx.get(ref).then(function (existing) {
+                        if (existing.exists) {
+                            throw new Error('監査ログの記録が競合しました。再試行してください。');
+                        }
+                        tx.update(counterRef, {
+                            count: seq,
+                            gen: gen,
+                            windowStart: expired ? serverTs() : counter.windowStart,
+                            updatedAt: serverTs()
+                        });
+                        tx.set(ref, data);
+                    });
+                });
+            });
+        });
+    }
+
     function audit(profile, action, targetType, targetId, targetName, detail, scope) {
-        if (typeof db === 'undefined') {
+        if (typeof db === 'undefined' || !uidOf(profile)) {
             return Promise.reject(new Error('監査ログを記録できませんでした。'));
         }
-        return db.collection('auditLogs').add({
+        var data = {
             actorUid: uidOf(profile) || '',
             actorName: (profile && (profile.name || profile.displayName)) || '',
             actorRole: (profile && profile.role) || '',
@@ -392,7 +462,13 @@
             schoolId: (scope && scope.schoolId) || (profile && profile.schoolId) || null,
             tenantId: (scope && scope.tenantId) || (profile && profile.tenantId) || null,
             createdAt: serverTs()
-        }).then(function () { return undefined; }, function (e) {
+        };
+        // 同一ページ内の監査書込みは直列化し、カウンタ文書への
+        // トランザクション競合を避ける。
+        var run = auditQueue.then(function () { return auditWrite(profile, data); },
+            function () { return auditWrite(profile, data); });
+        auditQueue = run.then(function () {}, function () {});
+        return run.then(function () { return undefined; }, function (e) {
             throw new Error('監査ログの記録に失敗しました。操作が完了している'
                 + '可能性があります。画面を再読み込みして状態を確認してください。'
                 + '（' + ((e && e.message) || e) + '）');
@@ -662,6 +738,104 @@
         });
     }
 
+    // 複合インデックス構築中 (FAILED_PRECONDITION) かどうか。
+    // 新しい count クエリ用インデックスが構築中の間、件数が
+    // 静かに消えないよう下のフォールバックへ落とす判定に使う。
+    function isIndexBuildingError(e) {
+        if (!e) return false;
+        var code = String(e.code || '');
+        var msg = String(e.message || e);
+        return code.indexOf('failed-precondition') !== -1
+            || /requires an index|index.*(building|not ready)|FAILED_PRECONDITION/i.test(msg);
+    }
+
+    // v3.33 インデックス構築中の生徒件数フォールバック。
+    // count 集計クエリ (startsAt/endsAt 付き複合インデックスが
+    // 必要) が使えない間、既に構築済みの証明可能クエリ形
+    // (listExams と同形: classIds + status in + tenantId +
+    // publishedAnswers/Explanations/questions == null) で
+    // 最大100件/クラスだけ取得し、開始・終了・提出済みを
+    // クライアント側で除いて概数を返す。取得上限に達したら
+    // truncated=true で「少なくとも N 件」と表示できる形にする。
+    // 受験記録は studentUid 単独条件 (複合インデックス不要)。
+    function studentCountFallback(profile, aff, classIds, maxItems, out) {
+        var now = Date.now();
+        var examPs = classIds.map(function (classId) {
+            return db.collection('cbtExams')
+                .where('classIds', 'array-contains', classId)
+                .where('status', 'in', ['open', 'closed', 'published'])
+                .where('tenantId', '==', aff.tenantId)
+                .where('publishedAnswers', '==', null)
+                .where('publishedExplanations', '==', null)
+                .where('questions', '==', null)
+                .limit(100).get();
+        });
+        var attemptsP = db.collection('cbtAttempts')
+            .where('studentUid', '==', uidOf(profile))
+            .limit(LIMITS.myAttempts).get();
+        return Promise.all([Promise.all(examPs), attemptsP]).then(function (res) {
+            var doneIds = {};
+            var inProgress = 0;
+            res[1].forEach(function (d) {
+                var a = d.data() || {};
+                if (a.status === 'submitted' || a.status === 'expired') {
+                    if (a.examId) doneIds[a.examId] = true;
+                } else if (a.status === 'in_progress') {
+                    inProgress++;
+                }
+            });
+            var byId = {};
+            var truncated = res[1].size >= LIMITS.myAttempts;
+            res[0].forEach(function (snap) {
+                if (snap.size >= 100) truncated = true;
+                snap.forEach(function (d) { byId[d.id] = snapToObj(d); });
+            });
+            var available = Object.keys(byId).map(function (id) { return byId[id]; })
+                .filter(function (e) {
+                    if (e.status !== 'open' || doneIds[e.id]) return false;
+                    var starts = tsMs(e.startsAt);
+                    var ends = tsMs(e.endsAt);
+                    if (starts !== null && now < starts) return false;
+                    if (ends !== null && now > ends) return false;
+                    return true;
+                });
+            available.sort(function (a, b) {
+                return (tsMs(b.startsAt) || 0) - (tsMs(a.startsAt) || 0);
+            });
+            out.openCount = available.length;
+            out.inProgressCount = inProgress;
+            out.availableCount = available.length;
+            out.count = available.length;
+            out.items = available.slice(0, maxItems).map(function (e) {
+                return { id: e.id, title: e.title || '' };
+            });
+            out.approximate = true;
+            out.indexBuilding = true;
+            out.truncated = truncated;
+            return out;
+        });
+    }
+
+    // 先生・管理者側も count 用インデックス構築中は一覧取得
+    // (既存の証明可能クエリ形・最大100件) から概数を返す。
+    function staffCountFallback(profile, maxItems, out) {
+        return listExams(profile).then(function (exams) {
+            var closed = exams.filter(function (e) { return e.status === 'closed'; });
+            out.gradingPendingCount = closed.length;
+            out.draftCount = exams.filter(function (e) { return e.status === 'draft'; }).length;
+            out.openCount = exams.filter(function (e) { return e.status === 'open'; }).length;
+            out.count = out.gradingPendingCount;
+            out.kind = out.gradingPendingCount > 0 ? 'grading' : '';
+            out.items = closed.slice(0, maxItems).map(function (e) {
+                return { id: e.id, title: e.title || '' };
+            });
+            out.approximate = true;
+            out.indexBuilding = true;
+            out.truncated = exams.length >= LIMITS.examsTeacher;
+            return out;
+        });
+    }
+
     // ダッシュボード件数用: 試験文書を最大100件取得せず、count 集計と
     // 先頭 maxItems 件のタイトルだけを返す。
     // 生徒: count = 今受験できる未受験の試験数 (開始済み・未終了・未提出)。
@@ -776,6 +950,14 @@
                                 return out;
                             });
                         });
+                    }).catch(function (e) {
+                        // インデックス構築中は概数フォールバックへ。
+                        // それ以外の失敗はそのまま伝え、ダッシュ
+                        // ボード側で理由と再試行を明示させる。
+                        if (isIndexBuildingError(e)) {
+                            return studentCountFallback(profile, aff, classIds, maxItems, out);
+                        }
+                        throw e;
                     });
             }
             // 先生・管理者: listExams と同じ証明可能なクエリ形に status を足す。
@@ -820,6 +1002,11 @@
                         });
                         return out;
                     });
+            }).catch(function (e) {
+                if (isIndexBuildingError(e)) {
+                    return staffCountFallback(profile, maxItems, out);
+                }
+                throw e;
             });
         });
     }
@@ -1017,18 +1204,30 @@
     }
 
     // ---------------------------------------------------------------
-    // 作成回数カウンタ (v3.32 M7 課金DoS対策)
+    // 作成回数カウンタ (v3.32 M7 課金DoS対策、v3.33 ロール別)
     // cbtCounters/{uid} を作成文書と同一トランザクションで増分し、
     // 文書IDを uid.seq.gen 形式にする。ルールが seq/gen の一致と
-    // 24時間窓の上限 (試験20・バンク100・チャンク60) を強制する
-    // ため、APIを迂回した直接書込みでも上限を超えられない。
+    // 24時間窓のロール別上限を強制するため、APIを迂回した直接
+    // 書込みでも上限を超えられない。正規の大量複製 (先生の試験
+    // 複製・バンク一括登録) と管理者の学年/学校/テナント全体
+    // 配信の連続作成が止まらないよう、旧一律上限 (試験20・
+    // バンク100・チャンク60) から引き上げた。1アカウント当たり
+    // の作成量は引き続き有界で、DoS 対策の実効性は維持する。
     // super_admin は対象外 (ランダムIDで作成)。
     // ---------------------------------------------------------------
     var RATE_FIELDS = {
-        exam: { count: 'examCount', gen: 'examGen', win: 'examWindowStart', cap: 20, label: '試験' },
-        bank: { count: 'bankCount', gen: 'bankGen', win: 'bankWindowStart', cap: 100, label: '問題バンク' },
-        chunk: { count: 'chunkCount', gen: 'chunkGen', win: 'chunkWindowStart', cap: 60, label: '配信範囲チャンク' }
+        exam: { count: 'examCount', gen: 'examGen', win: 'examWindowStart', label: '試験',
+            caps: { teacher: 40, school_admin: 100, tenant_admin: 100 } },
+        bank: { count: 'bankCount', gen: 'bankGen', win: 'bankWindowStart', label: '問題バンク',
+            caps: { teacher: 200, school_admin: 500, tenant_admin: 500 } },
+        chunk: { count: 'chunkCount', gen: 'chunkGen', win: 'chunkWindowStart', label: '配信範囲チャンク',
+            caps: { teacher: 300, school_admin: 300, tenant_admin: 300 } }
     };
+
+    function rateCap(profile, kind) {
+        var caps = RATE_FIELDS[kind].caps;
+        return caps[profile && profile.role] || caps.teacher;
+    }
 
     function ensureCounter(profile) {
         if (!profile || profile.role === 'super_admin') return Promise.resolve(null);
@@ -1049,15 +1248,16 @@
         });
     }
 
-    function nextRate(counter, kind) {
+    function nextRate(counter, kind, profile) {
         var f = RATE_FIELDS[kind];
+        var cap = rateCap(profile, kind);
         var winMs = tsMs(counter[f.win]);
         if (winMs === null || winMs <= Date.now() - 86400e3) {
             return { seq: 1, gen: (counter[f.gen] || 0) + 1, expired: true };
         }
         var seq = (counter[f.count] || 0) + 1;
-        if (seq > f.cap) {
-            throw new Error(f.label + 'の作成上限（24時間で' + f.cap
+        if (seq > cap) {
+            throw new Error(f.label + 'の作成上限（24時間で' + cap
                 + '件）に達しています。時間をおいてから再試行してください。');
         }
         return { seq: seq, gen: counter[f.gen] || 0, expired: false };
@@ -1078,7 +1278,7 @@
                 return tx.get(counterRef).then(function (snap) {
                     if (!snap.exists) throw new Error('作成回数カウンタを初期化できませんでした。再試行してください。');
                     var counter = snap.data() || {};
-                    var next = nextRate(counter, kind);
+                    var next = nextRate(counter, kind, profile);
                     var id = uid + '.' + next.seq + '.' + next.gen;
                     var ref = db.collection(collectionName).doc(id);
                     return tx.get(ref).then(function (existing) {
@@ -2171,6 +2371,15 @@
             if (!fresh) throw new Error('試験が見つかりませんでした。');
             var list = Array.isArray(scoresArray) ? scoresArray : [];
             validateScores(fresh, list, res[1]);
+            // 採点検証サーバー (gas/cbt-scoring) 切替: 未設定時は fallback で
+            // 従来どおり、required 時は検証失敗で保存を止める。
+            var verifyPromise = (typeof CbtScoringVerify !== 'undefined'
+                && CbtScoringVerify.verifyScores)
+                ? CbtScoringVerify.verifyScores(fresh, list).then(function (v) {
+                    list = CbtScoringVerify.attachTokens(list, v);
+                })
+                : Promise.resolve();
+            return verifyPromise.then(function () {
             var chain = Promise.resolve();
             for (var i = 0; i < list.length; i += 400) {
                 (function (chunk) {
@@ -2191,7 +2400,9 @@
                                     maxScore: (typeof s.maxScore === 'number') ? round2(s.maxScore) : (fresh.totalPoints || 0),
                                     perQuestion: (s.perQuestion && typeof s.perQuestion === 'object') ? s.perQuestion : {},
                                     comments: (s.comments && typeof s.comments === 'object') ? s.comments : {},
-                                    studentName: s.studentName || ''
+                                    studentName: s.studentName || '',
+                                    verifyToken: s.verifyToken || null,
+                                    verifyExp: (typeof s.verifyExp === 'number') ? s.verifyExp : null
                                 });
                         });
                         return batch.commit();
@@ -2220,6 +2431,7 @@
                         '再採点 (' + list.length + '件)').then(afterAudit);
                 }
                 return afterAudit();
+            });
             });
         });
     }

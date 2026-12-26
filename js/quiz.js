@@ -785,9 +785,14 @@ function qzOpenEditor(prefill) {
 
 // 複製操作の監査記録 (正解データの読み取りを伴うため)。
 // 記録に失敗したら呼び出し側で明示し、黙って成功扱いにしない。
+// v3.33: 本体 gbAudit / CBT と同じ仕組みに統一する。
+// auditCounters を監査文書と同一トランザクションで増分し、
+// 文書IDを uid.seq.gen 形式にする (ルールが6時間窓・ロール別
+// 上限を強制。単独 add では作成できない)。quiz.html は
+// admin-utils.js / cbt-api.js を読まないためここに実装する。
 async function qzAuditDuplicate(action, targetId, targetName, detail, quiz) {
     const cls = quiz ? qzClasses.find(c => c.id === quiz.classId) : null;
-    await db.collection('auditLogs').add({
+    const data = {
         actorUid: qzUser.uid,
         actorName: qzProfile.name || qzProfile.displayName || '',
         actorRole: qzProfile.role || '',
@@ -799,6 +804,44 @@ async function qzAuditDuplicate(action, targetId, targetName, detail, quiz) {
         schoolId: (quiz && quiz.schoolId) || (cls && cls.schoolId) || qzProfile.schoolId || null,
         tenantId: (quiz && quiz.tenantId) || (cls && cls.tenantId) || qzProfile.tenantId || null,
         createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    };
+    const caps = { teacher: 600, school_admin: 3000, tenant_admin: 6000, super_admin: 6000 };
+    const cap = caps[qzProfile.role] || 600;
+    const counterRef = db.collection('auditCounters').doc(qzUser.uid);
+    const counterSnap = await counterRef.get();
+    if (!counterSnap.exists) {
+        try {
+            await counterRef.set({
+                count: 0, gen: 0,
+                windowStart: firebase.firestore.FieldValue.serverTimestamp(),
+                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+        } catch (e) { /* 同時作成の競合なら既に存在する */ }
+    }
+    await db.runTransaction(async tx => {
+        const snap = await tx.get(counterRef);
+        if (!snap.exists) throw new Error('監査ログ用カウンタを初期化できませんでした。再試行してください。');
+        const counter = snap.data() || {};
+        const winMs = counter.windowStart && typeof counter.windowStart.toMillis === 'function'
+            ? counter.windowStart.toMillis() : null;
+        const expired = winMs === null || winMs <= Date.now() - 6 * 3600e3 - 30000;
+        const seq = expired ? 1 : (counter.count || 0) + 1;
+        const gen = expired ? (counter.gen || 0) + 1 : (counter.gen || 0);
+        if (seq > cap) {
+            throw new Error('監査ログの記録上限（6時間で' + cap + '件）に達しています。時間をおいてから再試行してください。');
+        }
+        const ref = db.collection('auditLogs').doc(qzUser.uid + '.' + seq + '.' + gen);
+        const existing = await tx.get(ref);
+        if (existing.exists) throw new Error('監査ログの記録が競合しました。再試行してください。');
+        tx.update(counterRef, {
+            count: seq,
+            gen: gen,
+            windowStart: expired
+                ? firebase.firestore.FieldValue.serverTimestamp()
+                : counter.windowStart,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        tx.set(ref, data);
     });
 }
 

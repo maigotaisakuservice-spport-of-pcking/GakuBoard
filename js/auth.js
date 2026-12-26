@@ -535,6 +535,21 @@ function gbKeyFailureIsPlaintextOperation() {
         || reason === 'noKey' || reason === 'not-configured';
 }
 
+// 鍵取得失敗時の案内文。鍵未発行 (noKey) の場合は発行手続きへの
+// 導線 (管理画面の「利用開始手続き（暗号化鍵）」パネル、js/key-issue.js)
+// を明示する。それ以外 (GAS 障害等) は再試行を案内する。
+function gbKeyFailureGuidance() {
+    var reason = (window.FieldCrypto && typeof window.FieldCrypto.lastKeyError === 'function')
+        ? window.FieldCrypto.lastKeyError() : null;
+    if (reason === 'noKey') {
+        return '組織の利用開始手続き（暗号化鍵の発行）が未完了のため表示できません。' +
+            '管理者の方は管理画面の「利用開始手続き（暗号化鍵）」から発行・申請してください。' +
+            '生徒・先生の方は学校の管理者にこの旨を伝えてください。';
+    }
+    return '暗号化キーを取得できないため表示できません。時間をおいて再度ログインしてください。' +
+        '解決しない場合は学校の管理者に連絡してください。';
+}
+
 // 管理者 MFA を保証する。admin-mfa.js を読み込んでいない画面でも
 // 素通りしないよう、未読込なら動的に読み込んでから判定する
 // (2026-12-18: HTML 側の script タグ未push で MFA が出なかった)。
@@ -1084,7 +1099,7 @@ async function redirectBasedOnRole(deleteUninvited) {
                     if (!gotKey && (window.FieldCrypto.isEncryptedValue(userData.name)
                         || !gbKeyFailureIsPlaintextOperation())) {
                         console.warn('FieldCrypto: no key:', window.FieldCrypto.lastKeyError());
-                        await forceSignOutWithCleanup('暗号化キーを取得できないためログインできません。時間をおいて再度お試しください。解決しない場合は管理者に連絡してください。');
+                        await forceSignOutWithCleanup(gbKeyFailureGuidance());
                         return;
                     }
                 }
@@ -1097,7 +1112,7 @@ async function redirectBasedOnRole(deleteUninvited) {
                 console.warn('FieldCrypto key fetch failed:', e);
                 // 例外で鍵確保を判定できない場合も、暗号化プロフィールでは進めない。
                 if (window.FieldCrypto.isEncryptedValue(userData.name)) {
-                    await forceSignOutWithCleanup('暗号化キーを取得できないためログインできません。時間をおいて再度お試しください。解決しない場合は管理者に連絡してください。');
+                    await forceSignOutWithCleanup(gbKeyFailureGuidance());
                     return;
                 }
             }
@@ -1348,7 +1363,7 @@ async function handleLogout() {
                         if (!allRes.ok && !gbKeyFailureIsPlaintextOperation()
                             && !(typeof window.FieldCrypto.hasAnyKey === 'function'
                                 && window.FieldCrypto.hasAnyKey(user.uid))) {
-                            await forceSignOutWithCleanup('暗号化キーを取得できないため表示できません。時間をおいて再度ログインしてください。');
+                            await forceSignOutWithCleanup(gbKeyFailureGuidance());
                             return;
                         }
                     } else if (tid) {
@@ -1378,7 +1393,7 @@ async function handleLogout() {
                                 }
                                 if (!got && (window.FieldCrypto.isEncryptedValue(profile.name)
                                     || !gbKeyFailureIsPlaintextOperation())) {
-                                    await forceSignOutWithCleanup('暗号化キーを取得できないため表示できません。時間をおいて再度ログインしてください。');
+                                    await forceSignOutWithCleanup(gbKeyFailureGuidance());
                                     return;
                                 }
                             }

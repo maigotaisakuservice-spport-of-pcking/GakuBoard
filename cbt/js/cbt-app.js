@@ -725,20 +725,25 @@ async function teacherPublishResults(exam, button) {
 
 // 複製の監査記録。記録できない場合は成功として黙認せず、複製済みの
 // 試験IDとともに明示する (監査 fail-closed)。
+// v3.33: 本体 gbAudit と同じ仕組み (auditCounters 増分と同一
+// トランザクション、文書ID uid.seq.gen) に統一するため、
+// admin-utils.js の gbAuditStrict を使う (cbt/index.html で
+// 読込済み)。単独 add はルールで拒否される。
 async function auditExamDuplicate(sourceExam, copy) {
-    await db.collection('auditLogs').add({
-        actorUid: cbtUser.uid,
-        actorName: cbtProfile.name || cbtProfile.displayName || '',
-        actorRole: cbtProfile.role || '',
-        action: 'cbt_exam_duplicate',
-        targetType: 'cbt_exam',
-        targetId: (copy && copy.id) || '',
-        targetName: (copy && copy.title) || (sourceExam && sourceExam.title) || '',
-        detail: '試験を複製 (複製元: ' + ((sourceExam && sourceExam.id) || '') + ')',
-        schoolId: (copy && copy.schoolId) || (sourceExam && sourceExam.schoolId) || cbtProfile.schoolId || null,
-        tenantId: (copy && copy.tenantId) || (sourceExam && sourceExam.tenantId) || cbtProfile.tenantId || null,
-        createdAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
+    if (typeof gbAuditStrict !== 'function') {
+        throw new Error('監査ログを記録できませんでした（共通モジュール未読込）。');
+    }
+    await gbAuditStrict(
+        'cbt_exam_duplicate',
+        'cbt_exam',
+        (copy && copy.id) || '',
+        (copy && copy.title) || (sourceExam && sourceExam.title) || '',
+        '試験を複製 (複製元: ' + ((sourceExam && sourceExam.id) || '') + ')',
+        {
+            schoolId: (copy && copy.schoolId) || (sourceExam && sourceExam.schoolId) || cbtProfile.schoolId || null,
+            tenantId: (copy && copy.tenantId) || (sourceExam && sourceExam.tenantId) || cbtProfile.tenantId || null
+        }
+    );
 }
 
 async function teacherDuplicate(exam, button) {

@@ -73,6 +73,7 @@ let todayQuizClassId = null;     // 小テスト未回答サマリを取得済�
 let todaySurveyClassId = null;   // アンケート未回答サマリを取得済みのクラス
 let todayCbtClassId = null;      // CBT未受験サマリを取得済みのクラス (二重取得防止)
 let cbtAvailabilityPromise = null; // CbtApi.getAvailability の結果キャッシュ (学校単位の判定なのでクラス切替では読み直さない)
+let cbtAvailabilityError = false;  // 有効判定自体の失敗 (契約OFFと区別して件数行に理由を出す)
 let classDataById = {};          // resolveAffiliations が既に読んだクラス文書 (追加読み取りなし)
 let gakuTalkEnabled = null;      // checkGakuTalkSettings の結果 (null=未確定)
 
@@ -233,28 +234,46 @@ function renderTodayCard() {
     // ある時・失敗時だけ。0件の行は増やして散らかさない)
     const quizCount = (st.quiz && !st.quiz.skip && !st.quiz.error) ? st.quiz.count : 0;
     const cbtCount = (st.cbt && !st.cbt.skip && !st.cbt.error) ? st.cbt.count : 0;
-    if ((st.quiz && !st.quiz.skip && st.quiz.error) || quizCount > 0 || cbtCount > 0) {
+    const cbtError = !!(st.cbt && !st.cbt.skip && st.cbt.error);
+    // インデックス構築中の概数表示 (取得上限到達時は「少なくとも」)
+    const cbtCountLabel = (st.cbt && st.cbt.truncated ? '少なくとも ' : '') + cbtCount;
+    const cbtApproxNote = (st.cbt && st.cbt.approximate)
+        ? 'インデックス作成中のため概数表示です。' : '';
+    if ((st.quiz && !st.quiz.skip && st.quiz.error) || cbtError || quizCount > 0 || cbtCount > 0) {
         if (st.quiz && !st.quiz.skip && st.quiz.error) {
             rowsEl.appendChild(buildTodayRow('fa-list-check', {
                 text: '小テストの読み込みができませんでした', error: true,
-                subText: cbtCount > 0 ? 'GakuCabinetの未受験が ' + cbtCount + ' 件あります（左のメニューの「GakuCabinet」から受けられます）' : '',
-                onRetry: () => loadTodayQuiz(true) }));
+                subText: cbtCount > 0 ? 'GakuCabinetの未受験が ' + cbtCountLabel + ' 件あります（左のメニューの「GakuCabinet」から受けられます）'
+                    : cbtError ? 'GakuCabinetの未受験件数も読み込めませんでした' : '',
+                onRetry: () => { loadTodayQuiz(true); if (cbtError) loadTodayCbt(true); } }));
+        } else if (cbtError && quizCount === 0) {
+            // 件数が静かに消えないよう、失敗理由と再試行・直接確認の
+            // 導線を明示する (インデックス構築中はその旨も出す)。
+            rowsEl.appendChild(buildTodayRow('fa-list-check', {
+                text: 'GakuCabinetの未受験件数を読み込めませんでした', error: true,
+                subText: (st.cbt.indexBuilding
+                    ? 'インデックス作成中のため件数を表示できません。'
+                    : '通信環境を確認してください。')
+                    + 'タップするとGakuCabinetを開いて直接確認できます',
+                onRetry: () => loadTodayCbt(true),
+                onClick: () => window.open('cbt/', '_blank', 'noopener') }));
         } else if (quizCount > 0 && cbtCount > 0) {
             const titles = st.quiz.items.concat(st.cbt.items).slice(0, 3);
             rowsEl.appendChild(buildTodayRow('fa-list-check', {
-                text: 'まだ答えてないテストが ' + (quizCount + cbtCount) + ' 件あります（小テスト ' + quizCount + ' 件・CBT ' + cbtCount + ' 件）',
-                subText: titles.join('、') + ((st.quiz.more || st.cbt.more || titles.length < quizCount + cbtCount) ? ' ほか' : '')
+                text: 'まだ答えてないテストが ' + (quizCount + cbtCount) + ' 件あります（小テスト ' + quizCount + ' 件・CBT ' + cbtCountLabel + ' 件）',
+                subText: cbtApproxNote + titles.join('、') + ((st.quiz.more || st.cbt.more || titles.length < quizCount + cbtCount) ? ' ほか' : '')
                     + '。タップすると小テストを開きます。CBTは左のメニューの「GakuCabinet」から受けられます',
                 onClick: () => { window.location.href = 'quiz.html'; } }));
         } else if (cbtCount > 0) {
             rowsEl.appendChild(buildTodayRow('fa-list-check', {
-                text: 'まだ受けてないCBT（未受験）が ' + cbtCount + ' 件あります',
-                subText: st.cbt.items.join('、') + (st.cbt.more ? ' ほか' : ''),
+                text: 'まだ受けてないCBT（未受験）が ' + cbtCountLabel + ' 件あります',
+                subText: cbtApproxNote + st.cbt.items.join('、') + (st.cbt.more ? ' ほか' : ''),
                 onClick: () => window.open('cbt/', '_blank', 'noopener') }));
         } else {
             rowsEl.appendChild(buildTodayRow('fa-list-check', {
                 text: 'まだ答えてない小テスト（未回答）が ' + quizCount + ' 件あります',
-                subText: st.quiz.items.join('、') + (st.quiz.more ? ' ほか' : ''),
+                subText: st.quiz.items.join('、') + (st.quiz.more ? ' ほか' : '')
+                    + (cbtError ? '。GakuCabinetの未受験件数は読み込めませんでした（左のメニューから直接確認できます）' : ''),
                 onClick: () => { window.location.href = 'quiz.html'; } }));
         }
         shown++;
@@ -445,7 +464,7 @@ async function checkCbtAvailability(force) {
         setCbtNavVisible(false);
         return false;
     }
-    if (force) cbtAvailabilityPromise = null;
+    if (force) { cbtAvailabilityPromise = null; cbtAvailabilityError = false; }
     if (!cbtAvailabilityPromise) {
         const profile = cbtProfile();
         cbtAvailabilityPromise = (async () => {
@@ -455,6 +474,7 @@ async function checkCbtAvailability(force) {
                 return !!(a && (a.available === true || a.enabled === true));
             } catch (e) {
                 console.warn('CBT availability check failed:', e);
+                cbtAvailabilityError = true;
                 return false;
             }
         })();
@@ -465,7 +485,9 @@ async function checkCbtAvailability(force) {
 }
 
 // CBT未受験サマリ: availability が ON の時だけ getTodaySummary を呼ぶ。
-// 失敗しても行を出さないだけで、既存の今日やることはそのまま表示する。
+// 契約/利用 OFF の時だけ行を出さない。取得失敗時は静かに消さず、
+// エラー行 (理由・再試行・GakuCabinetへの導線) を出す。インデックス
+// 構築中は CbtApi 側の概数フォールバック結果をそのまま表示する。
 async function loadTodayCbt(force) {
     if (isPreview || !currentUser || !primaryClassId || !userData) { todayState.cbt = { skip: true }; renderTodayCard(); return; }
     if (!force && todayCbtClassId === primaryClassId && todayState.cbt && !todayState.cbt.error) return;
@@ -475,7 +497,7 @@ async function loadTodayCbt(force) {
         const available = await checkCbtAvailability(force);
         if (classId !== primaryClassId) return;
         if (!available || typeof CbtApi.getTodaySummary !== 'function') {
-            todayState.cbt = { skip: true };
+            todayState.cbt = cbtAvailabilityError ? { error: true } : { skip: true };
             renderTodayCard();
             return;
         }
@@ -495,12 +517,19 @@ async function loadTodayCbt(force) {
         todayState.cbt = {
             count: count,
             items: items.slice(0, 2).map(it => (typeof it === 'string' ? it : (it && it.title)) || '(タイトルなし)'),
-            more: count > 2
+            more: count > 2,
+            approximate: !!(summary && summary.approximate),
+            truncated: !!(summary && summary.truncated),
+            indexBuilding: !!(summary && summary.indexBuilding)
         };
     } catch (e) {
         console.warn('CBT today summary failed:', e);
         if (classId !== primaryClassId) return;
-        todayState.cbt = { skip: true };
+        todayState.cbt = {
+            error: true,
+            indexBuilding: !!(e && (String(e.code || '').indexOf('failed-precondition') !== -1
+                || /requires an index|FAILED_PRECONDITION/i.test(String(e.message || e))))
+        };
     }
     renderTodayCard();
 }

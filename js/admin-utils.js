@@ -282,46 +282,132 @@ async function deleteTenantAndData(db, tenantId) {
 // 管理操作のときだけ auditLogs に1件書く共通ヘルパー。読み取り・通常操作では呼ばない。
 // 実行者のプロフィール (名前・役割・所属) は初回だけ取得してキャッシュする。
 // 記録に失敗しても本体の操作は止めない (ベストエフォート)。
+// v3.33: auditCounters 増分と同一トランザクションで書き、
+// 大量投入レート制限 (ルール側) に対応する。失敗を伝える
+// gbAuditStrict も公開する (CBT複製の fail-closed 用)。
 // scope: { schoolId, tenantId } を渡すと、対象側の所属で記録する
 // (例: super_admin が特定テナントを操作した場合はそのテナントの ID を渡す)。
 let __gbAuditActorCache = null; // { uid, name, role, schoolId, tenantId }
 
+// v3.33 監査ログ大量投入のレート制限: auditCounters/{uid} を
+// 監査文書と同一トランザクションで増分し、文書IDを uid.seq.gen
+// 形式にする。ルールが seq/gen の一致・6時間窓・ロール別上限
+// (先生600・学校管理者3000・テナント/スーパー管理者6000件) を
+// 強制するため、単独 add やバッチでも上限を迂回できない。
+// super_admin も対象外にしない。呼び出し側 (全ページ約70箇所)
+// は従来どおり gbAudit(...) を呼ぶだけでよい。
+const GB_AUDIT_WINDOW_MS = 6 * 3600e3;
+const GB_AUDIT_CAPS = { teacher: 600, school_admin: 3000, tenant_admin: 6000, super_admin: 6000 };
+let __gbAuditCounterEnsuredUid = null;
+let __gbAuditQueue = Promise.resolve();
+
+function __gbAuditTsMs(v) {
+    if (!v) return null;
+    if (typeof v.toMillis === 'function') return v.toMillis();
+    if (typeof v.seconds === 'number') return v.seconds * 1000;
+    return null;
+}
+
+async function __gbAuditEnsureCounter(uid) {
+    if (__gbAuditCounterEnsuredUid === uid) return;
+    const ref = db.collection('auditCounters').doc(uid);
+    const snap = await ref.get();
+    if (!snap.exists) {
+        try {
+            await ref.set({
+                count: 0, gen: 0,
+                windowStart: firebase.firestore.FieldValue.serverTimestamp(),
+                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+        } catch (e) {
+            // 同時作成の競合なら既に存在する。トランザクション側で
+            // 読めなければそちらで失敗として伝える。
+        }
+    }
+    __gbAuditCounterEnsuredUid = uid;
+}
+
+async function __gbAuditWrite(a, data) {
+    await __gbAuditEnsureCounter(a.uid);
+    const counterRef = db.collection('auditCounters').doc(a.uid);
+    const cap = GB_AUDIT_CAPS[a.role] || 600;
+    await db.runTransaction(async tx => {
+        const snap = await tx.get(counterRef);
+        if (!snap.exists) throw new Error('監査ログ用カウンタを初期化できませんでした。再試行してください。');
+        const counter = snap.data() || {};
+        const winMs = __gbAuditTsMs(counter.windowStart);
+        // 端末時計が進んでいる場合に窓リセットを早取りしないよう
+        // 30秒の余裕を見る (窓切れ直後の最大30秒は旧窓扱い)。
+        const expired = winMs === null || winMs <= Date.now() - GB_AUDIT_WINDOW_MS - 30000;
+        const seq = expired ? 1 : (counter.count || 0) + 1;
+        const gen = expired ? (counter.gen || 0) + 1 : (counter.gen || 0);
+        if (seq > cap) {
+            throw new Error('監査ログの記録上限（6時間で' + cap + '件）に達しています。時間をおいてから再試行してください。');
+        }
+        const ref = db.collection('auditLogs').doc(a.uid + '.' + seq + '.' + gen);
+        const existing = await tx.get(ref);
+        if (existing.exists) throw new Error('監査ログの記録が競合しました。再試行してください。');
+        tx.update(counterRef, {
+            count: seq,
+            gen: gen,
+            windowStart: expired
+                ? firebase.firestore.FieldValue.serverTimestamp()
+                : counter.windowStart,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        tx.set(ref, data);
+    });
+}
+
+// 記録失敗をエラーとして伝える版 (CBT複製など fail-closed が
+// 必要な呼び出し用)。同一ページ内の監査書込みは直列化し、
+// カウンタ文書へのトランザクション競合を避ける。
+async function gbAuditStrict(action, targetType, targetId, targetName, detail, scope) {
+    if (typeof auth === 'undefined' || typeof db === 'undefined') {
+        throw new Error('監査ログを記録できませんでした。');
+    }
+    const user = auth.currentUser;
+    if (!user) throw new Error('監査ログを記録できませんでした（未ログイン）。');
+    if (!__gbAuditActorCache || __gbAuditActorCache.uid !== user.uid) {
+        const doc = await db.collection('users').doc(user.uid).get();
+        if (!doc.exists) throw new Error('監査ログを記録できませんでした（プロフィールなし）。');
+        const d = doc.data();
+        __gbAuditActorCache = {
+            uid: user.uid,
+            name: d.name || d.displayName || '',
+            role: d.role || '',
+            schoolId: d.schoolId || null,
+            tenantId: d.tenantId || null
+        };
+    }
+    const a = __gbAuditActorCache;
+    const data = {
+        actorUid: a.uid,
+        actorName: a.name,
+        actorRole: a.role,
+        action: action || '',
+        targetType: targetType || '',
+        targetId: targetId || '',
+        targetName: targetName || '',
+        detail: String(detail || '').slice(0, 500),
+        schoolId: (scope && scope.schoolId) || a.schoolId || null,
+        tenantId: (scope && scope.tenantId) || a.tenantId || null,
+        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    };
+    const run = __gbAuditQueue.then(() => __gbAuditWrite(a, data), () => __gbAuditWrite(a, data));
+    __gbAuditQueue = run.then(() => {}, () => {});
+    return run;
+}
+
 async function gbAudit(action, targetType, targetId, targetName, detail, scope) {
     try {
-        if (typeof auth === 'undefined' || typeof db === 'undefined') return;
-        const user = auth.currentUser;
-        if (!user) return;
-        if (!__gbAuditActorCache || __gbAuditActorCache.uid !== user.uid) {
-            const doc = await db.collection('users').doc(user.uid).get();
-            if (!doc.exists) return;
-            const d = doc.data();
-            __gbAuditActorCache = {
-                uid: user.uid,
-                name: d.name || d.displayName || '',
-                role: d.role || '',
-                schoolId: d.schoolId || null,
-                tenantId: d.tenantId || null
-            };
-        }
-        const a = __gbAuditActorCache;
-        await db.collection('auditLogs').add({
-            actorUid: a.uid,
-            actorName: a.name,
-            actorRole: a.role,
-            action: action || '',
-            targetType: targetType || '',
-            targetId: targetId || '',
-            targetName: targetName || '',
-            detail: String(detail || '').slice(0, 500),
-            schoolId: (scope && scope.schoolId) || a.schoolId || null,
-            tenantId: (scope && scope.tenantId) || a.tenantId || null,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp()
-        });
+        await gbAuditStrict(action, targetType, targetId, targetName, detail, scope);
     } catch (e) {
         console.warn('監査ログの記録に失敗しました (操作自体は継続します):', e);
     }
 }
 window.gbAudit = gbAudit;
+window.gbAuditStrict = gbAuditStrict;
 
 // --- CSV ダウンロード (第3波-b) ---
 // rows: 2次元配列 (1行目が見出し)。UTF-8 BOM 付きで Excel でも文字化けしない。

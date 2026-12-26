@@ -3,7 +3,15 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3.32（要デプロイ）
+// GakuBoard 修正版 Firestore ルール v3.33（要デプロイ）
+// v3.33 (2026-12-27, 残制限対応): 監査ログ大量投入のレート制限
+// (auditCounters/{uid}、6時間窓、先生600・学校管理者3000・
+// テナント/スーパー管理者6000件。文書ID uid.seq.gen とカウンタ
+// 増分の同一トランザクション必須で単独add/バッチ迂回不可。
+// super_admin も対象外にしない)。CBT作成上限をロール別化
+// (試験 先生40/管理者100、バンク 先生200/学校管理者500、
+// チャンク 管理者300、いずれも24時間窓。カウンタ更新側の上限は
+// 全ロール最大値で、ロール別上限は作成側ルールが強制)。
 // v3.32 (2026-12-26, GakuCabinet 残制限対応):
 // M7 作成回数カウンタ cbtCounters (試験20・バンク100・チャンク
 // 60件/24時間、文書ID uid.seq.gen でバッチ迂回不可)、autosave
@@ -1925,17 +1933,25 @@ return me.get('role', '') == 'student' ? (cbtAlive(me)
 }
 
 // v3.32 M7 課金DoS: 作成回数カウンタ (cbtCounters/{uid})。
-// 試験20件/日・バンク100件/日・チャンク60件/日 (24時間窓)。
-// 作成文書IDは uid.seq.gen 形式で、カウンタの増分後 seq/gen と
-// 一致必須のため、同一バッチで複数作成して上限を迂回できない
-// (IDが一意で seq を共有できない)。super_admin は対象外。
-function cbtCounterStep(o, n, count, gen, win, cap) {
+// v3.33 ロール別上限 (24時間窓): 試験 先生40・学校/テナント
+// 管理者100、バンク 先生200・学校管理者500、チャンク 学校/
+// テナント管理者300。正規の大量複製・バンク一括登録・学年/学校
+// 全体配信の連続作成が旧上限 (20/100/60) で止まらないようにし
+// つつ、1アカウント当たりの作成量は引き続き有界。作成文書IDは
+// uid.seq.gen 形式で、カウンタの増分後 seq/gen と一致必須の
+// ため、同一バッチで複数作成して上限を迂回できない (IDが一意
+// で seq を共有できない)。super_admin は対象外 (従来どおり)。
+// ロール別上限は作成側ルール (cbtRateOk の cap) が強制し、
+// カウンタ更新側は全ロール最大値だけを見る (users 文書の再読
+// を避け式数を抑えるため。カウンタ単独増分は自分の枠を消費
+// するだけで作成枠は増えない)。
+function cbtCounterStep(o, n, count, gen, win, cap, hours) {
 return (n[count] == o[count] + 1 && n[count] <= cap
 && n[gen] == o[gen] && n[win] == o[win]
-&& o[win] > request.time - duration.value(24, 'h'))
+&& o[win] > request.time - duration.value(hours, 'h'))
 || (n[count] == 1 && n[gen] == o[gen] + 1
 && n[win] == request.time
-&& o[win] <= request.time - duration.value(24, 'h'));
+&& o[win] <= request.time - duration.value(hours, 'h'));
 }
 function cbtCounterSame(o, n, count, gen, win) {
 return n[count] == o[count] && n[gen] == o[gen] && n[win] == o[win];
@@ -1949,6 +1965,7 @@ let parts = docId.split('\\.');
 // 増分での迂回でも、作成できるのは現在の seq の1件だけ)。
 return parts.size() == 3 && parts[0] == request.auth.uid
 && int(parts[1]) == n[count] && int(parts[1]) >= 1
+&& int(parts[1]) <= cap
 && int(parts[2]) == n[gen];
 }
 function cbtCounterCreate(counterId) {
@@ -1973,13 +1990,13 @@ let d = request.resource.data;
 // 本人文書の増分のみで、ロール判定は作成側ルールが行う
 // (式数削減のためここでは users 文書を読まない)。
 return counterId == request.auth.uid && (
-(cbtCounterStep(o, d, 'examCount', 'examGen', 'examWindowStart', 20)
+(cbtCounterStep(o, d, 'examCount', 'examGen', 'examWindowStart', 100, 24)
 && cbtCounterSame(o, d, 'bankCount', 'bankGen', 'bankWindowStart')
 && cbtCounterSame(o, d, 'chunkCount', 'chunkGen', 'chunkWindowStart'))
-|| (cbtCounterStep(o, d, 'bankCount', 'bankGen', 'bankWindowStart', 100)
+|| (cbtCounterStep(o, d, 'bankCount', 'bankGen', 'bankWindowStart', 500, 24)
 && cbtCounterSame(o, d, 'examCount', 'examGen', 'examWindowStart')
 && cbtCounterSame(o, d, 'chunkCount', 'chunkGen', 'chunkWindowStart'))
-|| (cbtCounterStep(o, d, 'chunkCount', 'chunkGen', 'chunkWindowStart', 60)
+|| (cbtCounterStep(o, d, 'chunkCount', 'chunkGen', 'chunkWindowStart', 300, 24)
 && cbtCounterSame(o, d, 'examCount', 'examGen', 'examWindowStart')
 && cbtCounterSame(o, d, 'bankCount', 'bankGen', 'bankWindowStart')));
 }
@@ -1992,7 +2009,8 @@ let role = me.get('role', '');
 return d.createdBy == request.auth.uid && d.status == 'draft'
 && d.createdAt == request.time && cbtExamValid(d)
 && (role == 'super_admin'
-|| cbtRateOk(examId, 'examCount', 'examGen', 'examWindowStart', 20)) && (
+|| cbtRateOk(examId, 'examCount', 'examGen', 'examWindowStart',
+role == 'teacher' ? 40 : 100)) && (
 role == 'teacher' ? (cbtAlive(me)
 && cbtMyTenant(me) == d.tenantId && cbtMySchool(me) == d.schoolId
 && d.get('scopeType', 'classes') != 'tenant'
@@ -2174,7 +2192,9 @@ let stu = get(/databases/$(database)/documents/users/$(studentUid)).data;
 let att = get(/databases/$(database)/documents/cbtAttempts/$(examId + '_' + studentUid + '_' + string(d.attemptNo))).data;
 return d.keys().hasOnly(['studentId', 'attemptNo', 'gradedAt', 'gradedBy',
 'status', 'updatedAt', 'score', 'maxScore', 'perQuestion', 'comments',
-'studentName', 'comment', 'feedback', 'answers'])
+'studentName', 'comment', 'feedback', 'answers', 'verifyToken', 'verifyExp'])
+&& (d.get('verifyToken', null) == null || (d.verifyToken is string && d.verifyToken.size() <= 512))
+&& (d.get('verifyExp', null) == null || d.verifyExp is int)
 && d.get('studentId', '') == studentUid
 && cbtInt(d, 'attemptNo', 1, 20)
 // v3.32 M2/M7: 提出済み受験の実在を必須化し、点数上書きは
@@ -2382,7 +2402,8 @@ function cbtBankCreate(questionId) {
 let me = cbtMe();
 let d = request.resource.data;
 return (me.get('role', '') == 'super_admin'
-|| cbtRateOk(questionId, 'bankCount', 'bankGen', 'bankWindowStart', 100))
+|| cbtRateOk(questionId, 'bankCount', 'bankGen', 'bankWindowStart',
+me.get('role', '') == 'teacher' ? 200 : 500))
 && d.createdAt == request.time
 && (me.get('role', '') == 'super_admin'
 || (cbtAlive(me) && me.get('role', null) in ['teacher', 'school_admin']
@@ -2438,7 +2459,7 @@ let d = request.resource.data;
 let role = me.get('role', '');
 return d.get('createdBy', '') == request.auth.uid && cbtChunkValid(d)
 && (role == 'super_admin'
-|| cbtRateOk(chunkId, 'chunkCount', 'chunkGen', 'chunkWindowStart', 60)) && (
+|| cbtRateOk(chunkId, 'chunkCount', 'chunkGen', 'chunkWindowStart', 300)) && (
 role == 'super_admin'
 || (cbtAlive(me) && cbtMyTenant(me) == d.tenantId && (
 (role == 'school_admin' && d.get('schoolId', null) != null
@@ -2452,7 +2473,48 @@ let v = d.get(name, null);
 return v == null || (v is string
 && (isEncValue(v) ? v.size() <= maxLen * 4 + 256 : v.size() <= maxLen));
 }
-function auditCreate() {
+// v3.33 監査ログ大量投入のレート制限 (auditCounters/{uid})。
+// 6時間窓で 先生600・学校管理者3000・テナント/スーパー管理者
+// 6000件。CSV一括削除等は1行ごとに監査を書くため管理者は
+// 高め、先生は CBT/小テスト複製の重要操作のみのため低め。
+// super_admin も対象外にしない (乗っ取り時の大量投入・課金
+// DoS を有界化する。正規のスーパー管理操作はこの枠に収まる)。
+// 監査文書IDは uid.seq.gen 形式で、カウンタ増分と同一トラン
+// ザクション/バッチでなければ作成できない (getAfter 照合)。
+// IDが seq ごとに一意なため、同一バッチに複数監査を入れて
+// 1回の増分で通す迂回もできない。ロール別上限は auditCreate
+// 側で強制し、カウンタ更新側は最大値6000だけを見る (カウンタ
+// 単独増分は自分の枠を消費するだけ)。Admin SDK 経由 (GAS/
+// Actions の緊急ロックアウト記録等) はルール対象外で従来どおり。
+function auditCounterCreate(counterId) {
+let me = cbtMe();
+let d = request.resource.data;
+let role = me.get('role', '');
+return counterId == request.auth.uid
+&& (role == 'super_admin'
+|| (cbtAlive(me) && role in ['teacher', 'school_admin', 'tenant_admin']))
+&& d.keys().hasOnly(['count', 'gen', 'windowStart', 'updatedAt'])
+&& d.count == 0 && d.gen == 0
+&& d.windowStart == request.time && d.updatedAt == request.time;
+}
+function auditCounterUpdate(counterId) {
+let o = resource.data;
+let d = request.resource.data;
+return counterId == request.auth.uid
+&& d.keys().hasOnly(['count', 'gen', 'windowStart', 'updatedAt'])
+&& d.updatedAt == request.time
+&& cbtCounterStep(o, d, 'count', 'gen', 'windowStart', 6000, 6);
+}
+function auditRateOk(logId, role) {
+let n = getAfter(/databases/$(database)/documents/auditCounters/$(request.auth.uid)).data;
+let parts = logId.split('\\.');
+let cap = role == 'teacher' ? 600 : role == 'school_admin' ? 3000 : 6000;
+return parts.size() == 3 && parts[0] == request.auth.uid
+&& int(parts[1]) == n.count && int(parts[1]) >= 1
+&& int(parts[1]) <= cap
+&& int(parts[2]) == n.gen;
+}
+function auditCreate(logId) {
 let me = cbtMe();
 let d = request.resource.data;
 let role = me.get('role', '');
@@ -2476,15 +2538,14 @@ return (role == 'super_admin' || cbtAlive(me))
 'tenantId', 'createdAt'])
 // v3.32: 管理者の監査ログ捏造対策として action を既知の操作に
 // 限定する (本体 gbAudit / CBT / 小テスト複製の全 action)。
-// 本人・所属範囲・時刻の検証は従来どおり。ただし正規の管理操作
-// を装った大量投入自体のレート制限は、gbAudit が単独 add で
-// カウンタを同一バッチに含められないためルールでは不可能
-// (残制限。対策は容量監視・月次アーカイブ側)。
-&& d.action in ['ai_settings_change', 'alert_handler_assign', 'alert_handling_change', 'alert_note_update', 'announcement_send', 'cbt_attempt_void', 'cbt_exam_close', 'cbt_exam_delete', 'cbt_exam_duplicate', 'cbt_exam_migrate', 'cbt_exam_publish', 'cbt_regrade', 'cbt_results_publish', 'cbt_settings_change', 'class_create', 'class_delete', 'class_rename', 'class_settings_change', 'club_create', 'club_member_add', 'club_member_remove', 'csv_user_activate', 'csv_user_delete', 'csv_user_suspend', 'daily_record_setting_change', 'data_export', 'emergency_announcement_delete', 'emergency_announcement_send', 'gakutalk_setting_change', 'incident_delete', 'invite_create', 'invite_delete', 'lockout_direct', 'lockout_judge', 'password_reset', 'portal_link_create', 'portal_link_delete', 'quiz_duplicate', 'quiz_duplicate_to_cbt', 'school_create', 'school_delete', 'school_rename', 'student_dm_setting_change', 'support_ticket_create', 'support_ticket_delete', 'support_ticket_status_change', 'survey_create', 'teacher_class_add', 'tenant_create', 'tenant_delete', 'tenant_rename', 'user_activate', 'user_class_change', 'user_create', 'user_delete', 'user_suspend', 'year_rollover']
+// 本人・所属範囲・時刻の検証は従来どおり。v3.33: 大量投入は
+// auditCounters の増分同梱 (auditRateOk) でレート制限する。
+&& d.action in ['ai_settings_change', 'alert_handler_assign', 'alert_handling_change', 'alert_note_update', 'announcement_send', 'cbt_attempt_void', 'cbt_exam_close', 'cbt_exam_delete', 'cbt_exam_duplicate', 'cbt_exam_migrate', 'cbt_exam_publish', 'cbt_regrade', 'cbt_results_publish', 'cbt_settings_change', 'class_create', 'class_delete', 'class_rename', 'class_settings_change', 'club_create', 'club_member_add', 'club_member_remove', 'csv_user_activate', 'csv_user_delete', 'csv_user_suspend', 'daily_record_setting_change', 'data_export', 'emergency_announcement_delete', 'emergency_announcement_send', 'gakutalk_setting_change', 'incident_delete', 'invite_create', 'invite_delete', 'lockout_direct', 'lockout_judge', 'password_reset', 'portal_link_create', 'portal_link_delete', 'quiz_duplicate', 'quiz_duplicate_to_cbt', 'school_create', 'school_delete', 'school_rename', 'student_dm_setting_change', 'support_ticket_create', 'support_ticket_delete', 'support_ticket_status_change', 'survey_create', 'teacher_class_add', 'tenant_key_issue', 'tenant_create', 'tenant_delete', 'tenant_rename', 'user_activate', 'user_class_change', 'user_create', 'user_delete', 'user_suspend', 'year_rollover']
 && d.targetType is string
 && d.targetType.matches('^[a-z][a-z0-9_]{1,60}$')
 && cbtAuditStr(d, 'targetId', 200) && cbtAuditStr(d, 'targetName', 200)
 && cbtAuditStr(d, 'detail', 1000) && cbtAuditStr(d, 'actorName', 100)
+&& auditRateOk(logId, role)
 && (role == 'super_admin'
 || (role == 'tenant_admin' && cbtMyTenant(me) == d.get('tenantId', null)
 && (d.get('schoolId', null) == null
@@ -4168,9 +4229,18 @@ allow delete: if contentDeleteAllowed();
 // --- Audit Logs（管理操作の監査ログ。第3波-b で追加）---
 // 書き込みは管理操作のときだけ (アプリ側の gbAudit ヘルパー経由)。
 
+match /auditCounters/{counterId} {
+allow read: if counterId == request.auth.uid || isSuperAdmin();
+allow create: if auditCounterCreate(counterId);
+allow update: if auditCounterUpdate(counterId);
+// 削除すると gen が 0 に戻り、既存監査文書ID (uid.seq.gen) と
+// 衝突して監査が書けなくなるため削除は全面禁止 (1人1文書)。
+allow delete: if false;
+}
+
 match /auditLogs/{logId} {
 allow read: if isSuperAdmin() || (!isBlocked() && (docAdminScope()));
-allow create: if auditCreate();
+allow create: if auditCreate(logId);
 allow update: if false;
 allow delete: if isSuperAdmin();
 }
