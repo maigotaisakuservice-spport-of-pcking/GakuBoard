@@ -2158,7 +2158,7 @@ allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && 
 || (('features' in request.resource.data)
 && (request.resource.data.features is map)
 && ('dailyRecord' in request.resource.data.features)
-&& request.resource.data.features.dailyRecord == resource.data.features.dailyRecord))))));
+&& request.resource.data.features.dailyRecord == resource.data.features.dailyRecord)))))));
 allow delete: if isSuperAdmin();
 }
 
