@@ -1336,3 +1336,18 @@ async function handleLogout() {
         });
     }).catch(function () { /* 初期化失敗時の表示は firebase-ready 側に任せる */ });
 })();
+
+// 未ログインガード (2026-12-26): 保護ページは Auth 状態を判定し、
+// 未ログインなら即ログイン画面へ。MFA はログインの代替ではない。
+(function () {
+    var PROTECTED = /(tenant-admin|school-admin|super-admin|teacher-dashboard|student-dashboard|gakutalk|meeting|screenshare|whiteboard|submissions|quiz|stats|events|timetable|audit-log|rollover)\.html$/;
+    if (!PROTECTED.test(window.location.pathname)) return;
+    if (!window.__firebaseReady || typeof window.__firebaseReady.then !== 'function') return;
+    window.__firebaseReady.then(function () {
+        if (typeof auth === 'undefined') return;
+        var unsub = auth.onAuthStateChanged(function (user) {
+            unsub();
+            if (!user) window.location.replace('login.html');
+        });
+    }).catch(function () {});
+})();
