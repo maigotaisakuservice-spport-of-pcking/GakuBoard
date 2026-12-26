@@ -360,12 +360,30 @@
     // 管理画面へ直接アクセスした場合のゲート (ログイン経由は auth.js 側)。
     // 画面側のデータ読み込みと並行するため、オーバーレイで覆う形になる。
     var ADMIN_PAGES = /(tenant-admin|school-admin|super-admin)\.html$/;
+    // 全保護ページ: 未ログインならログイン画面へ (2026-12-26)
+    var PROTECTED_PAGES = /(tenant-admin|school-admin|super-admin|teacher-dashboard|student-dashboard|gakutalk|meeting|screenshare|whiteboard|submissions|quiz|stats|events|timetable|audit-log|rollover)\.html$/;
+    if (PROTECTED_PAGES.test(window.location.pathname) &&
+        window.__firebaseReady && typeof window.__firebaseReady.then === 'function') {
+        window.__firebaseReady.then(function () {
+            if (typeof auth === 'undefined') return;
+            var unsub2 = auth.onAuthStateChanged(function (user) {
+                unsub2();
+                if (!user) window.location.replace('login.html');
+            });
+        }).catch(function () {});
+    }
     if (ADMIN_PAGES.test(window.location.pathname) &&
         window.__firebaseReady && typeof window.__firebaseReady.then === 'function') {
         window.__firebaseReady.then(function () {
             if (typeof auth === 'undefined' || typeof db === 'undefined') return;
             var unsub = auth.onAuthStateChanged(function (user) {
-                if (!user) return;
+                if (!user) {
+                    // 未ログインで管理画面を開いたら即ログイン画面へ (2026-12-26)。
+                    // MFA はログイン済みアカウント本人確認であり、ログインの代替ではない。
+                    unsub();
+                    window.location.replace('login.html');
+                    return;
+                }
                 unsub();
                 db.collection('users').doc(user.uid).get().then(function (doc) {
                     var profile = doc.exists ? doc.data() : null;
