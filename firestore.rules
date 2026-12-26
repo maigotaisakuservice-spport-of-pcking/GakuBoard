@@ -4,8 +4,16 @@ match /databases/{database}/documents {
 
 // ============================================================
 // GakuBoard 修正版 Firestore ルール v3.30（要デプロイ）
-// v3.30 (2026-12-26, 画面共有): studentCanShare 許可時の生徒発表を
-// activities update で許可 (従来は全面拒否で生徒発表が必ず失敗)。
+// v3.30 (2026-12-26, 画面共有+GakuCabinet配信範囲の全検証):
+// studentCanShare 許可時の生徒発表を activities update で許可
+// (従来は全面拒否で生徒発表が必ず失敗)。あわせて GakuCabinet の
+// 対象 classIds 所属検証を全要素化: 学校/テナント管理者・super_admin
+// は検証済みチャンク文書 (cbtScopeChunks、8クラス/件、全要素を
+// 作成時に検証・不変) の和集合が classIds と一致する場合のみ
+// 作成・対象変更・公開可 (従来は先頭10件のみで11件目以降に他校・
+// 他テナントのクラスを混ぜる余地があった)。先生は従来どおり
+// 担当クラス集合との差分で全要素検証。既存試験の読み取り・受験・
+// 採点と、対象不変の更新 (締切・結果公開・期限延長) は従来どおり。
 // v3.29 (2026-12-26, GakuCabinet 配信範囲): cbtExams に scopeType /
 // scopeGrade / scopeLabel を追加、classIds 上限 10→60 (学年・学校・
 // テナント全体配信の展開先)、先生の担当検証を集合差分化、
@@ -1692,9 +1700,9 @@ return data.get(name, null) == null
 }
 
 // classIds の形: 文字列のリスト、1〜60 件 (配信範囲の展開先)。
-// ルール言語ではリストを走査できないため先頭10要素だけ型を展開検証し、
-// 11要素目以降の所属検証は cbtClassIdsAllMine (集合差分) と
-// cbtClassIdsAllInSchool (先頭10件) + 受験・採点側の学校一致で担保する。
+// 型の展開検証は先頭10要素までだが、所属検証は全要素行う:
+// 先生は cbtClassIdsAllMine (担当集合との差分)、管理者系は
+// cbtChunksCover (検証済みチャンクの和集合一致)。
 function cbtClassIdStrAt(data, i) {
 return data.classIds.size() <= i
 || ((data.classIds[i] is string)
@@ -1718,25 +1726,96 @@ return cbtClassIdsShape(data)
 && data.classIds.toSet().difference(myClassIdList().toSet()).size() == 0;
 }
 
-// classIds の全要素が指定校のクラスか (学校管理者の作成・変更用。
-// 他校クラスを対象に含めて他校生徒へ問題文を開く経路を塞ぐ)。
-function cbtClassIdInSchoolAt(data, i, schoolId) {
-return data.classIds.size() <= i
-|| classSchoolMatches(data.classIds[i], schoolId);
+// 検証済みチャンク (cbtScopeChunks): 対象クラスを8件ずつに分け、
+// チャンク作成時に全要素の所属 (テナント一致、学校指定時は学校も
+// 一致) を検証して不変文書として保存する。試験側はチャンクIDの
+// リスト (最大8件で60クラス分) を持ち、和集合が classIds と
+// 完全一致する場合のみ許可することで、get() 上限 (1判定10件。
+// チャンク作成=クラス8件+本人、試験作成=チャンク8件+本人) の
+// 範囲で全要素の所属を検証する。チャンクは更新不可・削除は
+// super_admin のみのため、作成後に中身を差し替えて他校クラスを
+// 正当化することはできない。
+function cbtChunkData(chunkId) {
+return get(/databases/$(database)/documents/cbtScopeChunks/$(chunkId)).data;
 }
 
-function cbtClassIdsAllInSchool(data, schoolId) {
+function cbtChunkScopeOk(data, i) {
+return data.scopeChunkIds.size() <= i
+|| ((data.scopeChunkIds[i] is string)
+&& cbtChunkData(data.scopeChunkIds[i]).get('tenantId', '') == data.tenantId
+&& (data.get('scopeType', 'classes') == 'tenant'
+? cbtChunkData(data.scopeChunkIds[i]).get('schoolId', null) == null
+: cbtChunkData(data.scopeChunkIds[i]).get('schoolId', '') == data.schoolId));
+}
+
+function cbtChunkClassSet(data, i) {
+return ((data.get('scopeChunkIds', null) is list)
+&& data.scopeChunkIds.size() > i
+&& (data.scopeChunkIds[i] is string)
+&& (cbtChunkData(data.scopeChunkIds[i]).get('classIds', null) is list))
+? cbtChunkData(data.scopeChunkIds[i]).classIds.toSet() : [].toSet();
+}
+
+function cbtChunkUnion(data) {
+return cbtChunkClassSet(data, 0).union(cbtChunkClassSet(data, 1))
+.union(cbtChunkClassSet(data, 2)).union(cbtChunkClassSet(data, 3))
+.union(cbtChunkClassSet(data, 4)).union(cbtChunkClassSet(data, 5))
+.union(cbtChunkClassSet(data, 6)).union(cbtChunkClassSet(data, 7));
+}
+
+// classIds の全要素が検証済みチャンクで覆われ、余分も無いか
+// (学校管理者・テナント管理者・super_admin の作成・対象変更・
+// 公開用)。チャンクのテナント/学校も試験と一致すること。
+function cbtChunksCover(data) {
 return cbtClassIdsShape(data)
-&& cbtClassIdInSchoolAt(data, 0, schoolId)
-&& cbtClassIdInSchoolAt(data, 1, schoolId)
-&& cbtClassIdInSchoolAt(data, 2, schoolId)
-&& cbtClassIdInSchoolAt(data, 3, schoolId)
-&& cbtClassIdInSchoolAt(data, 4, schoolId)
-&& cbtClassIdInSchoolAt(data, 5, schoolId)
-&& cbtClassIdInSchoolAt(data, 6, schoolId)
-&& cbtClassIdInSchoolAt(data, 7, schoolId)
-&& cbtClassIdInSchoolAt(data, 8, schoolId)
-&& cbtClassIdInSchoolAt(data, 9, schoolId);
+&& (data.get('scopeChunkIds', null) is list)
+&& data.scopeChunkIds.size() >= 1 && data.scopeChunkIds.size() <= 8
+&& cbtChunkScopeOk(data, 0) && cbtChunkScopeOk(data, 1)
+&& cbtChunkScopeOk(data, 2) && cbtChunkScopeOk(data, 3)
+&& cbtChunkScopeOk(data, 4) && cbtChunkScopeOk(data, 5)
+&& cbtChunkScopeOk(data, 6) && cbtChunkScopeOk(data, 7)
+&& data.classIds.toSet().difference(cbtChunkUnion(data)).size() == 0
+&& cbtChunkUnion(data).difference(data.classIds.toSet()).size() == 0;
+}
+
+// チャンク内のクラス1件が、チャンクのテナント (学校指定時は
+// 学校も) に属するか。クラス文書の tenantId / schoolId で判定。
+function cbtChunkClassOk(data, i) {
+return data.classIds.size() <= i
+|| (classDocExists(data.classIds[i])
+&& classData(data.classIds[i]).get('tenantId', '') == data.tenantId
+&& (data.get('schoolId', null) == null
+|| classData(data.classIds[i]).get('schoolId', '') == data.schoolId));
+}
+
+function cbtChunkValid(data) {
+return data.keys().hasOnly(['tenantId', 'schoolId', 'classIds',
+'createdBy', 'createdAt'])
+&& cbtStrReq(data, 'tenantId', 128)
+&& (data.get('schoolId', null) == null
+|| cbtStrReq(data, 'schoolId', 128))
+&& (data.get('classIds', null) is list)
+&& data.classIds.size() >= 1 && data.classIds.size() <= 8
+&& cbtClassIdStrAt(data, 0) && cbtClassIdStrAt(data, 1)
+&& cbtClassIdStrAt(data, 2) && cbtClassIdStrAt(data, 3)
+&& cbtClassIdStrAt(data, 4) && cbtClassIdStrAt(data, 5)
+&& cbtClassIdStrAt(data, 6) && cbtClassIdStrAt(data, 7)
+&& cbtStrReq(data, 'createdBy', 128)
+&& (data.get('createdAt', null) is timestamp)
+&& cbtChunkClassOk(data, 0) && cbtChunkClassOk(data, 1)
+&& cbtChunkClassOk(data, 2) && cbtChunkClassOk(data, 3)
+&& cbtChunkClassOk(data, 4) && cbtChunkClassOk(data, 5)
+&& cbtChunkClassOk(data, 6) && cbtChunkClassOk(data, 7);
+}
+
+// 試験更新で対象クラスの再検証が要るか。対象変更時と、
+// 下書き→公開の遷移時 (旧ルールで作られた下書きに他校クラスが
+// 混ざっていても公開前に全検証する)。対象不変の締切・結果公開・
+// 期限延長は再検証なしで従来どおり通す。
+function cbtNeedsScopeVerify() {
+return !fieldUnchanged('classIds')
+|| (docData().get('status', '') == 'draft'
+&& newData().get('status', '') == 'open');
 }
 
 // 自分の affiliations[i].classId (無ければ空文字)。
@@ -1823,7 +1902,7 @@ return data.keys().hasOnly(['tenantId', 'schoolId', 'classIds', 'mode',
 'publishAt', 'showAnswers', 'questionCount', 'totalPoints', 'createdBy',
 'createdAt', 'updatedAt', 'schemaVersion', 'title', 'description',
 'questions', 'publishedAnswers', 'publishedExplanations', 'authorName',
-'scopeType', 'scopeGrade', 'scopeLabel'])
+'scopeType', 'scopeGrade', 'scopeLabel', 'scopeChunkIds'])
 && cbtStrReq(data, 'tenantId', 128)
 && cbtStrReq(data, 'schoolId', 128)
 && cbtClassIdsShape(data)
@@ -1833,6 +1912,8 @@ return data.keys().hasOnly(['tenantId', 'schoolId', 'classIds', 'mode',
 || ((data.scopeGrade is int)
 && data.scopeGrade >= 1 && data.scopeGrade <= 12))
 && cbtStrOpt(data, 'scopeLabel', 100)
+&& (data.get('scopeChunkIds', null) == null
+|| ((data.scopeChunkIds is list) && data.scopeChunkIds.size() <= 8))
 && data.get('mode', null) in ['quiz', 'check', 'exam']
 && data.get('status', null) in ['draft', 'open', 'closed', 'published']
 && (data.get('startsAt', null) is timestamp)
@@ -3037,6 +3118,34 @@ allow delete: if isSuperAdmin() || (!isBlocked() && ((docStaffClassScope()
 || tenantAdminDoc()));
 }
 
+// --- CBT 配信範囲の検証済みチャンク (v3.30 新設) ---
+// 8クラス/件、全要素の所属を作成時に検証。不変 (update 全面不可、
+// delete は super_admin のみ) のため、試験の classIds がチャンク
+// 和集合と一致すれば全要素の所属が保証される。schoolId が null の
+// チャンクはテナント全体配信用 (学校をまたぐ)、非null はその学校
+// 専用。作成できるのは学校管理者 (自校分)・テナント管理者
+// (テナント分)・super_admin のみで、自分の管轄外のクラスは
+// チャンクに入れられない (自己昇格不可)。
+match /cbtScopeChunks/{chunkId} {
+allow read: if isSuperAdmin() || (!isBlocked() && (
+(hasRole('school_admin') && myTenantIdMatches(docData().tenantId)
+&& docData().get('schoolId', null) != null
+&& mySchoolIdMatches(docData().schoolId))
+|| (hasRole('tenant_admin')
+&& myTenantIdMatches(docData().tenantId))));
+allow create: if !isBlocked()
+&& cbtChunkValid(newData())
+&& newData().createdBy == myUid()
+&& ((hasRole('school_admin') && myTenantIdMatches(newData().tenantId)
+&& newData().get('schoolId', null) != null
+&& mySchoolIdMatches(newData().schoolId))
+|| (hasRole('tenant_admin') && myTenantIdMatches(newData().tenantId)
+&& newData().get('schoolId', null) == null)
+|| isSuperAdmin());
+allow update: if false;
+allow delete: if isSuperAdmin();
+}
+
 // --- CBT (v3.28 新設) ---
 // 正解は cbtExams/{examId}/key/answerKey、点数は
 
@@ -3048,9 +3157,10 @@ cbtStaffOfExamData(docData())
 || (hasRole('student') && ('status' in docData())
 && docData().status in ['open', 'closed', 'published']
 && cbtStudentClassInExam(docData()))));
-// create: 先生・学校管理者のみ、作成者は本人、所属は自分の範囲内、
-// 対象クラスは全要素が担当範囲 (先生) / 自校 (学校管理者)。
-allow create: if isSuperAdmin() || (!isBlocked()
+// create: 作成者は本人、所属は自分の範囲内、対象クラスは全要素
+// 検証 (先生=担当集合との差分、管理者系・super_admin=検証済み
+// チャンクの和集合一致。super_admin も無条件許可にしない)。
+allow create: if !isBlocked()
 && cbtExamValid(newData())
 && newData().createdBy == myUid()
 && newData().status == 'draft'
@@ -3060,37 +3170,40 @@ allow create: if isSuperAdmin() || (!isBlocked()
 && (!('publishedExplanations' in newData())
 || newData().publishedExplanations == null
 || newData().publishedExplanations == '')
-&& myTenantIdMatches(newData().tenantId)
-&& ((hasRole('teacher') && mySchoolIdMatches(newData().schoolId)
+&& ((hasRole('teacher') && myTenantIdMatches(newData().tenantId)
+&& mySchoolIdMatches(newData().schoolId)
 && newData().get('scopeType', 'classes') != 'tenant'
 && cbtClassIdsAllMine(newData()))
-|| (hasRole('school_admin') && mySchoolIdMatches(newData().schoolId)
+|| (hasRole('school_admin') && myTenantIdMatches(newData().tenantId)
+&& mySchoolIdMatches(newData().schoolId)
 && newData().get('scopeType', 'classes') != 'tenant'
-&& cbtClassIdsAllInSchool(newData(),
-newData().schoolId))
-|| (hasRole('tenant_admin')
+&& cbtChunksCover(newData()))
+|| (hasRole('tenant_admin') && myTenantIdMatches(newData().tenantId)
 && newData().get('scopeType', '') == 'tenant'
-&& cbtClassIdsShape(newData()))));
-// update: 作成者の先生・学校管理者 (自校) のみ。状態遷移と公開後
-// 不変条件は cbtExamUpdateValid。draft から open へ進む場合は正解 key
-allow update: if isSuperAdmin() || (!isBlocked()
+&& cbtChunksCover(newData()))
+|| (isSuperAdmin() && cbtChunksCover(newData())));
+// update: 状態遷移と公開後不変条件は cbtExamUpdateValid。draft
+// から open へ進む場合は正解 key の存在必須。対象クラスの変更時と
+// 公開時は全要素を再検証 (cbtNeedsScopeVerify)。対象不変の締切・
+// 結果公開・期限延長は再検証なし (既存試験を止めない)。
+allow update: if !isBlocked()
 && cbtExamValid(newData())
 && cbtExamUpdateValid()
-&& cbtStaffOfExamData(docData())
 && (docData().status != 'draft'
 || newData().status != 'open'
 || exists(/databases/$(database)/documents/cbtExams/$(examId)/key/answerKey))
-&& ((hasRole('teacher')
+&& ((hasRole('teacher') && cbtCreatorTeacherOf(docData())
 && newData().get('scopeType', 'classes') != 'tenant'
-&& cbtClassIdsAllMine(newData()))
-|| (hasRole('school_admin')
+&& (!cbtNeedsScopeVerify() || cbtClassIdsAllMine(newData())))
+|| (hasRole('school_admin') && cbtSchoolAdminOfData(docData())
 && newData().get('scopeType', 'classes') != 'tenant'
-&& (fieldUnchanged('classIds')
-|| cbtClassIdsAllInSchool(newData(),
-newData().schoolId)))
-|| (hasRole('tenant_admin')
+&& (!cbtNeedsScopeVerify() || cbtChunksCover(newData())))
+|| (hasRole('tenant_admin') && myTenantIdMatches(docData().tenantId)
+&& docData().get('scopeType', '') == 'tenant'
 && newData().get('scopeType', '') == 'tenant'
-&& cbtClassIdsShape(newData()))));
+&& (!cbtNeedsScopeVerify() || cbtChunksCover(newData())))
+|| (isSuperAdmin()
+&& (!cbtNeedsScopeVerify() || cbtChunksCover(newData()))));
 // delete: 先生は自分の draft のみ。学校管理者は自校分を削除できる
 // (受験記録がある試験の削除は学校管理者のみ、という設計の近似。
 allow delete: if isSuperAdmin() || (!isBlocked() && (

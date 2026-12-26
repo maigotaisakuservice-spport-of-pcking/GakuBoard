@@ -13,6 +13,12 @@
 //   scores: score, maxScore, perQuestion, comments, studentName
 //             (既存 scores に perQuestion, comments 追加)
 //   cbtQuestionBank: text, choices, answer, explanation, authorName
+// 配信範囲の所属検証 (ルール v3.30): 管理者系 (学校/テナント管理者・
+// super_admin) の試験は、対象クラスを8件ずつ検証済みチャンク文書
+// (cbtScopeChunks) に保存し、試験の scopeChunkIds がその和集合と
+// classIds の一致をルールで証明する。先生は担当集合との差分で
+// 全検証されるためチャンク不要。scopeChunkIds / チャンク文書は
+// IDのみで個人情報を含まないため暗号化対象外。
 //
 // profile の形: users/{uid} の data() に uid を付けたもの
 //   { uid, role, name, tenantId, schoolId, classId, classIds, affiliations }
@@ -761,6 +767,112 @@
     }
 
     // ---------------------------------------------------------------
+    // 配信範囲の検証済みチャンク (ルール v3.30)
+    // ---------------------------------------------------------------
+    // 管理者系の試験作成・対象変更・公開では、対象クラス全件の所属
+    // (自校/自テナント) をルールで検証するため、8クラスずつの
+    // チャンク文書を先に作る。チャンク作成時にルールが全要素を
+    // 検証し、チャンクは不変なので、試験側は scopeChunkIds の
+    // 和集合一致だけで全要素の所属が証明できる。
+    var SCOPE_CHUNK_SIZE = 8;
+
+    function splitScopeChunks(classIds) {
+        var out = [];
+        var ids = Array.isArray(classIds) ? classIds : [];
+        for (var i = 0; i < ids.length; i += SCOPE_CHUNK_SIZE) {
+            out.push(ids.slice(i, i + SCOPE_CHUNK_SIZE));
+        }
+        return out;
+    }
+
+    function needsScopeChunks(profile) {
+        return !!profile && ['school_admin', 'tenant_admin', 'super_admin']
+            .indexOf(profile.role) !== -1;
+    }
+
+    function sameIdSet(a, b) {
+        var x = (Array.isArray(a) ? a : []).slice().sort();
+        var y = (Array.isArray(b) ? b : []).slice().sort();
+        if (x.length !== y.length) return false;
+        for (var i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+        return true;
+    }
+
+    // 同じ範囲のチャンクを再利用できるよう決定的IDにする
+    // (FNV-1a 32bit x2。衝突時は中身を照合して別IDで作り直す)。
+    function scopeChunkId(tenantId, schoolId, classIds) {
+        var key = String(tenantId) + '|' + String(schoolId || '') + '|'
+            + classIds.slice().sort().join(',');
+        function fnv(seed) {
+            var h = seed >>> 0;
+            for (var i = 0; i < key.length; i++) {
+                h ^= key.charCodeAt(i);
+                h = Math.imul(h, 0x01000193) >>> 0;
+            }
+            return ('0000000' + h.toString(16)).slice(-8);
+        }
+        return 'cbtchunk_' + fnv(0x811c9dc5) + fnv(0x9e3779b1);
+    }
+
+    // チャンク文書を用意してIDリストを返す。先生は不要なので null。
+    // 他校・他テナントのクラスが混ざっているとルールがチャンク作成を
+    // 拒否するため、ここで分かりやすいエラーに変換する (fail-closed)。
+    function ensureScopeChunks(profile, tenantId, schoolId, scopeType, classIds) {
+        if (!needsScopeChunks(profile)) return Promise.resolve(null);
+        var chunkSchoolId = scopeType === 'tenant' ? null : schoolId;
+        var chunks = splitScopeChunks(classIds);
+        var chain = Promise.resolve([]);
+        chunks.forEach(function (chunk) {
+            chain = chain.then(function (ids) {
+                var doc = {
+                    tenantId: tenantId,
+                    schoolId: chunkSchoolId,
+                    classIds: chunk,
+                    createdBy: uidOf(profile),
+                    createdAt: serverTs()
+                };
+                var ref = db.collection('cbtScopeChunks')
+                    .doc(scopeChunkId(tenantId, chunkSchoolId, chunk));
+                return ref.get().then(function (snap) {
+                    if (snap.exists) {
+                        var d = snap.data() || {};
+                        if (d.tenantId === tenantId
+                            && (d.schoolId || null) === chunkSchoolId
+                            && sameIdSet(d.classIds, chunk)) {
+                            ids.push(ref.id);
+                            return ids;
+                        }
+                        // ID衝突 (中身が違う既存文書) はランダムIDで作る。
+                        var alt = db.collection('cbtScopeChunks').doc();
+                        return alt.set(doc).then(function () {
+                            ids.push(alt.id);
+                            return ids;
+                        });
+                    }
+                    return ref.set(doc).then(function () {
+                        ids.push(ref.id);
+                        return ids;
+                    });
+                }, function () {
+                    // 既存チャンクが読めない場合も新規作成を試みる
+                    // (作成可否はルールが判定する)。
+                    var alt = db.collection('cbtScopeChunks').doc();
+                    return alt.set(doc).then(function () {
+                        ids.push(alt.id);
+                        return ids;
+                    });
+                });
+            });
+        });
+        return chain.catch(function (err) {
+            throw new Error('配信範囲を検証できませんでした。対象クラスが'
+                + (scopeType === 'tenant' ? '自テナント' : '自校')
+                + 'のクラスだけになっているか確認してください。'
+                + '（削除されたクラスが含まれている場合も保存できません）');
+        });
+    }
+
+    // ---------------------------------------------------------------
     // 試験の作成・編集・状態遷移
     // ---------------------------------------------------------------
     // data: normalizeExamData の入力 + 任意で tenantId / schoolId
@@ -809,10 +921,16 @@
             publishedExplanations: null,
             authorName: (profile && (profile.name || profile.displayName)) || ''
         };
-        // 正解文書のルールは親試験の存在を要求するため、同一バッチでは
-        // なく順番に書く (バッチでは親が未作成として拒否される)。
-        // 正解の保存に失敗したら試験文書も消して中途半端な状態を残さない。
-        return ref.set(doc).then(function () {
+        // 管理者系は検証済みチャンクを先に作り、scopeChunkIds で
+        // 対象クラス全件の所属をルールに証明する。
+        return ensureScopeChunks(profile, tenantId, schoolId,
+            norm.scopeType, norm.classIds).then(function (chunkIds) {
+            if (chunkIds) doc.scopeChunkIds = chunkIds;
+            // 正解文書のルールは親試験の存在を要求するため、同一バッチでは
+            // なく順番に書く (バッチでは親が未作成として拒否される)。
+            // 正解の保存に失敗したら試験文書も消して中途半端な状態を残さない。
+            return ref.set(doc);
+        }).then(function () {
             return ref.collection('key').doc('answerKey')
                 .set(normalizeKeyData(keyData, norm.questions));
         }).then(function () {
@@ -870,14 +988,23 @@
                 description: norm.description,
                 questions: norm.questions
             };
-            var batch = db.batch();
-            batch.update(db.collection('cbtExams').doc(examId), update);
-            if (keyData !== null && keyData !== undefined) {
-                batch.set(
-                    db.collection('cbtExams').doc(examId).collection('key').doc('answerKey'),
-                    normalizeKeyData(keyData, norm.questions));
-            }
-            return batch.commit().then(function () {
+            // 対象クラスが変わる場合だけチャンクを作り直す (対象不変の
+            // 編集は既存 scopeChunkIds のまま通る)。
+            var chunksPromise = sameIdSet(existing.classIds, norm.classIds)
+                ? Promise.resolve(null)
+                : ensureScopeChunks(profile, existing.tenantId,
+                    existing.schoolId, norm.scopeType, norm.classIds);
+            return chunksPromise.then(function (chunkIds) {
+                if (chunkIds) update.scopeChunkIds = chunkIds;
+                var batch = db.batch();
+                batch.update(db.collection('cbtExams').doc(examId), update);
+                if (keyData !== null && keyData !== undefined) {
+                    batch.set(
+                        db.collection('cbtExams').doc(examId).collection('key').doc('answerKey'),
+                        normalizeKeyData(keyData, norm.questions));
+                }
+                return batch.commit();
+            }).then(function () {
                 return Object.assign({}, existing, update);
             });
         });
@@ -891,10 +1018,16 @@
             if (fresh.status !== 'draft') throw new Error('この試験はすでに公開されています。');
             var errors = publishErrors(fresh, res[1].answers);
             if (errors.length) throw new Error('公開できません:\n' + errors.join('\n'));
-            return db.collection('cbtExams').doc(examId).update({
-                status: 'open',
-                updatedAt: serverTs()
-            }).then(function () {
+            // 公開時は対象クラス全件を再検証する (旧ルールで作られた
+            // 下書きもここで全検証される)。管理者系はチャンクを用意し、
+            // 先生はルール側の担当集合差分で検証される。
+            return ensureScopeChunks(profile, fresh.tenantId, fresh.schoolId,
+                fresh.scopeType || 'classes', fresh.classIds || [])
+                .then(function (chunkIds) {
+                    var update = { status: 'open', updatedAt: serverTs() };
+                    if (chunkIds) update.scopeChunkIds = chunkIds;
+                    return db.collection('cbtExams').doc(examId).update(update);
+                }).then(function () {
                 fresh.status = 'open';
                 return auditExam(profile, 'cbt_exam_publish', fresh, '試験を公開').then(function () { return fresh; });
             });
@@ -1576,6 +1709,8 @@
         listClasses: listClasses,
         listScopeClasses: listScopeClasses,
         listRoster: listRoster,
+        ensureScopeChunks: ensureScopeChunks,
+        splitScopeChunks: splitScopeChunks,
         gradeAttempt: gradeAttempt,
         normalizeShortAnswer: normalizeShortAnswer
     };
