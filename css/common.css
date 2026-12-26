@@ -403,3 +403,27 @@ input[aria-invalid="true"], textarea[aria-invalid="true"], select[aria-invalid="
         padding-right: 0.5rem;
     }
 }
+
+/* 管理画面 (テナント/学校) の密度調整 (2026-12-26):
+   カード余白・見出し・表セルが大きく、一覧までが遠い/横スクロールが多い問題への対処。
+   対象は body.gb-admin-page の2画面のみ。他画面には影響しない。 */
+.gb-admin-page .container { max-width: 72rem; }
+body.gb-admin-page .container.p-8 { padding: 1.25rem; }
+.gb-admin-page .bg-white.p-6.rounded.shadow { padding: 1.25rem; }
+.gb-admin-page .bg-white.rounded.shadow.mb-8 { margin-bottom: 1rem; }
+.gb-admin-page h2.text-2xl { font-size: 1.25rem; line-height: 1.75rem; }
+.gb-admin-page .gb-admin-tabs > button { padding: 0.5rem 1rem; }
+.gb-admin-page .overflow-x-auto table th,
+.gb-admin-page .overflow-x-auto table td {
+    padding: 0.5rem 0.75rem;
+    vertical-align: middle;
+}
+.gb-admin-page #gb-target-bar .container { padding-top: 0.375rem; padding-bottom: 0.375rem; }
+@media (max-width: 767.98px) {
+    body.gb-admin-page .container.p-8 { padding: 0.75rem; }
+    .gb-admin-page .bg-white.p-6.rounded.shadow { padding: 1rem; }
+    /* 学校ID列はモバイルでは隠し、横スクロールを減らす (PCでは表示) */
+    .gb-admin-page .gb-col-id { display: none; }
+    .gb-admin-page .gb-header { padding: 0.75rem; row-gap: 0.5rem; }
+    .gb-admin-page .gb-header h1 { font-size: 1rem; }
+}

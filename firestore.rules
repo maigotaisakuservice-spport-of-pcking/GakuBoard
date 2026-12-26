@@ -3,7 +3,9 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3.29（要デプロイ）
+// GakuBoard 修正版 Firestore ルール v3.30（要デプロイ）
+// v3.30 (2026-12-26, 画面共有): studentCanShare 許可時の生徒発表を
+// activities update で許可 (従来は全面拒否で生徒発表が必ず失敗)。
 // v3.29 (2026-12-26, GakuCabinet 配信範囲): cbtExams に scopeType /
 // scopeGrade / scopeLabel を追加、classIds 上限 10→60 (学年・学校・
 // テナント全体配信の展開先)、先生の担当検証を集合差分化、
@@ -3741,6 +3743,23 @@ allow create: if isSuperAdmin() || (!isBlocked() && affiliationValidNoCreator())
 allow update: if isSuperAdmin() || (!isBlocked() && (affiliationFieldsUnchanged()
 && creatorFieldsUnchanged() && newKeysMax(40)
 && (docAdminScope() || contentTeacherAllowed())));
+// v3.30 (2026-12-26, 画面共有): 先生が studentCanShare を許可した生徒は、
+// 自クラスの activities の発表状態だけを変更できる。従来は生徒の update が
+// 全面拒否され、生徒発表が必ず失敗していた。開始は presenterUid=本人かつ
+// 他人が発表中でない場合のみ、停止は自分の発表のみ。許可フラグ自体は変更不可。
+allow update: if !isBlocked() && hasRole('student')
+&& affiliationFieldsUnchanged() && creatorFieldsUnchanged() && newKeysMax(40)
+&& changedOnly(['isPresenting', 'presenterPeerId', 'presenterUid'])
+&& docData().get('studentCanShare', false) == true
+&& ('classId' in docData()) && amMemberOfClass(docData().classId)
+&& ((newData().get('isPresenting', false) == true
+&& newData().get('presenterUid', null) == myUid()
+&& newData().get('presenterPeerId', null) is string
+&& newData().presenterPeerId.size() <= 128
+&& (docData().get('isPresenting', false) != true
+|| docData().get('presenterUid', null) == myUid()))
+|| (newData().get('isPresenting', false) == false
+&& docData().get('presenterUid', null) == myUid()));
 allow delete: if isSuperAdmin() || (!isBlocked() && (docAdminScope() || contentTeacherAllowed()));
 }
 

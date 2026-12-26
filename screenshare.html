@@ -83,6 +83,8 @@
         const usedJoinCodes = new Set(); // 使用済み使い捨てコード (uid:code)
         const MAX_VIEWER_CALLS = 30;
         let requestingPresenterId = null; // request_stream 送付済みの発表者 peerId
+        let peerReady = false; // PeerJS の ID 確定前は共有開始・配信要求をしない
+        let iceRetryCount = 0;
 
         // ルール v3 は activities 文書の schoolId が本人の所属と一致することを要求する。
         // set() が文書作成になる場合に備え、書き込みには必ず所属フィールドを含める。
@@ -258,7 +260,35 @@
             });
 
             peer.on('open', id => {
-                document.getElementById('status').textContent = `接続完了 (ID: ${id})`;
+                peerReady = true;
+                document.getElementById('status').textContent = '接続完了';
+                // ID 確定前に共有中だった場合は presenterPeerId を実 ID に直す
+                if (isSharing && myStream) {
+                    db.collection('activities').doc(activityId).set(activityPayload({
+                        presenterPeerId: id, presenterUid: myUid, isPresenting: true
+                    }), { merge: true }).catch(() => {});
+                }
+                // ID 確定前に発表者がいた場合はここで配信要求を出す
+                if (activityState.isPresenting && activityState.presenterPeerId
+                    && activityState.presenterPeerId !== id && !isSharing) {
+                    requestingPresenterId = null;
+                    requestStreamFromPresenter(activityState.presenterPeerId);
+                }
+            });
+            peer.on('disconnected', () => {
+                peerReady = false;
+                document.getElementById('status').textContent = '接続が切れました。再接続しています…';
+                try { peer.reconnect(); } catch (e) { /* error 側で案内 */ }
+            });
+            peer.on('error', err => {
+                console.error('Peer error:', err && err.type, err);
+                if (err && err.type === 'peer-unavailable') {
+                    // 発表者が既にいない。要求状態を戻して再表示ボタンを出す
+                    requestingPresenterId = null;
+                    updateRejoinButton();
+                    return;
+                }
+                document.getElementById('status').textContent = '接続エラーが発生しました。入り直してください';
             });
 
             peer.on('call', call => {
@@ -280,6 +310,24 @@
                 call.on('error', () => {
                     if (currentCall === call) { currentCall = null; closeViewer(); }
                 });
+                if (call.peerConnection) {
+                    call.peerConnection.addEventListener('iceconnectionstatechange', () => {
+                        const st = call.peerConnection.iceConnectionState;
+                        if ((st === 'failed' || st === 'disconnected') && currentCall === call) {
+                            currentCall = null;
+                            try { call.close(); } catch (e) {}
+                            requestingPresenterId = null;
+                            closeViewer();
+                            // 共有が続いていれば自動で一度だけ再要求する
+                            if (activityState.isPresenting && activityState.presenterPeerId && iceRetryCount < 2) {
+                                iceRetryCount++;
+                                document.getElementById('status').textContent = '映像が途切れました。再接続しています…';
+                                requestStreamFromPresenter(activityState.presenterPeerId);
+                            }
+                        }
+                        if (st === 'connected' || st === 'completed') iceRetryCount = 0;
+                    });
+                }
             });
 
             // 発表者側: request_stream の受付。
@@ -464,13 +512,14 @@
         // Cleanup on teacher exit — registered only after the Firestore
         // profile has confirmed the teacher role (see onAuthStateChanged).
         function setupTeacherSessionCleanup() {
+            // 自分が発表中のときだけ、離脱時に終了を書く。
+            // 旧実装はページを開くたび isPresenting=false に戻していたため、
+            // 生徒が発表中に先生が画面を開くと共有が強制終了していた。
             window.addEventListener('beforeunload', () => {
-                // Update status to false, but keep doc (Persistent Room)
-                db.collection('activities').doc(activityId).update({ isPresenting: false });
+                if (isSharing) {
+                    db.collection('activities').doc(activityId).update({ isPresenting: false });
+                }
             });
-
-            // Reset on load (ensure clean state)
-            db.collection('activities').doc(activityId).set(activityPayload({ isPresenting: false }), { merge: true });
         }
 
         function setupUI() {
@@ -503,10 +552,13 @@
                         if (statusEl) statusEl.textContent = '共有開始を待っています…';
                         return;
                     }
-                    await showDialog("先生が共有を終了しました");
-                    window.close();
-                    // Or redirect back
-                    window.location.href = 'student-dashboard.html';
+                    // 共有終了で強制退室させない (生徒発表の終了でも全員が
+                    // 弾き出されていた)。待機表示に戻し、次の共有を待てるようにする。
+                    sessionStarted = false;
+                    const statusEl2 = document.getElementById('status');
+                    if (statusEl2) statusEl2.textContent = '共有が終了しました。次の共有開始を待っています…';
+                    const note2 = document.getElementById('placeholder-note');
+                    if (note2) note2.textContent = '共有が開始されるとここに表示されます';
                 }, err => {
                     console.error(err);
                     const statusEl = document.getElementById('status');
@@ -525,6 +577,10 @@
             // (画面表示時のボタン状態だけに頼らない)。確認できない場合は開始しない。
             if (typeof Peer === 'undefined' || !peer || peer.destroyed) {
                 await showDialog('画面共有の接続プログラムを読み込めませんでした。通信環境を確認して、入り直してください。');
+                return;
+            }
+            if (!peerReady || !peer.id) {
+                await showDialog('接続の準備中です。数秒待ってからもう一度お試しください。');
                 return;
             }
             if (mode !== 'teacher' && mode !== 'student') return;
@@ -559,7 +615,14 @@
 
             let stream = null;
             try {
-                stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+                try {
+                    stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+                } catch (e1) {
+                    // 音声付き共有に対応しない環境 (Safari 等) では映像のみで再試行。
+                    // ユーザーがキャンセルした場合は再試行しない。
+                    if (e1 && e1.name === 'NotAllowedError') throw e1;
+                    stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+                }
                 myStream = stream;
                 isSharing = true;
 
@@ -573,6 +636,7 @@
                 // Update Firestore to notify others
                 await db.collection('activities').doc(activityId).set(activityPayload({
                     presenterPeerId: peer.id,
+                    presenterUid: myUid,
                     isPresenting: true
                 }), { merge: true });
                 activityState = {
@@ -645,7 +709,7 @@
         // 送る (発表者側の資格確認用)。再表示のたびに新しいコードを発行する。
         // peerId は互換のため含めるが、発表者側は conn.peer を使う。
         function requestStreamFromPresenter(presenterPeerId) {
-            if (!peer || peer.destroyed || !presenterPeerId || presenterPeerId === peer.id) return;
+            if (!peer || peer.destroyed || !peerReady || !peer.id || !presenterPeerId || presenterPeerId === peer.id) return;
             // Check if already connected or calling
             if (currentCall && currentCall.peer === presenterPeerId && currentCall.open) return;
             if (requestingPresenterId === presenterPeerId) return;
@@ -661,12 +725,17 @@
                             code: code,
                             classId: classId,
                             peerId: peer.id,
-                            expiresAt: Date.now() + 120000
+                            expiresAt: Date.now() + 300000
                         }
                     });
                 } catch (e) {
+                    // コードを書けないと発表者側の照合で必ず拒否されるため、
+                    // 無言で送らず状態を戻して再表示導線を出す。
                     console.warn('Failed to register join code:', e);
-                    code = null;
+                    if (requestingPresenterId === presenterPeerId) requestingPresenterId = null;
+                    document.getElementById('status').textContent = '共有画面への接続準備に失敗しました。「共有画面を再表示」を押してください';
+                    updateRejoinButton();
+                    return;
                 }
                 if (requestingPresenterId !== presenterPeerId || !peer || peer.destroyed) return;
                 const con = peer.connect(presenterPeerId);
