@@ -479,14 +479,22 @@ async function loadTodayCbt(force) {
             renderTodayCard();
             return;
         }
-        const summary = await CbtApi.getTodaySummary(cbtProfile());
+        // 件数表示だけが目的のため、問題文込みの試験文書を最大100件
+        // 取得させない。countOnly 対応APIがあればそれを使い、無ければ
+        // getTodaySummary に countOnly / maxItems を渡して件数と
+        // 先頭2件のタイトルだけに絞らせる (旧APIは引数を無視する)。
+        const summary = (typeof CbtApi.getTodayCount === 'function')
+            ? await CbtApi.getTodayCount(cbtProfile())
+            : await CbtApi.getTodaySummary(cbtProfile(), { countOnly: true, maxItems: 2 });
         if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
         const items = (summary && Array.isArray(summary.items)) ? summary.items : [];
-        const count = (summary && typeof summary.count === 'number' && isFinite(summary.count))
-            ? Math.max(0, Math.floor(summary.count)) : items.length;
+        const count = (typeof summary === 'number' && isFinite(summary))
+            ? Math.max(0, Math.floor(summary))
+            : (summary && typeof summary.count === 'number' && isFinite(summary.count))
+                ? Math.max(0, Math.floor(summary.count)) : items.length;
         todayState.cbt = {
             count: count,
-            items: items.slice(0, 2).map(it => (it && it.title) || '(タイトルなし)'),
+            items: items.slice(0, 2).map(it => (typeof it === 'string' ? it : (it && it.title)) || '(タイトルなし)'),
             more: count > 2
         };
     } catch (e) {

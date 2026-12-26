@@ -293,7 +293,6 @@
     var cacheExp = 0;         // 鍵キャッシュの期限 (ms epoch)
     var KEY_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // MFA トークン期限以下
     var currentTenantId = null;
-    try { currentTenantId = sessionStorage.getItem(TENANT_STORAGE_KEY) || null; } catch (e) { /* ignore */ }
     var noKeyTenants = {};
 
     function loadCache() {
@@ -323,6 +322,35 @@
             sessionStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
         } catch (e) { /* ignore */ }
     }
+    // 現在テナントは所有者 uid と組でだけ永続化する (共有端末・同一タブで
+    // 別ユーザーが前ユーザーのテナントを引き継がないため)。所有者未確定の
+    // 間はメモリ上だけに保持し、bindUser の時点で永続化する。
+    function persistCurrentTenant() {
+        try {
+            if (currentTenantId && cacheUid) {
+                sessionStorage.setItem(TENANT_STORAGE_KEY,
+                    JSON.stringify({ uid: cacheUid, tenantId: currentTenantId }));
+            } else {
+                sessionStorage.removeItem(TENANT_STORAGE_KEY);
+            }
+        } catch (e) { /* ignore */ }
+    }
+    function loadCurrentTenant() {
+        try {
+            var raw = sessionStorage.getItem(TENANT_STORAGE_KEY);
+            if (!raw) return;
+            var obj = JSON.parse(raw);
+            // uid の無い旧形式・別ユーザーの値は破棄する
+            if (!obj || typeof obj !== 'object' || obj.uid !== cacheUid
+                || typeof obj.tenantId !== 'string' || !obj.tenantId) {
+                sessionStorage.removeItem(TENANT_STORAGE_KEY);
+                return;
+            }
+            currentTenantId = obj.tenantId;
+        } catch (e) {
+            try { sessionStorage.removeItem(TENANT_STORAGE_KEY); } catch (e2) { /* ignore */ }
+        }
+    }
     // 鍵の所有者を確定する。別ユーザー・期限切れなら既存鍵を全て消す。
     function bindUser(uid) {
         if (!uid) return;
@@ -330,6 +358,7 @@
         if (cacheExp && cacheExp <= Date.now()) clearKeys();
         cacheUid = uid;
         if (!cacheExp || cacheExp <= Date.now()) cacheExp = Date.now() + KEY_CACHE_TTL_MS;
+        persistCurrentTenant();
     }
     function cacheValidFor(uid) {
         return !!uid && cacheUid === uid && cacheExp > Date.now();
@@ -337,7 +366,26 @@
     function expireCacheIfNeeded() {
         if (cacheExp && cacheExp <= Date.now() && Object.keys(keys).length) clearKeys();
     }
+    // 認証済みユーザーが分かる場面では、キャッシュ鍵の所有者と一致しない
+    // 鍵を一切使わせない (同一タブでユーザーが切り替わった場合など)。
+    // 戻り値 true = 所有者不一致で鍵を消去した。
+    function dropKeysIfOwnerMismatch(uid) {
+        var currentUid = uid || null;
+        if (!currentUid) {
+            try {
+                if (typeof window !== 'undefined' && window.auth && window.auth.currentUser) {
+                    currentUid = window.auth.currentUser.uid;
+                }
+            } catch (e) { /* ignore */ }
+        }
+        if (currentUid && cacheUid && cacheUid !== currentUid) {
+            clearKeys();
+            return true;
+        }
+        return false;
+    }
     loadCache();
+    loadCurrentTenant();
 
     function setKey(tenantId, base64Key) {
         var k = b64decode(base64Key);
@@ -372,9 +420,11 @@
     var lastKeyError = null;
     function ensureKey(user, tenantId) {
         if (user && user.uid) bindUser(user.uid);
-        if (tenantId && keys[tenantId] && cacheValidFor(user && user.uid)) { currentTenantId = tenantId; return Promise.resolve(true); }
+        if (tenantId && keys[tenantId] && cacheValidFor(user && user.uid)) { currentTenantId = tenantId; persistCurrentTenant(); return Promise.resolve(true); }
         if (!tenantId && currentTenantId && keys[currentTenantId] && cacheValidFor(user && user.uid)) return Promise.resolve(true);
         if (!GAS_URL || !user || typeof user.getIdToken !== 'function') {
+            // GAS未設定は平文運用の構成として区別する (auth.js の判定用)。
+            lastKeyError = 'not-configured';
             return Promise.resolve(false);
         }
         return user.getIdToken().then(function (idToken) {
@@ -382,8 +432,16 @@
         }).then(function (data) {
             var keyB64 = data && (data.keyBase64 || data.key);
             if (data && data.ok && keyB64 && data.tenantId) {
+                // 要求したテナントと違う鍵が返ったら使わない (取り違え防止)
+                if (tenantId && data.tenantId !== tenantId) {
+                    lastKeyError = 'tenant-mismatch';
+                    console.warn('FieldCrypto getKey tenant mismatch');
+                    return false;
+                }
                 setKey(data.tenantId, keyB64);
                 currentTenantId = data.tenantId;
+                persistCurrentTenant();
+                lastKeyError = null;
                 return true;
             }
             if (data && data.ok && data.noKey) {
@@ -406,17 +464,26 @@
     // 表示されるのを防ぐ。戻り値 { ok, count, newly, missing, corrupt }。
     var allKeysPromise = null;
     var allKeysUid = null;
+    var allKeysPending = false;
     function ensureAllKeys(user) {
         if (user && user.uid) bindUser(user.uid);
-        if (allKeysPromise && allKeysUid === (user && user.uid)) return allKeysPromise;
+        // 解決済み Promise の使い回しは、鍵がまだ有効に保持されている
+        // 場合だけにする (期限切れ・消去後に「取得済み」と誤認しない)
+        if (allKeysPromise && allKeysUid === (user && user.uid)
+            && (allKeysPending
+                || (cacheValidFor(user && user.uid) && Object.keys(keys).length))) return allKeysPromise;
+        if (allKeysPromise && allKeysUid !== (user && user.uid)) { allKeysPromise = null; allKeysPending = false; }
         allKeysUid = user && user.uid;
         if (!GAS_URL || !user || typeof user.getIdToken !== 'function') {
+            lastKeyError = 'not-configured';
             return Promise.resolve({ ok: false, count: 0, newly: 0, missing: [], corrupt: [] });
         }
+        allKeysPending = true;
         allKeysPromise = user.getIdToken().then(function (idToken) {
             return fetchGas({ action: 'getAllKeys', idToken: idToken,
                 mfaToken: (window.AdminMfa && window.AdminMfa.token(user.uid)) || undefined });
         }).then(function (data) {
+            allKeysPending = false;
             if (!data || !data.ok || !data.keys || typeof data.keys !== 'object') {
                 lastKeyError = (data && (data.reason || data.detail)) || 'unknown';
                 console.warn('FieldCrypto getAllKeys failed:', lastKeyError);
@@ -431,6 +498,7 @@
             return { ok: true, count: Object.keys(data.keys).length, newly: newly,
                 missing: data.missing || [], corrupt: data.corrupt || [] };
         }).catch(function (e) {
+            allKeysPending = false;
             lastKeyError = String(e && e.message || e);
             console.warn('FieldCrypto getAllKeys error:', lastKeyError);
             allKeysPromise = null;
@@ -456,6 +524,8 @@
         cacheUid = null;
         cacheExp = 0;
         allKeysPromise = null;
+        allKeysUid = null;
+        allKeysPending = false;
         currentTenantId = null;
         try { sessionStorage.removeItem(STORAGE_KEY); sessionStorage.removeItem(TENANT_STORAGE_KEY); } catch (e) { /* ignore */ }
     }
@@ -489,6 +559,8 @@
 
     function decryptValue(tenantId, path, field, value) {
         if (!isEncryptedValue(value)) return value;
+        expireCacheIfNeeded();
+        dropKeysIfOwnerMismatch(null);
         // 鍵候補: 指定テナント → 現在テナント → 保持中の全鍵 (super_admin 横断閲覧)
         var candidates = [];
         if (tenantId && keys[tenantId]) candidates.push(keys[tenantId]);
@@ -522,6 +594,9 @@
     // 文書データ全体の変換 (ファサードから呼ばれる)
     function transformDoc(path, data, mode) {
         expireCacheIfNeeded();
+        // 別ユーザーのキャッシュ鍵では暗号化も復号もしない。暗号化は
+        // 鍵なしとして fail-closed になり、復号は暗号文のまま返る。
+        dropKeysIfOwnerMismatch(null);
         if (!data || typeof data !== 'object') return data;
         var fields = fieldsForPath(path, mode);
         if (!fields) return data;
@@ -576,6 +651,62 @@
         return out || data;
     }
 
+    // ---------------------------------------------------------------
+    // 端末内下書き (localStorage) の暗号化
+    // 正解・記述回答を含む下書きを平文で残さないため、テナント鍵で
+    // AES-256-GCM 暗号化する。AAD に所有者 uid と保存キーを含めるので、
+    // 別ユーザーが同じ端末で開いても復号できず、別キーへの移植もできない。
+    // 鍵が無い・所有者が違う場合は例外 (呼び出し側は保存失敗として扱い、
+    // 平文保存へは決して落とさない)。
+    // ---------------------------------------------------------------
+    var LOCAL_DRAFT_PREFIX = 'enc:local:v1:';
+    function localDraftKeyCandidates(uid) {
+        expireCacheIfNeeded();
+        if (!uid || cacheUid !== uid || cacheExp <= Date.now()) return [];
+        var out = [];
+        if (currentTenantId && keys[currentTenantId]) out.push(keys[currentTenantId]);
+        Object.keys(keys).forEach(function (tid) {
+            if (out.indexOf(keys[tid]) < 0) out.push(keys[tid]);
+        });
+        return out;
+    }
+    function encryptLocalDraft(uid, storageKey, value) {
+        var candidates = localDraftKeyCandidates(uid);
+        if (!candidates.length) {
+            var err = new Error('暗号化キーを取得できないため下書きを保存できません。');
+            err.code = 'field-crypto/no-key';
+            throw err;
+        }
+        var plain = encoder.encode(JSON.stringify(value));
+        var iv = new Uint8Array(12);
+        crypto.getRandomValues(iv);
+        var aad = encoder.encode('local-draft\n' + uid + '\n' + storageKey);
+        var enc = gcmEncrypt(candidates[0], iv, plain, aad);
+        var packed = new Uint8Array(12 + 16 + enc.ct.length);
+        packed.set(iv, 0);
+        packed.set(enc.tag, 12);
+        packed.set(enc.ct, 28);
+        return LOCAL_DRAFT_PREFIX + b64encode(packed);
+    }
+    function decryptLocalDraft(uid, storageKey, value) {
+        if (typeof value !== 'string' || value.indexOf(LOCAL_DRAFT_PREFIX) !== 0) return null;
+        var candidates = localDraftKeyCandidates(uid);
+        if (!candidates.length) return null;
+        var packed;
+        try { packed = b64decode(value.slice(LOCAL_DRAFT_PREFIX.length)); } catch (e) { return null; }
+        if (packed.length < 29) return null;
+        var aad = encoder.encode('local-draft\n' + uid + '\n' + storageKey);
+        for (var i = 0; i < candidates.length; i++) {
+            try {
+                var plain = gcmDecrypt(candidates[i], packed.subarray(0, 12),
+                    packed.subarray(28), packed.subarray(12, 28), aad);
+                var parsed = JSON.parse(decoder.decode(plain));
+                return (parsed && typeof parsed === 'object') ? parsed : null;
+            } catch (e) { /* 次の鍵を試す (super_admin の複数テナント鍵) */ }
+        }
+        return null;
+    }
+
     window.FieldCrypto = {
         GAS_URL: GAS_URL,
         ENCRYPTED_FIELDS: ENCRYPTED_FIELDS,
@@ -586,20 +717,30 @@
         setKey: setKey,
         clearKeys: clearKeys,
         bindUser: bindUser,
-        hasKey: function (tenantId) {
+        hasKey: function (tenantId, uid) {
             // tenantId 指定時はそのテナントの鍵があるかだけを見る
-            // (現在テナントの鍵で代用すると他テナント分を取りに行かなくなる)
+            // (現在テナントの鍵で代用すると他テナント分を取りに行かなくなる)。
+            // uid 指定時は所有者と期限も照合する (別ユーザーのキャッシュ鍵を
+            // 「取得済み」と誤認して鍵取得を省略しないため)。
+            expireCacheIfNeeded();
+            dropKeysIfOwnerMismatch(uid || null);
+            if (uid && !cacheValidFor(uid)) return false;
             return tenantId ? !!keys[tenantId]
                 : !!(currentTenantId && keys[currentTenantId]);
         },
-        hasAnyKey: function () { return Object.keys(keys).length > 0; },
+        hasAnyKey: function (uid) {
+            expireCacheIfNeeded();
+            dropKeysIfOwnerMismatch(uid || null);
+            if (uid && !cacheValidFor(uid)) return false;
+            return Object.keys(keys).length > 0;
+        },
+        cacheOwnerUid: function () { return cacheUid; },
+        encryptLocalDraft: encryptLocalDraft,
+        decryptLocalDraft: decryptLocalDraft,
         lastKeyError: function () { return lastKeyError; },
         setCurrentTenant: function (tenantId) {
             currentTenantId = tenantId || null;
-            try {
-                if (currentTenantId) sessionStorage.setItem(TENANT_STORAGE_KEY, currentTenantId);
-                else sessionStorage.removeItem(TENANT_STORAGE_KEY);
-            } catch (e) { /* ignore */ }
+            persistCurrentTenant();
         },
         encryptDoc: function (path, data) { return transformDoc(path, data, 'encrypt'); },
         decryptDoc: function (path, data) { return transformDoc(path, data, 'decrypt'); },

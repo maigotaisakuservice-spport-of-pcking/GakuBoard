@@ -24,6 +24,8 @@ let qzClassLoadError = false;  // クラス読み込み失敗時、「クラス�
 const qzBusy = new Set();      // 二重実行防止: 実行中の操作キー ('save' / 'publish:<quizId>' 等)
 let qzCbtAvailable = false;    // GakuCabinet 利用可否 (確認済みで利用可能な時だけ true)
 let qzCbtAvailabilityPromise = null; // availability 確認の二重実行防止
+let qzBootUid = null;          // 起動したユーザーの uid (認証変化検知用)
+let qzAuthLossHandled = false;
 
 // 操作を開始できたら true。実行中なら false を返して二重送信を止める。
 // ボタンが渡された場合は無効化し、qzEndBusy で元の状態に戻す。
@@ -46,6 +48,41 @@ function qzEndBusy(key, btn) {
         btn.style.opacity = '';
         btn.style.cursor = '';
     }
+}
+
+// 生のエラーメッセージを画面に出さない。自前の日本語案内だけそのまま使い、
+// それ以外は汎用文に置き換える (詳細は console のみ)。
+function qzGenericErrorText(action, error) {
+    const raw = String((error && (error.code || error.message)) || error || '');
+    const msg = error && error.message ? String(error.message) : '';
+    if (msg && /[ぁ-んァ-ヶ一-龠]/.test(msg)
+        && !/permission|firebase|firestore|auth\/|network|failed|quota|unavailable|invalid|not[- ]found|already|resource|unauthenticated|internal|unknown|typeerror|referenceerror|exception|denied|exceeded|aborted|cancelled|canceled|timeout|offline|fetch/i.test(msg)) {
+        return msg;
+    }
+    const head = action ? action + 'できませんでした。' : 'うまくいきませんでした。';
+    if (/permission-denied|insufficient permissions|not authorized|unauthorized/i.test(raw)) {
+        return head + 'この操作を行う権限がありません。一度ログインし直しても直らない場合は、学校の管理者に連絡してください。';
+    }
+    if (/unauthenticated|auth\//i.test(raw)) {
+        return head + 'ログイン状態を確認できませんでした。一度ログアウトして、ログインし直してください。';
+    }
+    if (/quota|resource-exhausted|too-many-requests|rate limit/i.test(raw)) {
+        return head + '利用が集中しているか、上限に達しています。時間をおいてからもう一度お試しください。';
+    }
+    if (/already-exists|already in use/i.test(raw)) {
+        return head + '同じものが既に登録されています。内容を確認してください。';
+    }
+    if (/not-found|no document|does not exist/i.test(raw)) {
+        return head + '対象が見つかりませんでした。ページを再読み込みして、もう一度お試しください。';
+    }
+    if (/network|failed to fetch|load failed|offline|unavailable|deadline|timeout|timed out/i.test(raw)) {
+        return head + '通信がうまくいきませんでした。通信環境を確認して、少し待ってからもう一度お試しください。';
+    }
+    return head + '時間をおいて、もう一度お試しください。直らない場合は、学校の管理者に連絡してください。';
+}
+function qzShowError(action, error) {
+    console.error(action, error);
+    return showDialog(qzGenericErrorText(action, error));
 }
 
 function qzIsStaff() {
@@ -116,22 +153,95 @@ function qzEditorDraftKey(classId) {
 function qzAnswerDraftKey(quizId) {
     return (qzUser && qzUser.uid && quizId) ? 'gtdraft:quiz-answer:' + qzUser.uid + ':' + quizId : null;
 }
+// 端末内下書きはテナント鍵で暗号化して保存する (正解・回答を平文で
+// 共有端末に残さない)。鍵が無い場合は保存失敗として扱い、平文保存へは
+// 落とさない。封筒には所有者 uid と保存時刻だけを持ち、7日で失効する。
+const QZ_LOCAL_DRAFT_TTL_MS = 7 * 24 * 3600 * 1000;
 function qzReadLocalDraft(key) {
     if (!key) return null;
     try {
         const raw = localStorage.getItem(key);
         if (!raw) return null;
         const v = JSON.parse(raw);
-        return (v && typeof v === 'object' && !Array.isArray(v)) ? v : null;
+        if (!v || typeof v !== 'object' || Array.isArray(v)) {
+            localStorage.removeItem(key);
+            return null;
+        }
+        if (v.v !== 2 || typeof v.enc !== 'string') {
+            localStorage.removeItem(key); // 旧形式の平文下書きは消す
+            return null;
+        }
+        if (typeof v.savedAt !== 'number' || Date.now() - v.savedAt > QZ_LOCAL_DRAFT_TTL_MS) {
+            localStorage.removeItem(key);
+            return null;
+        }
+        if (!qzUser || v.uid !== qzUser.uid) return null;
+        if (!window.FieldCrypto) return null;
+        const value = window.FieldCrypto.decryptLocalDraft(qzUser.uid, key, v.enc);
+        if (!value) return null;
+        if (typeof value.savedAt === 'number'
+            && Date.now() - value.savedAt > QZ_LOCAL_DRAFT_TTL_MS) {
+            localStorage.removeItem(key);
+            return null;
+        }
+        return value;
     } catch (e) { return null; }
 }
+let qzLocalDraftKeyRefreshAt = 0;
 function qzWriteLocalDraft(key, value) {
-    if (!key) return false;
-    try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch (e) { return false; }
+    if (!key || !qzUser || !window.FieldCrypto) return false;
+    try {
+        const savedAt = (value && typeof value.savedAt === 'number') ? value.savedAt : Date.now();
+        const enc = window.FieldCrypto.encryptLocalDraft(qzUser.uid, key, value);
+        localStorage.setItem(key, JSON.stringify({
+            v: 2, uid: qzUser.uid, savedAt: savedAt, enc: enc
+        }));
+        return true;
+    } catch (e) {
+        // 鍵キャッシュ期限切れ等なら鍵を取り直して一度だけ書き直す。
+        // 平文保存へは落とさない。
+        const now = Date.now();
+        if (qzProfile && now - qzLocalDraftKeyRefreshAt > 60000) {
+            qzLocalDraftKeyRefreshAt = now;
+            const user = qzUser;
+            qzEnsureCryptoKey(user).then(() => {
+                if (qzUser && qzUser.uid === user.uid) qzWriteLocalDraft(key, value);
+            }).catch(() => { /* 次の保存タイミングで再試行される */ });
+        }
+        return false;
+    }
 }
 function qzRemoveLocalDraft(key) {
     if (!key) return;
     try { localStorage.removeItem(key); } catch (e) { /* 無視 */ }
+}
+// 旧形式の平文下書きと期限切れ封筒を起動時に掃除する
+function qzSweepLegacyPlaintextDrafts() {
+    try {
+        const remove = [];
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (!key || key.indexOf('gtdraft:') !== 0) continue;
+            let v = null;
+            try { v = JSON.parse(localStorage.getItem(key)); } catch (e) { v = null; }
+            if (!v || v.v !== 2 || typeof v.enc !== 'string'
+                || typeof v.savedAt !== 'number'
+                || Date.now() - v.savedAt > QZ_LOCAL_DRAFT_TTL_MS) remove.push(key);
+        }
+        remove.forEach(key => localStorage.removeItem(key));
+    } catch (e) { /* 使えない環境は無視 */ }
+}
+function qzRemoveLocalDraftsOf(uid) {
+    if (!uid) return;
+    try {
+        const remove = [];
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (key && key.indexOf('gtdraft:') === 0
+                && key.indexOf(':' + uid + ':') !== -1) remove.push(key);
+        }
+        remove.forEach(key => localStorage.removeItem(key));
+    } catch (e) { /* 無視 */ }
 }
 function qzFmtTime(ms) {
     return ms ? new Date(ms).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '';
@@ -174,7 +284,7 @@ function qzSaveEditorDraft() {
     }
     const savedAt = Date.now();
     if (qzWriteLocalDraft(key, { ...data, savedAt: savedAt })) {
-        qzSetDraftStatus('下書きをこの端末に自動保存しました（' + qzFmtTime(savedAt) + '）。作成するまで生徒には見えません。');
+        qzSetDraftStatus('下書きをこの端末に暗号化して自動保存しました（' + qzFmtTime(savedAt) + '）。作成するまで生徒には見えません。');
     } else {
         qzSetDraftStatus('下書きを自動保存できませんでした。この画面を離れると入力内容が消えます。');
     }
@@ -185,7 +295,8 @@ function qzScheduleEditorDraftSave() {
 }
 // 離脱警告: 未作成の下書き / 未送信の回答があるまま画面を離れようとした時だけ
 window.addEventListener('beforeunload', e => {
-    const editorOpen = !document.getElementById('qz-editor').classList.contains('hidden');
+    const editorEl = document.getElementById('qz-editor');
+    const editorOpen = !!editorEl && !editorEl.classList.contains('hidden');
     const takingAnswered = qzTaking && qzCollectTakeAnswers().some(a => a !== null);
     if ((editorOpen && qzEditorDirty) || takingAnswered) {
         e.preventDefault();
@@ -202,10 +313,66 @@ document.addEventListener('DOMContentLoaded', () => {
     if (take) take.addEventListener('change', () => { qzSaveTakeDraft(); qzRenderTakeProgress(); });
 });
 
+// 起動後の認証変化で前ユーザーの表示・状態・鍵・端末下書きを残さない
+function qzHandleAuthChangeAfterBoot(user) {
+    if (!qzBootUid || qzAuthLossHandled) return;
+    if (user && user.uid === qzBootUid) return;
+    qzAuthLossHandled = true;
+    const prevUid = qzBootUid;
+    qzUser = null;
+    qzProfile = null;
+    qzClasses = [];
+    qzQuizzes = [];
+    qzMyAnswers = {};
+    qzMyScores = {};
+    qzDetail = null;
+    qzTaking = null;
+    qzEditorDirty = false;
+    const main = document.getElementById('main');
+    if (main) { main.innerHTML = ''; main.classList.add('hidden'); }
+    qzRemoveLocalDraftsOf(prevUid);
+    if (window.FieldCrypto) window.FieldCrypto.clearKeys();
+    if (!user) window.location.replace('login.html');
+    else window.location.reload();
+}
+
+// 全ロールで暗号化鍵必須。取得できなければ起動エラー (fail-open にしない)。
+async function qzEnsureCryptoKey(user) {
+    if (!window.FieldCrypto) {
+        throw new Error('データを安全に扱う仕組みを読み込めないため表示できません。ページを再読み込みしてください。');
+    }
+    window.FieldCrypto.bindUser(user.uid);
+    const tid = qzProfile.tenantId
+        || ((Array.isArray(qzProfile.affiliations) && qzProfile.affiliations[0]) || {}).tenantId;
+    if (!tid) {
+        throw new Error('所属が設定されていないため表示できません。学校の管理者に連絡してください。');
+    }
+    window.FieldCrypto.setCurrentTenant(tid);
+    if (qzProfile.role === 'school_admin' && typeof ensureAdminMfa === 'function') {
+        const mfaOk = await ensureAdminMfa(user, qzProfile);
+        if (!mfaOk) throw new Error('管理者ログイン確認をキャンセルしました。');
+    }
+    const hadKey = window.FieldCrypto.hasKey(tid, user.uid);
+    const got = hadKey || await window.FieldCrypto.ensureKey(user, tid);
+    if (!got || !window.FieldCrypto.hasKey(tid, user.uid)) {
+        throw new Error('暗号化キーを取得できないため表示できません。時間をおいて再度ログインしてください。解決しない場合は学校の管理者に連絡してください。');
+    }
+    if (!hadKey && window.FieldCrypto.isEncryptedValue(qzProfile.name)) {
+        const doc = await db.collection('users').doc(user.uid).get();
+        if (doc.exists) qzProfile = doc.data();
+    }
+    if (window.FieldCrypto.isEncryptedValue(qzProfile.name)) {
+        throw new Error('暗号化キーを取得できないため表示できません。時間をおいて再度ログインしてください。');
+    }
+}
+
 window.__firebaseReady.then(() => {
     auth.onAuthStateChanged(async user => {
+        if (qzBootUid) { qzHandleAuthChangeAfterBoot(user); return; }
         if (!user) { window.location.href = 'login.html'; return; }
+        qzBootUid = user.uid;
         qzUser = user;
+        qzSweepLegacyPlaintextDrafts();
         let doc;
         try {
             doc = await db.collection('users').doc(user.uid).get();
@@ -232,6 +399,16 @@ window.__firebaseReady.then(() => {
             school_admin: 'school-admin.html'
         };
         document.getElementById('qz-back-link').href = backMap[role] || 'index.html';
+
+        try {
+            await qzEnsureCryptoKey(user);
+        } catch (e) {
+            console.error(e);
+            await showDialog(qzGenericErrorText('表示', e) + 'ログイン画面に戻ります。');
+            window.location.href = 'login.html';
+            return;
+        }
+        if (qzAuthLossHandled || !auth.currentUser || auth.currentUser.uid !== user.uid) return;
 
         try {
             await qzLoadClasses();
@@ -339,7 +516,7 @@ async function qzLoadQuizzes() {
     } catch (e) {
         console.error(e);
         qzListLoadError = true;
-        await showDialog('テスト一覧の読み込みに失敗しました: ' + (e && e.message ? e.message : e));
+        await qzShowError('テスト一覧の読み込み', e);
     }
     qzRenderList();
 }
@@ -483,7 +660,7 @@ async function qzPublishFromList(quiz, btn) {
             if (graded.empty) { await showDialog('まだ採点されていません。「回答状況・結果」から採点してから公開してください。'); return; }
         } catch (e) {
             console.error(e);
-            await showDialog('採点状況の確認に失敗しました: ' + (e && e.message ? e.message : e));
+            await qzShowError('採点状況の確認', e);
             return;
         }
         // 実行中フラグはこの関数が持っているので、qzDoPublish 側では取り直さない
@@ -537,7 +714,7 @@ async function qzToggleStatus(quiz, btn) {
             if (qzDetail && qzDetail.quiz.id === quiz.id) { qzDetail.quiz.status = next; qzRenderDetail(); }
         } catch (e) {
             console.error(e);
-            await showDialog('状態の変更に失敗しました: ' + (e && e.message ? e.message : e));
+            await qzShowError('状態の変更', e);
         }
     } finally {
         qzEndBusy(busyKey, btn);
@@ -568,7 +745,7 @@ async function qzDeleteQuiz(quiz, btn) {
             await showDialog('削除しました');
         } catch (e) {
             console.error(e);
-            await showDialog('削除に失敗しました: ' + (e && e.message ? e.message : e));
+            await qzShowError('削除', e);
         }
     } finally {
         qzEndBusy(busyKey, btn);
@@ -593,15 +770,36 @@ function qzOpenEditor(prefill) {
     qzEditorDirty = qzEditorHasContent(qzCollectEditor());
     if (prefill) {
         qzSaveEditorDraft();
-        qzSetDraftStatus('複製した内容を下書きとしてこの端末に保存しました。確認して「作成する（受付を開始）」を押してください。');
+        qzSetDraftStatus('複製した内容を下書きとしてこの端末に暗号化して保存しました。確認して「作成する（受付を開始）」を押してください。');
     } else if (draft && qzEditorDirty) {
         qzSetDraftStatus('この端末に自動保存されていた下書きを復元しました'
-            + (draft.savedAt ? '（' + qzFmtTime(draft.savedAt) + ' 保存）' : '') + '。');
+            + (draft.savedAt ? '（' + qzFmtTime(draft.savedAt) + ' 保存）' : '') + '。'
+            + (Array.isArray(draft.questions) && draft.questions.length > 20
+                ? '下書きが20問を超えていたため、先頭20問だけ復元しました。' : ''));
     } else {
         qzSetDraftStatus('');
     }
     document.getElementById('qz-editor').classList.remove('hidden');
     document.getElementById('qz-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// 複製操作の監査記録 (正解データの読み取りを伴うため)。
+// 記録に失敗したら呼び出し側で明示し、黙って成功扱いにしない。
+async function qzAuditDuplicate(action, targetId, targetName, detail, quiz) {
+    const cls = quiz ? qzClasses.find(c => c.id === quiz.classId) : null;
+    await db.collection('auditLogs').add({
+        actorUid: qzUser.uid,
+        actorName: qzProfile.name || qzProfile.displayName || '',
+        actorRole: qzProfile.role || '',
+        action: action,
+        targetType: action === 'quiz_duplicate_to_cbt' ? 'cbt_exam' : 'quiz',
+        targetId: targetId || '',
+        targetName: targetName || '',
+        detail: String(detail || '').slice(0, 500),
+        schoolId: (quiz && quiz.schoolId) || (cls && cls.schoolId) || qzProfile.schoolId || null,
+        tenantId: (quiz && quiz.tenantId) || (cls && cls.tenantId) || qzProfile.tenantId || null,
+        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
 }
 
 // 既存テストを複製して作成フォームを開く (正解も含めて引き継ぐ)。
@@ -613,12 +811,33 @@ async function qzDuplicateQuiz(quiz) {
     const existing = qzReadLocalDraft(qzEditorDraftKey(cls.id));
     if (existing && qzEditorHasContent(existing)
         && !await showConfirm('このクラスには保存中の下書きがあります。複製した内容で下書きを上書きしますか？')) return;
+    // 編集フォームの上限 (20問・選択肢6つ) を超える分は無言で切り捨てず明示する
+    const srcQuestions = Array.isArray(quiz.questions) ? quiz.questions : [];
+    const overChoices = srcQuestions.filter(q => Array.isArray(q.choices) && q.choices.length > 6).length;
+    if (srcQuestions.length > 20 || overChoices > 0) {
+        const notes = [];
+        if (srcQuestions.length > 20) {
+            notes.push('問題が' + srcQuestions.length + '問ありますが、作成フォームに入るのは先頭20問までで、21問目以降は複製されません');
+        }
+        if (overChoices > 0) {
+            notes.push('選択肢が7つ以上ある問題が' + overChoices + '問あり、各問題の選択肢は先頭6つまでしか複製されません');
+        }
+        if (!await showConfirm(notes.join('。\n') + '。\nこの内容で複製を続けますか？')) return;
+    }
     const keyAnswers = await qzFetchKeyAnswers(quiz.id);
     const questions = (Array.isArray(quiz.questions) ? quiz.questions : []).map((q, qi) => ({
         text: q.text || '',
         choices: Array.isArray(q.choices) ? q.choices.slice(0, 6) : [],
         correct: (keyAnswers && typeof keyAnswers[qi] === 'number') ? keyAnswers[qi] : -1
     }));
+    try {
+        await qzAuditDuplicate('quiz_duplicate', quiz.id, quiz.title || '',
+            '小テストを複製 (問題数: ' + srcQuestions.length + ')', quiz);
+    } catch (auditError) {
+        console.error('複製の監査記録に失敗しました', auditError);
+        await showDialog('監査記録を残せなかったため、複製を中止しました。時間をおいてもう一度お試しください。直らない場合は学校の管理者に連絡してください。');
+        return;
+    }
     qzOpenEditor({ title: (quiz.title || '') + '（コピー）', questions: questions.length ? questions : [null] });
     if (!keyAnswers) await showDialog('正解データを読み込めなかったため、正解のチェックは引き継げていません。各問題で正解を選び直してください。');
 }
@@ -696,6 +915,11 @@ async function qzDuplicateAsCbt(quiz, btn) {
         }
         const srcQuestions = Array.isArray(quiz.questions) ? quiz.questions : [];
         if (!srcQuestions.length) { await showDialog('問題が無いため、GakuCabinetとして複製できません'); return; }
+        // CBT の上限 (100問) 超過は複製時に切り捨てられてしまうため止める
+        if (srcQuestions.length > 100) {
+            await showDialog('この小テストは' + srcQuestions.length + '問あり、GakuCabinetの上限（100問）を超えているため複製できません。問題数を100問以下にしてから複製してください。');
+            return;
+        }
         const keyAnswers = await qzFetchKeyAnswers(quiz.id);
         if (!keyAnswers) {
             await showDialog('正解データを読み込めなかったため、GakuCabinetとして複製できませんでした。通信環境を確認して、もう一度お試しください。');
@@ -707,6 +931,10 @@ async function qzDuplicateAsCbt(quiz, btn) {
             const q = srcQuestions[qi] || {};
             const choices = Array.isArray(q.choices) ? q.choices.slice() : [];
             const correct = keyAnswers[qi];
+            if (choices.length > 8) {
+                await showDialog('問題' + (qi + 1) + ' の選択肢が' + choices.length + 'つあり、GakuCabinetの上限（8つ）を超えているため複製できません。選択肢を8つ以下にしてから複製してください。');
+                return;
+            }
             if (!String(q.text || '').trim() || choices.length < 2
                 || typeof correct !== 'number' || correct < 0 || correct >= choices.length) {
                 await showDialog('問題' + (qi + 1) + ' の問題文・選択肢・正解を確認できないため、GakuCabinetとして複製できませんでした。');
@@ -750,13 +978,22 @@ async function qzDuplicateAsCbt(quiz, btn) {
             result = await api.createExam(qzCbtProfile(quiz.classId), data, keyData);
         } catch (e) {
             console.error(e);
-            await showDialog('GakuCabinetへの複製に失敗しました: ' + (e && e.message ? e.message : e)
+            await showDialog(qzGenericErrorText('GakuCabinetへの複製', e)
                 + '\n元の小テストはそのまま残っています。');
             return;
         }
         const examId = (result && (result.examId || result.id)) || (typeof result === 'string' ? result : '');
+        let auditNote = '';
+        try {
+            await qzAuditDuplicate('quiz_duplicate_to_cbt', examId, title,
+                '小テストをGakuCabinetへ複製 (複製元クイズ: ' + quiz.id
+                + '、問題数: ' + questions.length + ')', quiz);
+        } catch (auditError) {
+            console.error('複製の監査記録に失敗しました', auditError);
+            auditNote = '\nただし監査記録を残せませんでした。複製した下書きを確認し、学校の管理者に連絡してください。';
+        }
         const openCbt = await showConfirm(
-            'GakuCabinetの下書き試験として複製しました' + (examId ? '（試験ID: ' + examId + '）' : '') + '。\n'
+            'GakuCabinetの下書き試験として複製しました' + (examId ? '（試験ID: ' + examId + '）' : '') + '。' + auditNote + '\n'
             + 'まだ公開されていないので、生徒には見えません。CBT画面で内容と期間を確認してから公開してください。',
             { title: '複製が完了しました', okText: 'GakuCabinetを別タブで開く', cancelText: '閉じる' });
         if (openCbt) window.open('cbt/', '_blank', 'noopener');
@@ -1002,7 +1239,7 @@ async function qzSaveQuiz() {
         } catch (e) {
             console.error(e);
             qzSaveEditorDraft(); // 失敗時も入力を失わない
-            await showDialog('作成に失敗しました: ' + (e && e.message ? e.message : e));
+            await qzShowError('作成', e);
         }
     } finally {
         qzEndBusy('save', btn);
@@ -1094,7 +1331,7 @@ async function qzOpenDetail(quizId) {
         body.innerHTML = '';
         const p = document.createElement('p');
         p.className = 'text-red-500 text-sm';
-        p.textContent = '読み込みに失敗しました: ' + (e && e.message ? e.message : e);
+        p.textContent = qzGenericErrorText('読み込み', e);
         body.appendChild(p);
     }
 }
@@ -1359,7 +1596,7 @@ async function qzGrade() {
             await showDialog('採点しました（' + updates.length + ' 件）');
         } catch (e) {
             console.error(e);
-            await showDialog('採点に失敗しました: ' + (e && e.message ? e.message : e));
+            await qzShowError('採点', e);
         }
     } finally {
         qzEndBusy(busyKey, btn);
@@ -1433,7 +1670,7 @@ async function qzDoPublish(quiz, keyAnswers, btn, busyHeld) {
             await showDialog('結果を公開しました');
         } catch (e) {
             console.error(e);
-            await showDialog('公開に失敗しました: ' + (e && e.message ? e.message : e));
+            await qzShowError('公開', e);
         }
     } finally {
         if (!busyHeld) qzEndBusy(busyKey, btn);
@@ -1471,7 +1708,7 @@ async function qzLoadStudentData() {
     } catch (e) {
         console.error(e);
         qzListLoadError = true;
-        await showDialog('テスト一覧の読み込みに失敗しました: ' + (e && e.message ? e.message : e));
+        await qzShowError('テスト一覧の読み込み', e);
     }
     qzRenderStudentList();
 }
@@ -1603,7 +1840,7 @@ function qzSaveTakeDraft() {
     const savedAt = Date.now();
     const ok = qzWriteLocalDraft(key, { answers: answers, savedAt: savedAt });
     if (note) note.textContent = ok
-        ? '回答をこの端末に自動保存しました（' + qzFmtTime(savedAt) + '）。送信するまで先生には見えません。'
+        ? '回答をこの端末に暗号化して自動保存しました（' + qzFmtTime(savedAt) + '）。送信するまで先生には見えません。'
         : '自動保存できませんでした。この画面を離れると回答が消えます。';
 }
 function qzRenderTakeProgress() {
@@ -1693,7 +1930,7 @@ function qzCloseTake() {
 async function qzRequestCloseTake() {
     qzSaveTakeDraft();
     const answered = qzCollectTakeAnswers().filter(a => a !== null).length;
-    if (answered > 0 && !await showConfirm('回答途中の内容はこの端末に自動保存されています。テスト一覧へ戻りますか？')) return;
+    if (answered > 0 && !await showConfirm('回答途中の内容はこの端末に暗号化して自動保存されています。テスト一覧へ戻りますか？')) return;
     qzCloseTake();
 }
 
@@ -1765,7 +2002,7 @@ async function qzSubmitAnswers() {
             await showDialog('回答を送信しました');
         } catch (e) {
             console.error(e);
-            await showDialog('送信に失敗しました: ' + (e && e.message ? e.message : e));
+            await qzShowError('送信', e);
         }
     } finally {
         qzEndBusy('submit', btn);

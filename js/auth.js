@@ -521,6 +521,20 @@ var PARENT_ACCOUNT_CLOSED_MESSAGE = '保護者アカウントは終了しまし�
 var GB_ALLOWED_ROLES = ['super_admin', 'tenant_admin', 'school_admin', 'teacher', 'student'];
 var GB_ADMIN_ROLES = ['super_admin', 'tenant_admin', 'school_admin'];
 
+// 鍵取得失敗が「鍵未発行テナント / GAS未設定の平文運用」かどうか。
+// この場合だけ鍵なしで進める。それ以外の失敗 (通信・拒否・取り違え等) は
+// 本人の氏名が平文でも進めない: 他人の氏名・お知らせ等は暗号化されて
+// おり、鍵なしで進むと暗号文表示と保存失敗が混在する上、平文で書ける
+// 経路に落ちる画面があり得るため (fail-closed)。
+// 旧 field-crypto (lastKeyError 未設定のまま false) は null を平文運用と
+// みなす (GAS未設定構成を壊さないため)。
+function gbKeyFailureIsPlaintextOperation() {
+    if (!window.FieldCrypto || typeof window.FieldCrypto.lastKeyError !== 'function') return true;
+    var reason = window.FieldCrypto.lastKeyError();
+    return reason === null || reason === undefined
+        || reason === 'noKey' || reason === 'not-configured';
+}
+
 // 管理者 MFA を保証する。admin-mfa.js を読み込んでいない画面でも
 // 素通りしないよう、未読込なら動的に読み込んでから判定する
 // (2026-12-18: HTML 側の script タグ未push で MFA が出なかった)。
@@ -1041,7 +1055,14 @@ async function redirectBasedOnRole(deleteUninvited) {
             }
         }
 
-        // 個人情報暗号化: テナント鍵を取得してから進む (未発行/GAS未設定なら平文運用)
+        // 個人情報暗号化: テナント鍵を取得してから進む。
+        // 鍵未発行テナント / GAS未設定の平文運用だけ鍵なしで進める。
+        // それ以外の取得失敗は、本人の氏名が平文でも進めない
+        // (他人のデータは暗号化されており、鍵なしでは表示・保存が壊れる)。
+        if (!window.FieldCrypto) {
+            await forceSignOutWithCleanup('データを安全に扱う仕組みを読み込めないためログインできません。ページを再読み込みしてください。');
+            return;
+        }
         if (window.FieldCrypto) {
             try {
                 var tenantIdForKey = userData.tenantId ||
@@ -1049,18 +1070,20 @@ async function redirectBasedOnRole(deleteUninvited) {
                 if (tenantIdForKey) window.FieldCrypto.setCurrentTenant(tenantIdForKey);
                 // super_admin は所属テナントが無いため全テナント鍵を一括取得する
                 // (横断閲覧で enc:v2 のまま表示されるのを防ぐ)。
-                var gotKey = userData.role === 'super_admin'
-                    ? (await window.FieldCrypto.ensureAllKeys(user)).ok
-                    : await window.FieldCrypto.ensureKey(user, tenantIdForKey);
-                if (!gotKey && window.FieldCrypto.isEncryptedValue(userData.name)) {
-                    // 暗号化済みプロフィールなのに鍵が取れないと表示名が enc:v2 のままになる。
-                    // GAS の一時的な失敗に備えて1回だけ再試行する。
-                    await new Promise(function (r) { setTimeout(r, 1000); });
-                    gotKey = userData.role === 'super_admin'
+                var fetchKeyOnce = async function () {
+                    return userData.role === 'super_admin'
                         ? (await window.FieldCrypto.ensureAllKeys(user)).ok
                         : await window.FieldCrypto.ensureKey(user, tenantIdForKey);
-                    if (!gotKey) {
-                        console.warn('FieldCrypto: encrypted profile but no key:', window.FieldCrypto.lastKeyError());
+                };
+                var gotKey = await fetchKeyOnce();
+                if (!gotKey && (window.FieldCrypto.isEncryptedValue(userData.name)
+                    || !gbKeyFailureIsPlaintextOperation())) {
+                    // GAS の一時的な失敗に備えて1回だけ再試行する。
+                    await new Promise(function (r) { setTimeout(r, 1000); });
+                    gotKey = await fetchKeyOnce();
+                    if (!gotKey && (window.FieldCrypto.isEncryptedValue(userData.name)
+                        || !gbKeyFailureIsPlaintextOperation())) {
+                        console.warn('FieldCrypto: no key:', window.FieldCrypto.lastKeyError());
                         await forceSignOutWithCleanup('暗号化キーを取得できないためログインできません。時間をおいて再度お試しください。解決しない場合は管理者に連絡してください。');
                         return;
                     }
@@ -1070,7 +1093,14 @@ async function redirectBasedOnRole(deleteUninvited) {
                     var freshDoc = await db.collection('users').doc(user.uid).get();
                     if (freshDoc.exists) Object.assign(userData, freshDoc.data());
                 }
-            } catch (e) { console.warn('FieldCrypto key fetch failed:', e); }
+            } catch (e) {
+                console.warn('FieldCrypto key fetch failed:', e);
+                // 例外で鍵確保を判定できない場合も、暗号化プロフィールでは進めない。
+                if (window.FieldCrypto.isEncryptedValue(userData.name)) {
+                    await forceSignOutWithCleanup('暗号化キーを取得できないためログインできません。時間をおいて再度お試しください。解決しない場合は管理者に連絡してください。');
+                    return;
+                }
+            }
         }
 
         // 公開プロフィール（氏名・role・schoolId のみ）を同期する
@@ -1280,6 +1310,10 @@ async function handleLogout() {
                 // かかわらず所属テナントの鍵を取り直す。管理者は MFA 通過後で
                 // ないと GAS が鍵を渡さないため先に MFA を通す (監査・年度更新・
                 // 行事・時間割など管理系画面でも同じ)。
+                if (profile && !window.FieldCrypto) {
+                    await forceSignOutWithCleanup('データを安全に扱う仕組みを読み込めないため表示できません。ページを再読み込みしてください。');
+                    return;
+                }
                 if (profile && window.FieldCrypto) {
                     var tid = profile.tenantId ||
                         ((Array.isArray(profile.affiliations) && profile.affiliations[0]) || {}).tenantId;
@@ -1308,6 +1342,15 @@ async function handleLogout() {
                             console.warn('FieldCrypto: some tenant keys unavailable:',
                                 allRes.missing, allRes.corrupt, window.FieldCrypto.lastKeyError());
                         }
+                        // 一部テナントの鍵欠落は警告に留めるが、鍵が1つも無く
+                        // 取得も失敗している場合は鍵なしで進めない
+                        // (平文運用構成を除く)。
+                        if (!allRes.ok && !gbKeyFailureIsPlaintextOperation()
+                            && !(typeof window.FieldCrypto.hasAnyKey === 'function'
+                                && window.FieldCrypto.hasAnyKey(user.uid))) {
+                            await forceSignOutWithCleanup('暗号化キーを取得できないため表示できません。時間をおいて再度ログインしてください。');
+                            return;
+                        }
                     } else if (tid) {
                         var hadKey = window.FieldCrypto.hasKey(tid);
                         var got = hadKey || await window.FieldCrypto.ensureKey(user, tid);
@@ -1322,9 +1365,22 @@ async function handleLogout() {
                         }
                         if (!got) {
                             console.warn('FieldCrypto: no key for tenant:', window.FieldCrypto.lastKeyError());
-                            if (window.FieldCrypto.isEncryptedValue(profile.name)) {
-                                await forceSignOutWithCleanup('暗号化キーを取得できないため表示できません。時間をおいて再度ログインしてください。');
-                                return;
+                            // 鍵未発行 / GAS未設定の平文運用だけ鍵なしで進める。
+                            // それ以外の失敗は氏名が平文でも進めない (1回だけ再試行)。
+                            if (window.FieldCrypto.isEncryptedValue(profile.name)
+                                || !gbKeyFailureIsPlaintextOperation()) {
+                                await new Promise(function (r) { setTimeout(r, 1000); });
+                                got = await window.FieldCrypto.ensureKey(user, tid);
+                                if (got && !sessionStorage.getItem(reloadFlag)) {
+                                    sessionStorage.setItem(reloadFlag, '1');
+                                    window.location.reload();
+                                    return;
+                                }
+                                if (!got && (window.FieldCrypto.isEncryptedValue(profile.name)
+                                    || !gbKeyFailureIsPlaintextOperation())) {
+                                    await forceSignOutWithCleanup('暗号化キーを取得できないため表示できません。時間をおいて再度ログインしてください。');
+                                    return;
+                                }
                             }
                         }
                     }

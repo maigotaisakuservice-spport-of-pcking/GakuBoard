@@ -52,6 +52,7 @@ import {
     addDoc,
     getDoc,
     getDocs,
+    getCountFromServer,
     setDoc,
     updateDoc,
     deleteDoc,
@@ -179,6 +180,13 @@ function wrapQuery(modRef, dbFacade) {
             wrapQuery(modQuery(modRef, modLimitToLast(n)), dbFacade),
         get: (options) =>
             getDocs(modRef).then((snap) => wrapQuerySnapshot(snap, dbFacade)),
+        // compat の query.count().get() 相当 (件数集計。文書本体は取得しない)。
+        // ダッシュボードの件数表示で最大100件の文書取得を避けるために使う。
+        count: () => ({
+            get: () => getCountFromServer(modRef).then((snap) => ({
+                data: () => snap.data()
+            }))
+        }),
         onSnapshot: (...args) => {
             const { options, next, error } = normalizeSnapshotArgs(args);
             const observer = {
