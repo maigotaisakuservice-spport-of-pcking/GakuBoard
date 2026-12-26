@@ -40,8 +40,15 @@
         attendance: ['studentName', 'reason', 'note', 'comment'],
         messages: ['text', 'senderName', 'senderEmail', 'replyTo', 'mentionNames', 'attachments', 'audioData', 'pollOptions'],
         submissions: ['studentName', 'comment', 'feedback', 'url', 'fileName', 'content', 'answer'],
-        scores: ['studentName', 'comment', 'feedback', 'score', 'maxScore', 'answers'],
+        // scores は既存小テストと CBT (cbtExams/*/scores) で共用。
+        // perQuestion / comments は CBT 用の追加 (既存フィールドは維持)。
+        scores: ['studentName', 'comment', 'feedback', 'score', 'maxScore', 'answers', 'perQuestion', 'comments'],
         quizAnswers: ['studentName', 'answers', 'comment'],
+        // CBT (2026-12-26)。サブコレクション key は既存小テストと共用のため
+        // explanations を追加する。voidReason は受験無効化の理由。
+        cbtExams: ['title', 'description', 'questions', 'publishedAnswers', 'publishedExplanations', 'authorName'],
+        cbtAttempts: ['answers', 'studentName', 'voidReason'],
+        cbtQuestionBank: ['text', 'choices', 'answer', 'explanation', 'authorName'],
         supportTickets: ['subject', 'body', 'email', 'name', 'senderName'],
         channels: ['name', 'topic', 'description', 'memberNames'],
         dmIndex: ['partnerName', 'lastMessage'],
@@ -53,7 +60,7 @@
         // 暗号化するとルールの email==文書ID 照合と重複確認クエリが壊れる。
         assignments: ['title', 'description', 'instructions', 'content', 'authorName', 'createdByName'],
         quizzes: ['title', 'description', 'questions', 'publishedAnswers', 'authorName', 'createdByName'],
-        key: ['answers'],
+        key: ['answers', 'explanations'],
         quizKeys: ['answers', 'correctAnswers', 'explanations'],
         surveys: ['title', 'description', 'questions', 'options', 'authorName'],
         responses: ['answers', 'choice', 'comment', 'name', 'studentName', 'respondentName'],

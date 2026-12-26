@@ -187,6 +187,7 @@
             <!-- Schools List -->
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h3 class="text-lg font-bold mb-4">学校一覧 & 設定</h3>
+                <p id="cbt-contract-note" class="text-sm text-gray-500 mb-3">GakuCabinet の契約状態を確認しています...</p>
                 <div class="overflow-x-auto">
                     <table class="gb-sticky-actions min-w-full leading-normal">
                         <thead>
@@ -194,6 +195,7 @@
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">学校名</th>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">ID</th>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">毎日の記録機能</th>
+                                <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">GakuCabinet</th>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">生徒同士のDM</th>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">管理者確認</th>
                                 <th class="px-5 py-3 border-b-2 border-gray-200 bg-gray-100 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">操作</th>
@@ -747,6 +749,42 @@
             }
         }
 
+        // GakuCabinet 契約状態 (tenants.cbtSettings.contractEnabled)。
+        // null=未確認 / true=契約有効 / false=契約無効。学校ごとの利用トグルは
+        // 契約が有効な時だけ操作できる (loadSchools と loadTenantInfo は並行に走るため、
+        // どちらが先に終わっても applyCbtContractGate で表示を揃える)。
+        let cbtContractEnabled = null;
+
+        function applyCbtContractGate() {
+            const note = document.getElementById('cbt-contract-note');
+            if (note) {
+                note.textContent = cbtContractEnabled === true
+                    ? 'GakuCabinet は契約有効です。学校ごとに利用の有効・無効を設定できます（有効にした学校の生徒・先生の画面に GakuCabinet の導線が表示されます）。'
+                    : cbtContractEnabled === false
+                        ? 'GakuCabinet は現在このテナントでは契約が有効になっていません。利用するにはスーパー管理者による契約の有効化が必要です（学校ごとの利用設定は変更できません）。'
+                        : 'GakuCabinet の契約状態を確認しています...';
+                note.className = 'text-sm mb-3 ' + (cbtContractEnabled === true ? 'text-gray-500' : 'text-red-600 font-bold');
+            }
+            document.querySelectorAll('.cbt-toggle-btn').forEach(btn => {
+                const gateNote = btn.parentElement ? btn.parentElement.querySelector('.cbt-gate-note') : null;
+                if (cbtContractEnabled === true) {
+                    btn.disabled = false;
+                    btn.removeAttribute('title');
+                    btn.classList.remove('opacity-40', 'cursor-not-allowed');
+                    if (gateNote) gateNote.textContent = '';
+                } else {
+                    btn.disabled = true;
+                    btn.title = cbtContractEnabled === false
+                        ? 'GakuCabinet契約が有効になっていないため変更できません'
+                        : 'GakuCabinet契約状態を確認中です';
+                    btn.classList.add('opacity-40', 'cursor-not-allowed');
+                    if (gateNote) gateNote.textContent = cbtContractEnabled === false
+                        ? '契約が有効でないため変更できません'
+                        : '契約状態を確認中...';
+                }
+            });
+        }
+
         async function loadTenantInfo() {
           try {
             const doc = await db.collection('tenants').doc(currentTenantId).get();
@@ -781,11 +819,17 @@
                 // GAKU-Talk Settings check
                 const isGakuTalkOn = data.gakutalkEnabled === true;
                 updateGakuTalkToggleUI(isGakuTalkOn);
+
+                // GakuCabinet 契約チェック (学校ごとの利用トグルの可否)
+                cbtContractEnabled = !!(data.cbtSettings && data.cbtSettings.contractEnabled === true);
+                applyCbtContractGate();
             } else {
                 document.querySelector('#tenant-info h2').textContent = 'テナント情報が見つかりませんでした';
             }
           } catch (e) {
             console.error('Tenant info load error:', e);
+            cbtContractEnabled = null;
+            applyCbtContractGate();
             await showDialog('テナント情報の読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。');
           }
         }
@@ -858,7 +902,7 @@
         async function loadSchools() {
             const list = document.getElementById('school-list');
             const gen = ++schoolListLoadGen;
-            list.innerHTML = '<tr><td colspan="6" class="gb-loading px-5 py-5 text-center text-gray-500">読み込み中...</td></tr>';
+            list.innerHTML = '<tr><td colspan="7" class="gb-loading px-5 py-5 text-center text-gray-500">読み込み中...</td></tr>';
 
           try {
             const snap = await db.collection('schools').where('tenantId', '==', currentTenantId).get();
@@ -875,6 +919,10 @@
                 const statusText = isDailyRecordEnabled ? '<span class="text-green-600 font-bold">有効</span>' : '<span class="text-gray-400">無効</span>';
                 const toggleBtnText = isDailyRecordEnabled ? '無効にする' : '有効にする';
                 const toggleBtnColor = isDailyRecordEnabled ? 'bg-gray-500' : 'bg-green-500';
+                const isCbtEnabled = !!(data.features && data.features.cbt === true);
+                const cbtStatusText = isCbtEnabled ? '<span class="text-green-600 font-bold">有効</span>' : '<span class="text-gray-400">無効</span>';
+                const cbtToggleText = isCbtEnabled ? '無効にする' : '有効にする';
+                const cbtToggleColor = isCbtEnabled ? 'bg-gray-500' : 'bg-indigo-600';
                 const isStudentDmAllowed = data.allowStudentDm === true;
                 const studentDmStatusText = isStudentDmAllowed ? '<span class="text-green-600 font-bold">許可</span>' : '<span class="text-gray-400">禁止</span>';
                 const studentDmToggleText = isStudentDmAllowed ? '禁止にする' : '許可する';
@@ -889,6 +937,11 @@
                     </td>
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                         ${statusText}
+                    </td>
+                    <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
+                        <p>${cbtStatusText}</p>
+                        <button data-cbt-school-id="${escapeHtml(doc.id)}" data-cbt-new-state="${!isCbtEnabled}" class="cbt-toggle-btn ${cbtToggleColor} text-white px-3 py-1 rounded text-xs hover:opacity-80 mt-2">${cbtToggleText}</button>
+                        <p class="cbt-gate-note text-xs text-red-600 mt-1"></p>
                     </td>
                     <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                         <p>${studentDmStatusText}</p>
@@ -906,12 +959,19 @@
                 `;
                 list.appendChild(tr);
             });
+            // CBT 利用トグルは data-gb-action の許可リスト外のため直接リスナーで配線する
+            list.querySelectorAll('.cbt-toggle-btn').forEach(btn => {
+                btn.addEventListener('click', () => toggleCbtFeature(
+                    btn.getAttribute('data-cbt-school-id'),
+                    btn.getAttribute('data-cbt-new-state') === 'true', btn));
+            });
+            applyCbtContractGate();
             if (snap.empty) {
-                list.innerHTML = '<tr><td colspan="6" class="gb-empty px-5 py-5 text-center text-gray-500">学校がありません。「新規学校作成」から学校を作成してください。</td></tr>';
+                list.innerHTML = '<tr><td colspan="7" class="gb-empty px-5 py-5 text-center text-gray-500">学校がありません。「新規学校作成」から学校を作成してください。</td></tr>';
             }
           } catch (e) {
             console.error('School list load error:', e);
-            showLoadError(list, '学校一覧の読み込みに失敗しました', loadSchools, 6);
+            showLoadError(list, '学校一覧の読み込みに失敗しました', loadSchools, 7);
           }
         }
 
@@ -1371,6 +1431,33 @@
             } catch (e) {
                 console.error(e);
                 await showDialog('更新失敗');
+            }
+        }
+
+        // GakuCabinet 学校ごとの利用 ON/OFF (schools.features.cbt)。
+        // ドットパスの部分更新にし、features.dailyRecord 等の兄弟キーを消さない。
+        async function toggleCbtFeature(schoolId, newState, btn) {
+            if (cbtContractEnabled !== true) {
+                return await showDialog('GakuCabinet の契約が有効になっていないため、学校ごとの利用設定は変更できません。利用するにはスーパー管理者による契約の有効化が必要です。');
+            }
+            const cached = (typeof schoolListCache !== 'undefined' ? schoolListCache : []).find(s => s.id === schoolId);
+            const schoolName = (cached && cached.name) || schoolId;
+            const msg = newState
+                ? '「' + schoolName + '」で GakuCabinet を有効にしますか？\n\n影響範囲: この学校の生徒・先生の画面に GakuCabinet の導線が表示され、先生が試験を作成し、生徒が受験できるようになります。'
+                : '「' + schoolName + '」で GakuCabinet を無効にしますか？\n\n影響範囲: この学校の生徒・先生の画面から GakuCabinet の導線が表示されなくなります。作成済みの試験・受験データは消えず、有効に戻すと再び使えます。';
+            if (!await showConfirm(msg, { title: 'GakuCabinet 設定の確認', okText: newState ? '「' + schoolName + '」で有効にする' : '「' + schoolName + '」で無効にする' })) return;
+            if (btn) { btn.disabled = true; btn.textContent = '保存中...'; }
+            try {
+                await db.collection('schools').doc(schoolId).update({
+                    'features.cbt': newState
+                });
+                await gbAudit('cbt_settings_change', 'school', schoolId, schoolName,
+                    `CBT利用を${newState ? '有効' : '無効'}に変更`, { schoolId: schoolId, tenantId: currentTenantId });
+                loadSchools();
+            } catch (e) {
+                console.error(e);
+                await showDialog('GakuCabinet 設定の保存に失敗しました: ' + (e && e.message ? e.message : e));
+                loadSchools();
             }
         }
 

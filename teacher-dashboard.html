@@ -57,6 +57,8 @@
             <button data-nav-group="learning" onclick="showSection('materials')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-book"></i></span><span>学習<span class="block text-xs text-indigo-300 font-normal">教材・課題・小テスト</span></span></button>
             <button data-nav-group="announce" onclick="showSection('announce')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-bullhorn"></i></span><span>お知らせ<span class="block text-xs text-indigo-300 font-normal">連絡・アンケート</span></span></button>
             <a href="gakutalk.html" target="_blank" rel="noopener" class="w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-comments"></i></span> GAKU-Talk</a>
+            <!-- GakuCabinet: 利用可能な学校でのみ js/teacher-dashboard.js が表示する (別タブで開く) -->
+            <a href="cbt/" target="_blank" rel="noopener" id="nav-cbt" class="w-full text-left p-3 rounded hover:bg-indigo-800 hidden items-center gap-3 transition"><span><i class="fa-solid fa-pen-to-square"></i></span><span>GakuCabinet<span class="block text-xs text-indigo-300 font-normal">試験の作成・採点（別タブで開きます）</span></span></a>
             <button data-nav-group="schedule" onclick="showSection('schedule')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-calendar-days"></i></span><span>時間割・行事<span class="block text-xs text-indigo-300 font-normal">今日の予定・学校行事</span></span></button>
             <button id="nav-records" data-nav-group="records" onclick="showSection('daily')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-temperature-half"></i></span><span>記録<span class="block text-xs text-indigo-300 font-normal">健康観察・生徒一覧</span></span></button>
         </nav>
@@ -461,7 +463,8 @@
 
     <script src="js/dialog.js?v=20261221b"></script>
     <script src="js/common-ui.js?v=20261221b"></script>
-    <script src="js/teacher-dashboard.js?v=20261221b"></script>
+    <script src="js/cbt-api.js?v=20261226"></script>
+    <script src="js/teacher-dashboard.js?v=20261226"></script>
     <script>
         async function openClassStudentPreview() {
             if(!currentClassId) return showDialog("クラスが選択されていません");

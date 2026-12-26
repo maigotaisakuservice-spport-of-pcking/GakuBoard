@@ -36,7 +36,14 @@ const AUDIT_ACTION_LABELS = {
     password_reset: 'パスワードリセット送信',
     year_rollover: '年度更新の実行',
     emergency_announcement_send: '緊急連絡の送信',
-    student_dm_setting_change: '生徒同士のDM設定の変更'
+    student_dm_setting_change: '生徒同士のDM設定の変更',
+    cbt_settings_change: 'GakuCabinet設定の変更',
+    cbt_exam_publish: 'GakuCabinet試験の公開',
+    cbt_exam_close: 'GakuCabinet試験の締切',
+    cbt_results_publish: 'GakuCabinet結果の公開',
+    cbt_exam_delete: 'GakuCabinet試験の削除',
+    cbt_attempt_void: 'GakuCabinet受験の無効化',
+    cbt_regrade: 'GakuCabinet再採点'
 };
 
 const AUDIT_ROLE_LABELS = {

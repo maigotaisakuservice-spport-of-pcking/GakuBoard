@@ -236,6 +236,26 @@
         </div>
     </div>
 
+    <!-- CBT Contract Modal -->
+    <div id="cbt-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden flex items-center justify-center z-50">
+        <div class="bg-white w-full max-w-2xl rounded-lg shadow-xl p-6 relative" style="max-height: 90vh; overflow-y: auto;">
+            <button onclick="closeCbtConfig()" class="absolute top-4 right-4 text-gray-500 hover:text-black text-xl">&times;</button>
+            <h3 class="text-xl font-bold mb-4" id="cbt-modal-title">GakuCabinet 契約設定</h3>
+            <div class="mb-4">
+                <label class="flex items-center space-x-2 cursor-pointer">
+                    <input type="checkbox" id="cbt-contract-enabled" class="form-checkbox h-5 w-5 text-indigo-600">
+                    <span class="text-gray-900 font-bold">GakuCabinet を利用可能にする (契約有効)</span>
+                </label>
+                <p class="text-sm text-gray-500 ml-7 mt-1">ここを有効にすると、テナント管理者が学校ごとに GakuCabinet の利用 ON/OFF を選択できるようになります。有効化する時は、テナント全体の利用もあわせて有効にします（学校ごとの ON/OFF はテナント管理画面で設定します）。無効にすると、このテナントの全学校で GakuCabinet の導線が表示されなくなります（作成済みの試験データは消えません）。</p>
+                <p id="cbt-config-status" class="text-xs text-gray-600 ml-7 mt-1"></p>
+            </div>
+            <div class="flex justify-end gap-2">
+                <button onclick="closeCbtConfig()" class="bg-gray-300 px-4 py-2 rounded">キャンセル</button>
+                <button onclick="saveCbtConfig()" id="btn-save-cbt-config" class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700">保存する</button>
+            </div>
+        </div>
+    </div>
+
     <script>
         // 緊急ロックアウト用 GAS の Web アプリ URL。未設定 (空文字) の間は
         // 判断ボタンと「緊急停止」ボタンを無効化し、注記を表示する。
@@ -458,6 +478,7 @@
                     <div class="flex gap-2">
                         <a href="tenant-admin.html?tenantId=${encodeURIComponent(doc.id)}" class="text-indigo-600 border border-indigo-600 px-3 py-1 rounded text-sm hover:bg-indigo-50">テナント管理画面</a>
                         <button data-gb-action="openAIConfig" data-gb-arg="${escapeHtml(doc.id)}" class="text-blue-600 border border-blue-600 px-3 py-1 rounded text-sm hover:bg-blue-50">AI設定</button>
+                        <button data-cbt-tenant-id="${escapeHtml(doc.id)}" class="cbt-contract-btn text-indigo-600 border border-indigo-600 px-3 py-1 rounded text-sm hover:bg-indigo-50">GakuCabinet契約</button>
                         <button data-gb-action="renameTenant" data-gb-arg="${escapeHtml(doc.id)}" class="text-gray-600 border border-gray-400 px-3 py-1 rounded text-sm hover:bg-gray-50">名前変更</button>
                         <button data-lockout-tenant-id="${escapeHtml(doc.id)}" ${LOCKOUT_GAS_URL ? '' : 'disabled title="緊急ロックアウト用 GAS が未設定です"'} class="lockout-direct-btn text-yellow-800 bg-yellow-50 border border-yellow-500 px-3 py-1 rounded text-sm hover:bg-yellow-100 ${LOCKOUT_GAS_URL ? '' : 'opacity-40 cursor-not-allowed'}">緊急停止（復旧可能）</button>
                         <button data-gb-action="deleteTenantFull" data-gb-arg="${escapeHtml(doc.id)}" class="text-white bg-red-600 border border-red-700 px-3 py-1 rounded text-sm font-bold hover:bg-red-700">完全削除（全データ）</button>
@@ -475,6 +496,9 @@
             }
             list.querySelectorAll('.lockout-direct-btn').forEach(btn => {
                 btn.addEventListener('click', () => directLockTenant(btn.getAttribute('data-lockout-tenant-id')));
+            });
+            list.querySelectorAll('.cbt-contract-btn').forEach(btn => {
+                btn.addEventListener('click', () => openCbtConfig(btn.getAttribute('data-cbt-tenant-id')));
             });
             applyTenantFilter();
         }
@@ -746,6 +770,69 @@
                  await showDialog('完全削除に失敗しました。途中まで削除されている可能性があるため、一覧を再読み込みして残っているか確認してください。', { detail: e });
                  loadTenantAdmins();
              }
+        }
+
+        // --- GakuCabinet 契約設定 ---
+        // tenants/{tenantId}.cbtSettings.contractEnabled を切り替える (AI契約と同じ二段構え)。
+        // 有効化時は cbtSettings.usageEnabled も true にする (契約だけ ON でも使えない状態を防ぐ。
+        // 学校ごとの利用 ON/OFF は schools.features.cbt でテナント管理者が設定する)。
+        // ドットパスの部分更新にし、cbtSettings の兄弟キーを消さない。
+        let currentCbtTenantId = null;
+
+        async function openCbtConfig(tenantId) {
+            currentCbtTenantId = tenantId;
+            document.getElementById('cbt-modal').classList.remove('hidden');
+            document.getElementById('cbt-modal-title').textContent =
+                'GakuCabinet 契約設定' + (tenantsCache[tenantId] ? ': ' + tenantsCache[tenantId] : '');
+            const checkbox = document.getElementById('cbt-contract-enabled');
+            const status = document.getElementById('cbt-config-status');
+            checkbox.checked = false;
+            checkbox.disabled = true;
+            status.textContent = '現在の契約状態を読み込んでいます...';
+            try {
+                const doc = await db.collection('tenants').doc(tenantId).get();
+                if (currentCbtTenantId !== tenantId) return; // 読み込み中に閉じられた/切り替わった
+                const settings = (doc.exists && doc.data().cbtSettings) || {};
+                checkbox.checked = settings.contractEnabled === true;
+                checkbox.disabled = false;
+                status.textContent = checkbox.checked
+                    ? '現在の状態: 契約有効（学校ごとの利用 ON/OFF はテナント管理画面で設定できます）'
+                    : '現在の状態: 契約無効（このテナントでは GakuCabinet を利用できません）';
+            } catch (e) {
+                console.error('Error loading CBT config:', e);
+                if (currentCbtTenantId !== tenantId) return;
+                status.textContent = '契約状態を読み込めませんでした。閉じてからもう一度開いてください。';
+                await showDialog('GakuCabinet契約設定の読み込みに失敗しました。通信環境を確認してください。', { detail: e });
+            }
+        }
+
+        function closeCbtConfig() {
+            document.getElementById('cbt-modal').classList.add('hidden');
+            currentCbtTenantId = null;
+        }
+
+        async function saveCbtConfig() {
+            if (!currentCbtTenantId) return;
+            const tenantId = currentCbtTenantId;
+            const enabled = document.getElementById('cbt-contract-enabled').checked;
+            const btn = document.getElementById('btn-save-cbt-config');
+            if (btn) { btn.disabled = true; btn.textContent = '保存中...'; }
+            try {
+                const update = { 'cbtSettings.contractEnabled': enabled };
+                if (enabled) update['cbtSettings.usageEnabled'] = true;
+                await db.collection('tenants').doc(tenantId).update(update);
+                await gbAudit('cbt_settings_change', 'tenant', tenantId, tenantsCache[tenantId] || '',
+                    `GakuCabinet契約: ${enabled ? '有効' : '無効'}`, { tenantId: tenantId });
+                await showDialog(enabled
+                    ? 'GakuCabinet契約を有効にしました。テナント管理画面で、学校ごとに利用を有効にしてください。'
+                    : 'GakuCabinet契約を無効にしました。このテナントの全学校で GakuCabinet の導線が表示されなくなります（試験データは消えません）。');
+                closeCbtConfig();
+            } catch (e) {
+                console.error(e);
+                await showDialog('GakuCabinet契約設定を保存できませんでした。入力内容はそのまま残してあります。もう一度「保存する」を押してください。', { detail: e });
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = '保存する'; }
+            }
         }
 
         // --- AI Configuration Logic (簡易方式 2026-12-10) ---
@@ -1650,7 +1737,7 @@ document.body.appendChild(modal);
 function openModal(card,title){modal.querySelector('#gb-super-modal-title').textContent=title;var body=modal.querySelector('#gb-super-modal-body');Array.prototype.slice.call(body.children).forEach(function(ch){stash.appendChild(ch);});if(card)body.appendChild(card);modal.classList.remove('hidden');}
 b1.onclick=function(){openModal(createTenant,'テナントを追加（管理者も同時作成）');};
 b2.onclick=function(){openModal(addAdmin,'既存テナントへ管理者を追加');};
-U.menuify('tenant-list',['AI設定']);
+U.menuify('tenant-list',['AI設定','GakuCabinet契約']);
 U.menuify('admin-list',[]);
 // 未対応バッジ
 function num(id){var e=document.getElementById(id);if(!e)return 0;var m=e.textContent.match(/\d+/);return m?parseInt(m[0],10):0;}

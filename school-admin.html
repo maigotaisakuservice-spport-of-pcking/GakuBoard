@@ -92,6 +92,14 @@
                 </div>
                 <button id="btn-student-dm-toggle" onclick="toggleStudentDm()" class="bg-gray-400 text-white px-4 py-2 rounded font-bold hover:opacity-80" disabled>読み込み中</button>
             </div>
+            <div id="cbt-setting-row" class="mt-4 pt-4 border-t flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                    <p class="font-bold text-gray-800">GakuCabinet</p>
+                    <p id="cbt-setting-status" class="text-sm text-gray-500">現在の設定: 読み込み中</p>
+                    <p class="text-sm text-gray-500">有効にすると、この学校の生徒・先生の画面に GakuCabinet の導線が表示され、先生が試験を作成し、生徒が受験できるようになります。</p>
+                </div>
+                <button id="btn-cbt-toggle" onclick="toggleCbt()" class="bg-gray-400 text-white px-4 py-2 rounded font-bold hover:opacity-80" disabled>読み込み中</button>
+            </div>
         </div>
 
         <!-- TAB: MANAGE (Existing) -->
@@ -648,6 +656,9 @@
         let currentTenantId = null;
         let currentAllowStudentDm = false; // schools.allowStudentDm。未設定・読込失敗時は禁止
         let studentDmSettingLoaded = false;
+        let currentCbtEnabled = false; // schools.features.cbt。未設定・読込失敗時は無効
+        let cbtSettingLoaded = false;
+        let cbtContractEnabled = null; // tenants.cbtSettings.contractEnabled。null=未確認/確認失敗
         let currentAdminProfile = null; // 自分のプロフィール (要対応記録の対応フローの担当者名に使う)
         const schoolUsersCache = {}; // uid → {name, email} (所属ユーザー一覧の削除確認の表示用)
 
@@ -1179,18 +1190,103 @@
                     document.querySelector('#school-info h2').textContent = `学校: ${doc.data().name}`;
                     currentAllowStudentDm = doc.data().allowStudentDm === true;
                     studentDmSettingLoaded = true;
+                    currentCbtEnabled = !!(doc.data().features && doc.data().features.cbt === true);
+                    cbtSettingLoaded = true;
                 } else {
                     document.querySelector('#school-info h2').textContent = '学校情報が見つかりませんでした';
                     currentAllowStudentDm = false;
                     studentDmSettingLoaded = false;
+                    currentCbtEnabled = false;
+                    cbtSettingLoaded = false;
                 }
             } catch (e) {
                 console.error('School info load error:', e);
                 document.querySelector('#school-info h2').textContent = '学校情報の読み込みに失敗しました';
                 currentAllowStudentDm = false;
                 studentDmSettingLoaded = false;
+                currentCbtEnabled = false;
+                cbtSettingLoaded = false;
             }
             updateStudentDmToggleUI();
+            // CBT 契約状態 (テナント文書を1件だけ読む)。確認できない時は
+            // トグルを無効表示にし、理由を出す (誤って有効化できないように)。
+            cbtContractEnabled = null;
+            updateCbtToggleUI();
+            if (currentTenantId) {
+                try {
+                    const tenantDoc = await db.collection('tenants').doc(currentTenantId).get();
+                    cbtContractEnabled = !!(tenantDoc.exists && tenantDoc.data().cbtSettings
+                        && tenantDoc.data().cbtSettings.contractEnabled === true);
+                } catch (e) {
+                    console.warn('CBT contract check failed:', e);
+                    cbtContractEnabled = null;
+                }
+            }
+            updateCbtToggleUI();
+        }
+
+        function updateCbtToggleUI() {
+            const status = document.getElementById('cbt-setting-status');
+            const btn = document.getElementById('btn-cbt-toggle');
+            if (!status || !btn) return;
+            if (!cbtSettingLoaded) {
+                status.textContent = '現在の設定: 読み込めませんでした（安全のため無効として扱います）';
+                btn.textContent = '読み込み失敗';
+                btn.disabled = true;
+                btn.className = 'bg-gray-400 text-white px-4 py-2 rounded font-bold';
+                return;
+            }
+            if (cbtContractEnabled === false) {
+                status.textContent = '現在の設定: ' + (currentCbtEnabled ? '有効' : '無効')
+                    + '（ただし CBT 契約が有効になっていないため利用できません。利用するにはスーパー管理者による契約の有効化が必要です）';
+                btn.textContent = '契約が有効でないため変更できません';
+                btn.disabled = true;
+                btn.className = 'bg-gray-400 text-white px-4 py-2 rounded font-bold';
+                return;
+            }
+            if (cbtContractEnabled !== true) {
+                status.textContent = '現在の設定: ' + (currentCbtEnabled ? '有効' : '無効')
+                    + '（CBT 契約状態を確認できていないため、変更できません。ページを再読み込みしてください）';
+                btn.textContent = '契約状態を確認中';
+                btn.disabled = true;
+                btn.className = 'bg-gray-400 text-white px-4 py-2 rounded font-bold';
+                return;
+            }
+            status.textContent = `現在の設定: ${currentCbtEnabled ? '有効' : '無効'}`;
+            btn.textContent = currentCbtEnabled ? '有効中（クリックで無効）' : '無効中（クリックで有効）';
+            btn.disabled = false;
+            btn.className = `${currentCbtEnabled ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-gray-500 hover:bg-gray-600'} text-white px-4 py-2 rounded font-bold`;
+        }
+
+        async function toggleCbt() {
+            if (!currentSchoolId) return await showDialog('学校情報の読み込みが終わっていません。少し待ってから再度お試しください');
+            if (!cbtSettingLoaded) return await showDialog('学校設定を読み込めなかったため、変更できませんでした');
+            if (cbtContractEnabled !== true) return await showDialog('GakuCabinet の契約が有効になっていないため、変更できません。利用するにはスーパー管理者による契約の有効化が必要です。');
+            const btn = document.getElementById('btn-cbt-toggle');
+            const newState = !currentCbtEnabled;
+            const cbtSchoolName = (document.querySelector('#school-info h2').textContent || '').replace(/^学校:\s*/, '') || 'この学校';
+            const msg = newState
+                ? '「' + cbtSchoolName + '」で GakuCabinet を有効にしますか？\n\n影響範囲: この学校の生徒・先生の画面に GakuCabinet の導線が表示され、先生が試験を作成し、生徒が受験できるようになります。'
+                : '「' + cbtSchoolName + '」で GakuCabinet を無効にしますか？\n\n影響範囲: この学校の生徒・先生の画面から GakuCabinet の導線が表示されなくなります。作成済みの試験・受験データは消えず、有効に戻すと再び使えます。';
+            if (!await showConfirm(msg, { title: 'GakuCabinet 設定の確認', okText: newState ? '「' + cbtSchoolName + '」で有効にする' : '「' + cbtSchoolName + '」で無効にする' })) return;
+            if (btn) { btn.disabled = true; btn.textContent = '保存中...'; }
+            try {
+                // ドットパスの部分更新にし、features.dailyRecord 等の兄弟キーを消さない
+                await db.collection('schools').doc(currentSchoolId).update({ 'features.cbt': newState });
+                currentCbtEnabled = newState;
+                const schoolName = (document.querySelector('#school-info h2').textContent || '').replace(/^学校:\s*/, '');
+                await gbAudit('cbt_settings_change', 'school', currentSchoolId, schoolName,
+                    `CBT利用を${newState ? '有効' : '無効'}に変更`, { schoolId: currentSchoolId, tenantId: currentTenantId });
+            } catch (e) {
+                console.error(e);
+                if (e && e.code === 'permission-denied') {
+                    await showDialog('権限がありません。学校管理者では GakuCabinet の利用設定を変更できない可能性があります。テナント管理者に変更を依頼してください。');
+                } else {
+                    await showDialog('GakuCabinet 設定の保存に失敗しました: ' + (e && e.message ? e.message : e));
+                }
+            } finally {
+                updateCbtToggleUI();
+            }
         }
 
         function updateStudentDmToggleUI() {
@@ -3639,6 +3735,8 @@ var links=el('div','bg-white p-6 rounded shadow mb-8',
 panels.settings.appendChild(links);
 var dm=document.querySelector('#school-info > div');
 if(dm){var dmCard=el('div','bg-white p-6 rounded shadow mb-8','<h3 class="text-lg font-bold mb-2">生徒同士のDM設定</h3>');dm.classList.remove('mt-4','pt-4','border-t');dmCard.appendChild(dm);panels.settings.appendChild(dmCard);}
+var cbtRow=document.getElementById('cbt-setting-row');
+if(cbtRow){var cbtCard=el('div','bg-white p-6 rounded shadow mb-8','<h3 class="text-lg font-bold mb-2">GakuCabinet 設定</h3>');cbtRow.classList.remove('mt-4','pt-4','border-t');cbtCard.appendChild(cbtRow);panels.settings.appendChild(cbtCard);}
 move('content-portal',panels.settings);
 // 作成フォーム折りたたみ（一覧先行）
 var classCard=U.cardByHeading('クラス管理');

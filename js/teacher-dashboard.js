@@ -123,10 +123,12 @@ function showListError(list, msg, retryFn) {
 // (null=未取得 / {skip:true}=表示なし / {error:true}=失敗 / それ以外=表示データ)、
 // 取得が終わるたびに renderTodayCard() で描き直す (段階的表示)。
 // 失敗した項目だけ「読み込めませんでした」+再試行を出し、カード全体は落とさない。
-const todayState = { schedule: null, assign: null, talk: null, announce: null, events: null, health: null };
+const todayState = { schedule: null, assign: null, talk: null, announce: null, events: null, health: null, cbt: null };
 let todayAssignClassId = null;    // 課題サマリを取得済みのクラス (二重取得防止)
 let todayAnnounceClassId = null;  // お知らせサマリを取得済みのクラス (二重取得防止)
 let todayLastUpdatedAt = null;    // 「今日やること」の最終取得時刻 (ms)。要対応行とカード見出しに表示
+let todayCbtClassId = null;       // CBTサマリを取得済みのクラス (二重取得防止)
+let cbtAvailabilityPromise = null; // CbtApi.getAvailability の結果キャッシュ (学校単位の判定なのでクラス切替では読み直さない)
 
 // classes 文書の schedule フィールドから「今日の時間割」を取り出す。
 // 形式は第2波で正式に決めるため、ここでは寛容に解釈する:
@@ -286,6 +288,18 @@ function renderTodayCard() {
             }));
             shown++;
         }
+    }
+    // CBT の採点待ち等 (対応が必要な件数がある時だけ最小1行。0件では出さない)
+    if (st.cbt && !st.cbt.skip && !st.cbt.error && st.cbt.count > 0) {
+        const isGrading = /grad|採点/.test(String(st.cbt.kind || ''));
+        rowsEl.appendChild(buildTodayRow('fa-pen-to-square', {
+            text: isGrading
+                ? 'GakuCabinetの採点待ちが ' + st.cbt.count + ' 件あります'
+                : 'GakuCabinetで対応が必要な試験が ' + st.cbt.count + ' 件あります',
+            subText: st.cbt.items.join('、') + (st.cbt.more ? ' ほか' : ''),
+            onClick: () => { window.open('cbt/', '_blank', 'noopener'); }
+        }));
+        shown++;
     }
     // 要対応の健康観察 (健康観察フラグOFFの学校では出さない。他の行はそのまま)。
     // 未対応がある時と取得失敗時だけ出し、最終更新時刻と再取得を添える
@@ -457,7 +471,84 @@ function refreshTodayCard() {
     loadTodayAssignments(true);
     loadTodayAnnouncements(true);
     loadTodayEvents(true);
+    loadTodayCbt(true);
     loadHomeStats();
+}
+
+
+// --- GakuCabinet (別サービス。js/cbt-api.js の CbtApi 経由でのみ呼ぶ) ---
+// 本体は CBT コレクションへ直接アクセスしない。CbtApi 未読込・エラー・
+// 契約/利用 OFF の時は導線を出さず、既存機能には影響させない (fail-safe)。
+// availability は学校単位の判定なので1回だけ取得してキャッシュし、
+// OFF の時はサマリ取得自体を行わない (再取得ボタンでのみ読み直す)。
+function cbtProfile() {
+    if (!currentUser || !currentProfile) return null;
+    return Object.assign({}, currentProfile, { uid: currentUser.uid, classId: currentClassId || currentProfile.classId || null });
+}
+
+function setCbtNavVisible(visible) {
+    const nav = document.getElementById('nav-cbt');
+    if (!nav) return;
+    nav.classList.toggle('hidden', !visible);
+    nav.classList.toggle('flex', !!visible);
+}
+
+async function checkCbtAvailability(force) {
+    if (typeof CbtApi === 'undefined' || !CbtApi || typeof CbtApi.getAvailability !== 'function') {
+        setCbtNavVisible(false);
+        return false;
+    }
+    if (force) cbtAvailabilityPromise = null;
+    if (!cbtAvailabilityPromise) {
+        const profile = cbtProfile();
+        cbtAvailabilityPromise = (async () => {
+            try {
+                const a = await CbtApi.getAvailability(profile);
+                // 契約上の available と実装上の enabled のどちらでも判定できるようにする
+                return !!(a && (a.available === true || a.enabled === true));
+            } catch (e) {
+                console.warn('CBT availability check failed:', e);
+                return false;
+            }
+        })();
+    }
+    const available = await cbtAvailabilityPromise;
+    setCbtNavVisible(available);
+    return available;
+}
+
+// CBTサマリ (採点待ち等): availability が ON の時だけ getTodaySummary を呼ぶ。
+// 失敗しても行を出さないだけで、既存の今日やることはそのまま表示する。
+async function loadTodayCbt(force) {
+    if (!currentUser || !currentProfile) { todayState.cbt = { skip: true }; renderTodayCard(); return; }
+    if (!force && todayCbtClassId === currentClassId && todayState.cbt && !todayState.cbt.error) return;
+    const classId = currentClassId;
+    todayCbtClassId = classId;
+    try {
+        const available = await checkCbtAvailability(force);
+        if (classId !== currentClassId) return;
+        if (!available || typeof CbtApi.getTodaySummary !== 'function') {
+            todayState.cbt = { skip: true };
+            renderTodayCard();
+            return;
+        }
+        const summary = await CbtApi.getTodaySummary(cbtProfile());
+        if (classId !== currentClassId) return; // 取得中にクラスが切り替わっていたら破棄する
+        const items = (summary && Array.isArray(summary.items)) ? summary.items : [];
+        const count = (summary && typeof summary.count === 'number' && isFinite(summary.count))
+            ? Math.max(0, Math.floor(summary.count)) : items.length;
+        todayState.cbt = {
+            count: count,
+            kind: (summary && summary.kind) || ((summary && summary.gradingPendingCount > 0) ? 'grading' : ''),
+            items: items.slice(0, 2).map(it => (it && it.title) || '(タイトルなし)'),
+            more: count > 2
+        };
+    } catch (e) {
+        console.warn('CBT today summary failed:', e);
+        if (classId !== currentClassId) return;
+        todayState.cbt = { skip: true };
+    }
+    renderTodayCard();
 }
 
 // お知らせサマリ: お知らせ画面と同じクエリで件数と最新1件だけ出す
@@ -903,6 +994,8 @@ auth.onAuthStateChanged(async user => {
                 if (notice) notice.classList.remove('hidden');
             }
             document.getElementById('loading').classList.add('hidden');
+            // CBT 導線・今日やること (利用可能な学校でのみ表示。失敗しても本体は止めない)
+            loadTodayCbt();
 
             // Feature Flag Check (Daily Record)
             try {
@@ -1027,9 +1120,11 @@ function switchClassContext(classId) {
         todayState.announce = null;
         todayState.events = null;
         todayState.health = null;
+        todayState.cbt = null;
         todayAssignClassId = null;
         todayAnnounceClassId = null;
         todayEventsClassId = null;
+        todayCbtClassId = null;
         urgentQueue = [];
         renderUrgentBanner();
         announceDataMap = {};
@@ -1130,7 +1225,7 @@ function loadSectionData(id) {
     if (id === 'students') loadStudentList();
     if (id === 'assignments') loadAssignments();
     if (id === 'surveys') loadSurveys();
-    if (id === 'home') { loadHomeStats(); loadWhiteboards(); loadAbsenteesWidget(); computeTodayTalk(); loadTodayAssignments(); loadTodayAnnouncements(); refreshTodaySchedule(); loadTodayEvents(); }
+    if (id === 'home') { loadHomeStats(); loadWhiteboards(); loadAbsenteesWidget(); computeTodayTalk(); loadTodayAssignments(); loadTodayAnnouncements(); refreshTodaySchedule(); loadTodayEvents(); loadTodayCbt(); }
 }
 
 // --- HOME ---

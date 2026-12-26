@@ -22,6 +22,8 @@ let qzQuestionSeq = 0;         // 作成フォームの問題ブロック採番
 let qzListLoadError = false;   // 一覧読み込み失敗時、空白でなくエラー表示にする
 let qzClassLoadError = false;  // クラス読み込み失敗時、「クラスがありません」と区別して表示する
 const qzBusy = new Set();      // 二重実行防止: 実行中の操作キー ('save' / 'publish:<quizId>' 等)
+let qzCbtAvailable = false;    // GakuCabinet 利用可否 (確認済みで利用可能な時だけ true)
+let qzCbtAvailabilityPromise = null; // availability 確認の二重実行防止
 
 // 操作を開始できたら true。実行中なら false を返して二重送信を止める。
 // ボタンが渡された場合は無効化し、qzEndBusy で元の状態に戻す。
@@ -262,6 +264,9 @@ window.__firebaseReady.then(() => {
         });
 
         if (qzIsStaff()) {
+            // CBT「GakuCabinetとして複製」の表示可否を裏で確認する (本体表示はブロックしない。
+            // 利用可能な場合だけ行メニューに項目が出る)
+            qzCheckCbtAvailability();
             document.getElementById('teacher-area').classList.remove('hidden');
             select.classList.toggle('hidden', qzClasses.length <= 1);
             select.onchange = e => qzSelectClass(e.target.value);
@@ -444,6 +449,10 @@ function qzRowMenu(quiz) {
     addItem(quiz.status === 'open' ? '締め切る' : reopenBlocked ? '受付を再開（結果公開済みのため不可）' : '受付を再開',
         item => qzToggleStatus(quiz, item), false, reopenBlocked);
     addItem('複製して新規作成', () => qzDuplicateQuiz(quiz), false, false);
+    // CBT が利用可能な学校でのみ出す (契約/利用 OFF・未読込・エラー時は出さない)
+    if (qzCbtAvailable) {
+        addItem('GakuCabinetとして複製', item => qzDuplicateAsCbt(quiz, item), false, false);
+    }
     addItem('削除', item => qzDeleteQuiz(quiz, item), true, false);
 
     btn.addEventListener('click', () => {
@@ -612,6 +621,148 @@ async function qzDuplicateQuiz(quiz) {
     }));
     qzOpenEditor({ title: (quiz.title || '') + '（コピー）', questions: questions.length ? questions : [null] });
     if (!keyAnswers) await showDialog('正解データを読み込めなかったため、正解のチェックは引き継げていません。各問題で正解を選び直してください。');
+}
+
+// --- GakuCabinet への複製 (別サービス。js/cbt-api.js の CbtApi 経由でのみ呼ぶ) ---
+// quiz.html は本体側の所有ファイルではないため、CbtApi はここで動的に読み込む。
+// 未読込・読み込み失敗・契約/利用 OFF の時はメニュー項目自体を出さず、
+// 既存の小テスト機能には影響させない (fail-safe)。本体は CBT コレクションへ
+// 直接アクセスしない。
+function qzLoadCbtApi() {
+    if (typeof CbtApi !== 'undefined' && CbtApi) return Promise.resolve(CbtApi);
+    return new Promise(resolve => {
+        const script = document.createElement('script');
+        script.src = 'js/cbt-api.js?v=20261226';
+        script.onload = () => resolve((typeof CbtApi !== 'undefined' && CbtApi) ? CbtApi : null);
+        script.onerror = () => resolve(null);
+        document.head.appendChild(script);
+    });
+}
+
+function qzCbtProfile(classId) {
+    if (!qzUser || !qzProfile) return null;
+    return Object.assign({}, qzProfile, {
+        uid: qzUser.uid,
+        classId: classId || qzClassId || qzProfile.classId || null
+    });
+}
+
+function qzCheckCbtAvailability() {
+    if (qzCbtAvailabilityPromise) return qzCbtAvailabilityPromise;
+    qzCbtAvailabilityPromise = (async () => {
+        try {
+            const api = await qzLoadCbtApi();
+            if (!api || typeof api.getAvailability !== 'function') return false;
+            const a = await api.getAvailability(qzCbtProfile());
+            // 契約上の available と実装上の enabled のどちらでも判定できるようにする
+            qzCbtAvailable = !!(a && (a.available === true || a.enabled === true));
+        } catch (e) {
+            console.warn('CBT availability check failed:', e);
+            qzCbtAvailable = false;
+        }
+        // 一覧が既に描かれていれば、メニュー項目を反映するために描き直す
+        if (qzCbtAvailable && qzIsStaff() && qzQuizzes.length) qzRenderList();
+        return qzCbtAvailable;
+    })();
+    return qzCbtAvailabilityPromise;
+}
+
+// 既存小テストを CBT の下書き試験として複製する。
+// 既定値: mode=quiz / 期間は今日から7日間 / 制限時間なし / 受験1回まで /
+// 結果公開は先生の操作後 (manual) / 正解・解説は結果公開後に表示 / 各問1点。
+// 公開はしない (draft) ので、内容と期間は CBT 画面で確認・変更してから公開する。
+async function qzDuplicateAsCbt(quiz, btn) {
+    const busyKey = 'cbt-duplicate:' + quiz.id;
+    if (!qzBeginBusy(busyKey, btn)) return;
+    try {
+        const cls = qzClasses.find(c => c.id === quiz.classId) || qzCurrentClass();
+        if (!cls || quiz.classId !== cls.id) { await showDialog('複製先のクラスが選択されていません'); return; }
+        const api = await qzLoadCbtApi();
+        if (!api || typeof api.createExam !== 'function') {
+            await showDialog('GakuCabinet を読み込めませんでした。通信環境を確認して、ページを再読み込みしてください。');
+            return;
+        }
+        // 実行時点でも利用可否を確認する (表示後に設定が変わっている場合に備える)
+        let available = false;
+        try {
+            const a = await api.getAvailability(qzCbtProfile(quiz.classId));
+            available = !!(a && (a.available === true || a.enabled === true));
+        } catch (e) { console.warn('CBT availability check failed:', e); }
+        if (!available) {
+            qzCbtAvailable = false;
+            qzRenderList();
+            await showDialog('この学校では現在 GakuCabinet を利用できません（契約または学校の利用設定が有効になっていません）。');
+            return;
+        }
+        const srcQuestions = Array.isArray(quiz.questions) ? quiz.questions : [];
+        if (!srcQuestions.length) { await showDialog('問題が無いため、GakuCabinetとして複製できません'); return; }
+        const keyAnswers = await qzFetchKeyAnswers(quiz.id);
+        if (!keyAnswers) {
+            await showDialog('正解データを読み込めなかったため、GakuCabinetとして複製できませんでした。通信環境を確認して、もう一度お試しください。');
+            return;
+        }
+        const questions = [];
+        const answers = {};
+        for (let qi = 0; qi < srcQuestions.length; qi++) {
+            const q = srcQuestions[qi] || {};
+            const choices = Array.isArray(q.choices) ? q.choices.slice() : [];
+            const correct = keyAnswers[qi];
+            if (!String(q.text || '').trim() || choices.length < 2
+                || typeof correct !== 'number' || correct < 0 || correct >= choices.length) {
+                await showDialog('問題' + (qi + 1) + ' の問題文・選択肢・正解を確認できないため、GakuCabinetとして複製できませんでした。');
+                return;
+            }
+            const qid = 'q' + (qi + 1);
+            questions.push({ qid: qid, type: 'single', text: q.text, choices: choices, points: 1, tags: [] });
+            answers[qid] = correct;
+        }
+        const startsAt = new Date();
+        const endsAt = new Date(startsAt.getTime() + 7 * 24 * 60 * 60 * 1000);
+        const fmt = d => d.toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' });
+        const title = (quiz.title || '(タイトルなし)') + '（CBT）';
+        if (!await showConfirm(
+            '小テスト「' + qzShortName(quiz.title, 'この小テスト') + '」を GakuCabinet の下書き試験として複製しますか？\n\n'
+            + '・対象クラス: ' + (cls.name || '(名称未設定)') + '\n'
+            + '・問題: ' + questions.length + ' 問（各1点・単一選択、正解も引き継ぎます）\n'
+            + '・実施期間の既定値: ' + fmt(startsAt) + ' 〜 ' + fmt(endsAt) + '（今日から7日間）\n'
+            + '・制限時間なし／受験は1回まで／結果公開は先生の操作後／正解は結果公開後に表示\n\n'
+            + '複製した試験は下書きのままなので、生徒にはまだ見えません。CBT画面で内容と期間を確認してから公開してください。元の小テストはそのまま残ります。',
+            { title: 'GakuCabinetとして複製', okText: '下書きとして複製する' })) return;
+        const data = {
+            title: title,
+            description: '',
+            mode: 'quiz',
+            status: 'draft',
+            classIds: [quiz.classId],
+            startsAt: startsAt,
+            endsAt: endsAt,
+            durationMin: 0,
+            shuffleQuestions: false,
+            shuffleChoices: false,
+            maxAttempts: 1,
+            publishMode: 'manual',
+            showAnswers: true,
+            questions: questions
+        };
+        const keyData = { answers: answers, explanations: {} };
+        let result = null;
+        try {
+            result = await api.createExam(qzCbtProfile(quiz.classId), data, keyData);
+        } catch (e) {
+            console.error(e);
+            await showDialog('GakuCabinetへの複製に失敗しました: ' + (e && e.message ? e.message : e)
+                + '\n元の小テストはそのまま残っています。');
+            return;
+        }
+        const examId = (result && (result.examId || result.id)) || (typeof result === 'string' ? result : '');
+        const openCbt = await showConfirm(
+            'GakuCabinetの下書き試験として複製しました' + (examId ? '（試験ID: ' + examId + '）' : '') + '。\n'
+            + 'まだ公開されていないので、生徒には見えません。CBT画面で内容と期間を確認してから公開してください。',
+            { title: '複製が完了しました', okText: 'GakuCabinetを別タブで開く', cancelText: '閉じる' });
+        if (openCbt) window.open('cbt/', '_blank', 'noopener');
+    } finally {
+        qzEndBusy(busyKey, btn);
+    }
 }
 
 function qzCloseEditor() {
