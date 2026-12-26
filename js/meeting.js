@@ -348,8 +348,8 @@ async function init() {
 // (自分の presence 書き込みは 1/3)。鮮度窓 180秒 = ハートビート 3回分を確保し、
 // バックグラウンドタブのタイマー絞り (Chrome では約1分間隔) でも鮮度切れしない。
 // 可視に戻ったタイミングでは即時ハートビートを打つ (visibilitychange)。
-const PRESENCE_FRESH_MS = 180 * 1000;
-const PRESENCE_HEARTBEAT_MS = 60 * 1000;
+const PRESENCE_FRESH_MS = 540 * 1000; // 2026-12-26 クォータ削減: ハートビート180秒×3
+const PRESENCE_HEARTBEAT_MS = 180 * 1000; // 60→180秒: 参加者全員購読への増幅を1/3に
 let presenceHeartbeat = null;
 let lastHeartbeatSentAt = 0;
 
@@ -2221,7 +2221,7 @@ function startCaptions() {
         return;
     }
     if (captionFlushTimer) clearInterval(captionFlushTimer);
-    captionFlushTimer = setInterval(flushCaption, 2500);
+    captionFlushTimer = setInterval(flushCaption, 5000); // 字幕書き込み半減
     updateCaptionButton();
     showToast('ライブ字幕を開始しました（実験的）');
 }

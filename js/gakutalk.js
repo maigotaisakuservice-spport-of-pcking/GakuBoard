@@ -1719,7 +1719,7 @@ function selectChannel(chanId, chanName) {
     loadMessages(chanId);
     subscribeReads(chanId);
     gtMarkRead(true);
-    typingInterval = setInterval(renderTyping, 4000);
+    typingInterval = setInterval(renderTyping, 10000);
 }
 
 // ============================================================
@@ -1776,7 +1776,7 @@ function gtPingTyping() {
     // アイドルタイマー (3秒) で明示的に消すため、表示の消え方は変わらない。
     // renderTyping 側の残存上限 (TTL) は間隔の約 2.5 回分の 20 秒に合わせた
     // (異常終了した場合に「入力中」が残る上限が 8秒→20秒になる)。
-    if (now - lastTypingSentAt > 8000) {
+    if (now - lastTypingSentAt > 15000) { // 入力中書き込みを約半減 (2026-12-26)
         lastTypingSentAt = now;
         gtReadsRef(currentChannelId).set({
             typingAt: firebase.firestore.FieldValue.serverTimestamp(),
@@ -1804,7 +1804,7 @@ function renderTyping() {
     Object.keys(gtChannelReads).forEach(uid => {
         if (uid === currentUser.uid) return;
         const r = gtChannelReads[uid];
-        if (r.typingAt && typeof r.typingAt.toMillis === 'function' && now - r.typingAt.toMillis() < 20000) {
+        if (r.typingAt && typeof r.typingAt.toMillis === 'function' && now - r.typingAt.toMillis() < 40000) {
             names.push(r.userName || 'メンバー');
         }
     });

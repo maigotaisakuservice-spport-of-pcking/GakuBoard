@@ -28,6 +28,8 @@
 import { initializeApp, getApps, getApp, deleteApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
     getAuth,
+    setPersistence as modSetPersistence,
+    browserSessionPersistence,
     onAuthStateChanged as modOnAuthStateChanged,
     signInWithEmailAndPassword as modSignInWithEmailAndPassword,
     createUserWithEmailAndPassword as modCreateUserWithEmailAndPassword,
@@ -416,7 +418,13 @@ if (typeof firebaseConfig === 'undefined') {
     // App ファサード側の firestore() も同じインスタンスを返すよう差し替える
     appFacade.firestore = () => dbFacade;
 
-    const authFacade = makeAuthFacade(getAuth(app));
+    const modAuth = getAuth(app);
+    // 共有端末対策 (2026-12-26): タブ/ブラウザを閉じたらログアウト。
+    // 既定の LOCAL 永続化だとログアウト忘れで次の利用者が前任者として入れた。
+    // 設定完了前にログイン操作が走らないよう ready 解決を待たせる。
+    window.__authPersistenceReady = modSetPersistence(modAuth, browserSessionPersistence)
+        .catch(function (err) { console.warn('session persistence failed:', err); });
+    const authFacade = makeAuthFacade(modAuth);
     appFacade.auth = () => authFacade;
 
     const firestoreNamespace = (appArg) =>
@@ -448,6 +456,8 @@ if (typeof firebaseConfig === 'undefined') {
 
     // パース時点で登録を待っているコード (window.__firebaseReady.then) を解放する。
     if (typeof window.__resolveFirebaseReady === 'function') {
-        window.__resolveFirebaseReady(window.firebase);
+        Promise.resolve(window.__authPersistenceReady).then(function () {
+            window.__resolveFirebaseReady(window.firebase);
+        });
     }
 }

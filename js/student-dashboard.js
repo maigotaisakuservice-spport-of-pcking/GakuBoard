@@ -369,7 +369,7 @@ async function loadTodayAssignments(force) {
     const classId = primaryClassId;
     todayAssignClassId = classId;
     try {
-        const snap = await db.collection('assignments').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get();
+        const snap = await db.collection('assignments').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).limit(100).get();
         const docs = []; snap.forEach(d => docs.push(d));
         docs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
         const checkedDocs = docs.slice(0, 30);
@@ -401,7 +401,7 @@ async function loadTodayQuiz(force) {
     todayQuizClassId = classId;
     try {
         const [quizSnap, ansSnap] = await Promise.all([
-            db.collection('quizzes').where('classId', '==', classId).get(),
+            db.collection('quizzes').where('classId', '==', classId).limit(100).get(),
             db.collection('quizAnswers').where('studentId', '==', currentUser.uid).where('classId', '==', classId).get()
         ]);
         if (classId !== primaryClassId) return;
@@ -505,7 +505,7 @@ async function loadTodaySurvey(force) {
     const classId = primaryClassId;
     todaySurveyClassId = classId;
     try {
-        const snap = await db.collection('surveys').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get();
+        const snap = await db.collection('surveys').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).limit(100).get();
         const docs = []; snap.forEach(d => docs.push(d));
         docs.sort((a, b) => ((b.data().createdAt && b.data().createdAt.toMillis ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt && a.data().createdAt.toMillis ? a.data().createdAt.toMillis() : 0)));
         const checkedDocs = docs.slice(0, 10);
@@ -1107,7 +1107,7 @@ async function loadMaterials() {
     if (!list) return;
     list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
     try {
-    const snap = await db.collection('materials').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get();
+    const snap = await db.collection('materials').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).limit(100).get();
     if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     list.innerHTML = '';
     if(snap.empty) {
@@ -1140,7 +1140,7 @@ async function loadAssignments() {
     list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
     try {
     // ルール v3 の証明可能性のため schoolId でも絞り込む。orderBy は複合インデックス要求を避けるため付けず、クライアント側で並べ替える。
-    const snap = await db.collection('assignments').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get();
+    const snap = await db.collection('assignments').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).limit(100).get();
     if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     const assignDocs = []; snap.forEach(d => assignDocs.push(d));
     assignDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
@@ -1362,7 +1362,7 @@ async function loadSurveys() {
     if (!list) return;
     list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
     try {
-    const snap = await db.collection('surveys').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get();
+    const snap = await db.collection('surveys').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).limit(100).get();
     if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     const surveyDocs = []; snap.forEach(d => surveyDocs.push(d));
     surveyDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
@@ -1472,8 +1472,8 @@ async function loadHomeAnnouncements() {
     try {
     // クラス宛て + 学校全体宛て (classId: null。学校管理者の緊急連絡など) を合わせて読む
     const [classSnap, schoolSnap] = await Promise.all([
-        db.collection('announcements').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get(),
-        db.collection('announcements').where('classId', '==', null).where('schoolId', '==', userData.schoolId).get()
+        db.collection('announcements').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).limit(100).get(),
+        db.collection('announcements').where('classId', '==', null).where('schoolId', '==', userData.schoolId).limit(100).get()
     ]);
     if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     const homeAnnounceDocs = []; const homeSeenIds = new Set();
@@ -1513,8 +1513,8 @@ async function loadAnnouncementsList() {
     try {
     // クラス宛て + 学校全体宛て (classId: null。学校管理者の緊急連絡など) を合わせて読む
     const [classSnap, schoolSnap] = await Promise.all([
-        db.collection('announcements').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get(),
-        db.collection('announcements').where('classId', '==', null).where('schoolId', '==', userData.schoolId).get()
+        db.collection('announcements').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).limit(100).get(),
+        db.collection('announcements').where('classId', '==', null).where('schoolId', '==', userData.schoolId).limit(100).get()
     ]);
     if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
     const fullAnnounceDocs = []; const fullSeenIds = new Set();
