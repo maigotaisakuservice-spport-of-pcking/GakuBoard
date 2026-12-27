@@ -1,5 +1,5 @@
-<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; script-src-elem 'self' 'sha256-bArHmVUXy8FA0Qj0nqNRnsFMK/A32AAgtBOAyXxDCJQ='; script-src-attr 'unsafe-inline'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'none'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="../js/frame-guard.js?v=20261227"></script><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>料金 | GakuBoard</title><link rel="stylesheet" href="style.css?v=20261223"></head><body>
+<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; script-src-elem 'self' 'sha256-kzeHPncGl46MsM0EF9JzMoQlJcgGvHhhRJ3GVB56u7s='; script-src-attr 'unsafe-inline'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'none'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="../js/frame-guard.js?v=20261227"></script><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>料金 | GakuBoard</title><link rel="stylesheet" href="style.css?v=20261227"></head><body>
 <div class="banner">⚠️ メンテナンス期間：2026年12月25日〜終了時期未定<br><small style="color:#fff">期間中は予告なくサービスをご利用いただけない場合があります。</small> <a href="https://stats.uptimerobot.com/tslrXdYFLN" target="_blank" rel="noopener">稼働状況はこちら</a></div>
 <header class="site"><a class="logo" href="index.html">GakuBoard</a><nav>
 <a href="features.html">機能</a><a href="security.html">セキュリティ</a><a href="pricing.html">料金</a><a href="onboarding.html">導入の流れ</a><a href="qa.html">Q&amp;A</a>
@@ -8,29 +8,70 @@
 <div class="card"><table><tr><th>学校規模（生徒数）</th><th>年額の目安</th></tr>
 <tr><td>500人程度</td><td>20万〜30万円</td></tr><tr><td>1,000人程度</td><td>30万〜50万円</td></tr>
 <tr><td>2,400人程度（800人×3学年）</td><td>60万〜120万円</td></tr></table></div>
-<div class="card"><h3>料金試算シミュレーション</h3>
-<p><label>生徒数 <input id="sim-students" type="number" value="2400" min="1" max="100000"></label>
-<label>利用日数（年） <input id="sim-days" type="number" value="365" min="1" max="365"></label></p>
-<p><label>利用の目安 <select id="sim-usage"><option value="200,20">標準（1人1日 読み200・書き20）</option><option value="500,50">多め（読み500・書き50）</option><option value="1000,100" selected>授業でしっかり（読み1000・書き100）</option><option value="2000,200">超ヘビー（読み2000・書き200）</option></select></label></p>
-<p><label><input id="sim-support" type="checkbox"> 優先サポート（年 +50,000円）</label><br>
-<small>サポート担当へ直接連絡・優先受付。正月・夏季・冬季休業があります。</small></p>
-<p id="sim-result" aria-live="polite"></p>
-<small>※ 試算はインフラ原価（無料枠超過分）に運営費等を加えた目安です。正式料金は個別相談で決定します。</small></div>
+<div class="card"><h3>クラウド費用試算計算機（Firestore＋Auth全部入り）</h3>
+<p>学校規模を入れると、GakuBoardの土台であるクラウド（Firebase）の利用料の目安が分かります。<strong>これは販売価格ではありません。</strong>正式な料金は未定で、個別にご相談のうえ決定します。</p>
+<div class="calc-grid">
+<p><label>生徒数 <input id="calc-students" type="number" value="800" min="0" max="1000000"></label></p>
+<p><label>教員数 <input id="calc-teachers" type="number" value="50" min="0" max="100000"></label></p>
+<p><label>稼働日数（月） <input id="calc-days" type="number" value="22" min="0" max="31"></label></p>
+<p><label>保存量（GiB） <input id="calc-storage" type="number" value="1" min="0" step="0.1"></label></p>
+</div>
+<details><summary>前提を変える（利用量・為替など）</summary>
+<div class="calc-grid">
+<p><label>生徒1人あたり読み／日 <input id="calc-sread" type="number" value="40" min="0"></label></p>
+<p><label>教員1人あたり読み／日 <input id="calc-tread" type="number" value="200" min="0"></label></p>
+<p><label>生徒1人あたり書き／日 <input id="calc-swrite" type="number" value="10" min="0"></label></p>
+<p><label>教員1人あたり書き／日 <input id="calc-twrite" type="number" value="50" min="0"></label></p>
+<p><label>削除／日 <input id="calc-deletes" type="number" value="100" min="0"></label></p>
+<p><label>SAML／OIDC利用者（MAU） <input id="calc-saml" type="number" value="0" min="0"></label></p>
+<p><label>為替（円／ドル） <input id="calc-fx" type="number" value="150" min="1"></label></p>
+</div>
+<small>利用量は調整できる前提で、実測値ではありません。</small>
+</details>
+<p id="calc-spark" class="calc-spark" aria-live="polite"></p>
+<div class="calc-result" aria-live="polite">
+<p>合計 <strong id="calc-total"></strong> 円／月（目安）<br>
+<small id="calc-breakdown"></small></p>
+<p><small id="calc-detail"></small></p>
+</div>
+<small>※ 実請求ではなく目安です。単価は us-central1／Standard edition（読み $0.03／10万、書き $0.09／10万、削除 $0.01／10万、保存 $0.00020／GiB時）。Spark無料枠は読み50,000／日・書き20,000／日・削除20,000／日・保存1GiBで、Blazeでも無料枠分は無料です。Authは通常基本無料、Identity Platformは50,000 MAUまで無料（超過分 $0.0055／MAUで試算）、SAML／OIDCは50 MAUまで無料（超過分 $0.015／MAU）。出典: <a href="https://firebase.google.com/docs/firestore/pricing" target="_blank" rel="noopener noreferrer">Firestore料金</a>／<a href="https://firebase.google.com/pricing" target="_blank" rel="noopener noreferrer">Firebase料金</a>／<a href="https://firebase.google.com/docs/auth" target="_blank" rel="noopener noreferrer">Firebase Authentication</a>（いずれも2026-12-27確認）。為替・利用量・保存量で変わります。</small></div>
 <script>
 (function(){
+function num(id){var v=parseFloat(document.getElementById(id).value);return isNaN(v)||v<0?0:v;}
+function fmt(n){return Math.round(n).toLocaleString('ja-JP');}
 function calc(){
- var n=Math.max(1,+document.getElementById('sim-students').value||1);
- var d=Math.min(365,Math.max(1,+document.getElementById('sim-days').value||365));
- var u=document.getElementById('sim-usage').value.split(',').map(Number);
- var reads=Math.max(0,n*u[0]-50000)*d, writes=Math.max(0,n*u[1]-20000)*d;
- var cost=(reads/100000*0.038+writes/100000*0.115)*155;
- var base=Math.max(cost+20000, n*250);
- base=Math.ceil(base/10000)*10000;
- var support=document.getElementById('sim-support').checked?50000:0;
- var total=base+support;
- document.getElementById('sim-result').textContent='年額目安: '+total.toLocaleString()+'円（基本 '+base.toLocaleString()+'円'+(support?' + 優先サポート 50,000円':'')+' / 生徒1人あたり約'+Math.round(total/n).toLocaleString()+'円）';
+ var students=num('calc-students'),teachers=num('calc-teachers');
+ var sRead=num('calc-sread'),tRead=num('calc-tread');
+ var sWrite=num('calc-swrite'),tWrite=num('calc-twrite');
+ var deletes=num('calc-deletes'),storage=num('calc-storage');
+ var days=num('calc-days'),fx=num('calc-fx')||150,saml=num('calc-saml');
+ var reads=students*sRead+teachers*tRead;
+ var writes=students*sWrite+teachers*tWrite;
+ var readOver=Math.max(0,reads-50000);
+ var writeOver=Math.max(0,writes-20000);
+ var deleteOver=Math.max(0,deletes-20000);
+ var firestoreUsd=(readOver/100000*0.03+writeOver/100000*0.09+deleteOver/100000*0.01)*days
+   +Math.max(0,storage-1)*0.00020*24*30;
+ var firestoreYen=firestoreUsd*fx;
+ var mau=students+teachers;
+ var authYen=Math.max(0,mau-50000)*0.0055*fx;
+ var samlYen=Math.max(0,saml-50)*0.015*fx;
+ var total=firestoreYen+authYen+samlYen;
+ var inSpark=reads<=50000&&writes<=20000&&deletes<=20000&&storage<=1;
+ var capByRead=sRead>0?Math.floor((50000-teachers*tRead)/sRead):Infinity;
+ var capByWrite=sWrite>0?Math.floor((20000-teachers*tWrite)/sWrite):Infinity;
+ var cap=Math.max(0,Math.min(capByRead,capByWrite));
+ document.getElementById('calc-spark').textContent=inSpark
+   ?'Spark無料枠に収まります（教員数固定なら生徒 '+fmt(cap)+' 人までが無料枠の境目です）'
+   :'Spark無料枠を超えます（教員数固定なら生徒 '+fmt(cap)+' 人までが無料枠の境目です）';
+ document.getElementById('calc-total').textContent=fmt(total);
+ document.getElementById('calc-breakdown').textContent=
+   '内訳: Firestore 約'+fmt(firestoreYen)+'円 ＋ Auth 約'+fmt(authYen)+'円 ＋ SAML／OIDC 約'+fmt(samlYen)+'円（年換算 約'+fmt(total*12)+'円）';
+ document.getElementById('calc-detail').textContent=
+   '読み '+fmt(reads)+'／日（無料枠超過 '+fmt(readOver)+'）、書き '+fmt(writes)+'／日（超過 '+fmt(writeOver)+'）、削除 '+fmt(deletes)+'／日（超過 '+fmt(deleteOver)+'）、保存 '+storage+' GiB、MAU '+fmt(mau);
 }
-['sim-students','sim-days','sim-usage','sim-support'].forEach(function(id){document.getElementById(id).addEventListener('input',calc);});
+['calc-students','calc-teachers','calc-days','calc-storage','calc-sread','calc-tread','calc-swrite','calc-twrite','calc-deletes','calc-saml','calc-fx']
+ .forEach(function(id){document.getElementById(id).addEventListener('input',calc);});
 calc();
 })();
 </script>

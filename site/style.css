@@ -166,3 +166,12 @@ footer small{color:#b8c0cf}
   .card{padding:23px 20px}
   .btn{max-width:340px}
 }
+
+/* 費用試算計算機 2026-12-27 */
+.calc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:4px 20px}
+.calc-grid p{margin:6px 0}
+.calc-grid input{width:100%;margin-top:4px}
+.calc-spark{font-weight:800;color:var(--blue-d);background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:10px 16px}
+.calc-result{background:linear-gradient(160deg,#f8fafc,#eef2ff);border:1px solid #c7d2fe;border-radius:14px;padding:16px 20px;margin:14px 0}
+.calc-result strong{font-size:1.6rem;color:var(--ink)}
+details summary{cursor:pointer;font-weight:700;color:var(--blue-d);padding:8px 0}
