@@ -99,7 +99,8 @@ function doPost(e) {
 // ---- 入力検証 (認証前に形だけ見る) ----
 
 function isValidId(v) {
-  return typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v);
+  return typeof v === 'string' && /^[A-Za-z0-9_.-]{1,128}$/.test(v) &&
+    v.indexOf('..') === -1 && v.charAt(0) !== '.' && v.charAt(v.length - 1) !== '.';
 }
 
 function isFiniteNumber(v) {
