@@ -1812,7 +1812,7 @@ function setAiDraftAvailability(aiConfig) {
         btn.disabled = true;
         btn.classList.add('opacity-50', 'cursor-not-allowed');
         if (note) {
-            note.textContent = 'AI下書きは現在利用できません。' + ((aiConfig && aiConfig.message) || '') + '（AIの利用にはスーパー管理者による設定と付与が必要です）';
+            note.textContent = 'AI下書きは' + ((aiConfig && aiConfig.message) || '現在利用できません') + '。';
             note.classList.remove('hidden');
         }
     }
@@ -2107,12 +2107,10 @@ async function deleteAnnouncement(id) {
     } catch (e) { console.error(e); await showDialog('削除に失敗しました（権限がない可能性があります）'); }
 }
 async function draftAnnouncementWithAI() {
-    const userDoc = await db.collection('users').doc(currentUser.uid).get();
-    const topic = await showInputDialog("AI下書きのトピックを入力してください", { title: 'AI下書き', placeholder: '例: 運動会のお知らせ', okText: '生成' });
-    if (!topic) return;
-    const btn = document.getElementById('btn-ai-draft'); btn.textContent = "AI生成中..."; btn.disabled = true;
-    try { const draft = await AIService.draftAnnouncement(userDoc.data().tenantId, topic); document.getElementById('announce-body').value = draft; } catch(e) { await showDialog(e && e.message ? e.message : "AI生成エラー"); }
-    finally { btn.innerHTML = '<i class="fa-solid fa-robot"></i> AI下書き'; btn.disabled = false; }
+    // Q4=C 外部API即時停止: 外部AIへは送信しない (MiikunAI移行中)
+    const btn = document.getElementById('btn-ai-draft');
+    if (btn) btn.disabled = true;
+    await showDialog('AI下書きは現在利用できません（MiikunAI移行中）。');
 }
 async function postAnnouncement() {
     const title = document.getElementById('announce-title').value; const body = document.getElementById('announce-body').value;

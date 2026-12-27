@@ -83,6 +83,8 @@
         class_posts: ['title', 'body', 'content', 'authorName', 'createdByName'],
         posts: ['title', 'body', 'content', 'authorName', 'createdByName'],
         scheduleOverrides: ['title', 'note', 'description', 'subjectName', 'periods'],
+        // 出欠カレンダー (schools/{schoolId}/calendarDays)。祝日・行事名を暗号化する
+        calendarDays: ['title'],
         timetable: ['subjectName', 'note', 'teacherName']
     };
 

@@ -576,6 +576,37 @@ function ensureAdminMfa(user, profile) {
         return false;
     });
 }
+// 管理者が直接設定したパスワードの初回変更強制 (2026-12-27)。
+// mustChangePassword が立っている間は、変更完了まで先へ進ませない。
+// 本体は js/admin-password.js (未読込の画面では動的に読み込む。
+// 読み込み自体に失敗したら進ませない = fail-closed)。
+var _adminPasswordLoadPromise = null;
+function ensurePasswordChanged(user, profile) {
+    if (!profile || profile.mustChangePassword !== true) {
+        return Promise.resolve(true);
+    }
+    if (window.GbAdminPassword) {
+        return window.GbAdminPassword.ensureChanged(user, profile);
+    }
+    if (!_adminPasswordLoadPromise) {
+        _adminPasswordLoadPromise = new Promise(function (resolve, reject) {
+            var s = document.createElement('script');
+            // cbt/ 配下からは相対パスが1つ深い。
+            s.src = (/\/cbt\//.test(window.location.pathname)
+                ? '../js/admin-password.js?v=20261227d' : 'js/admin-password.js?v=20261227d');
+            s.onload = resolve;
+            s.onerror = reject;
+            document.head.appendChild(s);
+        });
+    }
+    return _adminPasswordLoadPromise.then(function () {
+        return window.GbAdminPassword
+            ? window.GbAdminPassword.ensureChanged(user, profile) : false;
+    }).catch(function (e) {
+        console.error('admin-password.js load failed:', e);
+        return false;
+    });
+}
 function checkProfileAccess(profile) {
     if (!profile) return 'アカウント情報が見つかりませんでした。学校の管理者に連絡してください。';
     if (profile.locked === true) return LOCKED_MESSAGE;
@@ -1061,6 +1092,17 @@ async function redirectBasedOnRole(deleteUninvited) {
             }
         }
 
+        // 管理者設定パスワードの初回変更強制: 変更完了までは
+        // MFA・鍵取得・画面遷移のいずれにも進ませない。
+        if (userData.mustChangePassword === true) {
+            var pwOk = await ensurePasswordChanged(user, userData);
+            if (!pwOk) {
+                await forceSignOutWithCleanup('パスワードの変更をキャンセルしました。');
+                return;
+            }
+            userData.mustChangePassword = false;
+        }
+
         // 管理者 MFA: メール確認コード通過前は管理画面へ進ませない
         if (GB_ADMIN_ROLES.indexOf(userData.role) !== -1) {
             var mfaOk = await ensureAdminMfa(user, userData);
@@ -1309,6 +1351,15 @@ async function handleLogout() {
                 if (blockReason) {
                     await forceSignOutWithCleanup(blockReason);
                     return;
+                }
+                // 管理者設定パスワードの初回変更強制 (直接アクセス・
+                // セッション復元でも変更完了まで使わせない)。
+                if (profile && profile.mustChangePassword === true) {
+                    var pwOk2 = await ensurePasswordChanged(user, profile);
+                    if (!pwOk2) {
+                        await forceSignOutWithCleanup('パスワードの変更をキャンセルしました。');
+                        return;
+                    }
                 }
                 // 管理画面への直接アクセスでも MFA を必須にする
                 // (鍵キャッシュがあると下の鍵取得経路を通らず素通りするため)

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'sha256-SGMO+P3FHZQuBniTk6r49AoOF7mtwy2dZq58YhsS54I='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-1y6OjsCYVNMJ8W3RnbXLMriIILSUVqulO3PCdhCH5o8='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://0.peerjs.com wss://0.peerjs.com https://generativelanguage.googleapis.com https:; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227"></script>
+    <meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'sha256-9c218x6PyIDeLRnWcxlYqkz1TX0RspdcpnFmihSMuCM='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-Jadjrin8DdL4paFQ95++ujYSCxvRcULy0UYRBxOIrmY='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://0.peerjs.com wss://0.peerjs.com https:; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ホワイトボード | GakuBoard</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
@@ -13,12 +13,11 @@
     <!-- Firebase -->
     <script src="js/firebase-ready.js?v=20261221b"></script>
     <script src="js/firebase-config.js?v=20261221b"></script>
-    <script src="js/field-crypto.js?v=20261221b"></script>
-    <script type="module" src="js/firebase-init.js?v=20261226d" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/ai-service.js?v=20261221b"></script>
+    <script src="js/field-crypto.js?v=20261227d"></script>
+    <script type="module" src="js/firebase-init.js?v=20261227d" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
     <script src="js/admin-mfa.js?v=20261226"></script>
     <script src="js/key-guard.js?v=20261225"></script>
-    <script src="js/escape.js?v=20261225"></script>
+    <script src="js/escape.js?v=20261227d"></script>
 
     <!-- PeerJS -->
     <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js" integrity="sha384-QfGw0R4npwfR5dPhK7V7G0NNR+eDrkBOqtXT22mGx56CokD6Gx18KyAQMtDQbQne" crossorigin="anonymous"></script>
@@ -48,7 +47,6 @@
             padding: 5px 10px; border-radius: 3px; cursor: pointer; white-space: nowrap; font-size: 13px;
         }
         .btn-tool.active { background: #2ecc71; border-color: #27ae60; }
-        .btn-tool.ai-active { background: #8e44ad; border-color: #9b59b6; }
         .btn-tool.btn-send { background: #27ae60; border-color: #2ecc71; font-weight: bold; }
         .btn-tool.btn-clear { background: #7b241c; border-color: #c0392b; margin-left: 14px; }
         #wbViewingNotice { font-size: 13px; color: #f9e79f; font-weight: bold; }
@@ -81,7 +79,6 @@
         <div class="tool-group draw-tools" id="drawTools" style="display:none;" aria-label="描画ツール">
             <span class="tool-group-label">描画</span>
             <button class="btn-tool active" id="penBtn" onclick="setTool('pen')" title="ペンで書く"><i class="fas fa-pen"></i> ペン</button>
-            <button class="btn-tool" id="aiPenBtn" onclick="setTool('ai_pen')" title="AIペン（書いた形をAIが整えます）"><i class="fas fa-magic"></i> AIペン</button>
             <button class="btn-tool" id="eraserBtn" onclick="setTool('eraser')" title="消しゴムで消す"><i class="fas fa-eraser"></i> 消しゴム</button>
             <label class="tool-group-label" for="colorPicker">色</label>
             <input type="color" id="colorPicker" class="color-picker" value="#000000" onchange="setColor(this.value)" title="ペンの色">
@@ -172,9 +169,6 @@
         // M-7: ボード画像の復元は認証+所属確認後にのみ行う (下の onAuthStateChanged)。
         // 認証前に IndexedDB の内容を表示しない。
 
-        // AI Pen State
-        let aiStrokePoints = [];
-        let aiProcessing = false;
 
         // P2P State
         let peer;
@@ -380,17 +374,6 @@
                 // 配信先設定モーダルを開くたびにも同じ読み直しを行う (refreshWebhookUrlInput)。
                 await refreshWebhookUrlInput();
 
-                // Check AI Config
-                const tenantId = profile.tenantId;
-                AIService.checkAvailability(tenantId).then(config => {
-                    if(!config.enabled) {
-                        const btn = document.getElementById('aiPenBtn');
-                        if(btn) btn.style.display = 'none';
-                    }
-                }).catch(e => {
-                    const btn = document.getElementById('aiPenBtn');
-                    if(btn) btn.style.display = 'none';
-                });
 
                 // 再読み込み (beforeunload) ではボード文書を削除しない。
                 // 削除すると生徒側が「先生がボードを閉じました」で退出させられるため。
@@ -398,7 +381,6 @@
                 // 再読み込み後は initTeacher が hostPeerId を更新し、生徒は自動で再接続する。
             } else {
                 initStudent(user);
-                document.getElementById('aiPenBtn').remove();
                 document.getElementById('clearBtn').remove(); // 全消去は先生のみ
             }
         });
@@ -957,7 +939,7 @@
         }
 
         // H-2: 生徒発データは draw のみ受理する。clear / snapshot /
-        // change_page / shape / text / erase_area 等は先生発のみで、
+        // change_page 等は先生発のみで、
         // 生徒から来ても反映・中継しない。studentCanDraw も先生側で判定する。
         function handleStudentData(conn, data) {
             const draw = validateDrawData(data);
@@ -1259,29 +1241,6 @@
             if (!fromTeacher) return;
             if (data.type === 'clear') {
                 ctx.clearRect(0, 0, canvas.width, canvas.height);
-            } else if (data.type === 'erase_area') {
-                if (!isFiniteInRange(data.x, -10000, 10000) || !isFiniteInRange(data.y, -10000, 10000)
-                    || !isFiniteInRange(data.w, 0, 10000) || !isFiniteInRange(data.h, 0, 10000)) return;
-                ctx.fillStyle = 'white';
-                ctx.fillRect(data.x, data.y, data.w, data.h);
-            } else if (data.type === 'shape') {
-                if (typeof data.shape !== 'string' || !['rectangle', 'square', 'circle', 'triangle', 'line'].includes(data.shape.toLowerCase())) return;
-                if (!isFiniteInRange(data.x, -10000, 10000) || !isFiniteInRange(data.y, -10000, 10000)
-                    || !isFiniteInRange(data.w, -10000, 10000) || !isFiniteInRange(data.h, -10000, 10000)) return;
-                if (!isValidDrawColor(data.color)) return;
-                drawShapeLocal(data);
-            } else if (data.type === 'text') {
-                // AIペンの文字認識結果
-                if (typeof data.text !== 'string' || data.text.length > 200) return;
-                if (!isFiniteInRange(data.x, -10000, 10000) || !isFiniteInRange(data.y, -10000, 10000)) return;
-                if (!isValidDrawColor(data.color)) return;
-                drawTextLocal({
-                    text: data.text,
-                    x: data.x,
-                    y: data.y,
-                    color: data.color,
-                    font: (typeof data.font === 'string' && /^\d{1,3}(\.\d+)?px sans-serif$/.test(data.font)) ? data.font : '20px sans-serif'
-                });
             } else if (data.type === 'snapshot') {
                 if (!isValidPageIndex(data.pageIndex)) return;
                 if (data.dataUrl !== null && data.dataUrl !== undefined && !isValidImageDataUrl(data.dataUrl)) return;
@@ -1357,9 +1316,6 @@
             lastX = pos.x;
             lastY = pos.y;
 
-            if(currentTool === 'ai_pen') {
-                aiStrokePoints = [{x: lastX, y: lastY}];
-            }
 
             e.preventDefault();
         }
@@ -1372,181 +1328,23 @@
             // Draw locally
             drawOnCanvas(lastX, lastY, pos.x, pos.y, currentColor, currentWidth);
 
-            // Broadcast if normal pen
-            if(currentTool !== 'ai_pen') {
-                const data = {
-                    type: 'draw',
-                    x0: lastX, y0: lastY,
-                    x1: pos.x, y1: pos.y,
-                    color: currentColor,
-                    width: currentWidth
-                };
-                if (mode === 'teacher') broadcast(data);
-                else if (connections.length > 0) connections[0].send(data);
-            } else {
-                // AI Pen: Just accumulate points, assume visual feedback is local for now.
-                // Or we can broadcast rough stroke too? Let's just broadcast rough stroke so others see it.
-                // Then on mouseup we replace it.
-                const data = {
-                    type: 'draw',
-                    x0: lastX, y0: lastY,
-                    x1: pos.x, y1: pos.y,
-                    color: currentColor,
-                    width: currentWidth
-                };
-                if (mode === 'teacher') broadcast(data); // Send rough stroke
-                aiStrokePoints.push({x: pos.x, y: pos.y});
-            }
+            const data = {
+                type: 'draw',
+                x0: lastX, y0: lastY,
+                x1: pos.x, y1: pos.y,
+                color: currentColor,
+                width: currentWidth
+            };
+            if (mode === 'teacher') broadcast(data);
+            else if (connections.length > 0) connections[0].send(data);
 
             lastX = pos.x;
             lastY = pos.y;
         }
 
-        async function endDraw(e) {
+        function endDraw(e) {
             drawing = false;
             saveToLocal(); // Save on stroke end
-
-            if(currentTool === 'ai_pen' && aiStrokePoints.length > 10) {
-                // Process AI
-                await processAIShape();
-            }
-            aiStrokePoints = [];
-        }
-
-        async function processAIShape() {
-            if(aiProcessing) return;
-            aiProcessing = true;
-            document.getElementById('statusDisplay').textContent = "AIで認識中…";
-
-            // 1. Capture Bounding Box of Stroke
-            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-            aiStrokePoints.forEach(p => {
-                if(p.x < minX) minX = p.x;
-                if(p.y < minY) minY = p.y;
-                if(p.x > maxX) maxX = p.x;
-                if(p.y > maxY) maxY = p.y;
-            });
-
-            // Add padding
-            const pad = 20;
-            minX = Math.max(0, minX - pad);
-            minY = Math.max(0, minY - pad);
-            maxX = Math.min(canvas.width, maxX + pad);
-            maxY = Math.min(canvas.height, maxY + pad);
-            const w = maxX - minX;
-            const h = maxY - minY;
-
-            if(w <= 0 || h <= 0) { aiProcessing = false; return; }
-
-            // 2. Extract Image Data
-            const imgData = ctx.getImageData(minX, minY, w, h);
-
-            // Convert to Base64 (Using temp canvas)
-            const tCanvas = document.createElement('canvas');
-            tCanvas.width = w;
-            tCanvas.height = h;
-            const tCtx = tCanvas.getContext('2d');
-            tCtx.putImageData(imgData, 0, 0);
-            const dataUrl = tCanvas.toDataURL('image/png');
-            const base64 = dataUrl.split(',')[1];
-
-            // 3. Call AI
-            try {
-                // Need tenantId. Get from user doc? Or pass in params?
-                // We are in whiteboard context, auth.currentUser is available.
-                const user = auth.currentUser;
-                const userDoc = await db.collection('users').doc(user.uid).get();
-                const tenantId = userDoc.data().tenantId;
-
-                const result = await AIService.recognizeShape(tenantId, base64);
-
-                // テキスト結果は shape フィールドを持たないため、type でも判定する
-                // (shape だけで絞ると文字認識の結果が常に弾かれ、下の text 分岐に届かない)
-                if ((result.shape && result.shape !== 'unknown') || result.type === 'text') {
-                    // 4. Erase Rough Stroke (Broadcast Erase Area)
-                    // We simply clear the area (simple approach) or draw white box?
-                    // ClearRect is dangerous if overlapping other things.
-                    // Better: Draw a white rectangle over the bounding box to "erase".
-                    // (Assuming white background).
-
-                    const eraseData = { type: 'erase_area', x: minX, y: minY, w: w, h: h };
-                    if (mode === 'teacher') broadcast(eraseData);
-                    ctx.fillStyle = 'white';
-                    ctx.fillRect(minX, minY, w, h);
-
-                    // 5. Draw Perfect Shape
-                    // Result coords are 0-1 relative to the snippet.
-                    // Map back to canvas coords.
-                    const finalX = minX + (result.x * w);
-                    const finalY = minY + (result.y * h);
-                    const finalW = result.width * w;
-                    const finalH = result.height * h; // Note: if circle, might be r
-
-                    if (result.type === 'shape' || result.shape) {
-                        // Handle Shape (Legacy support for result.shape)
-                        const sType = result.shape || result.type;
-
-                        const shapeData = {
-                            type: 'shape',
-                            shape: result.shape, // e.g. 'rectangle'
-                            x: finalX, y: finalY, w: finalW, h: finalH,
-                            color: currentColor
-                        };
-
-                        if (mode === 'teacher') broadcast(shapeData);
-                        drawShapeLocal(shapeData);
-
-                    } else if (result.type === 'text') {
-                        // Handle Text
-                        const textData = {
-                            type: 'text',
-                            text: result.text,
-                            x: minX + (result.x * w), // Approximate pos
-                            y: minY + (result.y * h) + (result.fontSize || 20), // Y is usually baseline
-                            color: currentColor,
-                            font: (result.fontSize || 20) + "px sans-serif"
-                        };
-
-                        if (mode === 'teacher') broadcast(textData);
-                        drawTextLocal(textData);
-                    }
-                }
-            } catch(e) {
-                console.error(e);
-                await showDialog('AI認識に失敗しました。通信環境を確認して、もう一度お試しください。');
-            } finally {
-                aiProcessing = false;
-                document.getElementById('statusDisplay').textContent = "接続中";
-            }
-        }
-
-        function drawShapeLocal(d) {
-             if (!d || typeof d.shape !== 'string') return;
-             ctx.beginPath();
-             ctx.strokeStyle = d.color;
-             ctx.lineWidth = 3;
-
-             if (d.shape.toLowerCase() === 'rectangle' || d.shape.toLowerCase() === 'square') {
-                 ctx.rect(d.x, d.y, d.w, d.h);
-             } else if (d.shape.toLowerCase() === 'circle') {
-                 ctx.arc(d.x + d.w/2, d.y + d.h/2, d.w/2, 0, 2*Math.PI);
-             } else if (d.shape.toLowerCase() === 'triangle') {
-                 ctx.moveTo(d.x + d.w/2, d.y);
-                 ctx.lineTo(d.x + d.w, d.y + d.h);
-                 ctx.lineTo(d.x, d.y + d.h);
-                 ctx.closePath();
-             } else if (d.shape.toLowerCase() === 'line') {
-                 ctx.moveTo(d.x, d.y);
-                 ctx.lineTo(d.x + d.w, d.y + d.h);
-             }
-
-             ctx.stroke();
-        }
-
-        function drawTextLocal(d) {
-            ctx.font = d.font || "20px sans-serif";
-            ctx.fillStyle = d.color;
-            ctx.fillText(d.text, d.x, d.y);
         }
 
         function drawOnCanvas(x0, y0, x1, y1, color, width) {
@@ -1571,14 +1369,10 @@
 
         function setTool(tool) {
             currentTool = tool;
-            document.querySelectorAll('.btn-tool').forEach(b => b.classList.remove('active', 'ai-active'));
+            document.querySelectorAll('.btn-tool').forEach(b => b.classList.remove('active'));
 
             if(tool === 'pen') {
                 document.getElementById('penBtn').classList.add('active');
-                currentColor = document.getElementById('colorPicker').value;
-                currentWidth = 2;
-            } else if (tool === 'ai_pen') {
-                document.getElementById('aiPenBtn').classList.add('active', 'ai-active');
                 currentColor = document.getElementById('colorPicker').value;
                 currentWidth = 2;
             } else {

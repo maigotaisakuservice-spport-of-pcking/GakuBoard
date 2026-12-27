@@ -10,13 +10,13 @@
     <script src="js/display-settings.js?v=20261221b"></script>
     <script src="js/dialog.js?v=20261221b"></script>
     <script src="js/common-ui.js?v=20261221b"></script>
-    <script src="js/escape.js?v=20261225"></script>
+    <script src="js/escape.js?v=20261227d"></script>
     <script src="js/firebase-ready.js?v=20261221b"></script>
     <script src="js/firebase-config.js?v=20261221b"></script>
-    <script src="js/field-crypto.js?v=20261221b"></script>
-    <script type="module" src="js/firebase-init.js?v=20261227a" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js?v=20261226d"></script>
-    <script src="js/admin-utils.js?v=20261227c"></script>
+    <script src="js/field-crypto.js?v=20261227d"></script>
+    <script type="module" src="js/firebase-init.js?v=20261227d" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/auth.js?v=20261227d"></script>
+    <script src="js/admin-utils.js?v=20261227d"></script>
 </head>
 <body class="bg-gray-50 min-h-screen text-gray-800">
 
@@ -31,6 +31,8 @@
     <main class="max-w-6xl mx-auto p-4 md:p-8 w-full">
         <div id="loading" class="text-center text-gray-500 py-10">読み込み中...</div>
 
+        <div id="ro-window-banner" class="hidden mb-6"></div>
+
         <div id="main" class="hidden space-y-6">
             <div class="flex flex-wrap items-center gap-3">
                 <h2 class="text-2xl font-bold text-gray-800 flex items-center gap-2"><span class="text-indigo-400"><i class="fa-solid fa-forward"></i></span> 年度更新（進級・クラス替え・卒業）</h2>
@@ -40,9 +42,11 @@
             <section class="bg-white p-4 md:p-6 rounded-xl shadow-sm space-y-3">
                 <p class="text-sm text-gray-600">クラスごとに「進級先」を指定して、プレビューで内容を確認してから実行します。実行すると、生徒の所属クラスが進級先へ付け替わります。</p>
                 <ul class="text-sm text-gray-600 list-disc pl-5 space-y-1">
+                    <li>実行できるのは<strong>毎年3月20日〜4月10日のみ</strong>です。期間外はスーパー管理者も含め実行できません（年度途中の誤操作防止のため）。期間外の個別修正は学校管理画面のクラス変更・部活動メンバー追加/除名で行ってください。</li>
                     <li>対象は<strong>生徒だけ</strong>です。先生アカウントの担当クラスの付け替えは、この画面では行いません（クラス設定や先生のプロフィールから行ってください）。</li>
                     <li><strong>部活動（クラブ）は対象外</strong>です。クラブの所属は変わりません。</li>
-                    <li>「卒業」を選んだクラスの生徒は、クラス所属を外して卒業扱いにします。アカウント自体は削除しません。</li>
+                    <li>進級した生徒には、次回ログイン時に<strong>所属（クラス・部活）の確認画面</strong>が表示されます。本人が修正して保存でき、保存後はその年度内は本人では変更できません（管理者はいつでも変更できます）。</li>
+                    <li>「卒業」を選んだクラスの生徒は、クラス所属を外して卒業扱いにします。アカウントとデータは<strong>4月11日以降に自動で完全削除</strong>されます（部活所属も除去されます）。</li>
                     <li>実行は<strong>取り消しが難しい操作</strong>です。プレビューの内容をよく確認してから実行してください。</li>
                 </ul>
                 <div class="flex flex-wrap items-center gap-2 pt-2">
@@ -58,6 +62,7 @@
                 <div class="flex flex-wrap gap-2 mt-6">
                     <button type="button" id="ro-preview-btn" onclick="rolloverPreview()" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-700">プレビューを表示</button>
                 </div>
+                <p class="text-xs text-gray-500 mt-2">「プレビューを表示」は、実行前に進級先と対象人数を確認するためのボタンです。この時点ではまだ何も変更されません。</p>
             </section>
 
             <section id="ro-preview-section" class="bg-white p-4 md:p-6 rounded-xl shadow-sm hidden">
@@ -66,6 +71,7 @@
                 <div class="flex flex-wrap gap-2 mt-6">
                     <button type="button" id="ro-execute-btn" onclick="rolloverExecute()" class="bg-red-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-red-700">この内容で年度更新を実行する</button>
                 </div>
+                <p class="text-xs text-gray-500 mt-2">「この内容で年度更新を実行する」は、上のプレビューどおりに生徒の所属を実際に付け替えるボタンです。押すと最終確認が表示されます。</p>
                 <p id="ro-progress" class="text-sm text-gray-400 mt-3"></p>
             </section>
         </div>
@@ -73,6 +79,6 @@
         <div id="empty" class="hidden text-center text-gray-500 py-10">年度更新の対象クラスがありません。先に学校管理画面でクラスを作成してください。</div>
     </main>
 
-    <script src="js/rollover.js?v=20261221b"></script>
+    <script src="js/rollover.js?v=20261227d"></script>
 </body>
 </html>

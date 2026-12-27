@@ -10,12 +10,13 @@
     <script src="js/display-settings.js?v=20261221b"></script>
     <script src="js/dialog.js?v=20261221b"></script>
     <script src="js/common-ui.js?v=20261221b"></script>
-    <script src="js/escape.js?v=20261225"></script>
+    <script src="js/escape.js?v=20261227d"></script>
     <script src="js/firebase-ready.js?v=20261221b"></script>
     <script src="js/firebase-config.js?v=20261221b"></script>
-    <script src="js/field-crypto.js?v=20261221b"></script>
-    <script type="module" src="js/firebase-init.js?v=20261226d" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js?v=20261226d"></script>
+    <script src="js/field-crypto.js?v=20261227d"></script>
+    <script type="module" src="js/firebase-init.js?v=20261227d" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/auth.js?v=20261227d"></script>
+    <script src="js/admin-utils.js?v=20261227d"></script>
 </head>
 <body class="bg-gray-50 min-h-screen text-gray-800">
 
@@ -73,6 +74,34 @@
                         <label class="block text-sm font-bold text-gray-700 mb-1">メモ（理由など）</label>
                         <input type="text" id="tt-editor-note" maxlength="200" class="w-full border p-2 rounded text-sm" placeholder="例: 運動会のため">
                     </div>
+                    <!-- 期間指定: チェックしたときだけ開始日・終了日・対象曜日を出す (通常は1日だけ) -->
+                    <div class="mt-4 max-w-xl">
+                        <label class="flex items-start gap-2 text-sm text-gray-700">
+                            <input type="checkbox" id="tt-range-enabled" class="mt-0.5" onchange="ttToggleRangePanel()">
+                            <span><span class="font-bold">期間にまとめて適用する</span><br>
+                            <span class="text-xs text-gray-400">開始日〜終了日の対象曜日に、上の時間割をそのまま適用します（最大62日間）。チェックしない場合は、選んでいる1日だけに保存します。</span></span>
+                        </label>
+                        <div id="tt-range-panel" class="hidden mt-3 border border-gray-200 rounded-lg p-3 bg-gray-50">
+                            <div class="flex flex-wrap items-center gap-2 text-sm">
+                                <label class="font-bold text-gray-700" for="tt-range-start">開始日</label>
+                                <input type="date" id="tt-range-start" class="border p-2 rounded text-sm bg-white">
+                                <span class="text-gray-400">〜</span>
+                                <label class="font-bold text-gray-700" for="tt-range-end">終了日</label>
+                                <input type="date" id="tt-range-end" class="border p-2 rounded text-sm bg-white">
+                            </div>
+                            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mt-3 text-sm">
+                                <span class="font-bold text-gray-700">対象曜日</span>
+                                <label><input type="checkbox" class="tt-range-weekday" value="1" checked> 月</label>
+                                <label><input type="checkbox" class="tt-range-weekday" value="2" checked> 火</label>
+                                <label><input type="checkbox" class="tt-range-weekday" value="3" checked> 水</label>
+                                <label><input type="checkbox" class="tt-range-weekday" value="4" checked> 木</label>
+                                <label><input type="checkbox" class="tt-range-weekday" value="5" checked> 金</label>
+                                <label><input type="checkbox" class="tt-range-weekday" value="6" checked> 土</label>
+                                <label><input type="checkbox" class="tt-range-weekday" value="0"> 日</label>
+                            </div>
+                            <p class="text-xs text-gray-400 mt-2">対象曜日にチェックが無い日は変更しません。保存を押すと、対象日数と、既にある変更を上書きする件数を表示して確認します。</p>
+                        </div>
+                    </div>
                     <div class="flex gap-2 mt-4">
                         <button type="button" onclick="ttSaveOverride()" class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">保存</button>
                         <button type="button" onclick="ttCloseEditor()" class="bg-gray-300 px-4 py-2 rounded text-sm">キャンセル</button>
@@ -84,6 +113,6 @@
         <div id="empty" class="hidden text-center text-gray-500 py-10">表示できるクラスがありません。所属クラスが設定されているか、学校管理者に確認してください。</div>
     </main>
 
-    <script src="js/timetable.js?v=20261221b"></script>
+    <script src="js/timetable.js?v=20261227d"></script>
 </body>
 </html>

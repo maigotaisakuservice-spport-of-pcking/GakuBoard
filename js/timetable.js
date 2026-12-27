@@ -1,6 +1,7 @@
 // 時間割ページ (第2波-a)
 // 2層構造: 標準の時間割 = classes 文書の schedule フィールド (曜日ごとの事前設定)、
 // その日だけの変更 = classes/{classId}/scheduleOverrides/{YYYY-MM-DD}。
+// 期間指定の変更も同じ override を対象日分まとめて書く (新しいコレクションは作らない)。
 // その日の表示は override があればそれを、無ければ標準を使う。
 // 読み取りは表示時の取得のみ (購読・定期取得はしない)。
 
@@ -13,6 +14,14 @@ let ttSelectedDate = null;   // 日表示で選択中の日付 (YYYY-MM-DD)
 let ttOverrideCache = {};    // dateStr -> { periods, note } | null (クラス切替でリセット)
 
 const TT_DAY_LABELS = ['日', '月', '火', '水', '木', '金', '土'];
+
+// 期間指定の上限 (開始日〜終了日の暦日数)。
+// 根拠: 学期内の特別期間 (試験期間・行事週間・長期休業前後の変則時間割など
+// 最大でも約2か月) を1回でカバーできる一方、誤って長期間を上書きする被害と
+// 書込み件数を62件以内に抑えられる。62件は Firestore のバッチ上限 (500件) の
+// 十分内側で、既存 override の確認も範囲クエリ1回で済む。
+const TT_RANGE_MAX_DAYS = 62;
+let ttSaving = false;        // 保存の二重実行防止
 
 // ローカル日付 (JST) の YYYY-MM-DD。toISOString() は UTC 基準で日付がずれるため使わない。
 function ttLocalDateStr(d) {
@@ -450,7 +459,24 @@ function ttOpenEditor() {
     ttRefreshSubjectList();
     ttFillEditorRows(eff.entries);
     document.getElementById('tt-editor-note').value = eff.overridden ? (eff.note || '') : '';
+    // 期間指定は開くたびにOFFに戻す (前回の期間が残って誤って一括適用しないため)。
+    // 開始日・終了日の初期値は選択中の日、対象曜日は月〜土 (週表示と同じ範囲)。
+    const rangeEnabled = document.getElementById('tt-range-enabled');
+    if (rangeEnabled) rangeEnabled.checked = false;
+    const rangePanel = document.getElementById('tt-range-panel');
+    if (rangePanel) rangePanel.classList.add('hidden');
+    const rangeStart = document.getElementById('tt-range-start');
+    if (rangeStart) rangeStart.value = ttSelectedDate || '';
+    const rangeEnd = document.getElementById('tt-range-end');
+    if (rangeEnd) rangeEnd.value = ttSelectedDate || '';
+    document.querySelectorAll('.tt-range-weekday').forEach(cb => { cb.checked = cb.value !== '0'; });
     document.getElementById('tt-editor').classList.remove('hidden');
+}
+
+function ttToggleRangePanel() {
+    const enabled = document.getElementById('tt-range-enabled');
+    const panel = document.getElementById('tt-range-panel');
+    if (panel) panel.classList.toggle('hidden', !(enabled && enabled.checked));
 }
 
 // 前週の同じ曜日の内容 (その日だけ変更があればそれ、無ければ標準) を編集欄にコピーする。
@@ -523,14 +549,38 @@ function ttRenumberEditorRows() {
     document.querySelectorAll('#tt-editor-rows .tt-period').forEach((el, i) => { el.textContent = (i + 1) + '限'; });
 }
 
-async function ttSaveOverride() {
-    const dateStr = ttSelectedDate;
+// 編集欄の内容を periods にする。空欄の時限は subject:'' のまま時限番号を
+// 保持する (後ろが繰り上がらない)。末尾の空欄行は落とす。
+function ttEditorPeriods() {
     const subjects = Array.from(document.querySelectorAll('#tt-editor-rows .tt-subject'))
         .map(inp => inp.value.trim());
     while (subjects.length && !subjects[subjects.length - 1]) subjects.pop();
-    // 空欄の時限は subject:'' のまま時限番号を保持する (後ろが繰り上がらない)
-    const periods = subjects.map((s, i) => ({ period: i + 1, subject: s }));
+    return subjects.map((s, i) => ({ period: i + 1, subject: s }));
+}
+
+// 監査ログ (js/admin-utils.js の gbAudit)。記録に失敗しても保存自体は止めない。
+async function ttAudit(action, detail) {
+    if (typeof gbAudit !== 'function') return;
+    const cls = ttCurrentClass();
+    await gbAudit(action, 'class', ttClassId, ttShortName(cls && cls.name, 'このクラス'), detail,
+        { schoolId: cls && cls.schoolId, tenantId: cls && cls.tenantId });
+}
+
+// YYYY-MM-DD として実在する日付だけを Date にする (2026-02-30 等は null)
+function ttParseDateStrStrict(str) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(str || '')) return null;
+    const d = ttParseDateStr(str);
+    return ttLocalDateStr(d) === str ? d : null;
+}
+
+async function ttSaveOverride() {
+    if (ttSaving) return;
+    const rangeEnabled = document.getElementById('tt-range-enabled');
+    if (rangeEnabled && rangeEnabled.checked) { await ttSaveRangeOverride(); return; }
+    const dateStr = ttSelectedDate;
+    const periods = ttEditorPeriods();
     const note = document.getElementById('tt-editor-note').value.trim();
+    ttSaving = true;
     try {
         await db.collection('classes').doc(ttClassId).collection('scheduleOverrides').doc(dateStr).set({
             periods: periods,
@@ -539,6 +589,7 @@ async function ttSaveOverride() {
             updatedAt: firebase.firestore.FieldValue.serverTimestamp()
         });
         ttOverrideCache[dateStr] = { periods: periods, note: note };
+        await ttAudit('timetable_override_save', dateStr + ' の時間割を変更');
         ttCloseEditor();
         ttRenderDay();
         await ttLoadWeek();
@@ -546,6 +597,109 @@ async function ttSaveOverride() {
     } catch (e) {
         console.error(e);
         await showDialog('保存に失敗しました: ' + (e && e.message ? e.message : e));
+    } finally {
+        ttSaving = false;
+    }
+}
+
+// 期間指定: 開始日〜終了日の対象曜日すべてに、編集欄の時間割を override として書く。
+// 既存 override の確認は範囲クエリ1回 (文書ID=日付文字列なので範囲指定できる)。
+// 書込みは1バッチ (最大62件) で、全部成功か全部失敗のどちらかになる。
+async function ttSaveRangeOverride() {
+    const startStr = document.getElementById('tt-range-start').value;
+    const endStr = document.getElementById('tt-range-end').value;
+    const start = ttParseDateStrStrict(startStr);
+    const end = ttParseDateStrStrict(endStr);
+    if (!start || !end) {
+        await showDialog('開始日と終了日を入力してください。');
+        return;
+    }
+    if (end < start) {
+        await showDialog('終了日は開始日以降の日付にしてください。');
+        return;
+    }
+    const spanDays = Math.round((end - start) / 86400000) + 1;
+    if (spanDays > TT_RANGE_MAX_DAYS) {
+        await showDialog('期間は最大' + TT_RANGE_MAX_DAYS + '日間までです（指定は' + spanDays + '日間）。期間を分けて適用してください。');
+        return;
+    }
+    const weekdays = new Set(Array.from(document.querySelectorAll('.tt-range-weekday'))
+        .filter(cb => cb.checked).map(cb => Number(cb.value)));
+    if (!weekdays.size) {
+        await showDialog('対象曜日を1つ以上選んでください。');
+        return;
+    }
+    const targetDates = [];
+    for (let i = 0; i < spanDays; i++) {
+        const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+        if (weekdays.has(d.getDay())) targetDates.push(ttLocalDateStr(d));
+    }
+    if (!targetDates.length) {
+        await showDialog('この期間に対象曜日の日がありません。期間か対象曜日を見直してください。');
+        return;
+    }
+    const periods = ttEditorPeriods();
+    const note = document.getElementById('tt-editor-note').value.trim();
+    const cls = ttCurrentClass();
+    const className = ttShortName(cls && cls.name, 'このクラス');
+    const weekdayLabel = [1, 2, 3, 4, 5, 6, 0].filter(d => weekdays.has(d))
+        .map(d => TT_DAY_LABELS[d]).join('・');
+
+    ttSaving = true;
+    try {
+        // 上書き件数の確認 (対象日のうち既に override がある日)。範囲クエリ1回のみ。
+        const existing = new Set();
+        const snap = await db.collection('classes').doc(ttClassId).collection('scheduleOverrides')
+            .where(firebase.firestore.FieldPath.documentId(), '>=', startStr)
+            .where(firebase.firestore.FieldPath.documentId(), '<=', endStr)
+            .get();
+        const targetSet = new Set(targetDates);
+        snap.forEach(d => { if (targetSet.has(d.id)) existing.add(d.id); });
+
+        const lines = [
+            '「' + className + '」に期間指定で時間割を適用します。',
+            '',
+            '期間: ' + startStr + ' 〜 ' + endStr + '（' + spanDays + '日間）',
+            '対象曜日: ' + weekdayLabel,
+            '対象日数: ' + targetDates.length + '日',
+            'うち既存の変更を上書き: ' + existing.size + '件',
+            '新規に変更を設定: ' + (targetDates.length - existing.size) + '件'
+        ];
+        if (!periods.some(p => p.subject)) {
+            lines.push('', '※ 時間割が空欄のため、対象日はすべて「設定なし」になります。');
+        }
+        if (existing.size) {
+            lines.push('', '上書きする日の今の変更は元に戻せません。');
+        }
+        if (!await showConfirm(lines.join('\n'), {
+            danger: existing.size > 0,
+            okText: targetDates.length + '日に適用する'
+        })) return;
+
+        const batch = db.batch();
+        const col = db.collection('classes').doc(ttClassId).collection('scheduleOverrides');
+        targetDates.forEach(dateStr => {
+            batch.set(col.doc(dateStr), {
+                periods: periods.map(p => ({ period: p.period, subject: p.subject })),
+                note: note,
+                updatedBy: ttUser.uid,
+                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+        });
+        await batch.commit();
+        targetDates.forEach(dateStr => { ttOverrideCache[dateStr] = { periods: periods, note: note }; });
+        await ttAudit('timetable_override_range_save',
+            startStr + '〜' + endStr + '（対象曜日: ' + weekdayLabel + '）の' + targetDates.length
+            + '日に時間割を適用（上書き' + existing.size + '件）');
+        ttCloseEditor();
+        ttRenderDay();
+        await ttLoadWeek();
+        await showDialog(targetDates.length + '日に時間割を適用しました');
+    } catch (e) {
+        console.error(e);
+        await showDialog('保存に失敗しました: ' + (e && e.message ? e.message : e));
+    } finally {
+        ttSaving = false;
     }
 }
 
@@ -557,6 +711,7 @@ async function ttRevertOverride() {
     try {
         await db.collection('classes').doc(ttClassId).collection('scheduleOverrides').doc(dateStr).delete();
         ttOverrideCache[dateStr] = null;
+        await ttAudit('timetable_override_revert', dateStr + ' の時間割変更を取り消して標準に戻した');
         ttCloseEditor();
         ttRenderDay();
         await ttLoadWeek();

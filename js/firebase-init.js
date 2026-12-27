@@ -38,7 +38,10 @@ import {
     sendEmailVerification as modSendEmailVerification,
     signInWithPopup as modSignInWithPopup,
     updateProfile as modUpdateProfile,
+    updatePassword as modUpdatePassword,
+    reauthenticateWithCredential as modReauthenticateWithCredential,
     deleteUser as modDeleteUser,
+    EmailAuthProvider,
     GoogleAuthProvider,
     OAuthProvider
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
@@ -340,6 +343,14 @@ function wrapUser(modUser) {
             }
             // modular SDK では sendEmailVerification(user) 独立関数のため差し替える
             // (招待登録のメール確認フロー、js/auth.js が user.sendEmailVerification() を使う)。
+            // 管理者設定パスワードの初回変更 (js/admin-password.js) 用。
+            if (prop === 'updatePassword') {
+                return (newPassword) => modUpdatePassword(target, newPassword);
+            }
+            if (prop === 'reauthenticateWithCredential') {
+                return (credential) =>
+                    modReauthenticateWithCredential(target, credential);
+            }
             if (prop === 'sendEmailVerification') {
                 return (actionCodeSettings) => modSendEmailVerification(target, actionCodeSettings);
             }
@@ -446,6 +457,7 @@ if (typeof firebaseConfig === 'undefined') {
 
     const authNamespace = (appArg) =>
         (appArg && appArg._mod ? makeAuthFacade(getAuth(appArg._mod)) : authFacade);
+    authNamespace.EmailAuthProvider = EmailAuthProvider;
     authNamespace.GoogleAuthProvider = GoogleAuthProvider;
     authNamespace.OAuthProvider = OAuthProvider;
 

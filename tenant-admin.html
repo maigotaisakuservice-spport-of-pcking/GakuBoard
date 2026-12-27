@@ -19,7 +19,7 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-7bs5YLPZ0bi4iZ/jV6W6Nw6TywYL+IlgQXXbcecLuKE=' 'sha256-8hyLRARlJDHwz91a5z1B+3m9G5VTGiTrXkllECGSMnw=' 'sha256-957b7zFoxObiZRp0Wu+Pa3Cora0URbwXLcmNjwYUOss=' 'sha256-hcjhPAx9c1XuMTUby8rqaGwWgeLHDJ9XeuJGn91p7cM=' 'sha256-y33HpyqvLZ8xXNF1287bqAQ9TlCh6eiINGMFD/+kPo0='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-nEz9VR864A+//xIE99ExDbK+47RgfohXkdnhH5aseJU='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://generativelanguage.googleapis.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227"></script>
+    <!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-7bs5YLPZ0bi4iZ/jV6W6Nw6TywYL+IlgQXXbcecLuKE=' 'sha256-8hyLRARlJDHwz91a5z1B+3m9G5VTGiTrXkllECGSMnw=' 'sha256-Jg8kEapk9MBXhEu8xgC9O1HlSRZoam5Ujv/3kTxtBzI=' 'sha256-awLImNJ+Of75wyVSgJdboBIKyzFr2cNBdViRGDskFAM=' 'sha256-hcjhPAx9c1XuMTUby8rqaGwWgeLHDJ9XeuJGn91p7cM='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-nEz9VR864A+//xIE99ExDbK+47RgfohXkdnhH5aseJU='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>テナント管理 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
@@ -30,15 +30,15 @@
     <script src="js/common-ui.js?v=20261221b"></script>
     <script src="js/firebase-ready.js?v=20261221b"></script>
     <script src="js/firebase-config.js?v=20261221b"></script>
-    <script src="js/field-crypto.js?v=20261221b"></script>
-    <script type="module" src="js/firebase-init.js?v=20261227a" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/escape.js?v=20261225"></script>
-    <script src="js/auth.js?v=20261226d"></script>
+    <script src="js/field-crypto.js?v=20261227d"></script>
+    <script type="module" src="js/firebase-init.js?v=20261227d" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/escape.js?v=20261227d"></script>
+    <script src="js/auth.js?v=20261227d"></script>
     <script src="js/admin-mfa.js?v=20261226"></script>
-    <script src="js/admin-utils.js?v=20261227c"></script>
-    <script src="js/admin-password.js"></script>
-    <script src="js/ai-service.js?v=20261221b"></script>
-    <script src="js/qa-data.js?v=20261221b"></script>
+    <script src="js/admin-utils.js?v=20261227d"></script>
+    <script src="js/admin-password.js?v=20261227d"></script>
+    <script src="js/ai-service.js?v=20261227d"></script>
+    <script src="js/qa-data.js?v=20261227d"></script>
     <script src="js/support-ticket.js?v=20261225"></script>
 </head>
 <body class="bg-gray-100 min-h-screen gb-admin-page">
@@ -96,9 +96,9 @@
 
                 <div class="flex gap-2">
                     <!-- AI Toggle for Tenant Admin -->
-                    <div id="ai-toggle-container" class="hidden flex items-center bg-gray-50 px-4 py-2 rounded border">
+                    <div id="ai-toggle-container" class="flex items-center bg-gray-50 px-4 py-2 rounded border">
                         <span class="font-bold text-gray-700 mr-3">AI機能:</span>
-                        <button id="btn-ai-toggle" onclick="toggleTenantAI()" class="bg-gray-400 text-white px-3 py-1 rounded text-sm font-bold">OFF</button>
+                        <button id="btn-ai-toggle" onclick="toggleTenantAI()" disabled class="bg-gray-400 text-white px-3 py-1 rounded text-sm font-bold opacity-50 cursor-not-allowed">停止中</button>
                     </div>
 
                     <!-- GAKU-Talk Toggle -->
@@ -796,28 +796,18 @@
                 document.querySelector('#tenant-info h2').textContent = `テナント: ${data.name}`;
 
                 // AI Settings check
-                // ゲート: 契約が有効なときだけトグルを表示する。未契約時は
-                // トグルを隠したまま、設定タブの見出し・説明と理由だけを残す。
+                // AI停止中 (MiikunAI移行中): 契約・付与状態にかかわらず
+                // トグルは「停止中」表示・操作不可にする (隠さない)。
                 const aiContainer = document.getElementById('ai-toggle-container');
                 const aiNote = document.getElementById('gb-ai-gate-note');
                 const aiState = document.getElementById('gb-ai-state');
-                if (data.aiSettings && data.aiSettings.contractEnabled) {
-                    if (aiContainer) aiContainer.classList.remove('hidden');
-                    if (aiNote) aiNote.classList.add('hidden');
-
-                    // usageEnabled 未保存 (undefined) は OFF ではなく「契約どおり有効」。
-                    // 明示的に false の場合のみ OFF と表示する (ai-service.js の getConfig と同じ判定)。
-                    const isUsageOn = data.aiSettings.usageEnabled !== false;
-                    updateAIToggleUI(isUsageOn);
-                    if (aiState) aiState.textContent = isUsageOn ? 'ON' : 'OFF';
-                } else {
-                    if (aiContainer) aiContainer.classList.add('hidden');
-                    if (aiNote) {
-                        aiNote.textContent = 'AI機能は現在このテナントでは有効になっていません。利用するにはスーパー管理者による契約の有効化が必要です。';
-                        aiNote.classList.remove('hidden');
-                    }
-                    if (aiState) aiState.textContent = '未契約';
+                if (aiContainer) aiContainer.classList.remove('hidden');
+                if (aiNote) {
+                    aiNote.textContent = '現在利用できません（MiikunAI移行中）';
+                    aiNote.classList.remove('hidden');
                 }
+                updateAIToggleUI(false);
+                if (aiState) aiState.textContent = '停止中';
 
                 // GAKU-Talk Settings check
                 const isGakuTalkOn = data.gakutalkEnabled === true;
@@ -873,32 +863,17 @@
         }
 
         function updateAIToggleUI(isOn) {
+            // AI停止中 (MiikunAI移行中): 引数にかかわらず停止表示・操作不可。
             const btn = document.getElementById('btn-ai-toggle');
-            if(isOn) {
-                btn.textContent = "ON";
-                btn.className = "bg-indigo-600 text-white px-3 py-1 rounded text-sm font-bold hover:bg-indigo-700";
-            } else {
-                btn.textContent = "OFF";
-                btn.className = "bg-gray-400 text-white px-3 py-1 rounded text-sm font-bold hover:bg-gray-500";
-            }
+            if (!btn) return;
+            btn.disabled = true;
+            btn.textContent = "停止中";
+            btn.className = "bg-gray-400 text-white px-3 py-1 rounded text-sm font-bold opacity-50 cursor-not-allowed";
         }
 
         async function toggleTenantAI() {
-            const btn = document.getElementById('btn-ai-toggle');
-            const currentState = btn.textContent === "ON";
-            const newState = !currentState;
-
-            try {
-                // ドットパスの部分更新にする。set + merge でネストしたマップを
-                // 渡すと aiSettings が丸ごと置換され、contractEnabled が消えてしまう。
-                await db.collection('tenants').doc(currentTenantId).update({
-                    'aiSettings.usageEnabled': newState
-                });
-                await gbAudit('ai_settings_change', 'tenant', currentTenantId, '', `AI利用を${newState ? '有効' : '無効'}に変更`);
-                updateAIToggleUI(newState);
-            } catch(e) {
-                await showDialog("更新失敗: " + e.message);
-            }
+            // AI停止中 (MiikunAI移行中): 設定は変更しない。
+            await showDialog('現在利用できません（MiikunAI移行中）');
         }
 
         let schoolListLoadGen = 0;
@@ -2573,7 +2548,7 @@ if(portal){portal.classList.remove('hidden');panels.apps.appendChild(portal);
  var pc=U.cardByHeading('テナント共通アプリ');if(pc)U.collapseEl(pc.querySelector('div.grid'),'＋ アプリを追加');}
 // 設定・データ: トグル説明付き + エクスポート + 入口
 var setCard=el('div','bg-white p-6 rounded shadow mb-8','<h2 class="text-xl font-bold mb-4">機能の設定</h2>');
-[['ai-toggle-container','AI機能','有効にすると、先生・管理者がAI下書きやリスク分析を使えます。ボタンは現在の状態を示します。'],
+[['ai-toggle-container','AI機能','現在利用できません（MiikunAI移行中）。AI下書きやリスク分析は停止中で、切り替えはできません。'],
  ['gakutalk-toggle-container','GAKU-Talk','有効にすると、このテナントでチャット機能を使えます。OFFの間は生徒・先生の画面にチャットが表示されません。ボタンと右の表示が現在の状態です。']].forEach(function(t){
   var c=document.getElementById(t[0]);if(!c)return;
   var isAi=t[0]==='ai-toggle-container';
@@ -2582,9 +2557,9 @@ var setCard=el('div','bg-white p-6 rounded shadow mb-8','<h2 class="text-xl font
   wrap.appendChild(el('h3','font-bold mb-1',t[1]+'（現在: <span data-gb-state'+stateId+'>確認中</span>）'));
   wrap.appendChild(el('p','text-sm text-gray-600 mb-3',t[2]));
   if(isAi){
-   // ゲート復旧: AIトグルは契約確認（loadTenantInfo）が済むまで hidden のまま。
+   // AI停止中 (MiikunAI移行中): トグルは停止表示・操作不可。
    // 見出し・説明・理由は常に見えるようにし、カード自体は隠さない。
-   var note=el('p','text-sm text-gray-500 mb-3','AI機能の契約状態を確認しています…');
+   var note=el('p','text-sm text-gray-500 mb-3','現在利用できません（MiikunAI移行中）');
    note.id='gb-ai-gate-note';wrap.appendChild(note);
   }else{
    c.classList.remove('hidden');
@@ -2592,7 +2567,7 @@ var setCard=el('div','bg-white p-6 rounded shadow mb-8','<h2 class="text-xl font
   wrap.appendChild(c);setCard.appendChild(wrap);
   var btn=c.querySelector('button');
   function sync(){
-   // AIはゲートが開く（hiddenが外れる）までボタンの初期値OFFを状態として出さない
+   // AI停止中: ボタン表示（停止中）をそのまま状態として出す
    if(isAi&&c.classList.contains('hidden'))return;
    wrap.querySelector('[data-gb-state]').textContent=btn?btn.textContent.trim():'-';
   }

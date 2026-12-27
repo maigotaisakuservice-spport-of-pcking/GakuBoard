@@ -297,7 +297,7 @@ let __gbAuditActorCache = null; // { uid, name, role, schoolId, tenantId }
 // super_admin も対象外にしない。呼び出し側 (全ページ約70箇所)
 // は従来どおり gbAudit(...) を呼ぶだけでよい。
 const GB_AUDIT_WINDOW_MS = 6 * 3600e3;
-const GB_AUDIT_CAPS = { teacher: 600, school_admin: 3000, tenant_admin: 6000, super_admin: 6000 };
+const GB_AUDIT_CAPS = { student: 10, teacher: 600, school_admin: 3000, tenant_admin: 6000, super_admin: 6000 };
 let __gbAuditCounterEnsuredUid = null;
 let __gbAuditQueue = Promise.resolve();
 

@@ -17,7 +17,7 @@ CDNJS = "https://cdnjs.cloudflare.com"
 GSTATIC = "https://www.gstatic.com https://apis.google.com"
 UNPKG = "https://unpkg.com"
 PEER_CONNECT = "https://0.peerjs.com wss://0.peerjs.com"
-AI_CONNECT = "https://generativelanguage.googleapis.com"
+AI_CONNECT = ""  # Q4=C 外部API即時停止 (2026-12-27): 外部AIへの接続許可は付けない (MiikunAI移行中)
 
 # ページ別追加許可 (棚卸し結果に基づく)
 EXTRA = {
@@ -27,7 +27,7 @@ EXTRA = {
                     style="https://*.hcaptcha.com"),
  'meeting.html': dict(script=UNPKG, connect=PEER_CONNECT),
  'screenshare.html': dict(script=UNPKG, connect=PEER_CONNECT),
- 'whiteboard.html': dict(script=UNPKG, connect=PEER_CONNECT + " " + AI_CONNECT + " https:"),
+ 'whiteboard.html': dict(script=UNPKG, connect=PEER_CONNECT + " https:"),
  'school-admin.html': dict(connect=AI_CONNECT, img="https:"),
  'tenant-admin.html': dict(connect=AI_CONNECT, img="https:"),
  'student-dashboard.html': dict(connect=AI_CONNECT, img="https:"),

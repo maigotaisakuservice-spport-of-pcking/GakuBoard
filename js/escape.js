@@ -70,7 +70,7 @@
         revokeAIUser: true, grantAIUser: true,
         toggleStudentDmSetting: true, viewSchoolAdmins: true,
         renameSchool: true, toggleDailyRecord: true, deleteSchoolFull: true,
-        sendPasswordResetForUser: true, deleteUser: true,
+        sendPasswordResetForUser: true, openSetPasswordForUser: true, deleteUser: true,
         openTeacherClassAdd: true, toggleSchoolUserSuspended: true,
         loadClubMembers: true, toggleTenantUserSuspended: true
     };

@@ -1,12 +1,29 @@
 // GakuBoard 日次パトロール (バッチA6)
 //
-// 役割: Firebase Auth にだけ存在し、Firestore の users/{uid} プロフィール文書が
-// 無いアカウント（招待を経ずに作られた「空アカウント」）を検出する。
+// 役割:
+// 1. Firebase Auth にだけ存在し、Firestore の users/{uid} プロフィール文書が
+//    無いアカウント（招待を経ずに作られた「空アカウント」）を検出する。
+// 2. 年度更新期間 (3/20〜4/10) 終了後、4/11以降に卒業済み (graduated) の
+//    生徒アカウントとそのデータを完全削除する。
 //
 // 安全設計:
 // - 削除候補は「users 文書が無い」かつ「アカウント作成から24時間以上経過」の両方を
 //   満たすものだけ。24時間の猶予は、登録フローの途中（アカウント作成直後で
 //   プロフィール未作成）のユーザーを誤って消さないため。
+// - 卒業ユーザーの削除は JST で4/11〜12/31 の間だけ行い (1/1〜4/10 は
+//   候補の列挙自体をしない)、role='student'・graduated=true・
+//   graduationYear が今年以前・緊急ロック中でない・除外リスト外の
+//   すべてを満たすものだけを対象にする。graduatedAt がある場合は
+//   今年4/11 (JST) より前の卒業処理であることも要求する
+//   (年度途中に手作業で卒業扱いにされた人は翌年の4/11まで消えない)。
+// - 卒業ユーザーの削除範囲は管理画面の完全削除
+//   (js/admin-utils.js gbCsvDeleteAllUserData + users文書 + whitelist +
+//   Authアカウント) と同範囲を Admin SDK で再現し、加えて部活・チャンネルの
+//   メンバー所属 (channels.memberUids/memberNames)、GakuCabinet受験記録、
+//   公開プロフィール、監査カウンタ、users配下サブコレクションも除去する。
+//   途中のカテゴリ削除に失敗した場合は users文書/Auth を消さずに
+//   翌日再試行する (プロフィールだけ消えて個人データが孤立するのを防ぐ)。
+//   削除できたら auditLogs に graduated_user_auto_delete を1件残す。
 // - 実際に削除するのは環境変数 PATROL_MODE が正確に 'delete' のときだけ。
 //   それ以外の値（未設定・'report'・タイプミス等）はすべて報告のみモードになり、
 //   一切削除しない（fail-safe）。
@@ -22,7 +39,7 @@
 
 import { initializeApp, applicationDefault } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 
 const PROJECT_ID = 'gakuboard';
 
@@ -83,6 +100,10 @@ const progress = {
   skippedRecheck: 0, // 削除直前再確認で見送った件数
   deleted: 0,
   deleteFailed: 0,
+  graduatedCandidates: 0,
+  graduatedDeleted: 0,
+  graduatedFailed: 0,
+  graduatedSkipped: 0, // 条件不一致・除外・再確認で見送った件数
 };
 
 function printSummary() {
@@ -90,7 +111,11 @@ function printSummary() {
     `summary: totalUsers=${progress.totalUsers} withProfile=${progress.withProfile} ` +
       `skippedTooYoung=${progress.tooYoung} excluded=${progress.excluded} ` +
       `skippedRecheck=${progress.skippedRecheck} candidates=${progress.candidates} ` +
-      `deleted=${progress.deleted} deleteFailed=${progress.deleteFailed} mode=${MODE}`,
+      `deleted=${progress.deleted} deleteFailed=${progress.deleteFailed} ` +
+      `graduatedCandidates=${progress.graduatedCandidates} ` +
+      `graduatedDeleted=${progress.graduatedDeleted} ` +
+      `graduatedFailed=${progress.graduatedFailed} ` +
+      `graduatedSkipped=${progress.graduatedSkipped} mode=${MODE}`,
   );
 }
 
@@ -103,6 +128,412 @@ async function listAllUsers(auth) {
     pageToken = result.pageToken;
   } while (pageToken);
   return users;
+}
+
+// --- 卒業ユーザー自動削除 ---
+
+const GRADUATED_SCAN_LIMIT = 500; // 1回の列挙上限 (残りは翌日の実行に回る)
+const DELETE_BATCH_SIZE = 400; // Firestore バッチ上限500に対する余裕
+
+// JST の年月日 (日本は夏時間が無いため UTC+9 の固定換算でよい)。
+function jstParts(now = new Date()) {
+  const jst = new Date(now.getTime() + 9 * 60 * 60 * 1000);
+  return {
+    year: jst.getUTCFullYear(),
+    month: jst.getUTCMonth() + 1,
+    day: jst.getUTCDate(),
+  };
+}
+
+// 年度更新期間 (3/20〜4/10) 終了後の4/11以降か。1/1〜4/10 は対象外。
+function graduatedDeletionWindowOpen(parts) {
+  return parts.month > 4 || (parts.month === 4 && parts.day >= 11);
+}
+
+// 卒業ユーザーとして自動削除してよいか (fail-safe: 少しでも疑わしければ false)。
+function isGraduatedDeletionEligible(data, parts) {
+  if (!data || data.role !== 'student') return false;
+  if (data.graduated !== true) return false;
+  if (data.locked === true) return false; // 緊急ロック中は消さない
+  const year = data.graduationYear;
+  if (!Number.isInteger(year) || year < 2000 || year > parts.year) return false;
+  // graduatedAt がある場合は今年4/11 (JST) より前の卒業処理だけを対象にする。
+  // 3月実行 (graduationYear=前年度) でも4月実行 (graduationYear=今年) でも
+  // その年の4/11から対象になる。年度途中の手作業卒業は翌年まで対象外。
+  if (data.graduatedAt != null) {
+    const at = typeof data.graduatedAt.toDate === 'function'
+      ? data.graduatedAt.toDate()
+      : new Date(data.graduatedAt);
+    if (!Number.isFinite(at.getTime())) return false;
+    const apr11JstMs = Date.UTC(parts.year, 3, 11) - 9 * 60 * 60 * 1000;
+    if (at.getTime() >= apr11JstMs) return false;
+  }
+  return true;
+}
+
+// 文書参照をバッチ削除する。削除件数を返す。
+async function deleteRefs(db, refs) {
+  let count = 0;
+  for (let i = 0; i < refs.length; i += DELETE_BATCH_SIZE) {
+    const chunk = refs.slice(i, i + DELETE_BATCH_SIZE);
+    const batch = db.batch();
+    chunk.forEach((ref) => batch.delete(ref));
+    await batch.commit();
+    count += chunk.length;
+  }
+  return count;
+}
+
+// クエリに一致する文書をすべて削除する (件数が多い場合に備えページング)。
+async function deleteQueryAll(db, query) {
+  let count = 0;
+  for (let page = 0; page < 1000; page += 1) {
+    const snap = await query.limit(DELETE_BATCH_SIZE).get();
+    if (snap.empty) return count;
+    count += await deleteRefs(db, snap.docs.map((d) => d.ref));
+    if (snap.size < DELETE_BATCH_SIZE) return count;
+  }
+  throw new Error('deleteQueryAll: page limit exceeded');
+}
+
+// 学校/テナント範囲の親コレクション参照一覧。同じ学校の卒業生が複数いる場合に
+// 列挙クエリを繰り返さないよう、実行内でキャッシュする。
+const parentRefsCache = new Map();
+async function scopedParentRefs(db, collectionName, schoolId, tenantId) {
+  const key = `${collectionName}|${schoolId || ''}|${tenantId || ''}`;
+  if (parentRefsCache.has(key)) return parentRefsCache.get(key);
+  const byPath = new Map();
+  const scopes = [];
+  if (schoolId) scopes.push(['schoolId', schoolId]);
+  if (tenantId) scopes.push(['tenantId', tenantId]);
+  for (const [field, value] of scopes) {
+    const snap = await db.collection(collectionName).where(field, '==', value).get();
+    snap.forEach((d) => byPath.set(d.ref.path, d.ref));
+  }
+  const refs = [...byPath.values()];
+  parentRefsCache.set(key, refs);
+  return refs;
+}
+
+// 1人分の関連データを削除する (gbCsvDeleteAllUserData と同範囲 + 追加分)。
+// 戻り値: { deleted: [{label, count}], failed: [{label, error}] }
+// users文書・whitelist・Authアカウントは呼び出し側で最後に消す。
+async function deleteAllGraduatedUserData(db, uid, profile) {
+  const schoolId = profile.schoolId || null;
+  const tenantId = profile.tenantId || null;
+  const deleted = [];
+  const failed = [];
+  const step = async (label, fn) => {
+    try {
+      const n = await fn();
+      if (n > 0) deleted.push({ label, count: n });
+      return n;
+    } catch (err) {
+      failed.push({ label, error: err });
+      console.error(
+        `[patrol] graduated delete step failed: uid=${uid} label=${label} ` +
+          `error=${err instanceof Error ? err.message : String(err)}`,
+      );
+      return 0;
+    }
+  };
+  const byField = (collectionName, field) =>
+    deleteQueryAll(db, db.collection(collectionName).where(field, '==', uid));
+
+  await step('毎日の記録', () => byField('daily_records', 'studentId'));
+  await step('出欠記録', () => byField('attendance', 'studentId'));
+  await step('旧テスト結果', () => byField('mexcbt_results', 'studentId'));
+  await step('旧テスト割当', () =>
+    deleteQueryAll(db, db.collection('mexcbt_assignments')
+      .where('targetId', '==', uid).where('targetType', '==', 'student')));
+
+  let quizIds = [];
+  await step('小テストの回答', async () => {
+    const snap = await db.collection('quizAnswers').where('studentId', '==', uid).get();
+    quizIds = [...new Set(snap.docs.map((d) => d.data().quizId).filter(Boolean))];
+    return deleteRefs(db, snap.docs.map((d) => d.ref));
+  });
+  await step('小テストの点数', async () => {
+    let n = 0;
+    for (const qid of quizIds) {
+      const ref = db.collection('quizzes').doc(qid).collection('scores').doc(uid);
+      if ((await ref.get()).exists) { await ref.delete(); n += 1; }
+    }
+    return n;
+  });
+
+  // GakuCabinet 受験記録と点数 (管理画面の完全削除には無い追加分)
+  let examIds = [];
+  await step('GakuCabinet受験記録', async () => {
+    const snap = await db.collection('cbtAttempts').where('studentUid', '==', uid).get();
+    examIds = [...new Set(snap.docs.map((d) => d.data().examId).filter(Boolean))];
+    return deleteRefs(db, snap.docs.map((d) => d.ref));
+  });
+  await step('GakuCabinet点数', async () => {
+    let n = 0;
+    for (const examId of examIds) {
+      const ref = db.collection('cbtExams').doc(examId).collection('scores').doc(uid);
+      if ((await ref.get()).exists) { await ref.delete(); n += 1; }
+    }
+    return n;
+  });
+
+  await step('提出物', async () => {
+    const parents = await scopedParentRefs(db, 'assignments', schoolId, tenantId);
+    let n = 0;
+    for (const ref of parents) {
+      n += await deleteQueryAll(db, ref.collection('submissions').where('studentId', '==', uid));
+    }
+    return n;
+  });
+
+  await step('保護者連絡', async () => {
+    const refs = new Map();
+    for (const field of ['fromUid', 'toUid', 'studentId']) {
+      const snap = await db.collection('parentMessages').where(field, '==', uid).get();
+      snap.forEach((d) => refs.set(d.ref.path, d.ref));
+    }
+    return deleteRefs(db, [...refs.values()]);
+  });
+
+  await step('緊急連絡の確認記録', async () => {
+    const parents = await scopedParentRefs(db, 'announcements', schoolId, tenantId);
+    let n = 0;
+    for (const ref of parents) {
+      const cref = ref.collection('confirmations').doc(uid);
+      if ((await cref.get()).exists) { await cref.delete(); n += 1; }
+    }
+    return n;
+  });
+
+  // GAKU-Talk: 学校/テナントのチャンネル + DM (dmIndex 経由)。
+  // 発言・既読の削除に加え、メンバー所属 (memberUids/memberNames) も除去する。
+  let dmIndexEntries = null;
+  await step('GAKU-Talkの発言・既読・メンバー所属', async () => {
+    const channelRefs = new Map();
+    const parents = await scopedParentRefs(db, 'channels', schoolId, tenantId);
+    parents.forEach((ref) => channelRefs.set(ref.path, ref));
+    const dmSnap = await db.collection('users').doc(uid).collection('dmIndex').get();
+    dmIndexEntries = dmSnap.docs.map((d) => ({
+      ref: d.ref, channelId: d.id, partnerUid: (d.data() || {}).partnerUid || '',
+    }));
+    dmIndexEntries.forEach((e) => {
+      const ref = db.collection('channels').doc(e.channelId);
+      channelRefs.set(ref.path, ref);
+    });
+    // 招待チャンネルの索引からもたどる (学校/テナント範囲外の招待先対策)
+    const chSnap = await db.collection('users').doc(uid).collection('channelIndex').get();
+    chSnap.forEach((d) => {
+      const ref = db.collection('channels').doc(d.id);
+      channelRefs.set(ref.path, ref);
+    });
+    let n = 0;
+    for (const ref of channelRefs.values()) {
+      n += await deleteQueryAll(db, ref.collection('messages').where('senderId', '==', uid));
+      const readRef = ref.collection('reads').doc(uid);
+      if ((await readRef.get()).exists) { await readRef.delete(); n += 1; }
+      const snap = await ref.get();
+      if (snap.exists) {
+        const data = snap.data() || {};
+        const memberUids = Array.isArray(data.memberUids) ? data.memberUids : [];
+        const memberNames = (data.memberNames && typeof data.memberNames === 'object')
+          ? data.memberNames : null;
+        if (memberUids.includes(uid) || (memberNames && uid in memberNames)) {
+          const update = { memberUids: memberUids.filter((m) => m !== uid) };
+          if (memberNames) {
+            const names = { ...memberNames };
+            delete names[uid];
+            update.memberNames = names;
+          }
+          await ref.update(update);
+          n += 1;
+        }
+      }
+    }
+    return n;
+  });
+
+  await step('アンケートの回答', async () => {
+    const parents = await scopedParentRefs(db, 'surveys', schoolId, tenantId);
+    let n = 0;
+    for (const ref of parents) {
+      n += await deleteQueryAll(db, ref.collection('responses').where('studentId', '==', uid));
+    }
+    return n;
+  });
+
+  await step('会議の参加記録', async () => {
+    const parents = await scopedParentRefs(db, 'meetings', schoolId, tenantId);
+    let n = 0;
+    for (const ref of parents) {
+      n += await deleteQueryAll(db, ref.collection('participants').where('userId', '==', uid));
+    }
+    return n;
+  });
+
+  await step('DM索引', async () => {
+    let entries = dmIndexEntries;
+    if (!entries) {
+      const snap = await db.collection('users').doc(uid).collection('dmIndex').get();
+      entries = snap.docs.map((d) => ({
+        ref: d.ref, channelId: d.id, partnerUid: (d.data() || {}).partnerUid || '',
+      }));
+    }
+    let n = await deleteRefs(db, entries.map((e) => e.ref));
+    for (const entry of entries) {
+      if (!entry.partnerUid) continue;
+      const pref = db.collection('users').doc(entry.partnerUid)
+        .collection('dmIndex').doc(entry.channelId);
+      if ((await pref.get()).exists) { await pref.delete(); n += 1; }
+    }
+    return n;
+  });
+
+  // users配下の残りサブコレクション (channelIndex 等) と公開プロフィール・
+  // 監査カウンタ (管理画面の完全削除には無い追加分)
+  await step('プロフィール配下・公開プロフィール', async () => {
+    let n = 0;
+    const userRef = db.collection('users').doc(uid);
+    for (const sub of await userRef.listCollections()) {
+      n += await deleteQueryAll(db, sub);
+    }
+    for (const ref of [
+      db.collection('publicProfiles').doc(uid),
+      db.collection('auditCounters').doc(uid),
+    ]) {
+      if ((await ref.get()).exists) { await ref.delete(); n += 1; }
+    }
+    return n;
+  });
+
+  return { deleted, failed };
+}
+
+// 卒業ユーザーを列挙し、上限 (budget) の範囲で削除する。
+// 戻り値: 実際に削除した件数 (空アカウント削除と共有する上限の消費分。
+// 試行自体も budget 件までで止めるが、失敗分は共有上限を消費しない)。
+async function patrolGraduatedUsers(auth, db, budget) {
+  const parts = jstParts();
+  if (!graduatedDeletionWindowOpen(parts)) {
+    log(`graduated: window closed (JST ${parts.year}-${parts.month}-${parts.day}); ` +
+      'graduated users are deleted on/after Apr 11');
+    return 0;
+  }
+  const snap = await db.collection('users')
+    .where('graduated', '==', true)
+    .limit(GRADUATED_SCAN_LIMIT)
+    .get();
+  if (snap.size >= GRADUATED_SCAN_LIMIT) {
+    log(`graduated: scan limit ${GRADUATED_SCAN_LIMIT} reached; ` +
+      'remaining graduated users will be handled by the next run');
+  }
+  const candidates = [];
+  snap.forEach((doc) => {
+    const data = doc.data() || {};
+    if (!EXCLUDE_UIDS.has(doc.id) && isGraduatedDeletionEligible(data, parts)) {
+      candidates.push({ uid: doc.id, data });
+    } else {
+      progress.graduatedSkipped += 1;
+    }
+  });
+  // 卒業年度が古い順に処理する
+  candidates.sort((a, b) =>
+    (a.data.graduationYear - b.data.graduationYear) || a.uid.localeCompare(b.uid));
+  progress.graduatedCandidates = candidates.length;
+  for (const { uid, data } of candidates) {
+    log(`graduated candidate: uid=${uid} graduationYear=${data.graduationYear} ` +
+      `schoolId=${data.schoolId || '(none)'} tenantId=${data.tenantId || '(none)'}`);
+  }
+  if (!DELETE_ENABLED || candidates.length === 0 || budget <= 0) {
+    if (DELETE_ENABLED && candidates.length > 0 && budget <= 0) {
+      log('graduated: delete cap already reached by earlier work; deferred to next run');
+    }
+    return 0;
+  }
+
+  let consumed = 0;
+  let attempted = 0;
+  for (const { uid } of candidates) {
+    // 成功・失敗を問わず試行自体も上限内に収める (失敗が続く日に候補全件分の
+    // 列挙クエリを発行して Firestore 負荷と実行時間を膨らませないため)
+    if (attempted >= budget) {
+      log(`graduated: delete cap reached (${budget}); ` +
+        'remaining candidates will be handled by the next run');
+      break;
+    }
+    attempted += 1;
+    try {
+      // 削除直前再確認: 列挙後に卒業取り消し・ロック・除外追加があれば消さない
+      const freshSnap = await db.collection('users').doc(uid).get();
+      const authUser = await auth.getUser(uid).catch(() => null);
+      if (!freshSnap.exists
+        || !isGraduatedDeletionEligible(freshSnap.data(), jstParts())
+        || EXCLUDE_UIDS.has(uid)
+        || (authUser && isExcluded(authUser))) {
+        progress.graduatedSkipped += 1;
+        log(`graduated skip (recheck): uid=${uid}`);
+        continue;
+      }
+      const profile = freshSnap.data();
+      const report = await deleteAllGraduatedUserData(db, uid, profile);
+      if (report.failed.length > 0) {
+        // 一部でも失敗したらプロフィール/Auth は残して翌日再試行する
+        progress.graduatedFailed += 1;
+        log(`graduated delete incomplete: uid=${uid} ` +
+          `failed=[${report.failed.map((f) => f.label).join(', ')}]; ` +
+          'profile and auth account kept for retry');
+        continue;
+      }
+      // 招待 (whitelist) は文書ID=メール。users文書のメールは暗号化されて
+      // いる場合があるため、Authアカウントのメールを使う。
+      if (authUser && authUser.email) {
+        const ids = [...new Set([authUser.email, authUser.email.toLowerCase()])];
+        for (const id of ids) {
+          await db.collection('whitelist').doc(id).delete().catch(() => {});
+        }
+      }
+      await db.collection('users').doc(uid).delete();
+      if (authUser) await auth.deleteUser(uid);
+      consumed += 1;
+      progress.graduatedDeleted += 1;
+      const deletedText = report.deleted.length
+        ? report.deleted.map((x) => `${x.label} ${x.count}件`).join('、')
+        : '関連データなし';
+      log(`graduated deleted: uid=${uid} email=${maskEmail(authUser && authUser.email)} ` +
+        `graduationYear=${profile.graduationYear} data=[${deletedText}]`);
+      // 監査ログ (Admin SDK 書き込みのためルールの action 許可リスト対象外。
+      // 閲覧側 js/audit-log.js にラベルを持つ)。失敗しても削除は完了扱いに
+      // するが、終了コードで異常を知らせる。
+      try {
+        await db.collection('auditLogs').add({
+          actorUid: 'patrol',
+          actorName: '自動巡回（卒業ユーザー削除）',
+          actorRole: 'system',
+          action: 'graduated_user_auto_delete',
+          targetType: 'user',
+          targetId: uid,
+          targetName: '',
+          detail: `${profile.graduationYear}年度卒業: ${deletedText}`.slice(0, 500),
+          schoolId: profile.schoolId || null,
+          tenantId: profile.tenantId || null,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      } catch (err) {
+        progress.graduatedFailed += 1;
+        console.error(
+          `[patrol] graduated audit log failed: uid=${uid} ` +
+            `error=${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    } catch (err) {
+      progress.graduatedFailed += 1;
+      console.error(
+        `[patrol] graduated delete failed: uid=${uid} ` +
+          `error=${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  return consumed;
 }
 
 async function main() {
@@ -168,9 +599,15 @@ async function main() {
     );
   }
 
-  // 4) 削除（delete モードのときだけ・上限つき）
-  if (DELETE_ENABLED && candidates.length > 0) {
-    const targets = candidates.slice(0, MAX_DELETE);
+  // 4) 卒業ユーザーの自動削除 (4/11以降のみ・報告モードでは候補表示だけ)。
+  // 削除上限は空アカウント削除と共有する (合計で1回最大 MAX_DELETE 件)。
+  // 個人データの保持期間に関わるため卒業ユーザーを先に処理する。
+  const graduatedConsumed = await patrolGraduatedUsers(auth, db, MAX_DELETE);
+  const remainingBudget = Math.max(0, MAX_DELETE - graduatedConsumed);
+
+  // 5) 空アカウント削除（delete モードのときだけ・上限つき）
+  if (DELETE_ENABLED && candidates.length > 0 && remainingBudget > 0) {
+    const targets = candidates.slice(0, remainingBudget);
     if (candidates.length > targets.length) {
       log(
         `delete cap reached: deleting ${targets.length} of ${candidates.length} candidate(s); ` +
@@ -213,7 +650,7 @@ async function main() {
   }
 
   printSummary();
-  return progress.deleteFailed > 0 ? 1 : 0;
+  return (progress.deleteFailed > 0 || progress.graduatedFailed > 0) ? 1 : 0;
 }
 
 main()

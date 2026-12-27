@@ -876,6 +876,12 @@ if (isPreview) {
                     window.location.href = 'login.html';
                     return;
                 }
+                // 年度更新後の初回ログイン: 所属確認画面を先に出す (保存するまで
+                // 次回ログイン時にも表示される。「あとで確認する」で閉じた場合は
+                // そのままダッシュボードへ進む)。
+                if (affiliationConfirmPendingYearOf(userData) !== null) {
+                    await showAffiliationConfirm(user, userData);
+                }
                 if (typeof checkAndShowProfileSetup === 'function') await checkAndShowProfileSetup(user, db);
                 initDashboard(userData).catch(e => console.error('Dashboard init failed:', e));
             } else {
@@ -889,6 +895,314 @@ if (isPreview) {
     });
 }
 });
+
+// --- 年度更新後の所属確認 (クラス・部活) ---
+// 年度更新 (js/rollover.js) で進級した生徒には
+// affiliationConfirmPendingYear (新年度の西暦) が付く。初回ログイン時に
+// 確認画面を表示し、本人がクラス・部活を修正して保存できる。
+// 保存すると affiliationConfirmedYear が同年になり、その年度内は本人では
+// 変更できない (ルール側でも同じ条件で強制する。管理者は管理画面から
+// いつでもクラス変更・部活メンバー追加/除名ができる)。
+// 読み取りは自校のクラス一覧1クエリだけ。保存は users 本人文書1件の更新と
+// 監査ログ1件 (gbAudit と同じ auditCounters 方式。生徒ページには
+// admin-utils.js が無いため、cbt-api.js / quiz.js と同じくここに最小実装を持つ)。
+function affiliationConfirmPendingYearOf(data) {
+    if (!data || data.role !== 'student' || data.graduated === true) return null;
+    const pending = data.affiliationConfirmPendingYear;
+    if (!Number.isInteger(pending)) return null;
+    if (data.affiliationConfirmedYear === pending) return null;
+    return pending;
+}
+
+async function gbStudentAuditAffiliationConfirm(detail) {
+    // 監査ログはベストエフォート (記録に失敗しても保存自体は完了扱い)。
+    // ルール: 生徒は action='affiliation_confirm'・対象は本人・自校/自テナント
+    // の場合のみ、auditCounters 増分と同一トランザクションで書ける。
+    try {
+        const uid = currentUser && currentUser.uid;
+        if (!uid || !userData) return;
+        const counterRef = db.collection('auditCounters').doc(uid);
+        const snap = await counterRef.get();
+        const d = snap.exists ? (snap.data() || {}) : null;
+        if (!d || d.count === undefined || d.gen === undefined || d.windowStart === undefined) {
+            try {
+                await counterRef.set({
+                    count: 0, gen: 0,
+                    windowStart: firebase.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                });
+            } catch (e) { /* 同時作成の競合はトランザクション側で判定する */ }
+        }
+        const data = {
+            actorUid: uid,
+            actorName: userData.name || userData.displayName || '',
+            actorRole: 'student',
+            action: 'affiliation_confirm',
+            targetType: 'user',
+            targetId: uid,
+            targetName: userData.name || userData.displayName || '',
+            detail: String(detail || '').slice(0, 500),
+            schoolId: userData.schoolId || null,
+            tenantId: userData.tenantId || null,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        };
+        await db.runTransaction(async tx => {
+            const csnap = await tx.get(counterRef);
+            if (!csnap.exists) throw new Error('audit counter missing');
+            const counter = csnap.data() || {};
+            const winMs = counter.windowStart && typeof counter.windowStart.toMillis === 'function'
+                ? counter.windowStart.toMillis() : null;
+            const expired = winMs === null || winMs <= Date.now() - 6 * 3600e3 - 30000;
+            const seq = expired ? 1 : (counter.count || 0) + 1;
+            const gen = expired ? (counter.gen || 0) + 1 : (counter.gen || 0);
+            if (seq > 10) throw new Error('audit cap');
+            const ref = db.collection('auditLogs').doc(uid + '.' + seq + '.' + gen);
+            const existing = await tx.get(ref);
+            if (existing.exists) throw new Error('audit conflict');
+            tx.update(counterRef, {
+                count: seq, gen: gen,
+                windowStart: expired ? firebase.firestore.FieldValue.serverTimestamp() : counter.windowStart,
+                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+            tx.set(ref, data);
+        });
+    } catch (e) {
+        console.warn('所属確認の監査ログ記録に失敗しました (保存自体は完了しています):', e);
+    }
+}
+
+function showAffiliationConfirm(user, data) {
+    const pendingYear = affiliationConfirmPendingYearOf(data);
+    if (pendingYear === null) return Promise.resolve();
+    return new Promise(resolve => {
+        const modal = document.createElement('div');
+        modal.id = 'affiliation-confirm-modal';
+        modal.className = 'fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center z-50 overflow-y-auto';
+        const box = document.createElement('div');
+        box.className = 'bg-white rounded-lg shadow-xl w-full max-w-2xl m-4 p-6 space-y-4';
+        modal.appendChild(box);
+
+        const title = document.createElement('h2');
+        title.className = 'text-2xl font-bold text-blue-800';
+        title.textContent = '新しい年度の所属を確認してください';
+        box.appendChild(title);
+
+        const desc = document.createElement('p');
+        desc.className = 'text-gray-600 text-sm';
+        desc.textContent = '年度更新で登録されたあなたのクラスと部活です。間違っている場合は直してから保存してください。'
+            + '保存後は、この年度内は自分では変更できません（変更が必要な場合は学校の管理者に連絡してください）。';
+        box.appendChild(desc);
+
+        const body = document.createElement('div');
+        body.className = 'space-y-4';
+        body.textContent = '読み込み中...';
+        box.appendChild(body);
+
+        const errorEl = document.createElement('p');
+        errorEl.className = 'text-red-500 text-sm hidden';
+        box.appendChild(errorEl);
+
+        const footer = document.createElement('div');
+        footer.className = 'flex flex-wrap justify-end gap-2 pt-4 border-t';
+        const laterBtn = document.createElement('button');
+        laterBtn.type = 'button';
+        laterBtn.className = 'bg-gray-200 text-gray-700 font-bold py-2 px-6 rounded hover:bg-gray-300';
+        laterBtn.textContent = 'あとで確認する';
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'bg-blue-600 text-white font-bold py-2 px-6 rounded hover:bg-blue-700';
+        saveBtn.textContent = 'この所属で保存する';
+        saveBtn.disabled = true;
+        footer.appendChild(laterBtn);
+        footer.appendChild(saveBtn);
+        box.appendChild(footer);
+
+        const caption = document.createElement('p');
+        caption.className = 'text-xs text-gray-500';
+        caption.textContent = '「この所属で保存する」は、選んだクラス・部活をあなたの所属として登録するボタンです。'
+            + '「あとで確認する」は保存せずに閉じるボタンで、次回ログイン時にまたこの画面が表示されます。';
+        box.appendChild(caption);
+
+        document.body.appendChild(modal);
+        const close = () => { modal.remove(); resolve(); };
+        laterBtn.addEventListener('click', close);
+
+        let classSelect = null;
+        let clubChecks = [];
+        let classNameById = {};
+
+        const load = async () => {
+            body.textContent = '読み込み中...';
+            errorEl.classList.add('hidden');
+            saveBtn.disabled = true;
+            try {
+                if (!data.schoolId) throw new Error('学校情報がありません');
+                const snap = await db.collection('classes').where('schoolId', '==', data.schoolId).get();
+                const classes = [];
+                const clubs = [];
+                classNameById = {};
+                snap.forEach(doc => {
+                    const d = doc.data() || {};
+                    const entry = { id: doc.id, name: d.name || '(名称未設定)' };
+                    classNameById[doc.id] = entry.name;
+                    if (d.type === 'club') clubs.push(entry); else classes.push(entry);
+                });
+                const byName = (a, b) => String(a.name).localeCompare(String(b.name), 'ja');
+                classes.sort(byName);
+                clubs.sort(byName);
+
+                const affs = Array.isArray(data.affiliations) ? data.affiliations.filter(a => a && a.classId) : [];
+                const currentAff = affs.find(a => a.yearType === 'current');
+                const currentClassId = (currentAff && currentAff.classId) || data.classId || '';
+                const clubIds = new Set(affs.filter(a => a.yearType === 'club').map(a => a.classId));
+                // yearType が付いていない所属でも、実体が部活なら部活として扱う
+                affs.forEach(a => { if (clubs.some(c => c.id === a.classId)) clubIds.add(a.classId); });
+
+                body.innerHTML = '';
+                const classLabel = document.createElement('label');
+                classLabel.className = 'block text-gray-700 text-sm font-bold mb-1';
+                classLabel.textContent = 'クラス';
+                classSelect = document.createElement('select');
+                classSelect.className = 'w-full border p-2 rounded bg-white';
+                const ph = document.createElement('option');
+                ph.value = '';
+                ph.textContent = 'クラスを選択してください';
+                classSelect.appendChild(ph);
+                classes.forEach(c => {
+                    const opt = document.createElement('option');
+                    opt.value = c.id;
+                    opt.textContent = c.name;
+                    classSelect.appendChild(opt);
+                });
+                if (currentClassId && !classes.some(c => c.id === currentClassId)) {
+                    const opt = document.createElement('option');
+                    opt.value = currentClassId;
+                    opt.textContent = '現在のクラス（名称不明・選び直してください）';
+                    opt.disabled = true;
+                    classSelect.appendChild(opt);
+                }
+                classSelect.value = currentClassId || '';
+                const classWrap = document.createElement('div');
+                classWrap.appendChild(classLabel);
+                classWrap.appendChild(classSelect);
+                body.appendChild(classWrap);
+
+                const clubLabel = document.createElement('p');
+                clubLabel.className = 'block text-gray-700 text-sm font-bold mb-1';
+                clubLabel.textContent = '部活（入っているものすべてにチェック）';
+                const clubWrap = document.createElement('div');
+                clubWrap.appendChild(clubLabel);
+                clubChecks = [];
+                if (!clubs.length) {
+                    const p = document.createElement('p');
+                    p.className = 'text-sm text-gray-500';
+                    p.textContent = 'この学校には部活が登録されていません。';
+                    clubWrap.appendChild(p);
+                }
+                clubs.forEach(c => {
+                    const row = document.createElement('label');
+                    row.className = 'flex items-center gap-2 py-1 text-sm';
+                    const chk = document.createElement('input');
+                    chk.type = 'checkbox';
+                    chk.value = c.id;
+                    chk.checked = clubIds.has(c.id);
+                    chk.className = 'form-checkbox h-4 w-4 text-blue-600';
+                    const span = document.createElement('span');
+                    span.textContent = c.name;
+                    row.appendChild(chk);
+                    row.appendChild(span);
+                    clubWrap.appendChild(row);
+                    clubChecks.push(chk);
+                });
+                body.appendChild(clubWrap);
+                saveBtn.disabled = false;
+            } catch (e) {
+                console.error('Affiliation confirm load failed:', e);
+                body.innerHTML = '';
+                const p = document.createElement('p');
+                p.className = 'text-red-500 text-sm';
+                p.textContent = 'クラス・部活の一覧を読み込めませんでした。通信環境を確認してください。';
+                const retry = document.createElement('button');
+                retry.type = 'button';
+                retry.className = 'bg-gray-200 text-gray-700 font-bold py-2 px-4 rounded hover:bg-gray-300 mt-2';
+                retry.textContent = 'もう一度読み込む';
+                retry.addEventListener('click', load);
+                body.appendChild(p);
+                body.appendChild(retry);
+            }
+        };
+
+        saveBtn.addEventListener('click', async () => {
+            errorEl.classList.add('hidden');
+            const classId = classSelect ? classSelect.value : '';
+            if (!classId) {
+                errorEl.textContent = 'クラスを選択してください。';
+                errorEl.classList.remove('hidden');
+                return;
+            }
+            const selectedClubs = clubChecks.filter(c => c.checked).map(c => c.value);
+            if (1 + selectedClubs.length > 10) {
+                errorEl.textContent = '所属はクラスと部活を合わせて10件までです。部活のチェックを減らしてください。';
+                errorEl.classList.remove('hidden');
+                return;
+            }
+            saveBtn.disabled = true;
+            laterBtn.disabled = true;
+            try {
+                // 保存直前に再確認: 別タブで保存済み・管理者が付け替えた場合は上書きしない
+                const freshDoc = await db.collection('users').doc(user.uid).get();
+                if (!freshDoc.exists) throw new Error('プロフィールが見つかりませんでした');
+                const fresh = freshDoc.data();
+                if (affiliationConfirmPendingYearOf(fresh) !== pendingYear) {
+                    Object.assign(data, fresh);
+                    close();
+                    await showDialog('所属はすでに確認済みでした。最新の所属で表示します。');
+                    return;
+                }
+                const freshAffs = Array.isArray(fresh.affiliations) ? fresh.affiliations : [];
+                const freshCurrent = freshAffs.find(a => a && a.yearType === 'current');
+                const attendanceNumber = freshCurrent && freshCurrent.attendanceNumber !== undefined
+                    ? freshCurrent.attendanceNumber
+                    : (fresh.attendanceNumber !== undefined ? fresh.attendanceNumber : null);
+                const affiliations = [{
+                    schoolId: fresh.schoolId || data.schoolId,
+                    classId: classId,
+                    role: 'student',
+                    yearType: 'current',
+                    attendanceNumber: attendanceNumber
+                }].concat(selectedClubs.map(id => ({
+                    schoolId: fresh.schoolId || data.schoolId,
+                    classId: id,
+                    role: 'student',
+                    yearType: 'club'
+                })));
+                const update = {
+                    classId: classId,
+                    affiliations: affiliations,
+                    classIds: [classId].concat(selectedClubs),
+                    affiliationConfirmedYear: pendingYear
+                };
+                await db.collection('users').doc(user.uid).update(update);
+                Object.assign(data, update);
+                const detail = `${pendingYear}年度: クラス「${classNameById[classId] || classId}」`
+                    + (selectedClubs.length
+                        ? ` / 部活 ${selectedClubs.map(id => '「' + (classNameById[id] || id) + '」').join('、')}`
+                        : ' / 部活なし');
+                await gbStudentAuditAffiliationConfirm(detail);
+                close();
+                await showDialog('所属を保存しました。\nこの年度内は自分では変更できません。変更が必要な場合は学校の管理者に連絡してください。');
+            } catch (e) {
+                console.error('Affiliation confirm save failed:', e);
+                errorEl.textContent = '保存に失敗しました。通信環境を確認して、もう一度お試しください。';
+                errorEl.classList.remove('hidden');
+                saveBtn.disabled = false;
+                laterBtn.disabled = false;
+            }
+        });
+
+        load();
+    });
+}
 
 async function initDashboard(data) {
     userData = data;

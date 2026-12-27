@@ -38,9 +38,13 @@ const AUDIT_ACTION_LABELS = {
     class_delete: 'クラス削除',
     ai_settings_change: 'AI設定の変更',
     password_reset: 'パスワードリセット送信',
+    password_set_by_admin: '管理者によるパスワード設定',
     year_rollover: '年度更新の実行',
+    affiliation_confirm: '生徒本人の所属確認',
+    graduated_user_auto_delete: '卒業ユーザーの自動削除',
     emergency_announcement_send: '緊急連絡の送信',
     student_dm_setting_change: '生徒同士のDM設定の変更',
+    attendance_calendar_change: '出欠カレンダーの変更',
     cbt_settings_change: 'GakuCabinet設定の変更',
     cbt_exam_publish: 'GakuCabinet試験の公開',
     cbt_exam_close: 'GakuCabinet試験の締切',
@@ -76,7 +80,10 @@ const AUDIT_ACTION_LABELS = {
     cbt_exam_migrate: 'GakuCabinet旧形式試験の移行',
     quiz_duplicate: '小テストの複製',
     quiz_duplicate_to_cbt: '小テストのGakuCabinetへの複製',
-    tenant_key_issue: '暗号化鍵の発行'
+    tenant_key_issue: '暗号化鍵の発行',
+    timetable_override_save: '時間割の変更（その日だけ）',
+    timetable_override_range_save: '時間割の変更（期間指定）',
+    timetable_override_revert: '時間割変更の取り消し'
 };
 
 const AUDIT_ROLE_LABELS = {
