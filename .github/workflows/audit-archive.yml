@@ -42,3 +42,6 @@ jobs:
           service_account: 'gakuboard-lockout@gakuboard.iam.gserviceaccount.com'
       - name: Archive audit logs
         run: node tools/audit-archive/archive.mjs
+        env:
+          AUDIT_ARCHIVE_GAS_URL: ${{ secrets.AUDIT_ARCHIVE_GAS_URL }}
+          AUDIT_ARCHIVE_SECRET: ${{ secrets.AUDIT_ARCHIVE_SECRET }}
