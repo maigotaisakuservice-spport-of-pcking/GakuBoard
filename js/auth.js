@@ -501,7 +501,7 @@ function isValidEmail(email) {
 // ------------------------------------------------------------
 // 招待（whitelist）まわり
 // ------------------------------------------------------------
-var NOT_INVITED_MESSAGE = '招待されていません。管理者に招待を依頼してください。';
+var NOT_INVITED_MESSAGE = '招待されていません。学校の管理者に招待を依頼してください。招待を受けたメールアドレスでログインしているかも確認してください。';
 
 // 利用停止 (users/{uid}.suspended === true) の共通メッセージ。
 // CSV 一括処理 (状態 2) などで管理者が付け外しする。
@@ -1239,7 +1239,21 @@ async function redirectBasedOnRole(deleteUninvited) {
 
     try {
         // Fetch user profile from Firestore
-        let userDoc = await db.collection('users').doc(user.uid).get();
+        // プロフィール未作成（招待前・招待なし）の場合、ルール上
+        // 自分の users 文書の get 自体が権限エラーになることがある。
+        // その場合は「プロフィールなし」として招待判定へ進み、
+        // 招待が無ければ分かりやすい案内を出す（汎用エラーにしない）。
+        let userDoc;
+        try {
+            userDoc = await db.collection('users').doc(user.uid).get();
+        } catch (profileError) {
+            if (profileError && (profileError.code === 'permission-denied' ||
+                profileError.code === 'failed-precondition')) {
+                userDoc = { exists: false, data: function () { return null; } };
+            } else {
+                throw profileError;
+            }
+        }
 
         // 転校移行: 受け入れ済みなら移行元データを自動削除する。
         // 移行元プロフィールが消えたら、下の招待分岐で移行先
@@ -1269,7 +1283,17 @@ async function redirectBasedOnRole(deleteUninvited) {
             }
 
             // 招待は文書ID = メールアドレスで get する（ルール v3 前提）
-            const invite = await fetchInvite(user.email);
+            // 招待なし・メール未確認等で権限エラーになる場合も
+            // 「招待なし」として案内する（汎用エラーにしない）。
+            let invite = null;
+            try {
+                invite = await fetchInvite(user.email);
+            } catch (inviteError) {
+                if (!inviteError || (inviteError.code !== 'permission-denied' &&
+                    inviteError.code !== 'failed-precondition')) {
+                    throw inviteError;
+                }
+            }
 
             if (invite && invite.role === 'parent') {
                 // 保護者アカウントは廃止済み。招待が残っていてもプロフィールは作成しない。
