@@ -13,6 +13,10 @@
 // (年度途中の誤操作で全生徒の所属・卒業状態が一括で変わるのを防ぐため。
 // 期間外の個別修正は学校管理画面のクラス変更・部活メンバー追加/除名で可能)。
 // 読み取りは画面表示時だけ。購読・定期取得はしない。
+// クラス内部データ (時間割・お知らせ・課題・教材・アンケート・リンク・小テスト) は
+// クラスごとに「そのまま残す / 時間割だけ進級先へ引き継ぐ / 初期化 (削除)」を選べる。
+// 出欠・提出物などの記録は年度の記録として残すため初期化対象にしない。
+// 削除はプレビューで件数を確認し、最終確認を経てから実行し、監査ログに記録する。
 
 let roUser = null;
 let roProfile = null;
@@ -132,7 +136,7 @@ async function rolloverLoad() {
     classSnap.forEach(d => {
         const data = d.data();
         if (data.type === 'club') return; // 部活動は対象外
-        roClasses.push({ id: d.id, name: data.name || '(名称未設定)', termType: data.termType || 'school_year' });
+        roClasses.push({ id: d.id, name: data.name || '(名称未設定)', termType: data.termType || 'school_year', schedule: data.schedule || null });
     });
     roClasses.sort((a, b) => String(a.name).localeCompare(String(b.name), 'ja'));
 
@@ -233,6 +237,28 @@ function rolloverRenderClassList() {
         controls.appendChild(nameInput);
         controls.appendChild(existSel);
         row.appendChild(controls);
+
+        const dataRow = document.createElement('div');
+        dataRow.className = 'flex flex-wrap items-center gap-2';
+        const dataLabel = document.createElement('span');
+        dataLabel.className = 'text-sm text-gray-600';
+        dataLabel.textContent = '旧クラスの内部データ:';
+        const dataSel = document.createElement('select');
+        dataSel.className = 'ro-data-mode border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none';
+        [['keep', 'そのまま残す'], ['carry', '時間割だけ進級先へ引き継ぐ'], ['reset', '初期化する（削除）']].forEach(([v, label]) => {
+            const opt = document.createElement('option');
+            opt.value = v;
+            opt.textContent = label;
+            dataSel.appendChild(opt);
+        });
+        dataSel.addEventListener('change', rolloverInvalidatePlan);
+        const dataNote = document.createElement('span');
+        dataNote.className = 'text-xs text-gray-500';
+        dataNote.textContent = '対象: 時間割・お知らせ・課題・教材・アンケート・リンク・小テスト（出欠・提出物の記録は残ります）';
+        dataRow.appendChild(dataLabel);
+        dataRow.appendChild(dataSel);
+        dataRow.appendChild(dataNote);
+        row.appendChild(dataRow);
         wrap.appendChild(row);
     });
 }
@@ -250,28 +276,111 @@ function rolloverBuildPlan() {
         const classId = row.dataset.classId;
         const cls = roClasses.find(c => c.id === classId);
         const type = row.querySelector('.ro-dest-type').value;
-        if (type === 'skip') continue;
+        const dataMode = row.querySelector('.ro-data-mode').value;
+        if (type === 'skip' && dataMode === 'keep') continue;
+        if (type === 'skip') return { error: `「${cls.name}」は進級先を指定するか、内部データを「そのまま残す」にしてください` };
+        if (type === 'graduate' && dataMode === 'carry') return { error: `「${cls.name}」は卒業のため引き継ぎ先がありません。内部データは「そのまま残す」か「初期化する」を選んでください` };
         const students = rolloverStudentsOf(classId);
         if (type === 'new') {
             const newName = row.querySelector('.ro-new-name').value.trim();
             if (!newName) return { error: `「${cls.name}」の新しいクラス名を入力してください` };
-            plan.push({ fromId: classId, fromName: cls.name, action: 'new', newName: newName, destId: null, students: students });
+            plan.push({ fromId: classId, fromName: cls.name, action: 'new', newName: newName, destId: null, students: students, dataMode: dataMode, schedule: cls.schedule });
         } else if (type === 'existing') {
             const destId = row.querySelector('.ro-existing').value;
             if (!destId) return { error: `「${cls.name}」の移す先のクラスを選択してください` };
             const dest = roClasses.find(c => c.id === destId);
-            plan.push({ fromId: classId, fromName: cls.name, action: 'existing', destId: destId, destName: dest ? dest.name : destId, students: students });
+            plan.push({ fromId: classId, fromName: cls.name, action: 'existing', destId: destId, destName: dest ? dest.name : destId, students: students, dataMode: dataMode, schedule: cls.schedule });
         } else if (type === 'graduate') {
-            plan.push({ fromId: classId, fromName: cls.name, action: 'graduate', destId: null, students: students });
+            plan.push({ fromId: classId, fromName: cls.name, action: 'graduate', destId: null, students: students, dataMode: dataMode, schedule: cls.schedule });
         }
     }
     return { plan: plan };
 }
 
+function rolloverDataModeLabel(item) {
+    if (item.dataMode === 'carry') return '／内部データ: 時間割だけ引き継ぎ';
+    if (item.dataMode === 'reset') return '／内部データ: 初期化（削除）';
+    return '／内部データ: そのまま残す';
+}
 function rolloverPlanLine(item) {
-    if (item.action === 'new') return `${item.fromName}（${item.students.length}人）→ 新しいクラス「${item.newName}」を作成して進級`;
-    if (item.action === 'existing') return `${item.fromName}（${item.students.length}人）→ 既存のクラス「${item.destName}」へ`;
-    return `${item.fromName}（${item.students.length}人）→ 卒業`;
+    const suffix = rolloverDataModeLabel(item)
+        + (item.dataCounts ? `（${item.dataCounts}）` : '');
+    if (item.action === 'new') return `${item.fromName}（${item.students.length}人）→ 新しいクラス「${item.newName}」を作成して進級${suffix}`;
+    if (item.action === 'existing') return `${item.fromName}（${item.students.length}人）→ 既存のクラス「${item.destName}」へ${suffix}`;
+    return `${item.fromName}（${item.students.length}人）→ 卒業${suffix}`;
+}
+
+// 初期化/引き継ぎ対象のクラス紐付きデータ (出欠・提出物等の記録は対象外)
+const RO_DATA_COLLECTIONS = [
+    ['announcements', 'お知らせ'], ['assignments', '課題'], ['materials', '教材'],
+    ['surveys', 'アンケート'], ['portal_links', 'リンク'], ['quizzes', '小テスト']
+];
+const RO_DATA_LIMIT = 500;
+
+async function rolloverCountClassData(classId) {
+    const parts = [];
+    for (const [col, label] of RO_DATA_COLLECTIONS) {
+        const snap = await db.collection(col).where('classId', '==', classId).limit(RO_DATA_LIMIT + 1).get();
+        if (snap.size) parts.push(`${label} ${snap.size > RO_DATA_LIMIT ? RO_DATA_LIMIT + '件以上' : snap.size + '件'}`);
+    }
+    const ov = await db.collection('classes').doc(classId).collection('scheduleOverrides').limit(RO_DATA_LIMIT + 1).get();
+    if (ov.size) parts.push(`時間割の変更 ${ov.size > RO_DATA_LIMIT ? RO_DATA_LIMIT + '件以上' : ov.size + '件'}`);
+    return parts.length ? parts.join('・') : '対象データなし';
+}
+
+// 内部データ処理。戻り値は監査ログ用の要約文字列。
+async function rolloverProcessClassData(item, progress) {
+    if (item.dataMode === 'keep') return '';
+    if (item.dataMode === 'carry') {
+        // 時間割 (標準 schedule + その日だけ変更) を進級先へコピーする。
+        // お知らせ等は所属変更がルールで禁止のため旧クラスに残す。
+        let copied = 0;
+        if (item.schedule) {
+            await db.collection('classes').doc(item.destId).update({ schedule: item.schedule });
+        }
+        const ov = await db.collection('classes').doc(item.fromId).collection('scheduleOverrides').get();
+        let batch = db.batch(); let n = 0;
+        for (const d of ov.docs) {
+            batch.set(db.collection('classes').doc(item.destId).collection('scheduleOverrides').doc(d.id), d.data());
+            copied++; n++;
+            if (n >= 400) { await batch.commit(); batch = db.batch(); n = 0; }
+        }
+        if (n) await batch.commit();
+        await gbAudit('class_data_carry', 'class', item.fromId, item.fromName,
+            `時間割を「${item.destName || ''}」へ引き継ぎ（変更 ${copied} 件）`,
+            { schoolId: roProfile.schoolId, tenantId: roProfile.tenantId });
+        return `時間割引き継ぎ ${copied} 件`;
+    }
+    // reset: 対象コレクションと時間割を削除する
+    let deleted = 0;
+    for (const [col] of RO_DATA_COLLECTIONS) {
+        for (;;) {
+            const snap = await db.collection(col).where('classId', '==', item.fromId).limit(400).get();
+            if (snap.empty) break;
+            const batch = db.batch();
+            snap.docs.forEach(d => batch.delete(d.ref));
+            await batch.commit();
+            deleted += snap.size;
+            progress.textContent = `「${item.fromName}」の内部データを初期化しています...（${deleted} 件削除）`;
+            if (snap.size < 400) break;
+        }
+    }
+    for (;;) {
+        const ov = await db.collection('classes').doc(item.fromId).collection('scheduleOverrides').limit(400).get();
+        if (ov.empty) break;
+        const batch = db.batch();
+        ov.docs.forEach(d => batch.delete(d.ref));
+        await batch.commit();
+        deleted += ov.size;
+        if (ov.size < 400) break;
+    }
+    await db.collection('classes').doc(item.fromId).update({
+        schedule: firebase.firestore.FieldValue.delete()
+    }).catch(() => {});
+    await gbAudit('class_data_reset', 'class', item.fromId, item.fromName,
+        `年度更新で内部データを初期化（${deleted} 件削除。出欠・提出物の記録は対象外）`,
+        { schoolId: roProfile.schoolId, tenantId: roProfile.tenantId });
+    return `初期化 ${deleted} 件削除`;
 }
 
 async function rolloverPreview() {
@@ -281,6 +390,13 @@ async function rolloverPreview() {
     if (built.error) { await showDialog(built.error); return; }
     if (!built.plan.length) { await showDialog('進級先が指定されているクラスがありません。「変更しない」以外の指定をしてください。'); return; }
     roPlan = built.plan;
+    // 初期化/引き継ぎ対象の件数を数えてプレビューに出す (誤削除防止)
+    for (const item of roPlan) {
+        if (item.dataMode !== 'keep') {
+            try { item.dataCounts = await rolloverCountClassData(item.fromId); }
+            catch (e) { console.error(e); item.dataCounts = '件数確認に失敗'; }
+        }
+    }
     const wrap = document.getElementById('ro-preview');
     wrap.innerHTML = '';
     let total = 0;
@@ -306,7 +422,7 @@ async function rolloverExecute() {
     if (isNaN(fiscalYear) || fiscalYear < 2000 || fiscalYear > 2100) { await showDialog('対象年度を正しく入力してください'); return; }
     const total = roPlan.reduce((n, item) => n + item.students.length, 0);
     const lines = roPlan.map(rolloverPlanLine).join('\n');
-    if (!await showConfirm(`年度更新を実行します。\n\n${lines}\n\n対象の生徒: 合計 ${total} 人\n対象年度: ${fiscalYear}年度\n\n進級した生徒には、次回ログイン時に所属（クラス・部活）の確認画面が表示されます。\n卒業した生徒のアカウントとデータは、4月11日以降に自動で完全削除されます。\n\nこの操作は取り消しが難しいです。実行しますか？`)) return;
+    if (!await showConfirm(`年度更新を実行します。\n\n${lines}\n\n対象の生徒: 合計 ${total} 人\n対象年度: ${fiscalYear}年度\n\n進級した生徒には、次回ログイン時に所属（クラス・部活）の確認画面が表示されます。\n卒業した生徒のアカウントとデータは、4月11日以降に自動で完全削除されます。\n内部データを「初期化する」としたクラスは、時間割・お知らせ・課題・教材・アンケート・リンク・小テストが削除され、元に戻せません（出欠・提出物の記録は残ります）。\n\nこの操作は取り消しが難しいです。実行しますか？`)) return;
 
     const execBtn = document.getElementById('ro-execute-btn');
     const progress = document.getElementById('ro-progress');
@@ -352,10 +468,24 @@ async function rolloverExecute() {
         }
         await flush();
 
+        // 2.5 クラス内部データの引き継ぎ/初期化
+        const dataSummaries = [];
+        for (const item of roPlan) {
+            if (item.dataMode === 'keep') continue;
+            progress.textContent = `「${item.fromName}」の内部データを処理しています...`;
+            try {
+                const summary = await rolloverProcessClassData(item, progress);
+                if (summary) dataSummaries.push(`${item.fromName}: ${summary}`);
+            } catch (e) {
+                console.error(e);
+                dataSummaries.push(`${item.fromName}: 内部データ処理に失敗 (${e && e.message ? e.message : e})`);
+            }
+        }
+
         // 3. 監査ログに残す
         const detail = roPlan.map(i => `${i.fromName}→${i.action === 'graduate' ? '卒業' : (i.destName || '')} (${i.students.length}人)`).join('、');
         await gbAudit('year_rollover', 'school', roProfile.schoolId, roSchoolName,
-            `${fiscalYear}年度: ${detail} / 更新 ${updated} 人` + (failed ? ` / 失敗 ${failed} 人` : ''),
+            `${fiscalYear}年度: ${detail} / 更新 ${updated} 人` + (failed ? ` / 失敗 ${failed} 人` : '') + (dataSummaries.length ? ` / ${dataSummaries.join('、')}` : ''),
             { schoolId: roProfile.schoolId, tenantId: roProfile.tenantId });
 
         if (failed) {

@@ -106,15 +106,18 @@
                 <a href="#" onclick="toggleResetForm(event)" class="text-sm text-blue-700 hover:underline">パスワードをお忘れですか</a>
             </div>
 
-            <div class="text-center text-sm text-gray-600 pt-2">
-                招待を受けた方は
-                <a href="#" onclick="toggleAuthMode(event, true)" class="text-blue-700 hover:underline font-bold">新規登録はこちら</a>
+            <div class="bg-blue-50 border border-blue-200 rounded p-3 text-sm text-gray-700 space-y-1">
+                <p class="font-bold text-blue-800">初めての方（招待を受けた方）へ</p>
+                <p>招待されたメールアドレスのGoogleアカウント／Microsoftアカウントをお持ちの方は、上の「Googleでログイン」／「Microsoftでログイン」を押すだけで、登録が自動で完了してそのまま使えます。新規登録フォームの入力は不要です。</p>
+                <p>メールアドレスとパスワードで登録する方は
+                <a href="#" onclick="toggleAuthMode(event, true)" class="text-blue-700 hover:underline font-bold">新規登録はこちら</a></p>
             </div>
         </form>
 
         <!-- ===== 新規登録（招待必須） ===== -->
         <form id="register-section" class="space-y-4 hidden" novalidate onsubmit="event.preventDefault(); handleRegister();">
             <p class="text-sm text-gray-600">招待されたメールアドレスでのみ登録できます。登録後は確認メールのリンクを開いてからログインしてください。<a href="qa.html" class="text-blue-700 hover:underline">詳しくはQ&amp;Aへ</a></p>
+            <p class="bg-blue-50 border border-blue-200 rounded p-3 text-sm text-gray-700">招待されたメールアドレスのGoogleアカウント／Microsoftアカウントをお持ちの方は、このフォームは不要です。ログイン画面に戻って「Googleでログイン」／「Microsoftでログイン」を押すと、登録が自動で完了します。</p>
             <div>
                 <label for="reg-name" class="block text-gray-700 text-sm font-bold mb-2">名前 <span class="text-red-500">*</span></label>
                 <input type="text" maxlength="100" id="reg-name" required placeholder="例: 山田 太郎" autocomplete="name" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
