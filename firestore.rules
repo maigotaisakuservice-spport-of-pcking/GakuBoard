@@ -1,8 +1,8 @@
 rules_version = '2';
 service cloud.firestore {
 match /databases/{database}/documents {
-// GakuBoard 修正版 Firestore ルール v3.41（要デプロイ）
-// v3.41 (2026-12-27, ログイン方式表示): users.authProviders (password/
+// GakuBoard 修正版 Firestore ルール v3.42（要デプロイ）
+// v3.42 (2026-12-27, ログイン方式表示): users.authProviders (password/
 // google.com/microsoft.com の一覧) は本人のログイン時記録のみ許可。
 // 本人以外 (super_admin 含む管理者) は作成時にも更新時にも設定・改変不可。
 // 本人の値も既知の3方式・最大5件に限定する。
@@ -1622,7 +1622,7 @@ return (role == 'super_admin' || cbtAlive(me))
 && d.keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action',
 'targetType', 'targetId', 'targetName', 'detail', 'schoolId',
 'tenantId', 'createdAt'])
-&& d.action in ['affiliation_confirm', 'ai_settings_change', 'alert_handler_assign', 'alert_handling_change', 'alert_note_update', 'announcement_send', 'attendance_calendar_change', 'cbt_attempt_void', 'cbt_exam_close', 'cbt_exam_delete', 'cbt_exam_duplicate', 'cbt_exam_migrate', 'cbt_exam_publish', 'cbt_regrade', 'cbt_results_publish', 'cbt_settings_change', 'class_create', 'class_delete', 'class_rename', 'class_settings_change', 'club_create', 'club_member_add', 'club_member_remove', 'csv_user_activate', 'csv_user_delete', 'csv_user_suspend', 'daily_record_setting_change', 'data_export', 'emergency_announcement_delete', 'emergency_announcement_send', 'gakutalk_setting_change', 'incident_delete', 'invite_create', 'invite_delete', 'lockout_direct', 'lockout_judge', 'password_reset', 'password_set_by_admin', 'portal_link_create', 'portal_link_delete', 'quiz_duplicate', 'quiz_duplicate_to_cbt', 'school_create', 'school_delete', 'school_rename', 'student_dm_setting_change', 'support_ticket_create', 'support_ticket_delete', 'support_ticket_status_change', 'survey_create', 'teacher_class_add', 'tenant_key_issue', 'tenant_create', 'tenant_delete', 'tenant_rename', 'timetable_override_range_save', 'timetable_override_revert', 'timetable_override_save', 'user_activate', 'user_class_change', 'user_create', 'user_delete', 'user_suspend', 'year_rollover']
+&& d.action in ['affiliation_confirm', 'ai_settings_change', 'alert_handler_assign', 'alert_handling_change', 'alert_note_update', 'announcement_send', 'attendance_calendar_change', 'cbt_attempt_void', 'cbt_exam_close', 'cbt_exam_delete', 'cbt_exam_duplicate', 'cbt_exam_migrate', 'cbt_exam_publish', 'cbt_regrade', 'cbt_results_publish', 'cbt_settings_change', 'class_create', 'class_delete', 'class_rename', 'class_settings_change', 'club_create', 'club_member_add', 'club_member_remove', 'csv_user_activate', 'csv_user_delete', 'csv_user_suspend', 'daily_record_setting_change', 'data_export', 'emergency_announcement_delete', 'emergency_announcement_send', 'gakutalk_setting_change', 'incident_delete', 'invite_create', 'invite_delete', 'lockout_direct', 'lockout_judge', 'password_reset', 'password_set_by_admin', 'portal_link_create', 'portal_link_delete', 'quiz_duplicate', 'quiz_duplicate_to_cbt', 'school_create', 'school_delete', 'school_rename', 'student_dm_setting_change', 'support_ticket_create', 'support_ticket_delete', 'support_ticket_status_change', 'survey_create', 'teacher_class_add', 'tenant_key_issue', 'tenant_create', 'tenant_delete', 'tenant_rename', 'timetable_override_range_save', 'timetable_override_revert', 'timetable_override_save', 'user_activate', 'user_class_change', 'user_create', 'user_delete', 'user_suspend', 'year_rollover', 'transfer_code_issue', 'transfer_import', 'transfer_source_delete']
 && d.targetType is string
 && d.targetType.matches('^[a-z][a-z0-9_]{1,60}$')
 && cbtAuditStr(d, 'targetId', 200) && cbtAuditStr(d, 'targetName', 200)
@@ -3121,5 +3121,19 @@ allow update: if isSuperAdmin()
 && changedOnly(['state', 'history', 'updatedAt'])
 && newData().state in ['applied', 'locked', 'encrypting', 'encrypted', 'restoring', 'unlocked', 'rejected', 'failed'];
 }
+match /transferPackages/{packageId} {
+allow get: if !isBlocked() && (hasRole('school_admin') || hasRole('tenant_admin') || isSuperAdmin());
+allow list: if !isBlocked() && ((hasRole('tenant_admin') && myFieldEq(docData(), 'sourceTenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'sourceSchoolId') && myFieldEq(docData(), 'sourceTenantId')) || isSuperAdmin());
+allow create: if !isBlocked() && newKeysOnly(['sourceTenantId', 'sourceSchoolId', 'sourceUid', 'status', 'schoolYear', 'attendanceCount', 'dailyCount', 'salt', 'iv', 'ciphertext', 'createdBy', 'createdAt', 'expiresAt']) && newData().status == 'issued' && newData().createdBy == myUid() && newData().ciphertext is string && newData().ciphertext.size() <= 900000 && newData().expiresAt is timestamp && newData().expiresAt <= request.time + duration.value(15, 'd') && ((hasRole('tenant_admin') && myFieldEq(newData(), 'sourceTenantId')) || (hasRole('school_admin') && myFieldEq(newData(), 'sourceSchoolId') && myFieldEq(newData(), 'sourceTenantId')));
+allow update: if !isBlocked() && fieldUnchanged('ciphertext') && fieldUnchanged('salt') && fieldUnchanged('iv') && fieldUnchanged('sourceUid') && fieldUnchanged('sourceTenantId') && ((docData().status == 'issued' && newData().status == 'consumed' && changedOnly(['status', 'destTenantId', 'destSchoolId', 'consumedBy', 'consumedAt']) && newData().consumedBy == myUid() && newData().destTenantId != docData().sourceTenantId && ((hasRole('tenant_admin') && myFieldEq(newData(), 'destTenantId')) || (hasRole('school_admin') && myFieldEq(newData(), 'destSchoolId') && myFieldEq(newData(), 'destTenantId')))) || (docData().status == 'consumed' && newData().status == 'completed' && changedOnly(['status', 'completedAt']) && ((hasRole('tenant_admin') && myFieldEq(docData(), 'sourceTenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'sourceSchoolId')))));
+allow delete: if isSuperAdmin() || (!isBlocked() && ((hasRole('tenant_admin') && myFieldEq(docData(), 'sourceTenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'sourceSchoolId'))));
+}
+match /transferImports/{importUid} {
+allow get: if !isBlocked() && (myUid() == importUid || (hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'schoolId')) || isSuperAdmin());
+allow list: if false;
+allow create, update: if !isBlocked() && newKeysOnly(['tenantId', 'schoolId', 'classId', 'payload', 'createdBy', 'createdAt']) && newData().createdBy == myUid() && newData().payload is string && newData().payload.size() <= 900000 && ((hasRole('tenant_admin') && myFieldEq(newData(), 'tenantId') && (newData().get('schoolId', null) == null || schoolTenantMatches(newData().schoolId, newData().tenantId))) || (hasRole('school_admin') && myFieldEq(newData(), 'schoolId') && myFieldEq(newData(), 'tenantId')));
+allow delete: if !isBlocked() && (myUid() == importUid || (hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'schoolId')) || isSuperAdmin());
+}
+
 }
 }

@@ -18,6 +18,9 @@ const AUDIT_LIMIT = 500;      // 1回の表示件数の上限
 
 const AUDIT_ACTION_LABELS = {
     user_delete: 'ユーザー完全削除',
+    transfer_code_issue: '転校移行コードの発行',
+    transfer_import: '転校移行の受け入れ',
+    transfer_source_delete: '転校移行に伴う移行元削除',
     user_suspend: '利用停止',
     user_activate: '利用停止の解除',
     user_class_change: 'ユーザーのクラス変更',

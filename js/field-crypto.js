@@ -85,6 +85,8 @@
         scheduleOverrides: ['title', 'note', 'description', 'subjectName', 'periods'],
         // 出欠カレンダー (schools/{schoolId}/calendarDays)。祝日・行事名を暗号化する
         calendarDays: ['title'],
+        // 転校移行の引継ぎ予約 (移行先テナント鍵で暗号化)
+        transferImports: ['payload'],
         timetable: ['subjectName', 'note', 'teacherName']
     };
 

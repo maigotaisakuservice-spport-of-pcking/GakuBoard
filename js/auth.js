@@ -594,6 +594,69 @@ function checkProfileAccess(profile) {
     return null;
 }
 
+
+// 転校移行の引継ぎ予約 (transferImports/{uid}) を取り込む。
+// 移行先管理者が登録した予約を、移行先プロフィール作成後の初回ログインで
+// 本人が取り込む。出欠・健康観察は本人の書き込みとして登録する。
+async function applyTransferImport(user, userData) {
+    try {
+        if (!userData || userData.role !== 'student') return;
+        var ref = db.collection('transferImports').doc(user.uid);
+        var doc = await ref.get();
+        if (!doc.exists) return;
+        var imp = doc.data() || {};
+        if (imp.tenantId !== userData.tenantId) return;
+        var payload = JSON.parse(imp.payload || '{}');
+        var update = {};
+        if (payload.name) { update.name = payload.name; update.displayName = payload.name; }
+        if (payload.kana) update.kana = payload.kana;
+        if (Object.keys(update).length) {
+            await db.collection('users').doc(user.uid).update(update);
+            Object.assign(userData, update);
+        }
+        var classId = userData.classId || imp.classId || null;
+        var existing = await db.collection('attendance')
+            .where('studentId', '==', user.uid)
+            .where('tenantId', '==', userData.tenantId).get();
+        var seen = {};
+        existing.forEach(function (d) {
+            var a = d.data() || {};
+            seen[a.date + '|' + (a.type || a.status || '')] = true;
+        });
+        for (var i = 0; i < (payload.attendance || []).length; i++) {
+            var a = payload.attendance[i];
+            if (seen[a.date + '|' + a.type]) continue;
+            await db.collection('attendance').add({
+                studentId: user.uid,
+                studentName: userData.name || payload.name || '',
+                classId: classId,
+                schoolId: userData.schoolId,
+                tenantId: userData.tenantId,
+                date: a.date, type: a.type,
+                reason: a.reason || '転校前の引継ぎ',
+                suspendUntil: a.suspendUntil || null,
+                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+        }
+        for (var j = 0; j < (payload.daily || []).length; j++) {
+            var r = payload.daily[j];
+            await db.collection('daily_records').add({
+                studentId: user.uid,
+                studentName: userData.name || payload.name || '',
+                classId: classId,
+                schoolId: userData.schoolId,
+                tenantId: userData.tenantId,
+                mood: r.mood, temperature: r.temperature,
+                comment: r.comment || '',
+                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+        }
+        await ref.delete();
+    } catch (e) {
+        console.warn('Transfer import failed (will retry next login):', e);
+    }
+}
+
 // 招待文書（whitelist/{email}）を取得する。無ければ null。
 async function fetchInvite(email) {
     if (!email) return null;
@@ -1173,6 +1236,9 @@ async function redirectBasedOnRole(deleteUninvited) {
                 }
             }
         }
+
+        // 転校移行の引継ぎ予約があれば取り込む
+        await applyTransferImport(user, userData);
 
         // ログイン方式をプロフィールに記録する (既存ユーザーはここで付く)
         await syncAuthProviders(user, userData);

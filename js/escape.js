@@ -72,7 +72,8 @@
         renameSchool: true, toggleDailyRecord: true, deleteSchoolFull: true,
         sendPasswordResetForUser: true, openSetPasswordForUser: true, deleteUser: true,
         openTeacherClassAdd: true, toggleSchoolUserSuspended: true,
-        loadClubMembers: true, toggleTenantUserSuspended: true
+        loadClubMembers: true, toggleTenantUserSuspended: true,
+        openTransferIssue: true
     };
     if (typeof document !== 'undefined' && !window.__gbActionDelegationInstalled) {
         window.__gbActionDelegationInstalled = true;
