@@ -606,6 +606,13 @@ async function applyTransferImport(user, userData) {
         if (!doc.exists) return;
         var imp = doc.data() || {};
         if (imp.tenantId !== userData.tenantId) return;
+        if (imp.importedAt) {
+            // 取込済み。移行元削除が終わっていれば予約を消す
+            if (!imp.sourceDeleteState || imp.sourceDeleteState === 'done') {
+                await ref.delete();
+            }
+            return;
+        }
         var payload = JSON.parse(imp.payload || '{}');
         var update = {};
         if (payload.name) { update.name = payload.name; update.displayName = payload.name; }
@@ -651,10 +658,146 @@ async function applyTransferImport(user, userData) {
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
             });
         }
-        await ref.delete();
+        // 取込完了を先に記録する (健康観察の二重取込防止)。
+        // 移行元削除が未完了なら予約は残し、次回ログインで削除を再試行する。
+        if (!imp.sourceDeleteState || imp.sourceDeleteState === 'done') {
+            await ref.delete();
+        } else {
+            await ref.update({
+                importedAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+        }
     } catch (e) {
         console.warn('Transfer import failed (will retry next login):', e);
     }
+}
+
+// 転校移行: 移行元データの自動削除 (本人ログイン時)。
+// 移行先で受け入れ済み (transferImports あり) の生徒がログインしたら、
+// 移行元プロフィール・関連データを自動削除し、そのまま移行先
+// プロフィール作成へ進める。管理者の手動確認は不要。
+// 削除失敗時は状態を transferImports に残し、次回ログインで再試行する
+// (引継ぎ取込後も予約を残す)。二重実行はトランザクションの
+// 状態遷移 (pending/failed -> deleting) で防ぐ。
+var _adminUtilsLoadPromise = null;
+function ensureAdminUtils() {
+    if (typeof window.gbCsvDeleteAllUserData === 'function') return Promise.resolve(true);
+    if (!_adminUtilsLoadPromise) {
+        _adminUtilsLoadPromise = new Promise(function (resolve, reject) {
+            var sc = document.createElement('script');
+            sc.src = 'js/admin-utils.js?v=20261227m';
+            sc.onload = resolve;
+            sc.onerror = reject;
+            document.head.appendChild(sc);
+        });
+    }
+    return _adminUtilsLoadPromise.then(function () {
+        return typeof window.gbCsvDeleteAllUserData === 'function';
+    }).catch(function () { return false; });
+}
+
+async function maybeAutoTransferSourceCleanup(user, profile) {
+    // 戻り値: null=対象外 / {profileGone:true}=移行元プロフィール削除済み
+    var ref = db.collection('transferImports').doc(user.uid);
+    var doc = await ref.get();
+    if (!doc.exists) return null;
+    var imp = doc.data() || {};
+    if (!imp.tenantId) return null;
+    var isSourceProfile = profile && profile.tenantId && profile.tenantId !== imp.tenantId;
+    var state = imp.sourceDeleteState || 'pending';
+    if (state === 'done') return null;
+    if (!isSourceProfile && state === 'pending' && !imp.importedAt) {
+        // 移行先プロフィール作成前なのに移行元プロフィールが無い
+        // (旧方式で管理者が削除済み等)。削除は完了扱いにして進める。
+        try {
+            await ref.update({ sourceDeleteState: 'done',
+                sourceDeletedAt: firebase.firestore.FieldValue.serverTimestamp() });
+        } catch (e) { /* 次回再判定 */ }
+        return null;
+    }
+    // 二重実行防止: 状態を deleting に遷移できた実行だけが削除する。
+    // deleting のまま10分以上経過していたら中断とみなして再取得する。
+    var claimed = false;
+    try {
+        claimed = await db.runTransaction(async function (tx) {
+            var snap = await tx.get(ref);
+            if (!snap.exists) return false;
+            var cur = snap.data() || {};
+            var curState = cur.sourceDeleteState || 'pending';
+            if (curState === 'done') return false;
+            if (curState === 'deleting' && cur.sourceDeleteStartedAt
+                && cur.sourceDeleteStartedAt.toDate
+                && Date.now() - cur.sourceDeleteStartedAt.toDate().getTime() < 10 * 60 * 1000) {
+                return false;
+            }
+            tx.update(ref, {
+                sourceDeleteState: 'deleting',
+                sourceDeleteStartedAt: firebase.firestore.FieldValue.serverTimestamp(),
+                sourceDeleteAttempts: (cur.sourceDeleteAttempts || 0) + 1
+            });
+            return true;
+        });
+    } catch (e) {
+        console.warn('Transfer cleanup claim failed:', e);
+        return null;
+    }
+    if (!claimed) return null; // 別タブ実行中など。次回ログインで再判定
+    var sourceTenantId = isSourceProfile ? profile.tenantId : (imp.sourceTenantId || null);
+    var sourceSchoolId = isSourceProfile ? (profile.schoolId || null) : (imp.sourceSchoolId || null);
+    var failed = [];
+    try {
+        if (await ensureAdminUtils()) {
+            var res = await window.gbCsvDeleteAllUserData(db, user.uid, {
+                schoolId: sourceSchoolId,
+                tenantId: sourceTenantId,
+                targetSchoolId: sourceSchoolId,
+                executorRole: 'student_self'
+            });
+            failed = (res && res.failed) || [];
+        } else {
+            failed = [{ label: '削除モジュール読込' }];
+        }
+    } catch (e) {
+        failed = [{ label: '削除実行', error: e }];
+    }
+    // 監査ログ (移行元プロフィールがある間だけ書ける。失敗しても止めない)
+    if (isSourceProfile && typeof window.gbAudit === 'function') {
+        try {
+            await window.gbAudit('transfer_source_delete', 'user', user.uid,
+                profile.name || profile.displayName || '',
+                '転校移行に伴い本人ログイン時に移行元データを自動削除' +
+                (failed.length ? '（一部失敗: ' + failed.map(function (f) { return f.label; }).join('、') + '）' : ''),
+                { tenantId: sourceTenantId, schoolId: sourceSchoolId });
+        } catch (e) { /* 監査失敗で移行を止めない */ }
+    }
+    var profileGone = !isSourceProfile;
+    if (isSourceProfile) {
+        try {
+            await db.collection('users').doc(user.uid).delete();
+            profileGone = true;
+        } catch (e) {
+            failed.push({ label: '移行元プロフィール', error: e });
+        }
+    }
+    try {
+        await ref.update(failed.length ? {
+            sourceDeleteState: 'failed',
+            sourceDeleteFailedLabels: failed.map(function (f) { return f.label; }).slice(0, 20)
+        } : {
+            sourceDeleteState: 'done',
+            sourceDeletedAt: firebase.firestore.FieldValue.serverTimestamp(),
+            sourceDeleteFailedLabels: []
+        });
+    } catch (e) { /* 状態記録失敗時は次回再試行 */ }
+    if (imp.packageId) {
+        try {
+            await db.collection('transferPackages').doc(imp.packageId).update({
+                status: 'completed',
+                completedAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+        } catch (e) { /* パッケージ表示のみ。失敗しても移行は進める */ }
+    }
+    return { profileGone: profileGone, failed: failed };
 }
 
 // 招待文書（whitelist/{email}）を取得する。無ければ null。
@@ -1097,6 +1240,21 @@ async function redirectBasedOnRole(deleteUninvited) {
     try {
         // Fetch user profile from Firestore
         let userDoc = await db.collection('users').doc(user.uid).get();
+
+        // 転校移行: 受け入れ済みなら移行元データを自動削除する。
+        // 移行元プロフィールが消えたら、下の招待分岐で移行先
+        // プロフィール作成へそのまま進む。
+        try {
+            var cleanupProfile = userDoc.exists ? userDoc.data() : null;
+            if (!cleanupProfile || cleanupProfile.role === 'student') {
+                var cleanup = await maybeAutoTransferSourceCleanup(user, cleanupProfile);
+                if (cleanup && cleanup.profileGone && userDoc.exists) {
+                    userDoc = await db.collection('users').doc(user.uid).get();
+                }
+            }
+        } catch (e) {
+            console.warn('Transfer source cleanup failed (will retry next login):', e);
+        }
 
         if (!userDoc.exists) {
             // メール+パスワード登録で未確認の間はプロフィール作成を試みない

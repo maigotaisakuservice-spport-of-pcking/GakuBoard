@@ -7,10 +7,10 @@
 // - 移行先管理者がコードを入力して復号し、引継ぎ範囲を選ぶ。
 //   移行先では招待（whitelist）と引継ぎ予約 transferImports/{uid}
 //   （移行先テナント鍵で暗号化）を作成し、パッケージを使用済みにする。
-// - 移行元管理者はパッケージの使用済みを確認して、生徒の全データを
-//   完全削除する（既存の完全削除と同範囲）。
-// - 生徒本人が次回ログインすると招待から移行先プロフィールが作られ、
-//   auth.js の applyTransferImport が引継ぎ予約を取り込む。
+// - 生徒本人が次回ログインすると、auth.js が移行元プロフィール・
+//   関連データを自動削除し（管理者の手動確認は不要）、招待から
+//   移行先プロフィールが作られ、applyTransferImport が引継ぎ予約を
+//   取り込む。削除失敗時は次回ログインで再試行する。
 //   同じ Auth アカウント（同じ uid・メール）のまま移行する。
 // - テナント鍵は移行元・移行先で異なるため、暗号化データは
 //   移行元で復号（ファサード自動）→コード暗号化→移行先で復号→
@@ -223,7 +223,8 @@
                 '（' + PACKAGE_TTL_DAYS + '日間・一回限り）。この画面を閉じるとコードは再表示できません。'));
             ui.body.appendChild(el('p', '',
                 '移行先でコードが使われると、下の「転校（別テナント移行）」パネルに表示されます。' +
-                '確認して移行元のデータを削除するまで、生徒は移行先でログインできません。'));
+                '生徒本人が次回ログインしたときに、移行元のデータは自動で削除され、' +
+                '移行先で使えるようになります（管理者の削除操作は不要です）。'));
         } catch (e) {
             ui.body.innerHTML = '';
             ui.body.appendChild(el('p', 'color:#b91c1c;',
@@ -314,6 +315,11 @@
             schoolId: schoolId,
             classId: classId,
             payload: JSON.stringify(importPayload),
+            packageId: found.packageId,
+            sourceTenantId: found.pkg.sourceTenantId,
+            sourceSchoolId: found.pkg.sourceSchoolId || null,
+            sourceDeleteState: 'pending',
+            sourceDeleteAttempts: 0,
             createdBy: me.user.uid,
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
@@ -431,9 +437,9 @@
                 });
                 ui.body.innerHTML = '';
                 ui.body.appendChild(el('p', '',
-                    '受け入れを登録しました。移行元の学校に、移行元のデータ削除を依頼してください。' +
-                    '削除が終わると、生徒本人が今までのアカウントでログインでき、' +
-                    '選んだデータが自動で取り込まれます。'));
+                    '受け入れを登録しました。生徒本人が今までのアカウントで次回ログインすると、' +
+                    '移行元のデータが自動で削除され、選んだデータが自動で取り込まれます。' +
+                    '移行元への削除依頼は不要です。'));
             } catch (e) {
                 msg.textContent = '受け入れに失敗しました: ' + (e && e.message ? e.message : e);
                 btn.disabled = false;
@@ -441,31 +447,7 @@
         });
     }
 
-    // ---------------------------------------------------------------
-    // 移行元: 使用済み確認と完全削除
-    // ---------------------------------------------------------------
-    async function completeSourceDeletion(pkg) {
-        var me = await myProfile();
-        var uid = pkg.sourceUid;
-        var doc = await db.collection('users').doc(uid).get();
-        var p = doc.exists ? (doc.data() || {}) : {};
-        if (typeof window.gbCsvDeleteAllUserData === 'function') {
-            await window.gbCsvDeleteAllUserData(db, uid, {
-                schoolId: pkg.sourceSchoolId,
-                tenantId: pkg.sourceTenantId,
-                targetSchoolId: pkg.sourceSchoolId,
-                executorRole: me.profile.role
-            });
-        }
-        if (p.email) {
-            try { await db.collection('whitelist').doc(p.email).delete(); } catch (e) { /* 無ければよい */ }
-        }
-        if (doc.exists) await db.collection('users').doc(uid).delete();
-        await audit('transfer_source_delete', uid, p.name || '',
-            '転校移行の完了に伴い移行元の全データを削除',
-            { tenantId: pkg.sourceTenantId, schoolId: pkg.sourceSchoolId });
-    }
-
+    // 移行元: 状態確認のみ (削除は本人ログイン時に自動実行)
     async function renderPanel(panel) {
         var me;
         try { me = await myProfile(); } catch (e) { return; }
@@ -499,32 +481,10 @@
                     var line = el('div',
                         'border:1px solid #e5e7eb;border-radius:.5rem;padding:.6rem;margin:.4rem 0;');
                     var statusText = row.pkg.status === 'consumed'
-                        ? '移行先で受け入れ済み。移行元のデータを削除してください。'
+                        ? '移行先で受け入れ済み。生徒本人の次回ログイン時に移行元データが自動削除されます（操作不要）。'
                         : '移行先の受け入れ待ち（期限: ' +
                             (row.pkg.expiresAt ? row.pkg.expiresAt.toDate().toLocaleDateString('ja-JP') : '-') + '）';
                     line.appendChild(el('p', '', statusText));
-                    if (row.pkg.status === 'consumed') {
-                        var delBtn = primaryBtn('移行元の全データを削除して完了する');
-                        delBtn.style.background = '#dc2626';
-                        delBtn.addEventListener('click', async function () {
-                            if (!window.confirm('移行元の生徒データをすべて削除します。よろしいですか？')) return;
-                            delBtn.disabled = true;
-                            try {
-                                await completeSourceDeletion(row.pkg);
-                                await db.collection('transferPackages').doc(row.id).update({
-                                    status: 'completed',
-                                    completedAt: firebase.firestore.FieldValue.serverTimestamp()
-                                });
-                                line.innerHTML = '';
-                                line.appendChild(el('p', '', '移行が完了しました。'));
-                            } catch (e) {
-                                delBtn.disabled = false;
-                                line.appendChild(el('p', 'color:#b91c1c;',
-                                    '削除に失敗しました: ' + (e && e.message ? e.message : e)));
-                            }
-                        });
-                        line.appendChild(delBtn);
-                    }
                     list.appendChild(line);
                 })(rows[i]);
             }

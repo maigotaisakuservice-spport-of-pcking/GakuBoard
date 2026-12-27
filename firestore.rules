@@ -1,7 +1,12 @@
 rules_version = '2';
 service cloud.firestore {
 match /databases/{database}/documents {
-// GakuBoard 修正版 Firestore ルール v3.42（要デプロイ）
+// GakuBoard 修正版 Firestore ルール v3.43（要デプロイ）
+// v3.43 (2026-12-27, 転校移行の自動削除): 受け入れ済み転校生本人が
+// ログイン時に移行元データを自動削除できるよう、本人の所有文書
+// (studentId/senderId/userId/fromUid/toUid/uid 一致・移行先テナント
+// 以外) と移行元プロフィールの delete、transferImports の状態更新、
+// パッケージ完了更新、監査 transfer_source_delete (本人) を許可。
 // v3.42 (2026-12-27, ログイン方式表示): users.authProviders (password/
 // google.com/microsoft.com の一覧) は本人のログイン時記録のみ許可。
 // 本人以外 (super_admin 含む管理者) は作成時にも更新時にも設定・改変不可。
@@ -41,6 +46,30 @@ return hasUserDoc()
 && (userData().get('locked', false) == true
 || userData().get('suspended', false) == true)
 && userData().get('role', '') != 'super_admin';
+}
+function transferImportExists() {
+return isAuthenticated() && exists(/databases/$(database)/documents/transferImports/$(myUid()));
+}
+function transferImportData() {
+return get(/databases/$(database)/documents/transferImports/$(myUid())).data;
+}
+function transferCleanupOwned() {
+return transferImportExists()
+&& (transferImportData().get('tenantId', null) is string)
+&& (!('tenantId' in docData()) || docData().tenantId != transferImportData().tenantId)
+&& ((('studentId' in docData()) && docData().studentId == myUid())
+|| (('senderId' in docData()) && docData().senderId == myUid())
+|| (('userId' in docData()) && docData().userId == myUid())
+|| (('fromUid' in docData()) && docData().fromUid == myUid())
+|| (('toUid' in docData()) && docData().toUid == myUid())
+|| (('partnerUid' in docData()) && docData().partnerUid == myUid())
+|| (('uid' in docData()) && docData().uid == myUid()));
+}
+function transferCleanupProfile(userId) {
+return myUid() == userId && transferImportExists()
+&& (transferImportData().get('tenantId', null) is string)
+&& ('tenantId' in docData()) && docData().tenantId != transferImportData().tenantId
+&& docData().get('role', null) == 'student';
 }
 function hasValidRole() {
 return hasUserDoc() && ('role' in userData())
@@ -1643,7 +1672,7 @@ return (role == 'super_admin' || cbtAlive(me))
 && cbtMyTenant(me) == d.get('tenantId', null)
 && cbtMySchool(me) == d.get('schoolId', null))
 || (role == 'student'
-&& d.get('action', null) == 'affiliation_confirm'
+&& d.get('action', null) in ['affiliation_confirm', 'transfer_source_delete']
 && d.get('targetType', null) == 'user'
 && d.get('targetId', null) == request.auth.uid
 && cbtMyTenant(me) == d.get('tenantId', null)
@@ -1920,7 +1949,7 @@ allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && 
 && (newData().get('features', {}).get('cbt', false) != true
 || docData().get('features', {}).get('cbt', false) == true
 || cbtContractOn(docData().tenantId))))));
-allow delete: if isSuperAdmin();
+allow delete: if isSuperAdmin() || transferCleanupOwned();
 match /calendarDays/{dateId} {
 allow read: if isSuperAdmin() || (!isBlocked()
 && ((hasRole('teacher') && mySchoolIdMatches(schoolId))
@@ -1937,7 +1966,7 @@ allow create, update: if isSuperAdmin() || (!isBlocked()
 && newData().tenantId == userData().tenantId
 && ('updatedBy' in newData()) && newData().updatedBy == myUid()
 && ('updatedAt' in newData()) && newData().updatedAt == request.time);
-allow delete: if isSuperAdmin() || (!isBlocked() && isSchoolAdminOf(schoolId));
+allow delete: if isSuperAdmin() || (!isBlocked() && isSchoolAdminOf(schoolId)) || transferCleanupOwned();
 }
 }
 match /classes/{classId} {
@@ -1973,7 +2002,7 @@ allow create: if isSuperAdmin() || (!isBlocked() && !('webhookUrl' in newData())
 && ('schoolId' in newData()) && schoolTenantMatches(newData().schoolId, userData().tenantId))
 || (hasRole('school_admin') && newDocSchoolIsMine() && newDocTenantIsMine()
 && schoolTenantMatches(newData().schoolId, userData().tenantId)))));
-allow delete: if isSuperAdmin() || (!isBlocked() && (isSchoolAdminOf(docData().schoolId)));
+allow delete: if isSuperAdmin() || (!isBlocked() && (isSchoolAdminOf(docData().schoolId))) || transferCleanupOwned();
 match /active_boards/{boardId} {
 allow read: if isSuperAdmin() || (!isBlocked() && (classBoardIsMine(classId)
 || (hasRole('tenant_admin') && classTenantIsMine(classId))));
@@ -2000,13 +2029,13 @@ match /class_posts/{postId} {
 allow read: if classBoardReadAllowed(classId);
 allow create: if classPostCreateAllowed(classId);
 allow update: if classPostUpdateAllowed(classId);
-allow delete: if classPostDeleteAllowed(classId);
+allow delete: if classPostDeleteAllowed(classId) || transferCleanupOwned();
 }
 match /posts/{postId} {
 allow read: if classBoardReadAllowed(classId);
 allow create: if classPostCreateAllowed(classId);
 allow update: if classPostUpdateAllowed(classId);
-allow delete: if classPostDeleteAllowed(classId);
+allow delete: if classPostDeleteAllowed(classId) || transferCleanupOwned();
 }
 match /meetings/{meetingId} {
 allow read: if classBoardReadAllowed(classId);
@@ -2016,7 +2045,7 @@ allow create: if isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate()
 allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged()
 && newKeysMax(40)
 && (classSchoolAdminOf(classId) || amTeacherOfClass(classId)));
-allow delete: if isSuperAdmin() || (!isBlocked() && (classSchoolAdminOf(classId) || amTeacherOfClass(classId)));
+allow delete: if isSuperAdmin() || (!isBlocked() && (classSchoolAdminOf(classId) || amTeacherOfClass(classId))) || transferCleanupOwned();
 }
 match /activities/{activityId} {
 allow read: if classBoardReadAllowed(classId);
@@ -2026,7 +2055,7 @@ allow create: if isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate()
 allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged()
 && newKeysMax(40)
 && (classSchoolAdminOf(classId) || amTeacherOfClass(classId)));
-allow delete: if isSuperAdmin() || (!isBlocked() && (classSchoolAdminOf(classId) || amTeacherOfClass(classId)));
+allow delete: if isSuperAdmin() || (!isBlocked() && (classSchoolAdminOf(classId) || amTeacherOfClass(classId))) || transferCleanupOwned();
 }
 match /attendance/{attendId} {
 allow read: if isSuperAdmin() || (!isBlocked() && (docStudentIsSelf()
@@ -2046,7 +2075,7 @@ allow update: if isSuperAdmin() || (!isBlocked() && (docStudentIsSelf()
 && newEncMax('reason', 2000))
 || amTeacherOfClass(classId)
 || (('schoolId' in docData()) && isSchoolAdminOf(docData().schoolId)));
-allow delete: if isSuperAdmin() || (!isBlocked() && (('schoolId' in docData()) && isSchoolAdminOf(docData().schoolId)));
+allow delete: if isSuperAdmin() || (!isBlocked() && (('schoolId' in docData()) && isSchoolAdminOf(docData().schoolId))) || transferCleanupOwned();
 }
 match /scheduleOverrides/{dateId} {
 allow read: if isSuperAdmin() || (!isBlocked() && ((classSchoolIsMine(classId)
@@ -2199,7 +2228,7 @@ allow update: if !isBlocked() && (hasUserDoc() && (
 && docUserInMyClass()
 && changedOnly(['attendanceNumber'])
 && optEncAttendanceNumber(newData()))));
-allow delete: if isSuperAdmin() || (!isBlocked() && ((hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId')
+allow delete: if isSuperAdmin() || transferCleanupProfile(userId) || (!isBlocked() && ((hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId')
 && ('role' in docData()) && docData().role != 'super_admin')
 || (hasRole('school_admin') && myFieldEq(docData(), 'schoolId')
 && myFieldEq(docData(), 'tenantId')
@@ -2295,7 +2324,7 @@ allow create, update: if !isBlocked() && isAuthenticated() && myUid() == uid
 || mySchoolIdMatches(newData().schoolId)
 || ((hasRole('tenant_admin') || isSuperAdmin()) && ('tenantId' in userData())
 && schoolTenantMatches(newData().schoolId, userData().tenantId)));
-allow delete: if isSuperAdmin() || (!isBlocked() && isAuthenticated() && myUid() == uid);
+allow delete: if isSuperAdmin() || (!isBlocked() && isAuthenticated() && myUid() == uid) || transferCleanupOwned();
 }
 match /whitelist/{inviteId} {
 allow get: if isAuthenticated() && emailIsVerified() && ('email' in request.auth.token)
@@ -2389,7 +2418,7 @@ allow update: if !isBlocked() && (hasUserDoc() && (
 && optEncTemperature(newData())
 && (!('status' in newData()) || newData().status in ['unhandled', 'in_progress', 'resolved']))
 ));
-allow delete: if isSuperAdmin() || (!isBlocked() && (docAdminScope()));
+allow delete: if isSuperAdmin() || (!isBlocked() && (docAdminScope())) || transferCleanupOwned();
 }
 match /portal_links/{linkId} {
 allow read: if isSuperAdmin() || (!isBlocked() && ((docTenantIsMine()
@@ -2398,19 +2427,19 @@ allow read: if isSuperAdmin() || (!isBlocked() && ((docTenantIsMine()
 || docClassReadable()));
 allow create: if contentCreateAllowed();
 allow update: if contentUpdateAllowed();
-allow delete: if contentDeleteAllowed();
+allow delete: if contentDeleteAllowed() || transferCleanupOwned();
 }
 match /materials/{materialId} {
 allow read: if docClassReadAllowed();
 allow create: if contentCreateAllowed();
 allow update: if contentUpdateAllowed();
-allow delete: if contentDeleteAllowed();
+allow delete: if contentDeleteAllowed() || transferCleanupOwned();
 }
 match /assignments/{assignmentId} {
 allow read: if docClassReadAllowed();
 allow create: if contentCreateAllowed();
 allow update: if contentUpdateAllowed();
-allow delete: if contentDeleteAllowed();
+allow delete: if contentDeleteAllowed() || transferCleanupOwned();
 match /submissions/{submissionId} {
 allow read: if !isBlocked() && (hasUserDoc() && (
 docStudentIsSelf()
@@ -2457,7 +2486,7 @@ match /surveys/{surveyId} {
 allow read: if docClassReadAllowed();
 allow create: if contentCreateAllowed();
 allow update: if contentUpdateAllowed();
-allow delete: if contentDeleteAllowed();
+allow delete: if contentDeleteAllowed() || transferCleanupOwned();
 match /responses/{responseId} {
 allow read: if !isBlocked() && (hasUserDoc() && (
 docStudentIsSelf()
@@ -2508,7 +2537,7 @@ allow update: if isSuperAdmin() || (!isBlocked() && (((docStaffClassScope() || c
 && (!('publishedAnswers' in newData())
 || ((newData().publishedAnswers is list) && newData().publishedAnswers.size() <= 200)
 || (isEncValue(newData().publishedAnswers) && newData().publishedAnswers.size() <= 200000)))));
-allow delete: if isSuperAdmin() || (!isBlocked() && (((docStaffClassScope() || contentTeacherAllowed()) && creatorOrAdmin())));
+allow delete: if isSuperAdmin() || (!isBlocked() && (((docStaffClassScope() || contentTeacherAllowed()) && creatorOrAdmin()))) || transferCleanupOwned();
 match /key/{keyId} {
 allow read: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quizId)
 && (staffClassScope(quizData(quizId))
@@ -2526,7 +2555,7 @@ allow delete: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quizId)
 && (staffClassScope(quizData(quizId))
 || quizCreatorInScope(quizData(quizId)))
 && (hasRole('school_admin') || !('createdBy' in quizData(quizId))
-|| quizData(quizId).createdBy == myUid()))));
+|| quizData(quizId).createdBy == myUid()))) || (myUid() == studentUid && transferImportExists());
 }
 match /scores/{studentUid} {
 allow read: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quizId)
@@ -2598,14 +2627,14 @@ match /cbtCounters/{counterId} {
 allow read: if counterId == request.auth.uid || isSuperAdmin();
 allow create: if cbtCounterCreate(counterId);
 allow update: if cbtCounterUpdate(counterId);
-allow delete: if isSuperAdmin();
+allow delete: if isSuperAdmin() || transferCleanupOwned();
 }
 match /cbtScopeChunks/{chunkId} {
 allow get: if cbtOwnIdGet(chunkId);
 allow read: if cbtChunkRead();
 allow create: if cbtChunkCreate(chunkId);
 allow update: if false;
-allow delete: if isSuperAdmin();
+allow delete: if isSuperAdmin() || transferCleanupOwned();
 }
 match /cbtExams/{examId} {
 allow get: if cbtOwnIdGet(examId);
@@ -2614,28 +2643,28 @@ allow read: if cbtExamReadStudent();
 allow read: if cbtExamReadStudentLegacy();
 allow create: if cbtExamCreate(examId);
 allow update: if cbtExamUpdate(examId);
-allow delete: if cbtExamDelete();
+allow delete: if cbtExamDelete() || transferCleanupOwned();
 match /content/{contentId} {
 allow read: if contentId == 'questions' && cbtContentRead(examId);
 allow create, update: if contentId == 'questions'
 && cbtContentWrite(examId);
-allow delete: if cbtSubStaff(examId, false);
+allow delete: if cbtSubStaff(examId, false) || transferCleanupOwned();
 }
 match /key/{keyId} {
 allow read: if keyId == 'answerKey' && cbtSubStaff(examId, true);
 allow create, update: if keyId == 'answerKey' && cbtKeyWrite(examId);
-allow delete: if cbtSubStaff(examId, false);
+allow delete: if cbtSubStaff(examId, false) || transferCleanupOwned();
 }
 match /published/{publishedId} {
 allow read: if publishedId == 'answers' && cbtPublishedRead(examId);
 allow create, update: if publishedId == 'answers'
 && cbtPublishedWrite(examId);
-allow delete: if cbtSubStaff(examId, false);
+allow delete: if cbtSubStaff(examId, false) || transferCleanupOwned();
 }
 match /scores/{studentUid} {
 allow read: if cbtScoreRead(examId, studentUid);
 allow create, update: if cbtScoreWrite(examId, studentUid);
-allow delete: if cbtSubStaff(examId, false);
+allow delete: if cbtSubStaff(examId, false) || transferCleanupOwned();
 }
 }
 match /cbtAttempts/{attemptId} {
@@ -2645,14 +2674,14 @@ allow get: if resource == null && request.auth != null
 allow read: if cbtAttemptRead();
 allow create: if cbtAttemptCreate(attemptId);
 allow update: if cbtAttemptUpdate();
-allow delete: if cbtAttemptDelete();
+allow delete: if cbtAttemptDelete() || transferCleanupOwned();
 }
 match /cbtQuestionBank/{questionId} {
 allow get: if cbtOwnIdGet(questionId);
 allow read: if cbtBankRead();
 allow create: if cbtBankCreate(questionId);
 allow update: if cbtBankUpdate();
-allow delete: if cbtBankDelete();
+allow delete: if cbtBankDelete() || transferCleanupOwned();
 }
 match /channels/{channelId} {
 allow read: if isSuperAdmin() || (!isBlocked() && (docClassReadable() || docClassIsMine() || tenantAdminDoc()
@@ -2685,7 +2714,7 @@ allow update: if isSuperAdmin() || (!isBlocked() && (affiliationFieldsUnchanged(
 || ((newData().memberRoles is map) && newData().memberRoles.size() <= 200))
 && creatorOrAdmin()
 && (docAdminScope() || contentTeacherAllowed())));
-allow delete: if contentDeleteAllowed();
+allow delete: if contentDeleteAllowed() || transferCleanupOwned();
 allow update: if !isBlocked() && (hasUserDoc() && docData().get('type', '') == 'dm'
 && (docData().get('memberUids', null) is list)
 && (myUid() in docData().memberUids)
@@ -2773,7 +2802,7 @@ allow update: if !isBlocked() && (hasUserDoc()
 allow delete: if !isBlocked() && (hasUserDoc() && hasRole('tenant_admin') && channelDocExists(channelId)
 && ((myFieldEq(channelData(channelId), 'tenantId'))
 || (('classId' in channelData(channelId)) && classTenantIsMine(channelData(channelId).classId))));
-allow delete: if !isBlocked() && (dmChannelAdminScope(channelId));
+allow delete: if !isBlocked() && (dmChannelAdminScope(channelId)) || transferCleanupOwned();
 }
 match /reads/{readerUid} {
 allow read: if isSuperAdmin() || (!isBlocked() && (myUid() == readerUid
@@ -2798,7 +2827,7 @@ allow create, update: if !isBlocked() && (myUid() == readerUid
 || newData().role in ['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin', 'parent'])
 && (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
 || channelInvitedMember(channelId)));
-allow delete: if isSuperAdmin() || (!isBlocked() && (myUid() == readerUid));
+allow delete: if isSuperAdmin() || (!isBlocked() && (myUid() == readerUid)) || transferCleanupOwned();
 allow delete: if !isBlocked() && (hasUserDoc()
 && (roleIn(['school_admin', 'tenant_admin'])) && channelIsMine(channelId));
 allow delete: if !isBlocked() && (hasUserDoc() && (
@@ -2924,7 +2953,7 @@ allow create: if isSuperAdmin() || (!isBlocked() && (contentAffiliationValid()
 && (!('title' in newData())
 || (newData().title is string && newData().title.size() <= 500 * 4 + 256))));
 allow update: if contentUpdateAllowed();
-allow delete: if contentDeleteAllowed();
+allow delete: if contentDeleteAllowed() || transferCleanupOwned();
 match /confirmations/{uid} {
 allow read: if isSuperAdmin() || (!isBlocked() && (myUid() == uid
 || (announceDocExists(announceId)
@@ -2937,7 +2966,7 @@ allow create, update: if !isBlocked() && (hasValidRole()
 && ('confirmedAt' in newData())
 && (newData().confirmedAt is timestamp)
 && newData().confirmedAt <= request.time);
-allow delete: if isSuperAdmin() || (!isBlocked() && ((announceDocExists(announceId)
+allow delete: if isSuperAdmin() || (myUid() == uid && transferImportExists()) || (!isBlocked() && ((announceDocExists(announceId)
 && staffClassScope(announceData(announceId)))
 || (hasRole('tenant_admin') && announceTenantIsMine(announceId))));
 }
@@ -2993,7 +3022,7 @@ allow update: if !isBlocked() && hasRole('student')
 || docData().get('presenterUid', null) == myUid()))
 || (newData().get('isPresenting', false) == false
 && docData().get('presenterUid', null) == myUid()));
-allow delete: if isSuperAdmin() || (!isBlocked() && (docAdminScope() || contentTeacherAllowed()));
+allow delete: if isSuperAdmin() || (!isBlocked() && (docAdminScope() || contentTeacherAllowed())) || transferCleanupOwned();
 }
 match /attendance/{attendId} {
 allow read: if !isBlocked() && (isAuthenticated() && hasValidRole() && (
@@ -3051,7 +3080,7 @@ docStudentIsSelf()
 ));
 allow create: if isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate() && ((hasRole('tenant_admin') && newDocTenantIsMine()) || (hasRole('school_admin') && newDocSchoolIsMine())));
 allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && (docAdminScope()));
-allow delete: if isSuperAdmin() || (!isBlocked() && (docAdminScope()));
+allow delete: if isSuperAdmin() || (!isBlocked() && (docAdminScope())) || transferCleanupOwned();
 }
 match /mexcbt_assignments/{assignmentId} {
 allow read: if docClassReadAllowed();
@@ -3063,7 +3092,7 @@ allow create: if isSuperAdmin() || (!isBlocked() && (affiliationValidNoCreator()
 && (!('description' in newData())
 || (newData().description is string && newData().description.size() <= 10000 * 4 + 256))));
 allow update: if contentUpdateAllowed();
-allow delete: if contentDeleteAllowed();
+allow delete: if contentDeleteAllowed() || transferCleanupOwned();
 }
 match /auditCounters/{counterId} {
 allow read: if counterId == request.auth.uid || isSuperAdmin();
@@ -3076,7 +3105,7 @@ allow get: if cbtOwnIdGet(logId);
 allow read: if isSuperAdmin() || (!isBlocked() && (docAdminScope()));
 allow create: if auditCreate(logId);
 allow update: if false;
-allow delete: if isSuperAdmin();
+allow delete: if isSuperAdmin() || transferCleanupOwned();
 }
 match /parentMessages/{messageId} {
 allow read: if isSuperAdmin() || (!isBlocked() && (hasUserDoc() && (
@@ -3110,7 +3139,7 @@ allow create: if !isBlocked() && (hasUserDoc()
 allow update: if isSuperAdmin()
 && changedOnly(['status'])
 && newData().status in ['open', 'closed'];
-allow delete: if isSuperAdmin() || (!isBlocked() && ((isAuthenticated() && ('uid' in docData()) && docData().uid == myUid())));
+allow delete: if isSuperAdmin() || (!isBlocked() && ((isAuthenticated() && ('uid' in docData()) && docData().uid == myUid()))) || transferCleanupOwned();
 }
 match /incidents/{incidentId} {
 allow read: if isSuperAdmin();
@@ -3125,14 +3154,14 @@ match /transferPackages/{packageId} {
 allow get: if !isBlocked() && (hasRole('school_admin') || hasRole('tenant_admin') || isSuperAdmin());
 allow list: if !isBlocked() && ((hasRole('tenant_admin') && myFieldEq(docData(), 'sourceTenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'sourceSchoolId') && myFieldEq(docData(), 'sourceTenantId')) || isSuperAdmin());
 allow create: if !isBlocked() && newKeysOnly(['sourceTenantId', 'sourceSchoolId', 'sourceUid', 'status', 'schoolYear', 'attendanceCount', 'dailyCount', 'salt', 'iv', 'ciphertext', 'createdBy', 'createdAt', 'expiresAt']) && newData().status == 'issued' && newData().createdBy == myUid() && newData().ciphertext is string && newData().ciphertext.size() <= 900000 && newData().expiresAt is timestamp && newData().expiresAt <= request.time + duration.value(15, 'd') && ((hasRole('tenant_admin') && myFieldEq(newData(), 'sourceTenantId')) || (hasRole('school_admin') && myFieldEq(newData(), 'sourceSchoolId') && myFieldEq(newData(), 'sourceTenantId')));
-allow update: if !isBlocked() && fieldUnchanged('ciphertext') && fieldUnchanged('salt') && fieldUnchanged('iv') && fieldUnchanged('sourceUid') && fieldUnchanged('sourceTenantId') && ((docData().status == 'issued' && newData().status == 'consumed' && changedOnly(['status', 'destTenantId', 'destSchoolId', 'consumedBy', 'consumedAt']) && newData().consumedBy == myUid() && newData().destTenantId != docData().sourceTenantId && ((hasRole('tenant_admin') && myFieldEq(newData(), 'destTenantId')) || (hasRole('school_admin') && myFieldEq(newData(), 'destSchoolId') && myFieldEq(newData(), 'destTenantId')))) || (docData().status == 'consumed' && newData().status == 'completed' && changedOnly(['status', 'completedAt']) && ((hasRole('tenant_admin') && myFieldEq(docData(), 'sourceTenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'sourceSchoolId')))));
-allow delete: if isSuperAdmin() || (!isBlocked() && ((hasRole('tenant_admin') && myFieldEq(docData(), 'sourceTenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'sourceSchoolId'))));
+allow update: if !isBlocked() && fieldUnchanged('ciphertext') && fieldUnchanged('salt') && fieldUnchanged('iv') && fieldUnchanged('sourceUid') && fieldUnchanged('sourceTenantId') && ((docData().status == 'issued' && newData().status == 'consumed' && changedOnly(['status', 'destTenantId', 'destSchoolId', 'consumedBy', 'consumedAt']) && newData().consumedBy == myUid() && newData().destTenantId != docData().sourceTenantId && ((hasRole('tenant_admin') && myFieldEq(newData(), 'destTenantId')) || (hasRole('school_admin') && myFieldEq(newData(), 'destSchoolId') && myFieldEq(newData(), 'destTenantId')))) || (docData().status == 'consumed' && newData().status == 'completed' && changedOnly(['status', 'completedAt']) && (docData().sourceUid == myUid() || (hasRole('tenant_admin') && myFieldEq(docData(), 'sourceTenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'sourceSchoolId')))));
+allow delete: if isSuperAdmin() || (!isBlocked() && ((hasRole('tenant_admin') && myFieldEq(docData(), 'sourceTenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'sourceSchoolId')))) || transferCleanupOwned();
 }
 match /transferImports/{importUid} {
 allow get: if !isBlocked() && (myUid() == importUid || (hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'schoolId')) || isSuperAdmin());
 allow list: if false;
-allow create, update: if !isBlocked() && newKeysOnly(['tenantId', 'schoolId', 'classId', 'payload', 'createdBy', 'createdAt']) && newData().createdBy == myUid() && newData().payload is string && newData().payload.size() <= 900000 && ((hasRole('tenant_admin') && myFieldEq(newData(), 'tenantId') && (newData().get('schoolId', null) == null || schoolTenantMatches(newData().schoolId, newData().tenantId))) || (hasRole('school_admin') && myFieldEq(newData(), 'schoolId') && myFieldEq(newData(), 'tenantId')));
-allow delete: if !isBlocked() && (myUid() == importUid || (hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'schoolId')) || isSuperAdmin());
+allow create, update: if !isBlocked() && newKeysOnly(['tenantId', 'schoolId', 'classId', 'payload', 'packageId', 'sourceTenantId', 'sourceSchoolId', 'sourceDeleteState', 'sourceDeleteAttempts', 'createdBy', 'createdAt']) && newData().createdBy == myUid() && newData().payload is string && newData().payload.size() <= 900000 && ((hasRole('tenant_admin') && myFieldEq(newData(), 'tenantId') && (newData().get('schoolId', null) == null || schoolTenantMatches(newData().schoolId, newData().tenantId))) || (hasRole('school_admin') && myFieldEq(newData(), 'schoolId') && myFieldEq(newData(), 'tenantId')));
+allow delete: if !isBlocked() && (myUid() == importUid || (hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'schoolId')) || isSuperAdmin()) || transferCleanupOwned();
 }
 
 }
