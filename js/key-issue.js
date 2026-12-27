@@ -284,9 +284,22 @@
                         .indexOf(profile.role) === -1) return;
                     if (!window.FieldCrypto) return;
                     var panel = buildPanel();
-                    var main = document.querySelector('main') || document.body;
-                    if (main.firstChild) main.insertBefore(panel.details, main.firstChild);
-                    else main.appendChild(panel.details);
+                    var main = document.querySelector('main');
+                    if (main) {
+                        if (main.firstChild) main.insertBefore(panel.details, main.firstChild);
+                        else main.appendChild(panel.details);
+                    } else {
+                        // <main>が無い画面ではヘッダー(nav)の後ろに入れる (上にずれ防止)
+                        var nav = document.querySelector('nav.gb-header, nav');
+                        var bar = document.getElementById('gb-target-bar');
+                        var anchor = bar || nav;
+                        panel.details.style.margin = '1rem';
+                        if (anchor && anchor.parentNode) {
+                            anchor.parentNode.insertBefore(panel.details, anchor.nextSibling);
+                        } else {
+                            document.body.appendChild(panel.details);
+                        }
+                    }
                     await waitForMfaToken(user);
                     if (profile.role === 'super_admin') await superFlow(panel, user);
                     else await tenantFlow(panel, user, profile);
