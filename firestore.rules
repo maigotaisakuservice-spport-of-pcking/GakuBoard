@@ -2,7 +2,6 @@ rules_version = '2';
 service cloud.firestore {
 match /databases/{database}/documents {
 
-// ============================================================
 // GakuBoard 修正版 Firestore ルール v3.40（要デプロイ）
 // v3.40 (2026-12-27, 年度更新の期間制限+所属確認): (1) users update で
 // graduated を false/欠落→true に変えるのは毎年3/20〜4/10 (JST) のみ
@@ -798,7 +797,6 @@ match /databases/{database}/documents {
 //     先頭のいずれかが一致) に置き換え。participants の read は親会議文書の
 //     存在も必須にした (親が無い会議の参加者名簿は読めない。fail-closed)。
 // いずれも許可範囲は「自分の所属の範囲内」に限定したままで、広げていない。
-// ============================================================
 
 // --- Helper Functions ---
 
@@ -1294,7 +1292,6 @@ function amTeacherOfClass(classId) {
 // (トップレベル classId / affiliations 全要素) の厳密一致のみ。
 return hasRole('teacher') && amMemberOfClass(classId);
 }
-
 
 // ===== v3.18 追加ヘルパー =====
 
@@ -2841,7 +2838,6 @@ return (role == 'super_admin' || cbtAlive(me))
 && cbtMySchool(me) == d.get('schoolId', null)));
 }
 
-
 // ===== サイズ圧縮用ヘルパー (v3.28: コンパイル後サイズ上限対応) =====
 // いずれも従来のインライン式と判定が同一。繰り返し式の共通化のみで、
 // 許可範囲・上限・型・所属・不変チェックは変更していない。
@@ -2947,7 +2943,6 @@ return isSuperAdmin() || (!isBlocked() && ((classDocExists(classId) && ('schoolI
 && mySchoolIdMatches(classData(classId).schoolId))));
 }
 
-
 function userDataOf(uid) {
 return get(/databases/$(database)/documents/users/$(uid)).data;
 }
@@ -2989,7 +2984,6 @@ return !(name in newData())
 function emptyField(data, name) {
 return data.get(name, '') == '' || data.get(name, '') == null;
 }
-
 
 function newData() {
 return request.resource.data;
