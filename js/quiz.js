@@ -835,6 +835,8 @@ async function qzAuditDuplicate(action, targetId, targetName, detail, quiz) {
             throw new Error('監査ログの記録上限（6時間で' + cap + '件）に達しています。時間をおいてから再試行してください。');
         }
         const ref = db.collection('auditLogs').doc(qzUser.uid + '.' + seq + '.' + gen);
+        // 存在確認の tx.get(ref) は、存在しない文書でもルール
+        // v3.36 が自 uid 接頭辞の get だけを許可する。
         const existing = await tx.get(ref);
         if (existing.exists) throw new Error('監査ログの記録が競合しました。再試行してください。');
         tx.update(counterRef, {
@@ -898,7 +900,7 @@ function qzLoadCbtApi() {
     if (typeof CbtApi !== 'undefined' && CbtApi) return Promise.resolve(CbtApi);
     return new Promise(resolve => {
         const script = document.createElement('script');
-        script.src = 'js/cbt-api.js?v=20261227c';
+        script.src = 'js/cbt-api.js?v=20261227d';
         script.onload = () => resolve((typeof CbtApi !== 'undefined' && CbtApi) ? CbtApi : null);
         script.onerror = () => resolve(null);
         document.head.appendChild(script);

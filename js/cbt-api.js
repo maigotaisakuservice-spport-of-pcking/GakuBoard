@@ -434,6 +434,10 @@
                             + '件）に達しています。時間をおいてから再試行してください。');
                     }
                     var ref = db.collection('auditLogs').doc(uid + '.' + seq + '.' + gen);
+                    // 存在確認の tx.get(ref) は、存在しない文書でも
+                    // ルール v3.36 が自 uid 接頭辞の get だけを許可する
+                    // (旧ルールでは read が resource.data の null 参照で
+                    // permission-denied になり作成全体が失敗していた)。
                     return tx.get(ref).then(function (existing) {
                         if (existing.exists) {
                             throw new Error('監査ログの記録が競合しました。再試行してください。');
@@ -1303,6 +1307,11 @@
                     var next = nextRate(counter, kind, profile);
                     var id = uid + '.' + next.seq + '.' + next.gen;
                     var ref = db.collection(collectionName).doc(id);
+                    // 存在確認の tx.get(ref) は、存在しない文書でも
+                    // ルール v3.36 が自 uid 接頭辞の get だけを許可する
+                    // (旧ルールでは read が resource.data の null 参照で
+                    // permission-denied になり作成全体が失敗していた。
+                    // 2026-12-27 本番真因)。
                     return tx.get(ref).then(function (existing) {
                         if (existing.exists) {
                             throw new Error('作成が競合しました。再試行してください。');
@@ -2089,7 +2098,9 @@
                     studentName: (profile && (profile.name || profile.displayName)) || ''
                 };
                 var ref = db.collection('cbtAttempts').doc(attemptId);
-                // 決定的ID + トランザクションで二重開始を防ぐ
+                // 決定的ID + トランザクションで二重開始を防ぐ。
+                // 存在確認の tx.get(ref) は、存在しない文書でも
+                // ルール v3.36 が自分の受験IDの get だけを許可する。
                 return db.runTransaction(function (tx) {
                     return tx.get(ref).then(function (existing) {
                         if (existing.exists) {

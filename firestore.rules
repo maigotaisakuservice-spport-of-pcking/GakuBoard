@@ -3,8 +3,21 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3.35（要デプロイ）
-// v3.35 (2026-12-27, GakuCabinet 本番権限エラーの真因修正):
+// GakuBoard 修正版 Firestore ルール v3.36（要デプロイ）
+// v3.36 (2026-12-27, GakuCabinet 本番権限エラーの真因修正):
+// 作成トランザクションの存在確認 tx.get(新規ID) が、存在しない
+// 文書では read ルールが resource.data を参照して null エラー →
+// permission-denied になり、カウンタ増分ごと作成全体が失敗して
+// いた (本番実形状+実クライアント経路で再現確定。カウンタが
+// 増えない・試験文書が残らない症状と一致)。Web SDK の
+// Transaction には create が無いため、存在しない文書への get
+// だけを、自分の uid 接頭辞のID (cbtExams / cbtQuestionBank /
+// cbtScopeChunks / auditLogs は uid.seq.gen、cbtAttempts は
+// examId_自uid_attemptNo) に限って許可する。存在する文書の
+// read は従来ルールのまま。探れるのは自分の作成枠の有無だけで、
+// 他人の文書の存在有無は分からない (接頭辞が自分の uid と
+// 一致するIDしか get できないため)。
+// v3.35 (2026-12-27, GakuCabinet 旧形式カウンタ移行):
 // cbtCounters/{uid} に旧スキーマ文書 (aiQuestions/exams/grades/
 // windowStart 等、現行の examCount 等を持たない) が存在すると、
 // クライアント ensureCounter が「存在すればそのまま」で初期化
@@ -1758,6 +1771,12 @@ return ('answers' in data)
 // チャンク作成 (12クラスはサブチャンク参照) と試験作成 (カウンタ付き) は
 // 複数文書トランザクションのため上限20件の範囲。
 
+// v3.36: 存在しない文書への get を自分の uid 接頭辞IDだけ許可する
+// (作成トランザクションの存在確認用。詳細は冒頭 v3.36)。
+function cbtOwnIdGet(docId) {
+return resource == null && request.auth != null
+&& docId.split('\\.')[0] == request.auth.uid;
+}
 function cbtMe() {
 return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
 }
@@ -3799,6 +3818,7 @@ allow delete: if isSuperAdmin();
 }
 
 match /cbtScopeChunks/{chunkId} {
+allow get: if cbtOwnIdGet(chunkId);
 allow read: if cbtChunkRead();
 allow create: if cbtChunkCreate(chunkId);
 allow update: if false;
@@ -3819,6 +3839,7 @@ allow delete: if isSuperAdmin();
 //  テナント管理者: tenantId == 自テナント + scopeType == 'tenant'
 //  受験記録 (先生): examId == 試験ID。問題バンク: schoolId+tenantId。
 match /cbtExams/{examId} {
+allow get: if cbtOwnIdGet(examId);
 allow read: if cbtExamReadStaff();
 allow read: if cbtExamReadStudent();
 allow read: if cbtExamReadStudentLegacy();
@@ -3851,6 +3872,9 @@ allow delete: if cbtSubStaff(examId, false);
 }
 
 match /cbtAttempts/{attemptId} {
+allow get: if resource == null && request.auth != null
+&& attemptId.split('_').size() >= 3
+&& attemptId.split('_')[1] == request.auth.uid;
 allow read: if cbtAttemptRead();
 allow create: if cbtAttemptCreate(attemptId);
 allow update: if cbtAttemptUpdate();
@@ -3858,6 +3882,7 @@ allow delete: if cbtAttemptDelete();
 }
 
 match /cbtQuestionBank/{questionId} {
+allow get: if cbtOwnIdGet(questionId);
 allow read: if cbtBankRead();
 allow create: if cbtBankCreate(questionId);
 allow update: if cbtBankUpdate();
@@ -4383,6 +4408,7 @@ allow delete: if false;
 }
 
 match /auditLogs/{logId} {
+allow get: if cbtOwnIdGet(logId);
 allow read: if isSuperAdmin() || (!isBlocked() && (docAdminScope()));
 allow create: if auditCreate(logId);
 allow update: if false;
