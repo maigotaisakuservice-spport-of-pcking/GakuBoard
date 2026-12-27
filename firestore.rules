@@ -14,793 +14,9 @@ match /databases/{database}/documents {
 // (current は最大1件でトップ classId と一致、他は club のみ、キー限定)。
 // pendingYear 自体と graduated 系は本人変更不可。保存後は同年内は
 // 本人変更不可に戻る。(3) 監査 action 'affiliation_confirm' を追加し、
-// 生徒本人が自分の所属確認だけを自校/自テナント範囲で記録できる
-// (auditCounters 生徒分も許可、上限は6時間で10件)。
-// v3.39 (2026-12-27, 管理者パスワード直接設定): users の
-// mustChangePassword 系フィールド (初回ログイン時変更強制) は
-// admin-password GAS (IAM経由) だけが書ける。本人・学校/テナント
-// 管理者のクライアント更新・作成では不変/不在を強制し、本人が
-// フラグだけ消して管理者設定パスワードを使い続ける経路を塞ぐ。
-// 監査 action 'password_set_by_admin' を許可リストへ追加
-// (GAS側監査の書込み失敗時にクライアント gbAudit で補うため)。
-// v3.38 (2026-12-27, 出欠カレンダー): schools/{schoolId}/calendarDays/
-// {YYYY-MM-DD} を新設。学校管理者が祝日・指定日を「カウントする/しない」
-// (countsAsSchoolDay) で登録し、集計 (js/stats.js) の授業日数に反映する。
-// read は自校の先生・学校管理者 (集計用) と super_admin、create/update/
-// delete は自校の学校管理者と super_admin のみ。文書ID=日付・所属・型・
-// キーを検証し、title は暗号文対応 (field-crypto calendarDays.title)。
-// 監査 action 'attendance_calendar_change' を許可リストへ追加。
-// v3.37 (2026-12-27, 時間割の期間指定変更+監査ログ): 時間割変更
-// (その日だけ/期間指定/取り消し) の監査 action 3件を許可リストへ
-// 追加し、先生も自分の学校・テナント範囲で記録できるようにした。
-// scheduleOverrides 自体の read/create/update/delete 条件は不変
-// (期間指定も同じ文書を対象日分書くだけのため)。
-// v3.36 (2026-12-27, GakuCabinet 本番権限エラーの真因修正):
-// 作成トランザクションの存在確認 tx.get(新規ID) が、存在しない
-// 文書では read ルールが resource.data を参照して null エラー →
-// permission-denied になり、カウンタ増分ごと作成全体が失敗して
-// いた (本番実形状+実クライアント経路で再現確定。カウンタが
-// 増えない・試験文書が残らない症状と一致)。Web SDK の
-// Transaction には create が無いため、存在しない文書への get
-// だけを、自分の uid 接頭辞のID (cbtExams / cbtQuestionBank /
-// cbtScopeChunks / auditLogs は uid.seq.gen、cbtAttempts は
-// examId_自uid_attemptNo) に限って許可する。存在する文書の
-// read は従来ルールのまま。探れるのは自分の作成枠の有無だけで、
-// 他人の文書の存在有無は分からない (接頭辞が自分の uid と
-// 一致するIDしか get できないため)。
-// v3.35 (2026-12-27, GakuCabinet 旧形式カウンタ移行):
-// cbtCounters/{uid} に旧スキーマ文書 (aiQuestions/exams/grades/
-// windowStart 等、現行の examCount 等を持たない) が存在すると、
-// クライアント ensureCounter が「存在すればそのまま」で初期化
-// せず、カウンタ増分が cbtCounterUpdate で拒否されて試験作成
-// 全体が権限エラーになっていた (デモ先生で実測)。旧形文書から
-// 初期形 (全 count/gen 0、窓・updatedAt=request.time、現行キー
-// のみ) への移行更新だけを許可する。旧形は現行 create では
-// 作れず (初期形のみ許可)、移行後は現行形になるため再移行は
-// 不可で、上限リセットには使えない。旧形のままでは作成自体が
-// できないため、移行で得られるのは通常の初期枠だけ。必須
-// フィールドの一部欠落 (examCount/bankCount/chunkCount のいずれか
-// 無し) も同様に移行可とする: 現行形で数えた文書は全フィールド
-// を持ち、update でフィールドを消す書込みは step/same 判定で
-// 拒否されるため、欠落状態を後から作ってリセットすることは
-// できない。auditCounters も同じ欠落リスクに備え同等の移行を
-// 許可する (count/gen/windowStart 欠落→初期形のみ)。
-// v3.34 (2026-12-27, GakuCabinet 本番検証の権限エラー修正):
-// CBT の所属判定をクライアント (cbt-api classIdsOf=union /
-// affiliationOf=空値フォールバック) と本体 (amMemberOfClass:
-// classId + affiliations[0..9]) に一致させた。従来 cbtMyClassIds
-// は classIds 非空ならそれだけ・無ければ classId・無ければ
-// affiliations[0] だけを見る優先式で、classIds が古い/空で
-// classId・affiliations 側に担当クラスがあるプロフィール形状
-// (デモ先生等) では画面にクラスが出るのに作成が権限エラーに
-// なっていた。担当集合は classIds ∪ {classId} ∪
-// affiliations[0..9].classId の和集合で判定する (先生の対象
-// 検証・受験開始・content/published)。生徒一覧クエリ証明の
-// 制約で試験文書 read だけは単一 hasAny の三項選択形にし、
-// affiliations[0] が classIds に無ければ主所属を優先する
-// (affiliations[1..] のみのクラスは一覧に出ない残制限)。
-// tenantId/schoolId もトップレベルが
-// null/空文字なら affiliations[0] へフォールバックする
-// (従来は 'in' 判定で null/空をそのまま返し不一致になっていた)。
-// affiliations/classIds は管理者操作で自校・自テナント範囲に
-// 検証されて書かれるため、和集合化で管轄外クラスは増えない。
-// v3.33 (2026-12-27, 残制限対応): 監査ログ大量投入のレート制限
-// (auditCounters/{uid}、6時間窓、先生600・学校管理者3000・
-// テナント/スーパー管理者6000件。文書ID uid.seq.gen とカウンタ
-// 増分の同一トランザクション必須で単独add/バッチ迂回不可。
-// super_admin も対象外にしない)。CBT作成上限をロール別化
-// (試験 先生40/管理者100、バンク 先生200/学校管理者500、
-// チャンク 管理者300、いずれも24時間窓。カウンタ更新側の上限は
-// 全ロール最大値で、ロール別上限は作成側ルールが強制)。
-// v3.32 (2026-12-26, GakuCabinet 残制限対応):
-// M7 作成回数カウンタ cbtCounters (試験20・バンク100・チャンク
-// 60件/24時間、文書ID uid.seq.gen でバッチ迂回不可)、autosave
-// 10秒間隔、点数上書き5秒間隔。M8 leaveEvents 追記のみ。
-// M9 先生一覧は createdBy+schoolId+tenantId クエリで証明可能
-// (API listExams がこの形)。M2 点数は提出済み受験の実在必須
-// (範囲・合計は暗号文のため API validateScores が検証)。
-// 管理者配信は12クラス/チャンクx5件で60クラス対応。旧形式
-// (問題インライン) は移行書込みを1回だけ許可し API
-// migrateLegacyExams で一括移行できる。監査ログ action を
-// 既知操作に限定 (大量投入のレート制限は残制限、auditCreate
-// のコメント参照)。あわせて式数削減のため作成/更新を単一
-// allow+ロール分岐化し、チャンク照合を区間一致化した
-// (旧方式は管理者作成40・公開24クラスで式数上限超過を実測)。
-// v3.31 (2026-12-26, GakuCabinet セキュリティチェック10パス対応):
-// C1 式数上限 (1000式) 超過で CBT 正規操作が全滅していた問題を、
-// let 束縛とロール分岐の短絡で解消。H1 問題文・公開正解を
-// content/published サブ文書へ分離し開始前・公開前の漏洩を防止。
-// H2 契約・学校利用トグルをルール強制。H3 先生の CBT 重要操作の
-// 監査ログ許可。H4 tenant_admin は scopeType='tenant' のみ。
-// M1 問題バンクは作成者・学校管理者のみ改変可 (useCount のみ他先生可)。
-// 管理者配信は get() 予算のため scopeChunkIds 最大7件 (56クラス)。
-// v3.30 (2026-12-26, 画面共有+GakuCabinet配信範囲の全検証):
-// studentCanShare 許可時の生徒発表を activities update で許可
-// (従来は全面拒否で生徒発表が必ず失敗)。あわせて GakuCabinet の
-// 対象 classIds 所属検証を全要素化: 学校/テナント管理者・super_admin
-// は検証済みチャンク文書 (cbtScopeChunks、8クラス/件、全要素を
-// 作成時に検証・不変) の和集合が classIds と一致する場合のみ
-// 作成・対象変更・公開可 (従来は先頭10件のみで11件目以降に他校・
-// 他テナントのクラスを混ぜる余地があった)。先生は従来どおり
-// 担当クラス集合との差分で全要素検証。既存試験の読み取り・受験・
-// 採点と、対象不変の更新 (締切・結果公開・期限延長) は従来どおり。
-// v3.29 (2026-12-26, GakuCabinet 配信範囲): cbtExams に scopeType /
-// scopeGrade / scopeLabel を追加、classIds 上限 10→60 (学年・学校・
-// テナント全体配信の展開先)、先生の担当検証を集合差分化、
-// tenant_admin にテナント全体配信 (scopeType='tenant') の作成・
-// 採点・削除を許可し、受験・採点の学校一致をその場合だけ緩和。
-// v3.28 (2026-12-26, GakuBoard CBT A案): cbtExams (+key/scores) /
-// cbtAttempts / cbtQuestionBank を新設。tenants.cbtSettings (aiSettings と
-// 同型。contractEnabled は tenant_admin が作る・消す・変える不可の双方向
-// ガード付き) と schools.features.cbt を追加し、school_admin は自校の
-// features.cbt のみ変更可 (dailyRecord は双方向ガードで不変)。
-// CBT は新規コレクションで旧平文データが無いため、暗号化対象フィールドは
-// 平文を許容せず enc:v2 / enc:v2j 暗号文のみ許可する (fail-closed。
-// 既存 quizzes 等の移行期平文許容とは意図的に異なる。任意フィールドの
-// 欠落・null・空文字のみ例外)。生徒は自クラス対象かつ
-// status in [open, closed, published] の試験のみ読め、正解 key には
-// 生徒・tenant_admin の分岐が無い。先生は作成者本人かつ自校、学校管理者は
-// 自校のみ (tenant_admin は CBT 本体を読めない)。公開後 (draft 以外) は
-// 試験の問題内容・正解を変更できず、endsAt 延長・状態遷移・結果公開用の
-// publishedAnswers / publishedExplanations のみ更新可。受験記録は決定的ID
-// examId_uid_attemptNo、期間内・対象クラス・回数上限・deadlineAt 上限を
-// 作成時に検証し、提出・下書き保存は deadlineAt + 60秒まで。点数は
-// 結果公開条件 (published / scheduled 時刻到達 / immediate かつ final)
-// を満たす場合のみ生徒本人が読める。
-// 【一覧クエリの形 (証明可能性のため必須)】生徒: classIds array-contains
-// 自クラス + status in [...]。先生: createdBy == 自分 + schoolId == 自校。
-// 学校管理者: schoolId == 自校。受験記録 (先生): examId == 試験ID。
-// 【デプロイ順序】本ルールを CBT クライアント公開より先か同時に
-// デプロイすること (旧ルールには CBT の match が無く全拒否になる。
-// 既存機能への影響は tenants / schools の許可キー追加のみ)。
-// 【サイズ】コンパイル後サイズ上限 (256000 bytes) 対応のため、判定を
-// 変えずに式を圧縮した (繰り返し式のヘルパー共通化、get() 化、
-// newData()/docData() エイリアス等。許可範囲・上限・型・所属・不変
-// チェックは従来どおり)。本文の説明コメントも要約行のみに圧縮済み
-// (詳細コメントはリポジトリ履歴の v3.27 を参照)。
-// v3.26 (2026-12-25, 再検査対応): participants/reads の許可キー・型検証、
-// テナント/学校/クラス更新の変更キー限定・型検証、招待 expiresAt 上限
-// (request.time + 31日)、confirmations confirmedAt 型検証。クイズ生徒
-// 読み取りへの status 条件は、生徒一覧クエリ (classId のみ) が証明不能で
-// 全拒否になるため見送り (クライアントのクエリ変更と同時が必須)。
-// v3.25 (2026-12-21, 生徒送信系の改善):
-// v3.25 (2026-12-21, 生徒送信系の改善): (1) assignments/*/submissions の
-// 平文 url 検証を https のみから http / https 両対応に変更 (create / update
-// の2箇所。クライアントのURL形式チェックと揃える。暗号文 url は従来どおり)。
-// 課題の再提出自体は既存ルールで可能 (生徒本人 update は url / studentName /
-// comment / updatedAt のみ許可済み) のため、その点の変更は無い。期限内判定は
-// クライアント側のみで、ルールでは親課題 dueDate との照合をしていない
-// (改変クライアントによる期限後再提出は防げない残存リスク)。
-// (2) トップレベル attendance の delete に「生徒本人が、date が当日 (UTC) 以降
-// の自分の連絡を取り消す」分岐を追加 (従来は tenant_admin / school_admin
-// のみで、生徒の取消が不可能だった)。過去日付の連絡は生徒では消せない
-// (request.time は UTC のため、JST では翌朝9時頃まで取消可能な猶予になる)。
-// classes 配下 attendance の delete は従来どおり (生徒UIはトップレベルのみ使用)。
-// 【デプロイ順序】本ルールをクライアント公開より先か同時にデプロイすること。
-// 先にクライアントだけ出すと、欠席・遅刻連絡の取消が permission-denied になる
-// (クライアントはその場合、先生へ直接連絡するよう案内する)。
-// v3.24 (2026-12-20, 脆弱性点検対応): whitelist 本人 list/delete を文書ID
-// 一致に変更 (暗号文招待の第三者削除防止)、所属ヘルパーへ hasValidRole
-// 組み込み (旧parent/不明ロール除外)、users email は暗号文でも不変必須、
-// pollVotes は平文マップのみ (本人キー限定検証。旧暗号文は平文への
-// 移行更新のみ許容)、会議参加者は親文書存在+所属必須、会議作成は対応
-// チャンネルと所属一致必須、健康・出欠は担当クラス先生のみ+classId必須
-// (クラス所属の無い生徒のみ classId 無し可)。channels create の余分な
-// 括弧1個も除去 (コンパイルエラー要因)。
-// v3.23 (2026-12-18, 個人情報フィールド暗号化・平文両対応移行期間):
-// クライアント / バックフィル (tools/backfill/encrypt-backfill.mjs) が
-// 個人情報フィールドを AES-256-GCM 暗号文文字列
-// 'enc:v2:' + base64(iv||tag||ciphertext) (文字列値) /
-// 'enc:v2j:' + 同 (数値・配列・マップ等の JSON 化した値、AAD=文書パス+
-// フィールド名) で書けるよう、対象フィールドの検証を暗号文対応にした。
-// 対象: users name/kana/email/attendanceNumber、publicProfiles name、
-// daily_records studentName/mood/temperature/comment/handlingNote、
-// attendance (トップレベル + classes 配下) studentName/reason、
-// channels/*/messages text/senderName/replyTo/mentionNames、
-// assignments/*/submissions studentName/comment/feedback、
-// quizzes/*/scores comment/studentName (キー許可リストへ追加)、
-// quizAnswers answers/studentName、supportTickets subject/body/email。
-// kana は従来から型・長さ検証が無く暗号文もそのまま通るため変更なし
-// (新規制限の追加は既存データでサービスを止める恐れがあり避けた)。
-// 平文は移行期間として従来どおり全て許可し、平文時の検証 (体温30-45、
-// attendanceNumber 整数1-999、mood 許可リスト、各種長さ上限等) は維持。
-// 暗号文のサイズ上限は平文上限の4倍+256 (日本語3バイト/字 x base64
-// 4/3 = 4倍、iv/tag/接頭辞の余裕) とし、数値系 (体温・出席番号・mood)
-// は512字、マップ/配列系 (replyTo/mentionNames/answers) は各所の
-// 個別上限とした。senderName/name/email 等の平文一致・不変チェックは、
-// どちらか一方でも暗号文なら検証不能なためスキップする (senderId 本人
-// 一致・所属・diff 許可リスト等の他のガードは従来どおり効く。暗号文を
-// 使った氏名偽装・改名はルールでは検出できない残存リスクであり、
-// 移行完了後に平文許容を外してもこの点は変わらない)。
-// プロフィール name の暗号化で連鎖的に壊れる箇所 (users displayName、
-// auditLogs actorName、channels memberNames) も暗号文を許容した。
-// 本ルールを暗号化クライアント公開・バックフィル
-// 実行より先 (または同時) にデプロイすること。旧ルールは暗号文を
-// 長さ・型・一致チェックで拒否する。
-// v3.22 (2026-12-17, users read の先生制限と classIds 非正規化):
-// (1) users read: 本人 / super_admin / tenant_admin (自テナント) /
-//     school_admin (自校) は従来どおり。先生は自校かつ、対象が
-//     teacher / school_admin、または対象が student で担当クラスに所属する
-//     場合のみ (トップレベル classId が amMemberOfClass、または新フィールド
-//     classIds 配列が自分の担当クラス集合と hasAny 一致)。他クラスの生徒・
-//     tenant_admin・super_admin・不明ロールの文書は先生には開かない。
-//     v3.21 で「一覧クエリが証明不能」として見送った先生 read 制限を、
-//     classIds 非正規化とクエリ形の変更で実施する。
-// (2) classIds は classId + affiliations[].classId の非正規化配列
-//     (文字列のみ・最大10)。招待本人作成では keys 許可リストに classIds を
-//     追加し、招待に classId (文字列) があれば classIds は欠落 (移行措置)
-//     か [招待classId] のみ、無ければ欠落か [] のみ (別クラス注入禁止)。本人 update は原則不変で、
-//     初回クラス未設定時 (selfClassUnset) のみ自校範囲で設定可。管理者
-//     create / update は classIds があれば型・サイズ・各要素が自校
-//     (tenant_admin は自テナント) 範囲か検証する。先生 update は従来どおり
-//     attendanceNumber のみ (classIds 含め他は不変)。
-// 【デプロイ順序 (必須)】旧ルールは招待作成で classIds を禁止し、本ルール
-//     移行措置で classIds 欠落を許すため、(a) 本ルール v3.22 を先に
-//     デプロイ、(b) クライアント (招待登録で classIds 付与・管理者操作で
-//     同期・先生クエリ形変更) を公開、(c) 既存 users への classIds
-//     バックフィル (tools/backfill/classids-backfill.mjs、BACKFILL_MODE=apply)。
-//     クライアントを先に出すと旧ルールが classIds 付き招待登録を拒否する。
-//     バックフィル完了後、次版で招待作成の classIds 欠落許容を外すこと。
-// (3) list 証明の前提: 先生の生徒一覧は classId == 担当クラス +
-//     schoolId == 自校 + role == 'student'、先生・学校管理者一覧は
-//     schoolId == 自校 + role == 'teacher' / 'school_admin' の形なら
-//     証明できる想定 (担当クラスが複数ならクラスごとにクエリする)。
-//     classIds array-contains + hasAny の証明可否は未検証のため、
-//     クライアント側はそのクエリが失敗した場合のフォールバック
-//     (classId クエリ等) を前提とすること。affiliations のみに所属し
-//     classIds 未整備の生徒は、バックフィル完了まで先生の一覧・read に
-//     出ない (fail-closed)。
-// v3.21 (2026-12-17, セキュリティチェック高・中の修正):
-// (1) 招待登録: affiliations は招待と完全一致する1要素のみ (別クラス注入禁止。
-//     正規クライアント js/auth.js buildProfileData の形式に合わせ、要素の
-//     schoolId/classId/role とトップレベル classId を招待と厳密照合。招待に
-//     classId が無い場合はクラス無しのみ)。プロフィールのキーも許可リスト化。
-//     expiresAt 付き招待は期限切れなら登録不可 (expiresAt 無しの既存招待は従来どおり)。
-// (2) 作成者例外に学校/テナントスコープ: クイズ本体 read・key・scores の
-//     「作成者の先生」分岐と class_posts/posts の author 分岐、コンテンツ編集の
-//     先生分岐は、現所属 school (無ければ tenant) が文書と一致する場合のみ。
-//     転校・異動後に旧校の正解・点数・投稿を操作する経路を塞ぐ。
-// (3) submissions: 生徒 update は url/studentName/updatedAt のみ (feedback/
-//     score/gradedBy 等の採点系は削除・変更不可)。create/update とも親課題の
-//     classId が自クラス (クラス無し課題は自校) の場合のみ。
-// (4) DM: dmChannelIsMember にプロフィール存在+有効ロールを必須化し、
-//     channels 本体の memberUids 読み取り分岐と dmIndex/channelIndex の
-//     本人 read/delete にも hasUserDoc を必須化 (プロフィール削除済みで読めない)。
-// (5) teacherClassScope 厳格化: classId 欠落を学校全体として扱うのは
-//     schoolId が自校と一致する場合のみ。schoolId・classId 両欠落の旧文書は
-//     先生に開かない (担当クラス一致の文書は schoolId 欠落でも従来どおり可)。
-// (6) users: 先生の read は一覧クエリ (schoolId のみで引いて手元でクラス
-//     絞り込み) が証明不能になるため制限せず、先生 update を
-//     attendanceNumber のみ・担当クラスの生徒のみに限定 (name/email/role/
-//     affiliations 改変によるなりすまし防止)。本人 update も氏名は初回
-//     (空・仮名) のみ変更可、出席番号は変更不可とした。
-// (7) authorId/createdBy: create 時は本人一致 (持つ場合)、update 時は不変を
-//     コンテンツ系・クラス配下投稿/会議/ボード・meetings・whitelist 等に適用。
-// (8) whitelist: expiresAt (timestamp) を必須化し、name/attendanceNumber 等の
-//     個人情報フィールドを禁止 (正規クライアントは送っていないことを確認済み。
-//     ※ expiresAt は現行クライアントが送っていないため、招待作成3経路への
-//     expiresAt 追加と同時デプロイが必須。先にルールだけ出すと招待作成が止まる)。
-// (9) meetings create: tenantId 必須・自テナント一致 (クライアントは
-//     トップレベル tenantId がある場合に送ることを確認済み)。
-// (10) 主要コレクション update に create と同等の型・長さ・キー数検証を追加。
-// (11) 旧 classes.webhookUrl は create 禁止・値の変更禁止 (削除のみ可) が
-//     既にあることを確認し維持。private_config/ai も現行維持。
-// v3.20 (2026-12-15, Q1=B 先生の閲覧・操作を担当クラスに限定): 先生は
-// 担当クラス (トップレベル classId / affiliations 全要素。代講等は学校管理者が
-// affiliations にクラスを追加する運用) とクラス無し (学校全体) 文書のみ。
-// 対象: submissions / survey responses / daily_records / attendance /
-// quiz 本体・key・scores・quizAnswers / meetings・activities・boards /
-// materials・assignments・surveys・announcements・portal_links・channels の
-// 編集削除 (作成者本人は維持) / classes・scheduleOverrides・webhook・
-// messages モデレーション。学校管理者・テナント管理者は従来どおり。
-// affiliations は全要素 (最大10) を所属検証し、複数クラス担当に対応する
-// (従来は先頭のみ検証・判定だったため、[1+] への自己注入も同時に塞ぐ)。
-// v3.19 (2026-12-14, セキュリティチェックA): suspended を locked と同じく
-// 全 allow で強制 (本人プロフィール read のみ例外) し自己解除を禁止。本人の
-// クラス替えは初回未設定時のみ。管理者 update の classId 検証。DM の
-// フィールド許可リストと所属注入禁止、DM 削除禁止と決定的ID強制。
-// コンテンツ/チャンネル create の所属整合と createdBy 本人必須。
-// チャンネル作成者のメンバー管理に現在所属を要求。メッセージの
-// senderName 本人一致と初期 reactions/pollVotes 禁止。whitelist 本人
-// get/list/delete に email_verified 必須。scores/quizAnswers delete を
-// 書き込みと同じ作成者条件に統一。auditLogs の型・長さ制限。
-// サイズ/キー数上限を各所に追加。詳細は各所の v3.19 コメント参照。
-// v3.18 (2026-12-13, 全機能セキュリティチェック指摘の修正): 高4・中8・低7件に対応。
-// H-1 本人 update / 招待 create で affiliations・classId を自校範囲内に限定
-//   (profile-setup の自校内クラス選択は維持。affiliations は先頭要素のみが
-//   所属判定に使われるため、先頭要素の学校・クラスを get() で照合する)。
-// H-2 users / whitelist の作成・更新で、schoolId の学校文書の tenantId が
-//   自テナントと一致することを検証 (他テナント学校への管理者・招待の注入防止)。
-// H-3 コンテンツ系 update で schoolId / tenantId / classId (channels は type も)
-//   の不変を強制。classes は schoolId / tenantId 不変とし、webhookUrl は
-//   従来どおり学校管理者 (自校) のみ変更可 (正規の設定フロー維持のため)。
-// H-4 whitelist get を「認証済み＋自分のメール一致」に限定し、招待経由の
-//   本人作成に email_verified == true を要求する。
-//   ※アプリ側の登録前チェック (未認証での whitelist get) と、メール/パスワード
-//   登録直後のプロフィール作成はこの変更で通らなくなる。アプリ側で
-//   「アカウント作成→メール確認→プロフィール作成」の順序への変更が必須。
-// M-1 先生・管理者の users update で locked / lockIncidentId の変更を禁止。
-//   affiliations は先生は変更不可、管理者は自校・自テナント範囲内のみ可
-//   (年度更新・クラス替えの正規操作を止めないため全面禁止にはしない)。
-// M-2 クラス単位データの学校単位読み取りを、クラス無し文書か自クラスに限定。
-// M-3 submissions の所属照合と studentId 不変。M-4 messages 本人編集は
-//   text / editedAt のみ、pollVotes は自分のキーだけ変更可。
-// M-5 チャネル退出は差分が自分の uid のみであることを検証し、memberUids
-//   読み取り分岐は DM か同一テナントに限定。
-// M-6 保護者関連分岐を削除 (parentMessages は作成・更新禁止、読み取りは
-//   管理者の後片付け範囲のみ)。
-// M-7 コンテンツ update / delete は作成者本人か学校管理者以上に限定
-//   (作成者フィールドの無い既存文書は移行措置として自校の先生を許容)。
-//   scores は 0〜10000 かつ生徒文書の実在を要求。
-// M-8 auditLogs の actorName をプロフィール名と一致させ、所属の組を検証。
-// L-1 daily_records / attendance の所属一致と種別許可リスト。
-// L-2 participants の isTeacher をプロフィール role と照合。
-// L-3 messages 本文 5000 文字上限ほか。L-4 supportTickets の email 本人一致。
-// L-5 未ガード参照へのガード追加。L-6 integrations の作成評価エラー修正。
-// L-7 本人 update で email 変更禁止。
-// v3.18 残件 (2026-12-13): (1) classes/{classId}/private_config/webhook を
-//   先生・学校管理者 (自校)・tenant_admin (自テナント) のみ read/write 可とし、
-//   webhookUrl を生徒可読の classes 文書から移設する (旧フィールド読み取り互換は
-//   アプリ側で維持、保存時に削除)。(2) publicProfiles/{uid} (氏名・role・
-//   schoolId のみ) を新設し、同校所属者が読めるようにする。会議参加者の氏名・
-//   先生判定を生徒にも表示するためで、users 文書全体 (メール等) は開かない。
-//   書き込みは本人プロフィールとの一致を検証し、なりすましを防ぐ。
-// v3.17 (2026-12-12): meetings 本体の read に resource == null を追加 (activities の
-// v3.3 追加と同じ理由)。親会議文書がまだ無い状態の get / 購読は所属判定ができず
-// 拒否されていたため、生徒が先に開始した場合にアプリ側が「新規開始」と判定できず
-// 開始記録フィールド無しで作成を試みて生徒 create 条件を満たせず、参加者表示が
-// 「取得できません」のままになっていた。存在しない文書に漏れるデータは無い。
-// アプリ側 (js/meeting.js) も get 失敗時に開始記録を付けて作成を試みるよう修正済み。
-// v3.16 (2026-12-11): 生徒が先生より先に会議を開始した場合に親会議文書を作成できず、
-// participants の read が exists(親) で恒常的に拒否され参加者表示が「取得中」のまま
-// になる問題を修正。生徒の create を、所属一致・本人ホスト・ホスト機能フィールド
-// （removedUids / spotlightUid / muteRequests）を操作できない形に限定して許可する。
-// v3 変更点（2026-12-03）: 先生・生徒の受け入れを「whitelist 招待」方式に再設計（ユーザー決定）。
-// 招待文書の ID は招待先メールアドレスそのものにする（ルールはクエリできないため、
-// get() で招待を照合できる形にする）。users の create に「招待と完全一致する場合のみ
-// 本人作成可」の例外を追加し、招待の消費（本人による招待文書の削除）も許可する。
-// テナント作成は従来どおり super_admin が直接行う（招待対象外）。
-// ※ v3 の前提: Auth 設定の「作成（登録）を許可する」を ON に戻すこと（招待された本人が
-// アカウントを作るため）。プロフィール文書の無い uid は本ルールの大半で拒否される。
-// v2 変更点（2026-12-01 夜）: 実データ確認で users 文書にトップレベル classId が無く
-// classId は affiliations 内にあることが判明したため、classId 参照を全て「フィールドが
-// ある場合のみ厳密比較」に変更し、amTeacherOfClass は schoolId による代替判定を追加。
-// あわせて所属判定ヘルパーに userData 側の 'in' ガードを追加（フィールド欠落時の
-// 評価エラーで正規の読み取りまで落ちるのを防ぐ）。v1 は 2026-12-01 17:53 に本番公開済み。
-// この v2 はプレイグラウンド検証を通してから公開すること（未検証で公開しない）。
-// 作成日: 2026-12-01（監査 2026-12-01 17:06/17:09/17:13 JST + Firebase Console
-// 元: リポジトリ版 firestore.rules（ブランチ feat-gaku-talk-and-learning-management-
-// ＋ 本番ルール（2026-01-29 12:33 版）との差分で確認された緩い箇所の修正
-//
-//
-// 1. /users の無条件 allow write を全面削除（リポジトリ版の迂回・本番版の無条件 update の両方を塞ぐ）。
-// create / update / delete を分離し、role・tenantId・schoolId・classId は本人が変えられない。
-// 2. announcements / attendance トップレベルを「ログインしてれば読み書き可」から
-// 本人＋同校の先生・管理者のみに（本番版で緩かった箇所）。
-// 3. whitelist の list を招待本人＋所属管理者のみに（本番版は全認証ユーザーに公開）。
-// v3 では登録前の事前チェック用に単一文書の get だけを未ログインにも開く（個人情報を持たせない前提）。
-// 4. tenants/private_config/ai の read を super_admin のみに（teacher 全員が読めたのを塞ぐ）。
-// v3.2 (2026-12-06, AI ハイブリッド暗号化): 文書に置くのは暗号文 (envelope) のみになったため、
-// 同一テナントの teacher / school_admin / tenant_admin にも read を許可する。
-// 読めるのは暗号文＋ラップ済みデータ鍵だけで、平文キーは含まれない。write は super_admin のみで、
-// かつ平文 apiKey フィールドを含む書き込みは拒否する（旧形式の再保存をルールで防ぐ）。
-// ※ 復号されたキーは認可された利用者のブラウザに届くため、サーバ側プロキシの代わりにはならない。
-// v3.3 (2026-12-06, ポータル表示修正): portal_links の read を同一テナントの全員に許可する。
-// テナント共通リンクは文書に schoolId が無く、v3.2 までの read（docSchoolIsMine か tenant_admin のみ）
-// では先生・生徒・学校管理者から読めなかった。書き込みは変更なし（登録・削除は従来どおり管理者のみ）。
-// v3.3 追加 (2026-12-06, 通し確認の不具合修正): (a) activities の read に resource == 
-// 画面共有の文書は誰かが共有を始めるまで存在せず、存在しない文書の get は docData() 参照で
-// 拒否されていたため、生徒側が常時「読み込みエラー」になっていた。存在しない文書に漏れるデータは無い。
-// (b) daily_records の read に同一テナントの tenant_admin を追加。ユーザー削除時の記録掃除で
-// 権限エラーが出ていたため。新規記録には tenantId が付く（student-dashboard.js の submitDaily /
-// submitAttendance）。tenantId の無い過去の記録は従来どおり読めない。
-// v3.4 (2026-12-07, GAKU-Talk メッセージ所属判定を channels と揃える): messages の read
-// 「親チャンネルの schoolId == 自分のトップレベル schoolId」の厳密一致のみだったため、トップレベル
-// schoolId を持たないユーザー（所属は affiliations 内のみ。profile-setup が affiliations だけを
-// 更新する経路で正規に生まれる）や、schoolId の無いチャンネルでは、正規の所属者でもメッセージを
-// 読めず・送れなかった。channels 本体の read と揃え、新ヘルパー channelIsMine() で「親チャンネルの
-// schoolId 一致 / classId 一致 / クラス所属校と自分の schoolId の一致 / affiliations 先頭要素との
-// 一致 / tenant_admin の tenantId 一致」のいずれかを許可する形に変更した。フィールド欠落時は
-// 'in' ガードで不一致に倒す（評価エラーで正規の読み取りまで落とさない）。create の senderId
-// 本人限定・createdAt == request.time は維持。messages の update / delete は変更なし。
-// v3.5 (2026-12-08, ペネトレーションテスト第2回のルール監査指摘 A-1〜A-9 + GAKU-Talk 追加対応):
-// REST プローブ 84 件は全件拒否だったが、認証済み内部ロール前提の update 系フィールド検証漏れを、
-// 正規のアプリ操作を壊さない範囲で塞ぐ。変更は「update 系への不変条件の追加」と「OR への分岐追加」が
-// 中心で、既存の許可分岐は削除していない。各修正の前にアプリ側の正規書き込みパターンを確認済み。
-// A-1: daily_records の本人 update に変更可能フィールドの制限（mood / temperature / comment /
-//   studentName のみ）とコメント 2000 文字制限を追加。adminNotified / notifiedAt / 所属は本人が
-//   触れない（先生の「管理者に通知」update は従来どおり先生分岐で許可される）。
-// A-2: attendance（トップレベルと classes 配下の両方）の本人 update は reason のみ変更可に制限。
-//   アプリに生徒の attendance / daily_records の update フローは無い（作成のみ）ため影響なし。
-// A-3: whitelist の update に書き込み側検証を追加（email == 文書ID、role は student / teacher、
-//   変更後の所属も自分の範囲内であること）。招待の再送（.set() の上書き）は従来どおり可能で、
-//   他テナント・他校への所属書き換えだけを塞ぐ。
-// A-4: classes の tenant_admin update に teacher 分岐と同じ固定（schoolId / tenantId /
-//   webhookUrl）を追加。アプリに tenant_admin のクラス更新フローは無いため影響なし。
-// A-5: schools の tenant_admin update で tenantId の不変を必須にした（学校文書の他テナント
-//   「移籍」を防止）。学校名変更・機能トグル（features.dailyRecord）の正規 update は影響なし。
-// A-6: meetings/{id}/participants の create に親会議の所属照合（meetingParentIsMine）を追加
-//   （親文書が無い場合は正規フローを壊さないため従来どおり通す割り切り。ヘルパーのコメント参照）。
-//   surveys/{id}/responses の create に親アンケートの所属照合（surveyIsMine）を追加。
-// A-7: submissions の生徒 update にも、作成時と同じ url の https 検証を再適用した。
-// A-8: 対応見送り。users の teacher / school_admin update で classId を固定すると、生徒の
-//   クラス付け替え・部活所属の付け替えという正規の管理操作まで止まるため（監査側でも
-//   「正規操作とも解釈できる」とされた Info 指摘）。本人 update では classId は従来どおり固定。
-// A-9: messages の update / delete の先生・学校管理者分岐を、未ガード参照から 'in' ガード付き
-//   ＋クラス経由の schoolId 照合に置き換えた（channelIsMine と同じ方針）。権限の範囲は広げて
-//   いない（fail-closed のまま、正規のモデレーションが文書欠落で評価エラーになる癖を解消）。
-// GAKU-Talk 追加 (i): channels の read と channelIsMine() に「親クラス文書経由の tenant_admin」
-//   分岐を追加。チャンネル文書に tenantId が無い旧文書でも、所属クラスの tenantId が自分の
-//   tenantId と一致すれば tenant_admin が読める（2026-12-08 実機確認: グループ一覧は出るのに
-//   チャンネルが読めなかった症状への対応）。判定はガード付きヘルパー classTenantIsMine() を
-//   使い、クラス文書が無い・tenantId を欠く場合は不一致に倒す（fail-closed）。
-// GAKU-Talk 追加 (ii)（バグハント N9 のルール側）: channels の read に「親クラス経由の
-//   schoolId 一致」と「affiliations 先頭 classId 一致」の分岐を追加。schoolId を持たない
-//   旧チャンネルでも、所属校の先生・生徒がルール上たどれるようにする（messages 側は v3.4 の
-//   channelIsMine() に同等の分岐が既にある）。※ 一覧に出るかはアプリ側クエリ
-//   （gakutalk.js の schoolId 絞り込み）にも依存するため、アプリ側の追随が別途必要。
-// GAKU-Talk 強化 (iii)（2026-12-08, Teams 化 20件対応。いずれも最小追加で既存分岐は不変）:
-//   ・既読/入力中: channels/{channelId}/reads/{uid} を新設。本人の文書のみ作成・更新可、
-//     読み取りは本人＋チャンネル所属者（channelIsMine / DM メンバー）。lastReadAt と
-//     typingAt（入力中の短命フラグ）を保持し、未読バッジ・入力中表示・先生向け既読状況に使う。
-//   ・リアクション/投票: messages の update に「所属者が reactions / pollVotes フィールド
-//     だけを変更する」分岐を追加（diff().affectedKeys().hasOnly で他フィールドの変更は不可）。
-//   ・DM: channels に type == 'dm' + memberUids 方式の 1 対 1 チャンネルを追加。読み書きは
-//     memberUids に自分が含まれる場合のみ。作成時は相手が同校であることを相手の users
-//     文書で照合する。DM 文書には schoolId / classId / tenantId を入れないため、学校・
-//     クラス単位の既存分岐（channelIsMine 含む）では DM が他者に開かない。
-//     【v3.6 追補】DM 一覧クエリ（type == 'dm' + memberUids array-contains）は複合
-//     インデックス必須で未作成のため常に失敗していた。アプリ側を array-contains 単独
-//     ＋手元で type 絞り込みに変更し、channels の read の DM 分岐もそのクエリで証明
-//     可能なメンバー判定のみに緩めた（type 判定は dmChannelIsMember 側に残置）。
-//     【v3.6 追補2: DM 再設計】それでも一覧クエリが本番で証明不能 (403) になり続けた
-//     ため、一覧と既存検索をクエリに頼らない設計へ置き換えた。チャンネル ID は
-//     決定的 (dm_<uidA>_<uidB>、uid をソートして連結) で単独 get だけで開け、一覧は
-//     本人の索引 users/{uid}/dmIndex/{channelId} だけを読む。dmIndex の read/delete
-//     は本人のみ。create/update は本人、または DM の相手 (チャンネル文書で両者が
-//     メンバーであることを get() で確認できる場合) のみで、フィールドは
-//     channelId (= 文書 ID) / partnerUid / partnerName / updatedAt に限定する。
-//     channels / messages の DM 分岐 (dmCreateIsValid / dmChannelIsMember) は不変で、
-//     決定的 ID でも検証は従来どおり効く。旧来のランダム ID の DM 文書は移行しない
-//     (ディープリンクでは開けるが一覧には出ない)。
-//     【v3.6 追補3: 生徒同士 DM の学校別設定】schools/{schoolId}.allowStudentDm で、
-//     学校管理者 (自校の当該フィールドのみ) とテナント管理者 (自テナント) が
-//     生徒同士 DM の可否を学校単位で切り替えられるようにした。未設定は禁止
-//     (安全側デフォルト)。両メンバーが student の DM は、新規作成と既存
-//     スレッドへのメッセージ作成の双方で、送信者の学校の allowStudentDm == true
-//     を要求する。読み取りは従来どおり可能で、先生・管理者が相手の DM は不変。
-//   ・messages の create に小さなガードを追加: announce / pinned を true で作れるのは
-//     teacher / school_admin / super_admin のみ。audioData（音声メッセージ）は文字列かつ
-//     800,000 文字未満（Firestore 文書上限に収めるためのアプリ側ガードの裏付け）。
-// 5. meetings / activities の全面書き込みを廃止。meetings/{id}/participants 等、
-// ルールが無かった保存先にも明示ルールを追加（無ければ全拒否のまま）。
-// 6. 全コレクションに所属（tenantId / schoolId / classId）照合を追加。ロール名だけの判定をやめた。
-// 7. create では docData()（作成時は存在しない）を参照しない。create は newData() だけで判定する。
-// サブコレクションの所属判定は親文書の get() で行う（子文書に schoolId が無い場合があるため）。
-//
-// （このファイルだけでは直らない）
-// A. 【v3 で反転】メール/パスワードの自己登録は Firebase Console > Authentication > 設定 で
-// 「作成（登録）を許可する」を ON に戻すこと（招待された本人がアカウントを作るため）。
-// 招待の無い者は users 文書を作れず全機能が fail-closed になる。アプリ側でも登録前に
-// 招待を事前チェックし、Google 等で作られた未招待アカウントは即時削除する。
-// すり抜けて残った空アカウントは GitHub Actions の日次パトロールで削除する。
-// B. 本番に残るテストアカウント4件（teacher@test.com / student@test.com / school@test.com /
-// admin@test.com、作成 2026-01-29、最終ログイン 2026-02-07）を無効化または削除すること。
-// パスワードがテスト用の簡単なものなら、そのまま先生・管理者として入られる。
-// C. 本番ルールの全文バックアップを取ること。デプロイ先は「リポジトリ」ではなく「本番コンソール」。
-// リポジトリ版と本番版は別物だったため、直したルールは本番へ貼り付けて公開すること。
-// 同時にこのファイルをリポジトリの firestore.rules と置き換え、二度と乖離させないこと。
-// D. 既存文書に schoolId / tenantId / classId が入っているか確認すること。
-// 入っていない旧文書はこのルールでは読めなくなる（fail-closed）。欠けている文書は移行で補完すること。
-// E. デプロイ前に Firebase Console のルール プレイグラウンドで、先生・生徒・管理者の
-// 代表操作（ログイン、健康記録の作成・閲覧、お知らせ投稿、画面共有開始）を試すこと。
-// このドラフトは未検証（シミュレータ未実施・実機テスト未実施）。検証なしでの本番公開はしないこと。
-// F. channels / meetings / activities の文書に schoolId が無い場合は、対応する get() 比較を
-// classId（自分の classId と一致）に置き換えること。現行アプリがどちらのフィールドを
-// 文書に入れているかは、デプロイ前の確認項目。
-// G. このルールだけでは直らない問題（別途対応が必要）:
-// Stored XSS（innerHTML 埋め込み）、Gemini キーのサーバ側移行、?mode=teacher 依存、
-// Math.random() パスワード、健康情報の Gemini 送信、削除の不完全さ、共用端末の残留、
-// 公開デモの推測可能な部屋ID。詳しくは監査レポート参照。
-// v3.6 (2026-12-08, 機能強化プログラム第2波-a 時間割): classes/{classId}/scheduleOverrides
-// （その日だけの時間割変更）に明示ルールを追加。read は所属範囲（親クラス経由の
-// schoolId / tenantId 照合、または本人の classId 一致）、create / update / delete は
-// 担当クラスの先生・学校管理者・テナント管理者・super_admin のみ。
-// 標準の時間割は classes 文書の schedule フィールドに置く。classes の update は既存分岐
-// （super_admin / school_admin / tenant_admin / teacher。いずれも schedule フィールド自体は
-// 制限対象外）で書き込み可能であり、追加の変更は不要だった。
-// v3.6 (2026-12-08, 機能強化プログラム第2波-c 小テスト): quizzes / quizAnswers に
-// 明示ルールを追加。正解は quizzes/{quizId}/key/answerKey に分離し、read / write は
-// 先生・学校管理者（所属校）と super_admin のみ（生徒には分岐自体が無く一切読めない）。
-// quizAnswers の create は生徒本人・対象テストが open・所属クラス一致の場合のみで、
-// score / gradedAt フィールド自体を持たない。update 分岐は無く、回答は作成後不変。
-// 点数は quizzes/{quizId}/scores/{studentUid} に分離する。scores の read は
-// 先生・学校管理者・テナント管理者に加え、生徒本人は親クイズの
-// resultsPublished == true の場合のみ可（公開前に自分の点数を直接 API で
-// 読む経路を塞ぐ）。write は先生・学校管理者の採点操作のみで、score は
-// 0 以上の整数、studentId は文書IDとの一致を検証する。
-// 結果公開時に先生クライアントが正解を quizzes.publishedAnswers へ写すため、
-// 公開前に生徒が正解を見る経路は無い（create で publishedAnswers 付きの作成も禁止）。
-// v3.6 (2026-12-08, 機能強化プログラム第3波-a 緊急連絡・学校行事・SOS対応フロー):
-// (1) 緊急連絡: announcements 文書の urgent フラグは既存の create 分岐（先生・学校管理者・
-//   テナント管理者・super_admin のみ作成可）でそのまま書けるため追加変更なし。
-//   確認記録 announcements/{id}/confirmations/{uid} に明示ルールを追加。read は本人・
-//   親お知らせの所属校の先生/学校管理者・所属テナント管理者・super_admin、
-//   create / update は本人のみ（親お知らせが自分の学校のもので、書けるフィールドは
-//   confirmedAt だけ）。delete は super_admin のみ。
-// (2) 学校行事: schoolEvents/{eventId} に明示ルールを追加。read は所属校の全員
-//   （生徒含む）・所属テナント管理者・super_admin。create は先生・学校管理者
-//   （所属校一致・createdBy 本人・classId がある場合は自校のクラスであること）。
-//   update / delete は学校管理者（自校）と、先生は自分の作成した行事または
-//   担当クラスの行事のみ。schoolId / createdBy の付け替えは update でも禁止。
-// (3) SOS対応フロー: daily_records の status / handledBy / handledByName /
-//   handlingNote / handledAt は、既存の update 分岐（所属校の teacher / school_admin は
-//   フィールド制限なし）でそのまま書けるため追加変更なし。本人の update 分岐は
-//   健康入力フィールドのみに制限されたままなので、生徒が対応状況を改ざんする
-//   経路は無い。
-// v3.6 (2026-12-08, 機能強化プログラム第3波-b 監査ログ・年度更新):
-// (1) 監査ログ: auditLogs/{logId} に明示ルールを追加。管理操作の記録専用で、
-//   create は「本人のプロフィールと actorUid / actorRole が一致し、createdAt が
-//   サーバ時刻で、所属 (tenantId / schoolId) が自分の範囲内」の場合のみ。
-//   read は super_admin (全件)・tenant_admin (自テナント分)・school_admin (自校分) のみ。
-//   update は不可、delete は super_admin のみ (改ざん防止のため管理者でも消せない)。
-// (2) 年度更新 (進級・クラス替え・卒業): 既存の users update 分岐 (所属校の
-//   school_admin は role が student / teacher の文書について classId / affiliations を
-//   含む更新が可能。A-8 で正規のクラス付け替えとして意図的に残した範囲) と、
-//   classes の create 分岐 (school_admin は所属校のクラスを作成可能) でそのまま
-//   実行できるため追加変更なし。卒業は graduated / graduationYear フィールドの
-//   追加で表現し、アカウント自体は削除しない。
-// v3.6 (2026-12-08, 機能強化プログラム第4波 保護者連絡・既読確認つき):
-// (1) 保護者アカウント: role 'parent' を新設。学校管理者が whitelist 招待で作り、
-//   招待には linkedStudentIds (紐づく生徒 uid の配列) と linkedClassIds (その生徒の
-//   クラス ID の配列。同順・同数) を持たせる。登録時の users 本人作成に parent 専用
-//   分岐を追加し、プロフィールの studentIds / classIds が招待と完全一致する場合のみ
-//   許可する (保護者のトップレベル classId は持たせない)。whitelist の create /
-//   update 検証にも parent を追加 (linkedStudentIds は 1〜10 件、linkedClassIds は
-//   同数、classId フィールドは持たないこと)。招待の get が未ログインに開かれている
-//   設計上、linkedStudentIds (uid のみ。氏名・メール等の個人情報ではない) も
-//   メールアドレスを知る者には見える点は、既存の schoolId / classId と同じ割り切り。
-//   なお「紐づく生徒が自校の生徒であること」はルール言語では配列を走査して
-//   個別に get() 照合できないため検証できず、招待作成 UI (自校の生徒だけを
-//   選択肢に出す) 側で担保する。users の本人 update 分岐では studentIds /
-//   classIds を不変に固定し、保護者が自分の紐付けを書き換える経路を塞ぐ。
-//   users の read には保護者向け分岐を最小限追加: 自分の studentIds に含まれる
-//   生徒本人の文書と、同じ学校の teacher / school_admin の文書のみ (先生側が
-//   保護者を読むのは既存の「同校の teacher / school_admin」分岐で既に可能)。
-// (2) 保護者連絡: parentMessages/{messageId} に明示ルールを追加。read は
-//   当事者2名 (fromUid / toUid)・所属校の school_admin・super_admin のみ。
-//   create は fromUid 本人・fromRole が自分のプロフィールの role と一致・
-//   createdAt がサーバ時刻・readAt が null で、対象生徒が実在する生徒で
-//   所属 (schoolId / tenantId / classId) が生徒文書と一致し、相手が正しい
-//   関係 (保護者→その生徒の担任または学校管理者、先生→担当クラスの生徒の
-//   保護者、学校管理者→自校の生徒の保護者) の場合のみ。update は受信者本人が
-//   readAt だけをサーバ時刻に変える既読化のみ。delete は不可。
-// (3) お知らせ: announcements の read で保護者だけは汎用の docSchoolIsMine
-//   分岐から外し、「同じ学校で、classId が無い (学校全体宛て) か、自分の
-//   classIds に含まれるクラス宛て」の専用分岐に限定する (他ロールは不変)。
-// v3.7 (2026-12-09, CSV 一括ユーザー処理対応):
-//   管理画面の CSV 一括処理 (状態 0 = 全データ削除 / 2 = 利用停止) が必要とする
-//   削除権限だけを、所属範囲内の管理者に絞って追加する。追加はいずれも
-//   「delete の分岐追加」が中心で、既存の read / create / update 条件は変更しない。
-//   (1) users の delete に school_admin (自校の student / teacher のみ) を追加。
-//       従来は super_admin / tenant_admin のみで、学校管理者の単体削除も
-//       users 文書の削除だけがルールで弾かれていた。
-//   (2) users/{uid}/dmIndex の delete に、対象ユーザーの所属で判定する
-//       tenant_admin / school_admin 分岐を追加 (従来は本人のみ)。
-//   (3) assignments/{id}/submissions の read / delete に tenant_admin
-//       (親課題の tenantId 一致) を追加。
-//   (4) quizAnswers の delete と quizzes/{id}/scores の delete に tenant_admin を追加。
-//   (5) channels/{id}/messages の delete に tenant_admin (自テナント) を追加。
-//       reads の delete に school_admin / tenant_admin (所属チャンネル) を追加。
-//   (6) announcements/{id}/confirmations の delete に、read と同じ所属条件の
-//       teacher / school_admin / tenant_admin を追加 (従来は super_admin のみ)。
-//   (7) parentMessages の delete を「不可」から「所属範囲内の管理者のみ可」に変更。
-//       連絡の記録を残す方針は通常操作では維持されるが、アカウント削除時に
-//       本人のデータを残さないため、削除の後片付けに限って許可する (方針変更)。
-//   (8) surveys/{id}/responses の delete に school_admin / tenant_admin
-//       (親アンケートの所属一致) を追加。meetings/{id}/participants の delete に
-//       tenant_admin (親会議の tenantId 一致) を追加。
-//   利用停止 (users.suspended) の書き込みは既存の users update 分岐で
-//   従来どおり可能 (school_admin は自校の student / teacher、tenant_admin は
-//   自テナントの super_admin 以外) なため、ルール変更は不要。
-// v3.8 (2026-12-09, CSV 一括削除の部分失敗修正):
-//   v3.7 公開後の実機確認で、CSV 状態 0 (全データ削除) の後片付けが複数の
-//   保存先で失敗扱いになることが判明した。主因はアプリ側にある: 削除クエリが
-//   uid だけで絞られていたため、ルールの所属分岐 (docData().schoolId /
-//   tenantId 一致) をクエリから証明できず、読み取り段階で permission-denied に
-//   なっていた (チャンネル探索の classId クエリも get() 依存分岐で証明不能)。
-//   アプリ側 (js/admin-utils.js) で全クエリに学校スコープを付け、チャンネル
-//   探索を schoolId / tenantId の単一クエリに置き換えた。ルール側は不足して
-//   いた分岐だけを追加する:
-//   (1) users/{uid}/dmIndex の read に、v3.7 の delete と同じ「対象ユーザーの
-//       所属で判定する管理者」分岐を追加。削除対象の列挙 (list) が本人以外
-//       できず、後片付けが列挙の段階で止まっていた。
-//   (2) mexcbt_results の read に tenant_admin (docTenantIsMine) を追加。
-//       従来は tenant_admin の read 分岐自体が無かった。
-//   (3) channels/{id}/reads の delete に、対象ユーザー (readerUid) の所属で
-//       判定する school_admin / tenant_admin 分岐を追加。DM チャンネルの
-//       既読は channelIsMine (schoolId / classId / tenantId 前提) では
-//       判定できないため。
-//   なお parentMessages の tenant_admin read 分岐は、文書に tenantId が
-//   含まれているか確証が無いため今回は見送った。テナント管理者の CSV 削除
-//   では保護者連絡の列挙が失敗扱いになり得る (school_admin は schoolId
-//   分岐 + アプリ側の学校スコープで列挙できる)。
-// v3.9 (2026-12-10, AI キー保護方式の作り替え。ユーザー決定「簡単な方式に
-//   作り替えて」):
-//   v3.2 のハイブリッド暗号化（利用者ごとの RSA 鍵ペア + 封筒暗号化）は、
-//   秘密鍵が端末の IndexedDB に縛られ、管理者の端末が変わると秘密鍵が
-//   失われて AI 設定の保存も付与もできなくなる問題が実際に発生した。
-//   方式を廃止し、Gemini API キーは private_config/ai に平文の apiKey
-//   フィールドで保存する形に戻す。防御はルール側の読み取り制限と
-//   Google 側のキー制限（API 制限・呼び出し元制限・利用上限）で行う。
-//   ルール変更は private_config/ai のみ:
-//   (1) read: super_admin、または「同一テナント所属で、自分の uid が
-//       文書の grantedUids 配列に含まれる」ユーザーだけに変更する。
-//       v3.2〜v3.8 の「同一テナントの AI 対象ロール全員が読める」は、
-//       文書に平文キーが戻るため広すぎる（読める = キーが見える）。
-//       grantedUids が無い文書（旧 envelope 形式）は 'in' ガードで
-//       fail-closed に倒す。
-//   (2) write: super_admin のみ（変更なし）。ただし旧方式で付けていた
-//       「apiKey フィールドを含む書き込みの拒否」は、新方式では apiKey
-//       そのものが正規の保存形式のため外す。書き込みできる人の範囲は
-//       広げていない。
-//   aiSettings（契約・利用スイッチ）の read / write は現行維持。
-//   アプリ側: js/ai-service.js は private_config/ai を読んで apiKey を
-//   返すだけにし、js/ai-crypto.js は廃止スタブ化。付与・取り消しは
-//   super-admin.html が grantedUids を編集する。既存の envelope 形式の
-//   文書は、super_admin が新しいキーを保存し直した時点で置き換わる。
-// v3.10 (2026-12-10, GAKU-Talk クラスをまたぐチャネル招待):
-//   クラス単位のチャネルに、同じテナント内の別クラスのユーザーを招待して
-//   参加できる仕組みを追加する。招待された追加メンバーは channels 文書の
-//   memberUids（uid の配列。DM の memberUids と同じフィールド名だが、
-//   type == 'dm' の文書とは分岐で区別する）に保持し、表示名は memberNames
-//   （uid → 氏名のマップ。DM と同じ方式）に持つ。ホームクラスのメンバーは
-//   従来どおり暗黙メンバーで、既存分岐は一切変更しない（追加のみ）。
-//   (1) channels の read に channelInvitedMemberDoc() を追加: 同一テナント
-//       (resource.tenantId == 自分の tenantId) かつ自分の uid が memberUids
-//       に含まれる場合に許可する。テナントをまたぐ読み取りはこの分岐でも
-//       生じない。既存の memberUids 分岐 (DM 一覧・ディープリンク用) は不変。
-//   (2) messages の read / create と、リアクション・投票の update 分岐に
-//       channelInvitedMember(channelId)（親チャネル文書の get() で同じ判定）
-//       を追加する。create の senderId 本人限定・createdAt == request.time・
-//       announce / pinned / audioData のガードは従来どおり全員に効く。
-//   (3) reads の read / create / update にも同じ分岐を追加する。招待メンバーが
-//       自分の既読文書 (reads/{自分の uid}) を書けなければ、未読バッジが
-//       永続化して消えず、既読状況・入力中表示も成立しないため（読み書きの
-//       実働に必要な最小追加）。
-//   (4) channels の update に「memberUids / memberNames だけを変更する
-//       更新」を作成者本人・チャンネルの学校の先生/学校管理者・チャンネルの
-//       テナントのテナント管理者・本人の退出に限って許可する分岐を追加する
-//       (channelMembersUpdateAllowed())。それ以外のフィールド変更は従来
-//       分岐のまま。super_admin は従来分岐で全て可能。
-//   割り切り（既存方針と同じ）:
-//   ・追加される uid が本当に自テナントのユーザーかは、ルール言語では
-//     配列を走査して個別に get() 照合できないため検証しない。招待 UI が
-//     「email + 自テナント」で検索して実在する自テナントのユーザーだけを
-//     追加することで担保する（whitelist の linkedStudentIds と同じ考え方）。
-//   ・本人の退出は「変更後の memberUids に自分がおらず、要素数がちょうど
-//     1つ減っている」ことで判定する。要素単位の差分走査ができないため、
-//     自分以外の要素の同時入れ替えまでは検出できない（A-6 等と同方針の
-//     割り切り。実行できるのは招待メンバー本人が自分の枠と引き換えに
-//     1回だけに限られ、影響は表示名 (memberNames) と参加可否の範囲）。
-//   アプリ側: チャネル作成時に createdBy / memberUids / memberNames を
-//   付ける。createdBy の無い既存文書では「作成者による招待」だけが無効で、
-//   スタッフによる招待は従来どおり可能。招待された側の一覧は
-//   tenantId 一致 + memberUids array-contains のクエリ1本（複合インデックス
-//   を firestore.indexes.json に追加。未作成環境向けに array-contains 単独
-//   ＋手元でテナント絞り込みのフォールバックも持つ）。
-// v3.10 追補 (2026-12-10, CSV 一括削除の GAKU-Talk 後片付けの残件修正):
-//   本番再確認で、学校管理者の CSV 一括削除でも「GAKU-Talkの発言 / 既読」が
-//   常に失敗扱いになることが判明した。原因はアプリ側の列挙クエリにあり、
-//   channels への memberUids array-contains (対象ユーザーの uid) は、
-//   memberUids の read 分岐が「myUid() 自身がメンバー」の場合しか
-//   証明できないため、管理者でもクエリ全体が permission-denied になっていた
-//   (対象データの有無にかかわらず失敗)。アプリ側は DM チャンネルの列挙を
-//   対象ユーザーの dmIndex 経由に変更し、通常チャンネルは実行者の所属で
-//   証明できるクエリ (学校管理者: schoolId / テナント管理者: tenantId) に
-//   切り替えた (js/admin-utils.js)。
-//   あわせて、列挙できても DM チャンネル配下では管理者が発言・既読を
-//   読み書きできない問題が残っていたため、以下の分岐を追加する (追加のみで
-//   既存条件は変更しない)。
-//   (1) messages の read に dmChannelAdminScope(channelId) を追加し、
-//       delete 専用の同条件分岐を新設する (update は許可しない)。
-//       DM 文書には schoolId / classId / tenantId が無く channelIsMine が
-//       常に不一致で、管理者はメンバーでもないため、従来分岐では到達
-//       できなかった。判定はチャンネルのメンバー (DM は作成ルールで
-//       同校ペアに限定される) の所属が管理者の範囲内にあることで行う。
-//       channelId はパスの定数で、親チャネル文書とメンバー文書への
-//       get() はサブコレクションのクエリでも評価できる (channelIsMine
-//       と同じ前提)。
-//   (2) reads の read に、v3.8 の delete 分岐と同条件 (対象ユーザー
-//       readerUid の所属で判定) の分岐を追加する。アプリは get() で
-//       存在確認してから削除するため、DM チャンネルでは read が無いと
-//       delete 分岐に到達する前に失敗していた。read と delete で同じ
-//       権限範囲に揃える。
-// v3.10 追補2 (2026-12-10, 招待された側にチャネルが表示されない不具合の修正):
-//   本番確認で、招待された生徒の一覧に「招待されたチャネル」が一切出ない
-//   ことが判明した。招待データ (channels.memberUids) はサーバーに書けて
-//   おり、複合インデックス (tenantId + memberUids) も READY であったため、
-//   原因はアプリの一覧クエリそのものがルールで証明不能だったことにある。
-//   channels の read には channelClassSchoolIsMine() /
-//   channelClassTenantIsMine() のように docData().classId をキーに
-//   親クラス文書を get() する分岐があり、classId を制約しない一覧クエリ
-//   (tenantId 一致 + memberUids array-contains、およびフォールバックの
-//   array-contains 単独) では、memberUids 分岐が単独では一致しても
-//   ルール全体として証明できず permission-denied になっていた。DM 一覧
-//   クエリが証明不能のまま 403 になり続け dmIndex 方式へ再設計された
-//   前例、および上の追補で管理者の memberUids 列挙クエリも拒否された
-//   件と同一の仕組みである。アプリはエラーを握り潰してセクションを
-//   隠していたため「招待が無い」状態と見分けが付かなかった。
-//   修正は DM と同じ索引方式に統一する (アプリ側 js/gakutalk.js):
-//   招待された側の一覧は本人の索引 users/{uid}/channelIndex を読み、
-//   チャネル文書は単独 get で取得する。単独 get は実文書でルール全体が
-//   評価されるため、招待メンバーは channelInvitedMemberDoc() で必ず
-//   読める (証明可能性の問題は生じない)。あわせて本ファイルに
-//   channelIndex の match を追加する (dmIndex と同じ構成: 本人の
-//   read/delete、CSV 一括削除の後片付け用の管理者 read/delete、
-//   メンバー管理者による create/update と後片付け delete)。
-//   channels 本体の既存条件は一切変更しない。
-// v3.11 (2026-12-10, サポートチケット): supportTickets の match を新設。
-//   作成は tenant_admin (自テナント・schoolId は null) と school_admin
-//   (自校・自テナント) のみで、uid / role は本人と一致必須、status は
-//   'open' から開始、createdAt はサーバ時刻、カテゴリは許可リスト、
-//   件名200字・本文2000字まで、フィールドは固定リストのみ。read は
-//   super_admin と作成者本人、update は super_admin の status 変更のみ、
-//   delete は super_admin と作成者本人 (GAS 上限超過時のロールバック用)。
-//   通知メールと件数・間隔の上限は GAS 側で担当する。
-// v3.12 (2026-12-10, 緊急ロックアウト): 攻撃時の非常停止用に、対象ユーザーの
-// プロフィール (users/{uid}) に locked=true / lockIncidentId を立てると、その
-// ユーザーのテナントデータへの読み書きを全面拒否する。判定は既存の
-// userData() 読み取りに相乗りする isLocked() ヘルパーで行い、追加の get() は
-// 増やさない (プロフィール文書の取得は評価内で共有される)。変更は機械的に
-// 全 allow へ適用した: super_admin 分岐は温存し (isSuperAdmin() || (!isBlocked()
-// && (...)))、super_admin を含まない許可は全体を !isBlocked() で包んだ。
-// isLocked() 自体も super_admin を除外するため、全体を包んだ許可の中にある
-// isSuperAdmin() 分岐も従来どおり効く。例外は users/{uid} 本人のプロフィール
-// 読み取りのみ (ロック状態の表示用)。本人書き込みもロック中は拒否する。
-// 付けなかった許可: super_admin のみの許可、whitelist の get (登録前の招待
-// 事前チェック。個人情報を持たない前提で、ロック時は招待自体を退避・削除する
-// 運用)、auditLogs の update (if false)。プロフィールが無いユーザー
-// (招待経由の本人作成など) は isLocked() が false になり従来どおり。
-// あわせて incidents (ロックアウト案件記録) の match を追加: read / update は
-// super_admin のみ (update は state / history / updatedAt のみ)、create /
-// delete はクライアント全面禁止 (GitHub Actions の Admin SDK が書く)。
-// v3.13 (2026-12-11, 生徒 SOS 入口): 生徒ダッシュボードの「こまったとき
-// (SOS)」は daily_records に sos: true + mood: 'bad' + temperature: null +
-// comment【SOS】… で記録し、既存の要対応判定・SOS対応フローにそのまま乗せる。
-// 作成自体は既存の daily_records create (本人・所属一致・コメント2000文字)
-// で許可済みのため、新しい保存先・新しい許可分岐は追加しない。代わりに
-// create へ最小限の検証を足す: 対応フロー用フィールド (status / handledBy /
-// handledByName / handlingNote / handledAt / notifiedAt) を作成時に持たせる
-// ことを禁止する (status: 'resolved' を先回りで付けて要対応検知をすり抜ける
-// 経路を塞ぐ。正規の作成フローは毎日の記録も SOS もこれらを付けない)。
-// あわせて sos は真偽値、mood は good / normal / bad、temperature は数値か
-// null の場合のみ許可する。既存の許可範囲は狭めていない (正規操作は不変)。
-// v3.14 (2026-12-11, 学校管理者の緊急連絡): 学校管理者画面から自校宛てに
-// 緊急連絡 (announcements の urgent: true) を送れるようにした。学校全体宛ては
-// classId: null で表す (フィールド欠落だとクエリで拾えないため明示する)。
-// school_admin の announcements create / read と confirmations read は既存許可で
-// 足りるため、新しい許可分岐は追加しない。唯一の変更は保護者分岐の学校全体判定に
-// classId == null を加えたこと (従来はフィールド欠落のみ。保護者アカウントは
-// 廃止済みだが判定を実データ形式に合わせる)。既存の許可は狭めていない。
-// v3.15 (2026-12-11, 未ガード参照の評価エラー修正): トップレベル schoolId を
-// 持たないユーザー (所属は affiliations 内のみ) や所属フィールドを欠く文書で、
-// 未ガード参照 (userData().schoolId == classSchoolId(classId) 等) が評価エラーに
-// なり、正規の読み取りまで全拒否されていた。対象をガード付き判定に置き換えた:
-// (1) classes 配下 active_boards の read / 生徒 update (classBoardIsMine 新設)。
-// (2) 同じく class_posts / posts / meetings / activities の read を
-//     classBoardIsMine に統一。
-// (3) トップレベル meetings 本体の read / create / update と participants の
-//     read / update / delete の先生・管理者分岐を meetingAffiliationIsMine
-//     (文書の schoolId / classId と、自分のトップレベル所属・affiliations
-//     先頭のいずれかが一致) に置き換え。participants の read は親会議文書の
-//     存在も必須にした (親が無い会議の参加者名簿は読めない。fail-closed)。
-// いずれも許可範囲は「自分の所属の範囲内」に限定したままで、広げていない。
-// --- Helper Functions ---
 function isAuthenticated() {
 return request.auth!= null;
 }
-// 自分の users 文書（存在チェック付き。無い新規ユーザーは全ての管理系判定が deny 側に倒れる）
 function userDoc() {
 return get(/databases/$(database)/documents/users/$(myUid()));
 }
@@ -816,17 +32,12 @@ return hasUserDoc() && ('role' in userData()) && userData().role == role;
 function isSuperAdmin() {
 return hasRole('super_admin');
 }
-// v3.12: 緊急ロックアウト中か。プロフィールの locked == true で判定する。
 function isBlocked() {
 return hasUserDoc()
 && (userData().get('locked', false) == true
 || userData().get('suspended', false) == true)
 && userData().get('role', '') != 'super_admin';
 }
-// v3.19 (H-1): 利用停止中か。locked と同じく super_admin は対象外。
-// v3.19: 緊急ロックアウトまたは利用停止。従来のロック判定を全て置換し、
-// 本人プロフィール read (状態表示用) のみ例外として残す。
-// v3.19: 有効ロールか (廃止済み parent / 不明ロールに所属分岐を開かない)
 function hasValidRole() {
 return hasUserDoc() && ('role' in userData())
 && userData().role in ['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin'];
@@ -837,7 +48,6 @@ return hasRole('tenant_admin') && ('tenantId' in userData()) && userData().tenan
 function isSchoolAdminOf(schoolId) {
 return hasRole('school_admin') && ('schoolId' in userData()) && userData().schoolId == schoolId;
 }
-// 文書の所属が自分の所属と一致するか（フィールドが無い文書は不一致＝読めない。fail-closed）
 function docTenantIsMine() {
 return hasValidRole() && myFieldEq(docData(), 'tenantId');
 }
@@ -853,8 +63,6 @@ return hasValidRole() && myFieldEq(newData(), 'tenantId');
 function newDocSchoolIsMine() {
 return hasValidRole() && myFieldEq(newData(), 'schoolId');
 }
-// 親文書の所属（サブコレクション用。子文書に schoolId / tenantId が無い場合があるため親で判定）
-// v3.18 (L-5): 未ガードの classSchoolId() / classTenantId() は削除し、
 function classDocExists(classId) {
 return exists(/databases/$(database)/documents/classes/$(classId));
 }
@@ -866,8 +74,6 @@ function classSchoolIsMine(classId) {
 return hasValidRole() && classDocExists(classId)
 && myFieldEq(classData(classId), 'schoolId');
 }
-// v3.15: active_boards 用の所属判定（ガード付き）。従来の read は
-// userData().schoolId == classSchoolId(classId) の未ガード参照で、トップレベル
 function classBoardIsMine(classId) {
 return hasValidRole() && ((classSchoolIsMine(classId)
 && (roleIn(['school_admin', 'tenant_admin']) || amMemberOfClass(classId)))
@@ -878,7 +84,6 @@ return hasValidRole() && ((classSchoolIsMine(classId)
 && ('schoolId' in classData(classId))
 && aff0Eq('schoolId', classData(classId).schoolId)));
 }
-// v3.6 (第3波-a): announcements 親文書経由の所属判定（ガード付き。confirmations 用）。
 function announceDocExists(announceId) {
 return exists(/databases/$(database)/documents/announcements/$(announceId));
 }
@@ -890,35 +95,28 @@ function announceTenantIsMine(announceId) {
 return hasValidRole() && announceDocExists(announceId)
 && myFieldEq(announceData(announceId), 'tenantId');
 }
-// v3.5: channels read 用。resource（チャンネル文書）の classId から親クラス経由で判定する。
 function channelClassTenantIsMine() {
 return ('classId' in docData()) && classTenantIsMine(docData().classId);
 }
 function channelClassSchoolIsMine() {
 return ('classId' in docData()) && classSchoolIsMine(docData().classId);
 }
-// v3.5: channels read 用。affiliations 先頭要素の classId がチャンネル文書の classId と
 function channelAffiliationClassIsMine() {
 return hasValidRole() && aff0FieldEq(docData(), 'classId');
 }
 function channelDocExists(channelId) {
 return exists(/databases/$(database)/documents/channels/$(channelId));
 }
-// v3.5 (A-6): 会議の親文書（meetings/{meetingId}。meetingId は GAKU-Talk のチャンネル ID）
 function meetingData(meetingId) {
 return get(/databases/$(database)/documents/meetings/$(meetingId)).data;
 }
-// v3.5 (A-6): 参加登録の所属照合。親会議の schoolId / classId と、自分のトップレベル所属・
 function meetingParentIsMine(meetingId) {
-// v3.20 (Q1=B): 親会議がある場合は meetingAffiliationIsMine に統一し、
 return meetingExists(meetingId)
 && (('schoolId' in meetingData(meetingId)) || ('classId' in meetingData(meetingId)))
 && (meetingAffiliationIsMine(meetingData(meetingId))
 || (hasRole('tenant_admin') && ('tenantId' in meetingData(meetingId))
 && ('tenantId' in userData()) && meetingData(meetingId).tenantId == userData().tenantId));
 }
-// v3.15: 会議文書 (または作成・更新後の会議文書) の所属が自分の所属と
-// 一致するか。文書の schoolId / classId と、自分のトップレベル所属・
 function meetingAffiliationIsMine(data) {
 return hasValidRole() && (
 (myFieldEq(data, 'schoolId') && classOkForStudentTeacher(data))
@@ -927,23 +125,19 @@ return hasValidRole() && (
 || (aff0FieldEq(data, 'schoolId') && classOkForStudentTeacher(data))
 );
 }
-// v3.5 (A-6): アンケートの親文書（surveys/{surveyId}）
 function surveyData(surveyId) {
 return get(/databases/$(database)/documents/surveys/$(surveyId)).data;
 }
-// v3.5 (A-6): 回答作成の所属照合。親アンケートが存在し、所属（トップレベル schoolId /
 function surveyIsMine(surveyId) {
 return surveyExists(surveyId)
 && meetingAffiliationIsMine(surveyData(surveyId));
 }
-// v3.6 (第2波-c 小テスト): クイズ親文書の取得と、クラス所属の判定。
 function quizDocExists(quizId) {
 return exists(/databases/$(database)/documents/quizzes/$(quizId));
 }
 function quizData(quizId) {
 return get(/databases/$(database)/documents/quizzes/$(quizId)).data;
 }
-// 自分がそのクラスの所属者か（トップレベル classId / affiliations 先頭のいずれか）。
 function affClassAt(i, classId) {
 return (userData().get('affiliations', null) is list)
 && userData().affiliations.size() > i && (userData().affiliations[i] is map)
@@ -959,10 +153,7 @@ return hasUserDoc() && classId is string && (
 || affClassAt(9, classId)
 );
 }
-// v3.20 (Q1=B): 文書 data が先生の担当範囲か。クラス無し (学校全体) は
-// 自校であれば可、クラス有りは担当クラス (affiliations 全要素) のみ。
 function teacherClassScope(data) {
-// v3.21: classId 欠落 (=学校全体) として扱うのは schoolId が自校と一致する
 return hasRole('teacher')
 && (data.get('schoolId', null) == null
 || mySchoolIdMatches(data.schoolId))
@@ -972,7 +163,6 @@ return hasRole('teacher')
 && mySchoolIdMatches(data.schoolId))
 && (data.get('classId', null) == null)));
 }
-// v3.20: 学校管理者は自校全体、先生は担当クラスのみ (data 版)。
 function schoolAdminScope(data) {
 return hasRole('school_admin') && (data.get('schoolId', null) is string)
 && mySchoolIdMatches(data.schoolId);
@@ -980,13 +170,9 @@ return hasRole('school_admin') && (data.get('schoolId', null) is string)
 function staffClassScope(data) {
 return schoolAdminScope(data) || teacherClassScope(data);
 }
-// v3.20: docData() 版。schoolId 無し文書は学校管理者分岐が倒れるため、
-// その場合は呼び出し側で従来分岐を併記すること。
 function docStaffClassScope() {
 return staffClassScope(docData());
 }
-// v3.24: 健康・出欠記録専用スコープ。classId 無し文書を自校の全先生に
-// 開かない (学校管理者は自校全体、先生は担当クラスのみ)。
 function healthStaffScope() {
 return schoolAdminScope(docData())
 || (hasRole('teacher') && ('classId' in docData())
@@ -994,7 +180,6 @@ return schoolAdminScope(docData())
 && (docData().get('schoolId', null) == null
 || mySchoolIdMatches(docData().schoolId)));
 }
-// 自分にクラス所属があるか (健康記録 create の classId 必須判定用)
 function myHasClassAffiliation() {
 return hasUserDoc() && (
 ((userData().get('classId', null) is string) && userData().classId != '')
@@ -1004,8 +189,6 @@ return hasUserDoc() && (
 && (userData().affiliations[0].classId is string)
 && userData().affiliations[0].classId != ''));
 }
-// v3.24: 会議親文書の作成は対応チャンネルと所属が一致する場合のみ
-// (他クラス channelId の先取り・学校全体化による乗っ取り防止)。
 function meetingChannelMatches(meetingId) {
 return channelDocExists(meetingId)
 && (channelData(meetingId).get('type', '') != 'dm')
@@ -1020,9 +203,7 @@ return channelDocExists(meetingId)
 || (('tenantId' in newData())
 && newData().tenantId == channelData(meetingId).tenantId));
 }
-// v3.20: コンテンツ編集・削除の先生分岐。作成者本人は担当外でも維持し、
 function contentTeacherAllowed() {
-// v3.21: 作成者例外も現所属スコープ内のみ (転校後に旧校文書を編集・削除
 return hasRole('teacher') && creatorScopeIsMine(docData())
 && (fieldIsSelf(docData(), 'createdBy')
 || fieldIsSelf(docData(), 'authorId')
@@ -1030,18 +211,15 @@ return hasRole('teacher') && creatorScopeIsMine(docData())
 && (docData().get('classId', null) == null
 || amMemberOfClass(docData().classId))));
 }
-// v3.6 (第4波 保護者連絡): parentMessages の検証用ヘルパー。
 function pmUserDocExists(uid) {
 return exists(/databases/$(database)/documents/users/$(uid));
 }
 function pmUserData(uid) {
 return userDataOf(uid);
 }
-// GAKU-Talk: 親チャンネル文書（メッセージの所属判定用。サブコレクション内では resource が
 function channelData(channelId) {
 return get(/databases/$(database)/documents/channels/$(channelId)).data;
 }
-// v3.4: チャンネルの所属が自分と一致するか（channels 本体の read 条件と揃える）。
 function channelIsMine(channelId) {
 return hasValidRole() && channelDocExists(channelId)
 && channelData(channelId).get('type', '') != 'dm' && (
@@ -1062,7 +240,6 @@ return hasValidRole() && channelDocExists(channelId)
 || (hasRole('tenant_admin') && ('classId' in channelData(channelId)) && classTenantIsMine(channelData(channelId).classId))
 );
 }
-// v3.10: クラスをまたぐチャネル招待のメンバー判定（親チャネル文書の get() 版。
 function channelInvitedMember(channelId) {
 return hasValidRole() && channelDocExists(channelId)
 && channelData(channelId).get('type', '') != 'dm'
@@ -1070,7 +247,6 @@ return hasValidRole() && channelDocExists(channelId)
 && (channelData(channelId).get('memberUids', null) is list)
 && (myUid() in channelData(channelId).memberUids);
 }
-// v3.10: 同じ判定の channels 本体 read 用（resource = チャネル文書）。
 function channelInvitedMemberDoc() {
 return hasValidRole()
 && docData().get('type', '') != 'dm'
@@ -1078,7 +254,6 @@ return hasValidRole()
 && (docData().get('memberUids', null) is list)
 && (myUid() in docData().memberUids);
 }
-// v3.10: channels の「memberUids / memberNames だけを変更する update」の許可判定。
 function channelMembersUpdateAllowed() {
 return hasValidRole()
 && (docData().get('type', '') != 'dm')
@@ -1087,16 +262,11 @@ return hasValidRole()
 && newData().memberUids.size() <= 200
 && optEncMemberNames(newData(), 200)
 && (
-// 作成者本人 (v3.19 H-8: 現在も所属範囲内であることを要求。追放・転校後の再編防止)
 (('createdBy' in docData()) && docData().createdBy == myUid()
 && ((myFieldEq(docData(), 'schoolId'))
 || (myFieldEq(docData(), 'tenantId'))))
-// チャンネルの学校の先生・学校管理者
 || staffClassScope(docData())
-// チャンネルのテナントのテナント管理者
 || (hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId'))
-// 本人の退出 (v3.18 M-5): 差分が自分の uid だけであることを removeAll で検証する
-// (退出と同時に他メンバーを外す・任意 uid を追加する改変を塞ぐ)
 || ((docData().get('memberUids', null) is list) && (myUid() in docData().memberUids)
 && (newData().get('memberUids', null) is list)
 && !(myUid() in newData().memberUids)
@@ -1105,24 +275,18 @@ return hasValidRole()
 && newData().memberUids.removeAll(docData().memberUids).size() == 0)
 );
 }
-// GAKU-Talk 強化 (iii): DM チャンネル（type == 'dm'）のメンバー判定。DM 文書は schoolId /
 function dmChannelIsMember(channelId) {
-// v3.21: プロフィール削除済み・無効ロールのアカウントでは DM を読めない
-// (memberUids に uid が残っていても不可)。
 return hasValidRole() && channelDocExists(channelId)
 && channelData(channelId).get('type', '') == 'dm'
 && (channelData(channelId).get('memberUids', null) is list)
 && (myUid() in channelData(channelId).memberUids);
 }
-// v3.10 追補 (CSV 一括削除の後片付け): DM チャンネルのメンバー (uid で指定) の
 function dmMemberAffiliationIsMine(memberUid) {
 return pmUserDocExists(memberUid) && (
 (hasRole('school_admin') && myFieldEq(pmUserData(memberUid), 'schoolId'))
 || (hasRole('tenant_admin') && myFieldEq(pmUserData(memberUid), 'tenantId'))
 );
 }
-// v3.10 追補 (CSV 一括削除の後片付け): DM チャンネルが管理者の後片付け範囲内か。
-// DM は作成ルール (dmCreateIsValid) で同校ペアの2名に限定されるため、
 function dmChannelAdminScope(channelId) {
 return hasUserDoc() && (roleIn(['school_admin', 'tenant_admin'])) && channelDocExists(channelId)
 && channelData(channelId).get('type', '') == 'dm'
@@ -1132,7 +296,6 @@ return hasUserDoc() && (roleIn(['school_admin', 'tenant_admin'])) && channelDocE
 || (channelData(channelId).memberUids.size() > 1
 && dmMemberAffiliationIsMine(channelData(channelId).memberUids[1])));
 }
-// GAKU-Talk 強化 (iii): DM 作成時、相手メンバーが自分と同じ学校に所属するかを相手の
 function dmPartnerSameSchool(partnerUid) {
 return hasUserDoc()
 && pmUserDocExists(partnerUid)
@@ -1142,20 +305,17 @@ return hasUserDoc()
 && (userData().affiliations[0] is map) && ('schoolId' in userData().affiliations[0])
 && userDataOf(partnerUid).schoolId == userData().affiliations[0].schoolId));
 }
-// v3.6 追補3: users 文書の role を uid で照合する (全参照に存在・フィールドのガード付き)。
 function dmUserRoleIs(uid, role) {
 return pmUserDocExists(uid)
 && ('role' in userDataOf(uid))
 && userDataOf(uid).role == role;
 }
-// v3.6 追補3: 学校の生徒同士 DM 設定。未設定・文書なし・true 以外は全て禁止に倒す。
 function dmSchoolAllowsStudentDm(schoolId) {
 return schoolId is string && schoolId != ''
 && schoolExists(schoolId)
 && ('allowStudentDm' in schoolData(schoolId))
 && schoolData(schoolId).allowStudentDm == true;
 }
-// v3.6 追補3: 送信者 (DM 作成者) の実効校は、トップレベル schoolId が有効な文字列の
 function dmActorHasTopLevelSchoolId() {
 return hasUserDoc() && ('schoolId' in userData())
 && userData().schoolId is string && userData().schoolId != '';
@@ -1167,33 +327,27 @@ return (dmActorHasTopLevelSchoolId() && dmSchoolAllowsStudentDm(userData().schoo
 && (userData().affiliations[0] is map) && ('schoolId' in userData().affiliations[0])
 && dmSchoolAllowsStudentDm(userData().affiliations[0].schoolId));
 }
-// v3.6 追補3: DM 作成リクエストの両メンバーが student か (自分は role、相手は users 文書で判定)。
 function dmCreateIsStudentPair() {
 return hasRole('student')
 && (newData().get('memberUids', null) is list) && newData().memberUids.size() == 2
 && ((newData().memberUids[0] == myUid() && dmUserRoleIs(newData().memberUids[1], 'student'))
 || (newData().memberUids[1] == myUid() && dmUserRoleIs(newData().memberUids[0], 'student')));
 }
-// v3.6 追補3: 既存 DM の両メンバーが student か (自分は role、相手は users 文書で判定)。
 function dmChannelIsStudentPair(channelId) {
 return dmChannelIsMember(channelId) && hasRole('student')
 && (channelData(channelId).memberUids is list) && channelData(channelId).memberUids.size() == 2
 && ((channelData(channelId).memberUids[0] == myUid() && dmUserRoleIs(channelData(channelId).memberUids[1], 'student'))
 || (channelData(channelId).memberUids[1] == myUid() && dmUserRoleIs(channelData(channelId).memberUids[0], 'student')));
 }
-// v3.6 追補3: DM 以外のチャンネルと、先生・管理者が相手の DM は常に従来どおり送信可。
 function dmMessageCreateIsAllowed(channelId) {
 return !dmChannelIsMember(channelId) || !dmChannelIsStudentPair(channelId) || dmActorSchoolAllowsStudentDm();
 }
-// GAKU-Talk 強化 (iii): DM 作成の検証。memberUids は [自分, 相手] か [相手, 自分] の
-// 2 名ちょうどで、自分を含み、相手が同校であること。
 function dmCreateIsValid(channelId) {
 return hasUserDoc()
 && newKeysOnly(['type', 'memberUids', 'memberNames', 'memberRoles', 'createdAt'])
 && optEncMemberNames(newData(), 2)
 && (!('memberRoles' in newData())
 || ((newData().memberRoles is map) && newData().memberRoles.size() <= 2))
-// v3.19 (H-4/H-5): 決定的ID dm_<uidA>_<uidB> (ソート順) のみ許可し、
 && (newData().get('memberUids', null) is list)
 && newData().memberUids.size() == 2
 && ((newData().memberUids[0] < newData().memberUids[1]
@@ -1206,12 +360,10 @@ return hasUserDoc()
 || (newData().memberUids[1] == myUid() && dmPartnerSameSchool(newData().memberUids[0])))
 && (!dmCreateIsStudentPair() || dmActorSchoolAllowsStudentDm());
 }
-// v3: 招待文書（whitelist の文書ID = 招待先メールアドレス）
 function hasInvite() {
 return isAuthenticated() && request.auth.token.get('email', null) != null
 && exists(/databases/$(database)/documents/whitelist/$(request.auth.token.email));
 }
-// v3.18 (H-4): 招待経由の本人作成はメール確認済みアカウントのみ。
 function emailIsVerified() {
 return isAuthenticated() && request.auth.token.get('email_verified', false) == true;
 }
@@ -1219,40 +371,30 @@ function inviteData() {
 return get(/databases/$(database)/documents/whitelist/$(request.auth.token.email)).data;
 }
 function amTeacherOfClass(classId) {
-// v3.20 (Q1=B): 学校一致による代替判定を廃止し、担当クラス
-// (トップレベル classId / affiliations 全要素) の厳密一致のみ。
 return hasRole('teacher') && amMemberOfClass(classId);
 }
-// ===== v3.18 追加ヘルパー =====
-// update でフィールドが不変か (追加・削除・変更のいずれも不可)。
-// Firestore の update では newData() は更新後の全文書のため、
 function fieldUnchanged(name) {
 return (name in docData()) == (name in newData())
 && docData().get(name, null) == newData().get(name, null);
 }
-// H-3: 所属フィールドの不変 (他校・他テナントへの文書注入防止)
 function affiliationFieldsUnchanged() {
 return fieldUnchanged('schoolId') && fieldUnchanged('tenantId') && fieldUnchanged('classId');
 }
-// M-1: 緊急ロックアウト用フィールドは super_admin / Admin SDK 以外変更不可
 function lockedFieldsUnchanged() {
 return fieldUnchanged('locked') && fieldUnchanged('lockIncidentId');
 }
-// H-2: 学校文書が実在し、その tenantId が指定テナントと一致するか
 function schoolTenantMatches(schoolId, tenantId) {
 return schoolId is string && tenantId is string
 && schoolExists(schoolId)
 && ('tenantId' in schoolData(schoolId))
 && schoolData(schoolId).tenantId == tenantId;
 }
-// H-1/H-2: クラス文書が実在し、その schoolId が指定校と一致するか
 function classSchoolMatches(classId, schoolId) {
 return classId is string && schoolId is string
 && classDocExists(classId)
 && ('schoolId' in classData(classId))
 && classData(classId).schoolId == schoolId;
 }
-// H-1: affiliations の先頭要素が指定校の範囲内か。所属判定に使われるのは
 function affEntryWithinSchool(data, i, schoolId) {
 return data.affiliations.size() <= i
 || ((data.affiliations[i] is map)
@@ -1269,7 +411,6 @@ return !('affiliations' in data)
 && affEntryWithinSchool(data, 6, schoolId) && affEntryWithinSchool(data, 7, schoolId)
 && affEntryWithinSchool(data, 8, schoolId) && affEntryWithinSchool(data, 9, schoolId));
 }
-// H-2: affiliations の全要素が指定テナントの範囲内か (tenant_admin 用)。
 function affEntryWithinTenant(data, i, tenantId) {
 return data.affiliations.size() <= i
 || ((data.affiliations[i] is map)
@@ -1287,55 +428,41 @@ return !('affiliations' in data)
 && affEntryWithinTenant(data, 6, tenantId) && affEntryWithinTenant(data, 7, tenantId)
 && affEntryWithinTenant(data, 8, tenantId) && affEntryWithinTenant(data, 9, tenantId));
 }
-// M-7: コンテンツの update / delete は作成者本人か学校管理者以上のみ。
 function creatorOrAdmin() {
 return roleIn(['school_admin', 'tenant_admin']) || isSuperAdmin()
 || (!('createdBy' in docData()) && !('authorId' in docData()))
 || fieldIsSelf(docData(), 'createdBy')
 || fieldIsSelf(docData(), 'authorId');
 }
-// M-2: クラス単位文書の読み取り。学校一致に加え、生徒はクラス無し文書
 function docClassReadable() {
-// v3.20 (Q1=B): 先生も生徒と同じくクラス無し文書か担当クラスのみ。
-// 学校管理者・テナント管理者は学校単位のまま。
 return docSchoolIsMine()
 && (roleIn(['school_admin', 'tenant_admin']) || isSuperAdmin()
 || docData().get('classId', null) == null
 || amMemberOfClass(docData().classId));
 }
-// L-1: 指定 schoolId が自分の所属校か (トップレベル → affiliations 先頭)
 function mySchoolIdMatches(schoolId) {
 return hasUserDoc() && schoolId is string && (
 (('schoolId' in userData()) && userData().schoolId == schoolId)
 || aff0Eq('schoolId', schoolId));
 }
-// M-8: クラス文書の学校が自分の所属校で、かつ先生・学校管理者か
-// (affiliations 先頭のみに所属を持つ先生にも対応)。
 function classStaffIsMine(classId) {
-// v3.20 (Q1=B): 先生は担当クラスの webhook のみ、学校管理者は自校全体。
 return amTeacherOfClass(classId)
 || (hasRole('school_admin')
 && classDocExists(classId)
 && ('schoolId' in classData(classId))
 && mySchoolIdMatches(classData(classId).schoolId));
 }
-// ===== v3.19 追加ヘルパー =====
-// 文字列フィールドが存在する場合は上限内か
 function optStrMax(data, name, maxLen) {
 return data.get(name, null) == null
 || ((data[name] is string) && (isEncValue(data[name]) ? data[name].size() <= maxLen * 4 + 256 : data[name].size() <= maxLen));
 }
-// createdBy が本人か (なりすまし・編集権限移転防止)
 function createdByIsSelf() {
 return ('createdBy' in newData())
 && newData().createdBy == myUid();
 }
-// v3.19 (H-6): コンテンツ create の所属整合。tenant/school/class の組を
-// 学校・クラス文書で照合し、他テナント・他校への注入を塞ぐ。
 function contentAffiliationValid() {
 return createdByIsSelf() && affiliationValidNoCreator();
 }
-// activities 用 (createdBy を持たない正規ペイロードのため作成者検証なし)
 function affiliationValidNoCreator() {
 return creatorFieldsValidOnCreate()
 && newKeysMax(40)
@@ -1352,43 +479,32 @@ return creatorFieldsValidOnCreate()
 && (!('tenantId' in newData()) || newData().tenantId == userData().tenantId)
 && (newData().get('classId', null) == null
 || classSchoolMatches(newData().classId, newData().schoolId))
-// v3.20 (Q1=B): 先生の作成は担当クラス宛てか学校全体宛てのみ
 && (!hasRole('teacher') || !('classId' in newData())
 || newData().classId == null
 || amMemberOfClass(newData().classId)))
 );
 }
-// v3.19: 本人のクラスが未設定か (初回設定のみ許可するため)
 function selfClassUnset() {
 return (docData().get('classId', null) == null || docData().classId == '')
 && (!('affiliations' in docData())
 || ((docData().affiliations is list) && docData().affiliations.size() == 0));
 }
-// v3.40: 年度更新の実行可能期間か (毎年3/20〜4/10 JST)。
-// request.time は UTC のため +9時間してから月日を見る。
 function rolloverWindowOpen() {
 let jst = request.time + duration.value(9, 'h');
 return (jst.month() == 3 && jst.day() >= 20)
 || (jst.month() == 4 && jst.day() <= 10);
 }
-// v3.40: graduated を新たに true にする更新は期間内のみ許可する。
-// 既に卒業済みの文書の他フィールド更新と、卒業取り消し (true→false/削除)
-// は期間外でも許可する (個別修正・誤りの訂正を止めないため)。
 function graduatedTransitionOk() {
 return !(docData().get('graduated', false) != true
 && newData().get('graduated', false) == true)
 || rolloverWindowOpen();
 }
-// v3.40: 生徒本人の所属確認が未完了か (年度更新で pendingYear が付き、
-// まだ同年の確認保存をしていない生徒)。
 function affiliationConfirmPending() {
 return docData().get('role', null) == 'student'
 && (docData().get('affiliationConfirmPendingYear', null) is int)
 && docData().get('affiliationConfirmedYear', null)
 != docData().affiliationConfirmPendingYear;
 }
-// v3.40: 所属確認の保存形か。affiliations の各エントリは
-// キー限定・yearType は current/club・role は student のみ。
 function confirmAffEntryOk(i) {
 return !('affiliations' in newData())
 || newData().affiliations.size() <= i
@@ -1406,9 +522,6 @@ return ('affiliations' in newData())
 && (newData().affiliations[i] is map)
 && newData().affiliations[i].get('yearType', null) == 'current';
 }
-// current (ホームルーム) は最大1件で、トップ classId と一致すること。
-// current が無い場合はトップ classId も null でなければならない
-// (クラス1件+部活複数という確認画面の形をルールでも強制する)。
 function confirmAffiliationsOk() {
 let currents = (confirmCurrentAt(0) ? 1 : 0) + (confirmCurrentAt(1) ? 1 : 0)
 + (confirmCurrentAt(2) ? 1 : 0) + (confirmCurrentAt(3) ? 1 : 0)
@@ -1434,15 +547,11 @@ return affiliationsWithinSchool(newData(), docData().schoolId)
 || (confirmCurrentAt(8) && newData().affiliations[8].classId == newData().get('classId', null))
 || (confirmCurrentAt(9) && newData().affiliations[9].classId == newData().get('classId', null))));
 }
-// ===== v3.21 追加ヘルパー =====
-// 指定 tenantId が自分の所属テナントか (トップレベル → affiliations 先頭)
 function myTenantIdMatches(tenantId) {
 return hasUserDoc() && tenantId is string && (
 (('tenantId' in userData()) && userData().tenantId == tenantId)
 || aff0Eq('tenantId', tenantId));
 }
-// v3.21: 作成者例外のスコープ判定。文書に schoolId があれば自校一致、
-// 無ければ tenantId の自テナント一致を要求する。どちらも無い文書は
 function creatorScopeIsMine(data) {
 return ((data.get('schoolId', null) is string)
 && mySchoolIdMatches(data.schoolId))
@@ -1450,24 +559,17 @@ return ((data.get('schoolId', null) is string)
 && (data.get('tenantId', null) is string)
 && myTenantIdMatches(data.tenantId));
 }
-// v3.21: クイズ作成者の先生か (現所属スコープ内であることも要求)。
-// key / scores / 本体 read の作成者分岐は全てこれを使う。
 function quizCreatorInScope(data) {
 return hasRole('teacher')
 && fieldIsSelf(data, 'createdBy')
 && creatorScopeIsMine(data);
 }
-// v3.21: create 時に authorId / createdBy を持つ場合は本人一致必須
-// (他人名義で作って編集権限・作成者例外を移転する経路を塞ぐ)。
 function creatorFieldsValidOnCreate() {
 return newFieldSelfOrAbsent('createdBy') && newFieldSelfOrAbsent('authorId');
 }
-// v3.21: update で authorId / createdBy は不変 (追加・削除・付け替え不可)
 function creatorFieldsUnchanged() {
 return fieldUnchanged('createdBy') && fieldUnchanged('authorId');
 }
-// v3.21: コンテンツ系 update の型・長さ検証 (create 側と同等)。
-// 存在しないフィールドは対象外、null は従来どおり許容する。
 function contentTextValid(data) {
 return data.keys().size() <= 40
 && optStrMax(data, 'title', 500)
@@ -1480,8 +582,6 @@ return data.keys().size() <= 40
 && optStrMax(data, 'url', 8000)
 && optStrMax(data, 'iconUrl', 8000);
 }
-// v3.21: 招待登録時の affiliations 厳密照合。正規クライアント
-// (js/auth.js buildProfileData) は affiliations: [{schoolId, classId, role}]
 function inviteAffiliationsValid() {
 return !('affiliations' in newData())
 || ((newData().affiliations is list)
@@ -1497,8 +597,6 @@ return !('affiliations' in newData())
 && ('role' in newData().affiliations[0])
 && newData().affiliations[0].role == inviteData().role)));
 }
-// v3.21: users 文書 (resource) の生徒が自分の担当クラスに所属するか。
-// トップレベル classId と affiliations 全要素 (最大10) を見る。
 function userAffClassAt(i) {
 return ((docData().get('affiliations', null) is list)
 && docData().affiliations.size() > i && (docData().affiliations[i] is map)
@@ -1515,8 +613,6 @@ return ((docData().get('classId', null) is string)
 || amMemberOfClass(userAffClassAt(6)) || amMemberOfClass(userAffClassAt(7))
 || amMemberOfClass(userAffClassAt(8)) || amMemberOfClass(userAffClassAt(9));
 }
-// v3.21: 親課題が提出可能な範囲か。クラス宛て課題は自クラスのみ
-// (schoolId が有る場合は自校一致も必須)、クラス無し課題は自校のみ。
 function parentAssignmentIsMine(assignmentId) {
 return assignmentExists(assignmentId)
 && ((('classId' in assignmentData(assignmentId))
@@ -1530,8 +626,6 @@ return assignmentExists(assignmentId)
 && ('schoolId' in assignmentData(assignmentId))
 && mySchoolIdMatches(assignmentData(assignmentId).schoolId));
 }
-// ===== v3.22 追加ヘルパー (users read の先生制限と classIds) =====
-// 自分の affiliations[i].classId を1要素リストで返す (無ければ空リスト)。
 function myAffClassIdListAt(i) {
 return (hasUserDoc() && ('affiliations' in userData())
 && (userData().affiliations is list)
@@ -1542,8 +636,6 @@ return (hasUserDoc() && ('affiliations' in userData())
 && userData().affiliations[i].classId != '')
 ? [userData().affiliations[i].classId] : [];
 }
-// 自分の担当クラス集合 (トップレベル classId + affiliations 全要素)。
-// classIds との hasAny 判定用。欠落・型不正でも評価エラーにならない。
 function myClassIdList() {
 return hasUserDoc()
 ? ((userData().get('classIds', null) is list
@@ -1553,8 +645,6 @@ return hasUserDoc()
 : myAffClassIdListAt(0)))
 : [];
 }
-// v3.22: 先生が users 文書 (resource) を読めるか。自校 (トップレベル
-// schoolId 一致。従来の先生 read 分岐と同じ定義) かつ、対象が
 function teacherCanReadUser() {
 return hasRole('teacher')
 && (docData().get('schoolId', null) is string)
@@ -1568,7 +658,6 @@ docData().role in ['teacher', 'school_admin']
 && docData().classIds.size() <= 10
 && docData().classIds.hasAny(myClassIdList())))));
 }
-// v3.22: classIds (classId + affiliations[].classId の非正規化配列) の
 function classIdsEntryWithinSchool(data, i, schoolId) {
 return data.classIds.size() <= i
 || ((data.classIds[i] is string)
@@ -1588,8 +677,6 @@ return !('classIds' in data)
 && classIdsEntryWithinSchool(data, 8, schoolId)
 && classIdsEntryWithinSchool(data, 9, schoolId));
 }
-// v3.22: クラス文書が実在し、その所属校が指定テナントの学校か
-// (tenant_admin の classIds 検証用。全参照にガード付き)。
 function classTenantMatches(classId, tenantId) {
 return classId is string && tenantId is string
 && classDocExists(classId)
@@ -1616,8 +703,6 @@ return !('classIds' in data)
 && classIdsEntryWithinTenant(data, 8, tenantId)
 && classIdsEntryWithinTenant(data, 9, tenantId));
 }
-// v3.22: 招待本人作成時の classIds 厳密照合。招待に classId (空でない
-// 文字列) があれば classIds は欠落 (旧クライアント移行措置) か
 function inviteClassIdsValid() {
 return ((inviteData().get('classId', null) is string)
 && inviteData().classId != '')
@@ -1626,20 +711,13 @@ return ((inviteData().get('classId', null) is string)
 : (!('classIds' in newData())
 || newData().classIds == []);
 }
-// ===== v3.23 追加ヘルパー (個人情報フィールド暗号化・平文両対応) =====
-// 暗号文文字列か。形式は 'enc:v2:' / 'enc:v2j:' + base64(iv[12]||tag[16]||
-// ciphertext)。最小長47は接頭辞7 + 空平文でも iv+tag=28バイトの
 function isEncValue(v) {
 return (v is string) && v.size() >= 47
 && v.matches('^enc:v2j?:[A-Za-z0-9+/]+={0,2}$');
 }
-// 平文上限 plainMax 字に対する暗号文上限。UTF-8 最大3バイト/字 x
-// base64 4/3 = 4倍 + iv/tag/接頭辞/切り上げの余裕256。
 function encCap(plainMax) {
 return plainMax * 4 + 256;
 }
-// optStrMax の暗号文対応版。平文は従来どおり plainMax まで、暗号文は
-// encCap(plainMax) まで。欠落・null は従来どおり許容。
 function optEncStrMax(data, name, plainMax) {
 return data.get(name, null) == null
 || ((data[name] is string)
@@ -1647,28 +725,23 @@ return data.get(name, null) == null
 ? data[name].size() <= encCap(plainMax)
 : data[name].size() <= plainMax));
 }
-// v3.26: 任意フィールドの型検証ヘルパー (無い/null は許容)
 function optBool(data, name) {
 return data.get(name, null) == null || (data[name] is bool);
 }
 function optTimestamp(data, name) {
 return data.get(name, null) == null || (data[name] is timestamp);
 }
-// 必須・非空の文字列フィールド (supportTickets subject/body/email 用)。
-// 暗号文は最小長47のため非空は自明で、上限だけ encCap で見る。
 function reqEncStrMax(data, name, plainMax) {
 return (name in data) && (data[name] is string) && data[name].size() > 0
 && (isEncValue(data[name])
 ? data[name].size() <= encCap(plainMax)
 : data[name].size() <= plainMax);
 }
-// fieldUnchanged の暗号文対応版 (users email / attendanceNumber 用)。
 function encFieldUnchanged(name) {
 return fieldUnchanged(name)
 || ((name in docData()) && (name in newData())
 && (isEncValue(docData()[name]) || isEncValue(newData()[name])));
 }
-// users name / displayName の本人変更可否 (v3.21 の初回のみ変更可、の
 function encNameChangeAllowed(name) {
 return fieldUnchanged(name)
 || ((name in docData()) && (name in newData())
@@ -1676,76 +749,43 @@ return fieldUnchanged(name)
 || !(name in docData()) || docData()[name] == null
 || docData()[name] == '' || docData()[name] == 'No Name';
 }
-// daily_records mood: 平文は許可リスト、暗号文 (enc:v2:) は512字まで。
 function optEncMood(data) {
 return !('mood' in data)
 || data.mood in ['good', 'normal', 'bad']
 || (isEncValue(data.mood) && data.mood.size() <= 512);
 }
-// daily_records temperature: 平文は数値30-45 (null 可)、暗号文
-// (数値の JSON 化 = enc:v2j:) は512字まで。
 function optEncTemperature(data) {
 return data.get('temperature', null) == null
 || ((data.temperature is number) && data.temperature >= 30 && data.temperature <= 45)
 || (isEncValue(data.temperature) && data.temperature.size() <= 512);
 }
-// users attendanceNumber: 平文は整数1-999 (null 可)、暗号文
-// (数値の JSON 化 = enc:v2j:) は512字まで。
 function optEncAttendanceNumber(data) {
 return data.get('attendanceNumber', null) == null
 || ((data.attendanceNumber is int)
 && data.attendanceNumber >= 1 && data.attendanceNumber <= 999)
 || (isEncValue(data.attendanceNumber) && data.attendanceNumber.size() <= 512);
 }
-// messages replyTo: 平文はマップ {id, senderName, text}、暗号文
-// (マップの JSON 化 = enc:v2j:) は21000字まで (引用抜粋80字+氏名の
 function optEncReplyTo(data) {
 return data.get('replyTo', null) == null
 || (data.replyTo is map)
 || (isEncValue(data.replyTo) && data.replyTo.size() <= 21000);
 }
-// messages mentionNames: 平文は uid→氏名のマップ (mentions 上限50と
-// 揃える)、暗号文 (enc:v2j:) は40000字まで (50名分の氏名を収容)。
 function optEncMentionNames(data) {
 return data.get('mentionNames', null) == null
 || ((data.mentionNames is map) && data.mentionNames.size() <= 50)
 || (isEncValue(data.mentionNames) && data.mentionNames.size() <= 40000);
 }
-// channels memberNames: 平文は uid→氏名のマップ、暗号文 (enc:v2j:) は
-// メンバー上限に比例した上限まで (氏名暗号化の連鎖対応)。
 function optEncMemberNames(data, maxMembers) {
 return data.get('memberNames', null) == null
 || ((data.memberNames is map) && data.memberNames.size() <= maxMembers)
 || (isEncValue(data.memberNames)
 && data.memberNames.size() <= maxMembers * 600 + 1000);
 }
-// quizAnswers answers (必須): 平文はリスト200件まで、暗号文
-// (リストの JSON 化 = enc:v2j:) は200000字まで。
 function reqEncAnswers(data) {
 return ('answers' in data)
 && (((data.answers is list) && data.answers.size() <= 200)
 || (isEncValue(data.answers) && data.answers.size() <= 200000));
 }
-// ===== v3.31 CBT ヘルパー (式数上限対応で全面軽量化) =====
-// 従来は hasRole/isBlocked/myTenantIdMatches 等が呼ぶたびに users 文書
-// の get() パス式を再展開し、さらに検証ヘルパーの重複呼び出しで
-// 1判定1000式上限を超えて正規操作が全滅していた (2026-12-26 実測)。
-// v3.31 は let 束縛で本人文書・対象文書を1回だけ取得し、ロール分岐は
-// 安い判定 (role 一致) を先頭に置いて短絡させる。あわせて:
-//  H1 問題文は content/questions、正解公開は published/answers へ分離
-//     (試験文書の questions/publishedAnswers は新規書込みで空必須。
-//     旧形式のインライン問題は開始時刻前・正解は公開条件成立前に
-//     生徒が読めないよう read 側でもガードする)
-//  H2 契約 (tenants.cbtSettings.contractEnabled) と学校利用
-//     (schools.features.cbt) をルールで強制 (super_admin のみ例外。
-//     tenant_admin は契約のみ。削除等の後片付けはトグルOFFでも可)
-//  H4 tenant_admin は scopeType='tenant' 試験のみ。作成・更新時は
-//     schoolId の学校が自テナントかも検証する
-// get() 予算: 管理者60クラス公開=本人+チャンク5+テナント1+学校1=8。
-// チャンク作成 (12クラスはサブチャンク参照) と試験作成 (カウンタ付き) は
-// 複数文書トランザクションのため上限20件の範囲。
-// v3.36: 存在しない文書への get を自分の uid 接頭辞IDだけ許可する
-// (作成トランザクションの存在確認用。詳細は冒頭 v3.36)。
 function cbtOwnIdGet(docId) {
 return resource == null && request.auth != null
 && docId.split('\\.')[0] == request.auth.uid;
@@ -1757,8 +797,6 @@ function cbtAff0(me, name) {
 let a = me.get('affiliations', []);
 return (a is list && a.size() > 0 && a[0] is map) ? a[0].get(name, null) : null;
 }
-// v3.34: トップレベルが null/空文字の旧形状でも affiliations[0]
-// へフォールバックする (クライアント affiliationOf と同じ判定)。
 function cbtMyTenant(me) {
 let t = me.get('tenantId', null);
 return (t is string && t != '') ? t : cbtAff0(me, 'tenantId');
@@ -1775,14 +813,6 @@ return (aff is list && aff.size() > i && aff[i] is map
 && aff[i].get('classId', '') is string && aff[i].classId != '')
 ? [aff[i].classId] : [];
 }
-// v3.34: 担当クラス集合は classIds ∪ {classId} ∪
-// affiliations[0..9].classId の和集合。クライアント classIdsOf
-// (union) と本体 amMemberOfClass (classId + affiliations 全要素)
-// に一致させる。旧優先式 (classIds 非空ならそれだけ) は、
-// classIds が古い・空で他フィールドに担当クラスがある形状で
-// 正規作成・受験・閲覧を誤拒否していた。集合 union で組み立てる
-// 形は生徒一覧クエリで式数上限 (1000) を超えたため (2026-12-27
-// 実測)、hasAny / in / difference の安い判定の OR・連鎖で書く。
 function cbtAffClassId(me, i) {
 let aff = me.get('affiliations', []);
 return (aff is list && aff.size() > i && aff[i] is map
@@ -1794,16 +824,6 @@ return (aff is list && aff.size() > i && aff[i] is map
 && aff[i].get('classId', '') is string && aff[i].classId != '')
 ? aff[i].classId : null;
 }
-// 生徒一覧クエリ (classIds array-contains) の証明可能性のため、
-// 試験文書 read の所属判定は単一 hasAny + 三項選択で書く
-// (OR 連鎖・is list 前置・集合 union はいずれもクエリ証明が
-// 通らず一覧全体が拒否される。2026-12-27 実測)。選択規則:
-// affiliations[0] のクラスが classIds に無ければ classIds は
-// 古い/未同期とみなし主所属 [aff0] を使う。含まれていれば
-// 同期済みとみなし classIds 全体を使う。classIds 空なら
-// classId、無ければ aff0。affiliations[1..] のみのクラスは
-// 一覧に出ないが、content/published/受験開始は下の完全和集合
-// 判定 (cbtHasMyClassAny / cbtIsMyClass) で通る。
 function cbtHasMyClass(me, classIds) {
 return classIds.hasAny(
 (cbtAffClass(me.get('affiliations', []), 0).size() > 0
@@ -1815,8 +835,6 @@ in (me.get('classIds', null) is list ? me.classIds : [])))
 : (me.get('classId', null) is string && me.classId != '')
 ? [me.classId] : cbtAffClass(me.get('affiliations', []), 0));
 }
-// get 系 (content/published) 用の完全和集合判定。クエリ証明は
-// 不要なため OR 連鎖で全所属を見る。
 function cbtHasMyClassAny(me, classIds) {
 let aff = me.get('affiliations', []);
 return classIds is list && (
@@ -1900,9 +918,6 @@ function cbtEmpty(d, name) {
 let v = d.get(name, null);
 return v == null || v == '';
 }
-// 試験文書スキーマ。questions / publishedAnswers / publishedExplanations
-// は新規書込みでは空必須 (実体は content / published サブ文書)。
-// 旧形式文書の更新時にここで空化が強制され、移行が進む。
 function cbtExamValid(d) {
 return d.keys().hasOnly(['tenantId', 'schoolId', 'classIds', 'mode',
 'status', 'startsAt', 'endsAt', 'durationMin', 'shuffleQuestions',
@@ -1928,10 +943,6 @@ return d.keys().hasOnly(['tenantId', 'schoolId', 'classIds', 'mode',
 && d.publishedExplanations == null
 && cbtEncOpt(d, 'authorName', 1056);
 }
-// v3.32: チャンクは12クラス/件・最大5件=60で60クラス配信に対応。
-// classIds はソート済みで、i番目チャンクが classIds[12i:12i+12] と
-// 完全一致することを区間比較で証明する (集合和集合は式数上限を
-// 超えるため。2026-12-26 実測: 旧方式は作成40・公開24クラスで超過)。
 function cbtChunkSegAt(d, ids, expSchool, i) {
 return ids.size() <= i || cbtChunkSegDoc(d, ids[i], expSchool, i * 12);
 }
@@ -1974,8 +985,6 @@ return d.keys().hasOnly(['tenantId', 'schoolId', 'classIds',
 && d.classIds is list
 && d.classIds.size() >= 1 && d.classIds.size() <= 12
 && d.createdAt == request.time
-// 10〜12クラスは検証済み6クラスサブチャンク2件の参照で証明
-// する (直接12クラス検証は get/式数上限を超えるため)。
 && (d.classIds.size() <= 9
 ? (d.get('subChunkIds', null) == null
 && cbtChunkClassOk(d, 0) && cbtChunkClassOk(d, 1)
@@ -1986,7 +995,6 @@ return d.keys().hasOnly(['tenantId', 'schoolId', 'classIds',
 : (d.subChunkIds is list && d.subChunkIds.size() == 2
 && cbtSubChunkSeg(d, 0) && cbtSubChunkSeg(d, 1)));
 }
-// 試験 exam に対するスタッフ権限 (トグル判定は別)。
 function cbtStaff(me, exam) {
 let role = me.get('role', '');
 return role == 'teacher'
@@ -2008,8 +1016,6 @@ return me.get('role', '') == 'tenant_admin'
 function cbtExamOf(examId) {
 return get(/databases/$(database)/documents/cbtExams/$(examId)).data;
 }
-// 結果 (正解) が生徒に見える状態か。scheduled は締切後かつ時刻到達後
-// のみ (受付中のまま時刻が過ぎても漏らさない)。
 function cbtAnswersVisible(exam) {
 return exam.get('status', '') == 'published'
 || (exam.get('status', '') == 'closed'
@@ -2048,19 +1054,6 @@ return me.get('role', '') == 'student' ? (cbtAlive(me)
 && d.publishedExplanations == null
 && cbtToggleOn(d.tenantId, cbtMySchool(me))) : false;
 }
-// v3.32 M7 課金DoS: 作成回数カウンタ (cbtCounters/{uid})。
-// v3.33 ロール別上限 (24時間窓): 試験 先生40・学校/テナント
-// 管理者100、バンク 先生200・学校管理者500、チャンク 学校/
-// テナント管理者300。正規の大量複製・バンク一括登録・学年/学校
-// 全体配信の連続作成が旧上限 (20/100/60) で止まらないようにし
-// つつ、1アカウント当たりの作成量は引き続き有界。作成文書IDは
-// uid.seq.gen 形式で、カウンタの増分後 seq/gen と一致必須の
-// ため、同一バッチで複数作成して上限を迂回できない (IDが一意
-// で seq を共有できない)。super_admin は対象外 (従来どおり)。
-// ロール別上限は作成側ルール (cbtRateOk の cap) が強制し、
-// カウンタ更新側は全ロール最大値だけを見る (users 文書の再読
-// を避け式数を抑えるため。カウンタ単独増分は自分の枠を消費
-// するだけで作成枠は増えない)。
 function cbtCounterStep(o, n, count, gen, win, cap, hours) {
 return (n[count] == o[count] + 1 && n[count] <= cap
 && n[gen] == o[gen] && n[win] == o[win]
@@ -2075,10 +1068,6 @@ return n[count] == o[count] && n[gen] == o[gen] && n[win] == o[win];
 function cbtRateOk(docId, count, gen, win, cap) {
 let n = getAfter(/databases/$(database)/documents/cbtCounters/$(request.auth.uid)).data;
 let parts = docId.split('\\.');
-// 窓・上限・増分はカウンタ更新ルールが検証する。ここでは
-// 文書IDの seq/gen が増分後のカウンタと一致することだけ確認
-// する (seq は一意なため、同一バッチの複数作成や別カウンタ
-// 増分での迂回でも、作成できるのは現在の seq の1件だけ)。
 return parts.size() == 3 && parts[0] == request.auth.uid
 && int(parts[1]) == n[count] && int(parts[1]) >= 1
 && int(parts[1]) <= cap
@@ -2103,11 +1092,6 @@ return counterId == request.auth.uid && cbtAlive(me)
 function cbtCounterUpdate(counterId) {
 let o = resource.data;
 let d = request.resource.data;
-// 本人文書の増分のみで、ロール判定は作成側ルールが行う
-// (式数削減のためここでは users 文書を読まない)。
-// v3.35: 旧スキーマ文書 (必須フィールド欠落) から初期形への
-// 移行だけを許可する。旧形は現行 create で作れず、移行後は
-// 現行形になるため再移行不可 = 上限リセットに使えない。
 return counterId == request.auth.uid && (
 (!('examCount' in o) || !('bankCount' in o) || !('chunkCount' in o))
 ? (d.keys().hasOnly(['examCount', 'examGen', 'examWindowStart',
@@ -2131,8 +1115,6 @@ return counterId == request.auth.uid && (
 && cbtCounterSame(o, d, 'examCount', 'examGen', 'examWindowStart')
 && cbtCounterSame(o, d, 'bankCount', 'bankGen', 'bankWindowStart'))));
 }
-// v3.32: 作成/更新は単一 allow + ロール分岐 (allow ごとに cbtMe() を
-// 再評価すると式数予算を圧迫し、管理者60クラスで上限を超えるため)。
 function cbtExamCreate(examId) {
 let me = cbtMe();
 let d = request.resource.data;
@@ -2161,11 +1143,6 @@ role == 'teacher' ? (cbtAlive(me)
 function cbtExamUpdateCommon(examId) {
 let old = resource.data;
 let d = request.resource.data;
-// v3.32: draft->open 時の key/content exists() 2件を廃止した。
-// 公開可否の完全性は API publishExam が問題・正解を読んで検証する
-// (スタッフが空試験を公開しても自己完結の不整合で、権限境界は
-// 越えない)。exists を残すと管理者60クラス公開が get 予算10件を
-// 超えて正規公開が必ず失敗するため。
 return cbtExamValid(d) && d.updatedAt == request.time
 && old.tenantId == d.tenantId && old.schoolId == d.schoolId
 && old.createdBy == d.createdBy
@@ -2218,7 +1195,6 @@ return me.get('role', '') == 'super_admin'
 || (cbtAlive(me) && cbtStaff(me, d)
 && (me.get('role', '') != 'teacher' || d.get('status', '') == 'draft'));
 }
-// サブ文書 (key/content/published/scores) のスタッフ判定。
 function cbtSubStaff(examId, needToggle) {
 let me = cbtMe();
 let exam = cbtExamOf(examId);
@@ -2250,10 +1226,6 @@ return d.keys().hasOnly(['questions', 'updatedAt'])
 && (d.get('updatedAt', null) == null || d.updatedAt is timestamp)
 && (me.get('role', '') == 'super_admin'
 || (cbtAlive(me) && cbtStaff(me, exam) && cbtStaffToggle(me, exam)))
-// v3.32 旧形式移行: インライン問題が残る試験だけ、公開後でも
-// content への移行書込みを1回許可する (移行で questions を
-// null 化すれば以後は draft 限定に戻る。新規にインライン問題を
-// 戻すことは cbtExamValid が禁止するため悪用できない)。
 && (exam.get('status', '') == 'draft'
 || exam.get('questions', null) != null);
 }
@@ -2328,8 +1300,6 @@ return d.keys().hasOnly(['studentId', 'attemptNo', 'gradedAt', 'gradedBy',
 && (d.get('verifyExp', null) == null || d.verifyExp is int)
 && d.get('studentId', '') == studentUid
 && cbtInt(d, 'attemptNo', 1, 20)
-// v3.32 M2/M7: 提出済み受験の実在を必須化し、点数上書きは
-// 前回採点から5秒以上空ける (gradedAt はサーバー時刻必須)。
 && att.status in ['submitted', 'expired']
 && att.studentUid == studentUid && att.examId == examId
 && d.gradedAt == request.time
@@ -2460,14 +1430,8 @@ return me.get('role', '') == 'super_admin'
 && (d.status == 'in_progress'
 ? d.get('submittedAt', null) == null
 : d.get('submittedAt', null) == request.time)
-// v3.32 M8: leaveEvents は追記のみ (既存要素の改変・削除・
-// 並べ替え不可、上限50は cbtAttemptValid)。M7: autosave は
-// 前回保存から10秒以上空ける (離脱記録の追加時と、期限短縮
-// のみの更新は例外。提出は対象外)。
 && d.get('leaveEvents', null) is list
 && newLeave.size() >= oldLeave.size()
-// 旧が空のとき [0:0] スライスは評価エラーになるため短絡する
-// (受験開始直後の初回保存が必ず拒否される不具合の修正)。
 && (oldLeave.size() == 0 || newLeave[0:oldLeave.size()] == oldLeave)
 && (d.status != 'in_progress'
 || (d.updatedAt == request.time
@@ -2597,26 +1561,11 @@ role == 'super_admin'
 && cbtMySchool(me) == d.schoolId)
 || (role == 'tenant_admin' && d.get('schoolId', null) == null))));
 }
-// 監査ログ作成 (H3: 先生は CBT 重要操作のみ自校範囲で許可)。
-// 既存の管理者分岐の意味は変えず、let 束縛で式数だけ削減した。
 function cbtAuditStr(d, name, maxLen) {
 let v = d.get(name, null);
 return v == null || (v is string
 && (isEncValue(v) ? v.size() <= maxLen * 4 + 256 : v.size() <= maxLen));
 }
-// v3.33 監査ログ大量投入のレート制限 (auditCounters/{uid})。
-// 6時間窓で 先生600・学校管理者3000・テナント/スーパー管理者
-// 6000件。CSV一括削除等は1行ごとに監査を書くため管理者は
-// 高め、先生は CBT/小テスト複製の重要操作のみのため低め。
-// super_admin も対象外にしない (乗っ取り時の大量投入・課金
-// DoS を有界化する。正規のスーパー管理操作はこの枠に収まる)。
-// 監査文書IDは uid.seq.gen 形式で、カウンタ増分と同一トラン
-// ザクション/バッチでなければ作成できない (getAfter 照合)。
-// IDが seq ごとに一意なため、同一バッチに複数監査を入れて
-// 1回の増分で通す迂回もできない。ロール別上限は auditCreate
-// 側で強制し、カウンタ更新側は最大値6000だけを見る (カウンタ
-// 単独増分は自分の枠を消費するだけ)。Admin SDK 経由 (GAS/
-// Actions の緊急ロックアウト記録等) はルール対象外で従来どおり。
 function auditCounterCreate(counterId) {
 let me = cbtMe();
 let d = request.resource.data;
@@ -2631,8 +1580,6 @@ return counterId == request.auth.uid
 function auditCounterUpdate(counterId) {
 let o = resource.data;
 let d = request.resource.data;
-// v3.35: 必須フィールド欠落の旧形文書から初期形への移行のみ
-// 許可 (cbtCounterUpdate と同じ理由で上限リセットには使えない)。
 return counterId == request.auth.uid
 && d.keys().hasOnly(['count', 'gen', 'windowStart', 'updatedAt'])
 && d.updatedAt == request.time
@@ -2671,10 +1618,6 @@ return (role == 'super_admin' || cbtAlive(me))
 && d.keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action',
 'targetType', 'targetId', 'targetName', 'detail', 'schoolId',
 'tenantId', 'createdAt'])
-// v3.32: 管理者の監査ログ捏造対策として action を既知の操作に
-// 限定する (本体 gbAudit / CBT / 小テスト複製の全 action)。
-// 本人・所属範囲・時刻の検証は従来どおり。v3.33: 大量投入は
-// auditCounters の増分同梱 (auditRateOk) でレート制限する。
 && d.action in ['affiliation_confirm', 'ai_settings_change', 'alert_handler_assign', 'alert_handling_change', 'alert_note_update', 'announcement_send', 'attendance_calendar_change', 'cbt_attempt_void', 'cbt_exam_close', 'cbt_exam_delete', 'cbt_exam_duplicate', 'cbt_exam_migrate', 'cbt_exam_publish', 'cbt_regrade', 'cbt_results_publish', 'cbt_settings_change', 'class_create', 'class_delete', 'class_rename', 'class_settings_change', 'club_create', 'club_member_add', 'club_member_remove', 'csv_user_activate', 'csv_user_delete', 'csv_user_suspend', 'daily_record_setting_change', 'data_export', 'emergency_announcement_delete', 'emergency_announcement_send', 'gakutalk_setting_change', 'incident_delete', 'invite_create', 'invite_delete', 'lockout_direct', 'lockout_judge', 'password_reset', 'password_set_by_admin', 'portal_link_create', 'portal_link_delete', 'quiz_duplicate', 'quiz_duplicate_to_cbt', 'school_create', 'school_delete', 'school_rename', 'student_dm_setting_change', 'support_ticket_create', 'support_ticket_delete', 'support_ticket_status_change', 'survey_create', 'teacher_class_add', 'tenant_key_issue', 'tenant_create', 'tenant_delete', 'tenant_rename', 'timetable_override_range_save', 'timetable_override_revert', 'timetable_override_save', 'user_activate', 'user_class_change', 'user_create', 'user_delete', 'user_suspend', 'year_rollover']
 && d.targetType is string
 && d.targetType.matches('^[a-z][a-z0-9_]{1,60}$')
@@ -2695,7 +1638,6 @@ return (role == 'super_admin' || cbtAlive(me))
 'timetable_override_revert', 'timetable_override_save']
 && cbtMyTenant(me) == d.get('tenantId', null)
 && cbtMySchool(me) == d.get('schoolId', null))
-// v3.40: 生徒は自分の所属確認だけを自校/自テナント範囲で記録できる
 || (role == 'student'
 && d.get('action', null) == 'affiliation_confirm'
 && d.get('targetType', null) == 'user'
@@ -2703,9 +1645,6 @@ return (role == 'super_admin' || cbtAlive(me))
 && cbtMyTenant(me) == d.get('tenantId', null)
 && cbtMySchool(me) == d.get('schoolId', null)));
 }
-// ===== サイズ圧縮用ヘルパー (v3.28: コンパイル後サイズ上限対応) =====
-// いずれも従来のインライン式と判定が同一。繰り返し式の共通化のみで、
-// 許可範囲・上限・型・所属・不変チェックは変更していない。
 function roleIn(roles) {
 return hasUserDoc() && ('role' in userData()) && userData().role in roles;
 }
@@ -2860,28 +1799,20 @@ function noLockFieldsNew() {
 return !('locked' in request.resource.data)
 && !('lockIncidentId' in request.resource.data)
 && !('suspended' in request.resource.data)
-// v3.39: 初回変更強制フラグは GAS のみが立てる (作成時混入禁止)
 && !('mustChangePassword' in request.resource.data)
 && !('mustChangePasswordSetAt' in request.resource.data)
 && !('mustChangePasswordSetBy' in request.resource.data)
 && !('mustChangePasswordChangedAt' in request.resource.data);
 }
-// v3.39: mustChangePassword 系はクライアント更新で不変
-// (設定・解除とも admin-password GAS の IAM 経由のみ)。
 function mustChangeFieldsUnchanged() {
 return fieldUnchanged('mustChangePassword')
 && fieldUnchanged('mustChangePasswordSetAt')
 && fieldUnchanged('mustChangePasswordSetBy')
 && fieldUnchanged('mustChangePasswordChangedAt');
 }
-// --- Tenants ---
 match /tenants/{tenantId} {
-// read は同テナントの所属者と super_admin のみ（旧: 認証済み全員）
 allow read: if isSuperAdmin() || (!isBlocked() && ((hasUserDoc() && ('tenantId' in userData()) && userData().tenantId == tenantId)));
-// update は super_admin、または自テナントの tenant_admin。
 allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && ((isTenantAdminOf(tenantId)
-// v3.26: 変更キーを既知フィールドに限定し型検証 (既存の未知フィールドは
-// 触らなければ従来どおり残せる)
 && newData().diff(docData()).affectedKeys()
 .hasOnly(['name', 'gakutalkEnabled', 'aiSettings', 'cbtSettings'])
 && newStrMax('name', 500)
@@ -2891,23 +1822,18 @@ allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && 
 && newData().aiSettings.keys().hasOnly(['usageEnabled', 'contractEnabled'])
 && optBool(newData().aiSettings, 'usageEnabled')
 && optBool(newData().aiSettings, 'contractEnabled')))
-// v3.28: cbtSettings は aiSettings と同型 (契約は super_admin、利用は
-// tenant_admin)。キーは contractEnabled / usageEnabled のみ。
 && (newData().get('cbtSettings', null) == null
 || ((newData().cbtSettings is map)
 && newData().cbtSettings.keys().hasOnly(['usageEnabled', 'contractEnabled'])
 && optBool(newData().cbtSettings, 'usageEnabled')
 && optBool(newData().cbtSettings, 'contractEnabled')))
 && (
-// contractEnabled は tenant_admin には作らせない・消させない・変えさせない
 (!('aiSettings' in newData()) || !('contractEnabled' in newData().aiSettings)
 || (('aiSettings' in docData()) && ('contractEnabled' in docData().aiSettings)
 && newData().aiSettings.contractEnabled == docData().aiSettings.contractEnabled))
 && (!('aiSettings' in docData()) || !('contractEnabled' in docData().aiSettings)
 || (('aiSettings' in newData()) && ('contractEnabled' in newData().aiSettings)
 && newData().aiSettings.contractEnabled == docData().aiSettings.contractEnabled))
-// v3.28: cbtSettings.contractEnabled も tenant_admin には作らせない・
-// 消させない・変えさせない (aiSettings と同じ双方向ガード。cbtSettings
 && (!('cbtSettings' in newData())
 || !(newData().cbtSettings is map)
 || !('contractEnabled' in newData().cbtSettings)
@@ -2923,8 +1849,6 @@ allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && 
 && newData().cbtSettings.contractEnabled == docData().cbtSettings.contractEnabled))
 ))));
 allow create, delete: if isSuperAdmin();
-// AI 設定（API キーと付与状態の置き場）:
-// v3.9: 方式変更により文書には平文の apiKey と grantedUids（付与済み
 match /private_config/ai {
 allow read: if isSuperAdmin() || (!isBlocked() && ((hasValidRole() && !hasRole('student') && ('tenantId' in userData()) && userData().tenantId == tenantId
 && (docData().get('grantedUids', null) is list)
@@ -2932,7 +1856,6 @@ allow read: if isSuperAdmin() || (!isBlocked() && ((hasValidRole() && !hasRole('
 allow write: if isSuperAdmin();
 }
 }
-// --- Schools ---
 match /schools/{schoolId} {
 allow read: if isSuperAdmin() || (!isBlocked() && ((hasUserDoc() && ('tenantId' in userData()) && ('tenantId' in docData()) && userData().tenantId == docData().tenantId)));
 allow create: if isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate()
@@ -2945,11 +1868,8 @@ allow create: if isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate()
 && optBool(newData().features, 'dailyRecord')
 && optBool(newData().features, 'cbt')))
 && ((hasRole('tenant_admin') && newDocTenantIsMine())));
-// v3.5 (A-5): tenant_admin の update では tenantId の不変を必須にする（他テナントへの移籍防止）
-// v3.6 追補3: school_admin は自校について allowStudentDm だけを変更できる
 allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && ((isTenantAdminOf(docData().tenantId)
 && newData().tenantId == docData().tenantId
-// v3.26: 変更キー限定・型検証
 && newData().diff(docData()).affectedKeys()
 .hasOnly(['name', 'features', 'allowStudentDm', 'tenantId'])
 && newStrMax('name', 500)
@@ -2975,7 +1895,6 @@ allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && 
 && newData().features.keys().hasOnly(['dailyRecord', 'cbt'])
 && optBool(newData().features, 'dailyRecord')
 && optBool(newData().features, 'cbt')))
-// dailyRecord は school_admin には作らせない・消させない・変えさせない
 && (!('features' in newData())
 || !(newData().features is map)
 || !('dailyRecord' in newData().features)
@@ -2993,10 +1912,6 @@ allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && 
 || docData().get('features', {}).get('cbt', false) == true
 || cbtContractOn(docData().tenantId))))));
 allow delete: if isSuperAdmin();
-// v3.38: 出欠カレンダー (schools/{schoolId}/calendarDays/{YYYY-MM-DD})。
-// 学校管理者が祝日・指定日を「カウントする/しない」で登録し、集計の
-// 授業日数に反映する。判定は親パス schoolId と自分の所属だけで行うため、
-// documentId 範囲クエリでも証明できる (文書フィールド依存にしない)。
 match /calendarDays/{dateId} {
 allow read: if isSuperAdmin() || (!isBlocked()
 && ((hasRole('teacher') && mySchoolIdMatches(schoolId))
@@ -3016,14 +1931,10 @@ allow create, update: if isSuperAdmin() || (!isBlocked()
 allow delete: if isSuperAdmin() || (!isBlocked() && isSchoolAdminOf(schoolId));
 }
 }
-// --- Classes ---
 match /classes/{classId} {
 allow read: if isSuperAdmin() || (!isBlocked() && (docSchoolIsMine() || tenantAdminDoc()));
-// 先生は schoolId / tenantId / webhookUrl を変えられない（webhookUrl の外部送信先すり替えを防ぐ）
-// v3.18 (H-3): 全分岐で schoolId / tenantId 不変。webhookUrl は学校管理者
 allow update: if isSuperAdmin() || (!isBlocked() && affiliationFieldsUnchanged()
 && creatorFieldsUnchanged() && newKeysMax(50)
-// v3.26: 変更キー限定・型検証 (webhookUrl は削除のみ従来どおり)
 && newData().diff(docData()).affectedKeys()
 .hasOnly(['name', 'type', 'termType', 'schedule', 'webhookUrl', 'schoolId', 'tenantId'])
 && newStrMax('name', 500)
@@ -3034,8 +1945,6 @@ allow update: if isSuperAdmin() || (!isBlocked() && affiliationFieldsUnchanged()
 && (newData().get('schedule', null) == null
 || ((newData().schedule is map)
 && newData().schedule.keys().size() <= 7))
-// v3.21 確認: 旧 webhookUrl は値の変更不可・削除のみ可 (移設先は
-// private_config/webhook)。create でも禁止済み (下記)。
 && (!('webhookUrl' in newData()) || fieldUnchanged('webhookUrl'))
 && (isSchoolAdminOf(docData().schoolId)
 || (hasRole('tenant_admin') && docTenantIsMine() && fieldUnchanged('webhookUrl'))
@@ -3056,8 +1965,6 @@ allow create: if isSuperAdmin() || (!isBlocked() && !('webhookUrl' in newData())
 || (hasRole('school_admin') && newDocSchoolIsMine() && newDocTenantIsMine()
 && schoolTenantMatches(newData().schoolId, userData().tenantId)))));
 allow delete: if isSuperAdmin() || (!isBlocked() && (isSchoolAdminOf(docData().schoolId)));
-// Active Boards（開催中ボード。所属判定は親クラス文書で行う）
-// v3.15: read / 生徒 update の所属判定をガード付き classBoardIsMine() に変更
 match /active_boards/{boardId} {
 allow read: if isSuperAdmin() || (!isBlocked() && (classBoardIsMine(classId)
 || (hasRole('tenant_admin') && classTenantIsMine(classId))));
@@ -3069,7 +1976,6 @@ allow create: if isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate()
 allow delete: if isSuperAdmin() || (!isBlocked() && (classSchoolAdminOf(classId)
 || (hasRole('tenant_admin') && classTenantIsMine(classId))
 || amTeacherOfClass(classId)));
-// 生徒は studentCount のみ、0〜500 の整数で直接設定可（増減ではなく値そのもの。負数・巨大値は拒否）
 allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged()
 && newKeysMax(30)
 && (classSchoolAdminOf(classId)
@@ -3081,24 +1987,18 @@ allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged()
 && newData().studentCount >= 0
 && newData().studentCount <= 500)));
 }
-// クラス投稿（本番側にだけあった class_posts / posts。用途が不明なため先生・管理者のみ作成可）
 match /class_posts/{postId} {
 allow read: if classBoardReadAllowed(classId);
-// v3.21: authorId / createdBy は本人一致 (持つ場合)、型・長さも検証する
 allow create: if classPostCreateAllowed(classId);
-// v3.21: 作成者の先生でも、現所属校が親クラスの学校と一致する場合のみ
 allow update: if classPostUpdateAllowed(classId);
 allow delete: if classPostDeleteAllowed(classId);
 }
 match /posts/{postId} {
 allow read: if classBoardReadAllowed(classId);
-// v3.21: authorId / createdBy は本人一致 (持つ場合)、型・長さも検証する
 allow create: if classPostCreateAllowed(classId);
-// v3.21: 作成者の先生でも、現所属校が親クラスの学校と一致する場合のみ
 allow update: if classPostUpdateAllowed(classId);
 allow delete: if classPostDeleteAllowed(classId);
 }
-// クラス配下の会議・画面共有（本番側にだけあったもの。所属判定は親クラス文書で行う）
 match /meetings/{meetingId} {
 allow read: if classBoardReadAllowed(classId);
 allow create: if isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate()
@@ -3111,7 +2011,6 @@ allow delete: if isSuperAdmin() || (!isBlocked() && (classSchoolAdminOf(classId)
 }
 match /activities/{activityId} {
 allow read: if classBoardReadAllowed(classId);
-// 画面共有の制御フィールドは先生・管理者のみ。生徒の書き込みは不可
 allow create: if isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate()
 && newKeysMax(40)
 && (classSchoolAdminOf(classId) || amTeacherOfClass(classId)));
@@ -3124,8 +2023,6 @@ match /attendance/{attendId} {
 allow read: if isSuperAdmin() || (!isBlocked() && (docStudentIsSelf()
 || amTeacherOfClass(classId)
 || (('schoolId' in docData()) && isSchoolAdminOf(docData().schoolId))));
-// v3.18 (L-1): 所属 (schoolId / tenantId / classId) を自分の所属と一致させ、
-// 種別は許可リストのみ (出欠の自己申告偽装・他校付け替え防止)。
 allow create: if !isBlocked() && (hasUserDoc()
 && ('studentId' in newData()) && newData().studentId == myUid()
 && ('schoolId' in newData()) && mySchoolIdMatches(newData().schoolId)
@@ -3133,10 +2030,8 @@ allow create: if !isBlocked() && (hasUserDoc()
 && (newData().get('classId', null) == null || amMemberOfClass(newData().classId))
 && (!('type' in newData()) || newData().type in ['absent', 'late', 'suspend', 'early', 'present'])
 && (!('status' in newData()) || newData().status in ['absent', 'late', 'suspend', 'early', 'present'])
-// v3.23: studentName / reason は平文・暗号文の両対応
 && newEncMax('studentName', 500)
 && newEncMax('reason', 2000));
-// v3.5 (A-2): 本人 update は reason のみ変更可（出欠・所属の書き換え防止）
 allow update: if isSuperAdmin() || (!isBlocked() && (docStudentIsSelf()
 && changedOnly(['reason'])
 && newEncMax('reason', 2000))
@@ -3144,10 +2039,7 @@ allow update: if isSuperAdmin() || (!isBlocked() && (docStudentIsSelf()
 || (('schoolId' in docData()) && isSchoolAdminOf(docData().schoolId)));
 allow delete: if isSuperAdmin() || (!isBlocked() && (('schoolId' in docData()) && isSchoolAdminOf(docData().schoolId)));
 }
-// v3.6: その日だけの時間割変更（classes/{classId}/scheduleOverrides/{YYYY-MM-DD}）。
 match /scheduleOverrides/{dateId} {
-// v3.18 (M-2): テナント内他校の時間割まで読める分岐を tenant_admin のみに限定し、
-// 生徒は自クラスの分だけ読めるようにする。
 allow read: if isSuperAdmin() || (!isBlocked() && ((classSchoolIsMine(classId)
 && (hasRole('school_admin') || amMemberOfClass(classId)))
 || (hasRole('tenant_admin') && classTenantIsMine(classId))
@@ -3166,31 +2058,23 @@ allow delete: if isSuperAdmin() || (!isBlocked() && (classSchoolAdminOf(classId)
 || (hasRole('tenant_admin') && classTenantIsMine(classId))
 || amTeacherOfClass(classId)));
 }
-// M-8: Webhook URL の移設先。classes 文書は同校の生徒も読めるため、
 match /private_config/webhook {
 allow read, write: if isSuperAdmin() || (!isBlocked() && (classStaffIsMine(classId)
 || (hasRole('tenant_admin') && classTenantIsMine(classId))));
 }
 }
-// --- Users（最重要。無条件 allow write は全面削除）---
 match /users/{userId} {
-// v3.12: ロック中でも本人のプロフィールだけは読める (ロック状態の表示用)。
 allow read: if isAuthenticated() && myUid() == userId
 && pmUserDocExists(userId);
-// read: 本人、super_admin、同テナントの tenant_admin、同校の school_admin、
-// および v3.22 で制限した先生 (自校の teacher / school_admin と、担当
 allow read: if !isBlocked() && (hasUserDoc() && (
 myUid() == userId
 || isSuperAdmin()
 || (hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId'))
 || (hasRole('school_admin') && myFieldEq(docData(), 'schoolId'))
 || teacherCanReadUser()
-// v3.18 (M-6): 保護者アカウント廃止に伴い、保護者向け読み取り分岐を削除。
 ));
-// create: 原則は管理者のみ。v3 で唯一の例外として「whitelist 招待と完全一致する本人作成」を許可する。
 allow create: if !isBlocked() && ((hasUserDoc() && (
 isSuperAdmin()
-// v3.18 (H-2): schoolId を持つ場合は、その学校が自テナントの学校であることを
 || (hasRole('tenant_admin') && myFieldEq(newData(), 'tenantId')
 && newData().get('role', null) in ['student', 'teacher', 'school_admin', 'tenant_admin']
 && (newData().get('schoolId', null) == null
@@ -3198,7 +2082,6 @@ isSuperAdmin()
 && (newData().get('classId', null) == null
 || (('schoolId' in newData()) && classSchoolMatches(newData().classId, newData().schoolId)))
 && affiliationsWithinTenant(newData(), userData().tenantId)
-// v3.22: classIds があれば自テナント範囲のクラスのみ (型・サイズ含む)
 && classIdsWithinTenant(newData(), userData().tenantId)
 && noLockFieldsNew())
 || (hasRole('school_admin') && myFieldEq(newData(), 'schoolId')
@@ -3208,26 +2091,20 @@ isSuperAdmin()
 && (newData().get('classId', null) == null
 || classSchoolMatches(newData().classId, newData().schoolId))
 && affiliationsWithinSchool(newData(), newData().schoolId)
-// v3.22: classIds があれば自校のクラスのみ (型・サイズ含む)
 && classIdsWithinSchool(newData(), newData().schoolId)
 && noLockFieldsNew())
 ))
-// v3 招待経由の本人作成: 招待文書（ID=自分のメール）と role・所属が完全一致する場合のみ。
 || (myUid() == userId
 && emailIsVerified()
 && hasInvite()
 && ('email' in inviteData()) && (inviteData().email == request.auth.token.email || isEncValue(inviteData().email))
 && inviteData().get('role', null) in ['student', 'teacher']
 && ('tenantId' in inviteData()) && ('schoolId' in inviteData())
-// v3.21: expiresAt 付き招待は期限内のみ登録可 (無しの既存招待は従来どおり)
 && (!('expiresAt' in inviteData())
 || ((inviteData().expiresAt is timestamp) && inviteData().expiresAt > request.time))
-// v3.21: プロフィールのキーは正規クライアントの生成形式のみ
 && newKeysOnly(['email', 'role', 'name', 'displayName', 'tenantId', 'schoolId', 'classId', 'classIds', 'affiliations', 'createdAt'])
 && newEncMax('name', 100)
 && newEncMax('displayName', 100)
-// v3.23: email は暗号文ならトークンメールとの一致検証をスキップ
-// (招待文書側の email 一致は平文のまま従来どおり効く)
 && ('email' in newData())
 && (isEncValue(newData().email)
 ? newData().email.size() <= encCap(200)
@@ -3235,46 +2112,30 @@ isSuperAdmin()
 && ('role' in newData()) && newData().role == inviteData().role
 && ('tenantId' in newData()) && newData().tenantId == inviteData().tenantId
 && ('schoolId' in newData()) && newData().schoolId == inviteData().schoolId
-// v3.21: トップレベル classId は招待と完全一致。招待に classId が無い
 && (('classId' in inviteData())
 ? (('classId' in newData()) && newData().classId == inviteData().classId)
 : (newData().get('classId', null) == null))
-// v3.21: affiliations は招待と完全一致する1要素のみ (別クラス注入禁止)
 && inviteAffiliationsValid()
-// v3.22: classIds は招待 classId があれば [招待classId]、無ければ欠落か [] のみ
 && inviteClassIdsValid()
 && noLockFieldsNew()
 && !('studentIds' in newData())));
-// v3.18 (M-6): 保護者招待経由の本人作成分岐は廃止に伴い削除。
-// update: 本人は role / tenantId / schoolId / classId を変えられない。
 allow update: if !isBlocked() && (hasUserDoc() && (
 (myUid() == userId
 && changedOnly(['publicKey']))
-// 本人更新 (v3.18 H-1/L-7): role / tenantId / schoolId / email / locked は不変。
-// affiliations と classId は自校の範囲内でのみ変更可 (profile-setup の
 || (myUid() == userId
 && ('role' in docData()) && ('role' in newData()) && newData().role == docData().role
 && fieldUnchanged('tenantId') && fieldUnchanged('schoolId') && fieldUnchanged('email')
 && lockedFieldsUnchanged() && fieldUnchanged('suspended')
 && mustChangeFieldsUnchanged()
-// v3.21: 氏名は初回 (未設定・空・仮名 'No Name') のみ本人変更可
 && encNameChangeAllowed('name')
 && encNameChangeAllowed('displayName')
 && newEncMax('name', 200)
 && newEncMax('displayName', 500)
 && encFieldUnchanged('attendanceNumber')
 && newKeysMax(40)
-// v3.40: 卒業状態と所属確認フラグは本人変更不可 (確認済み記録は
-// 下の所属確認保存のときだけ pendingYear と同値にできる)。
 && fieldUnchanged('graduated') && fieldUnchanged('graduationYear')
 && fieldUnchanged('graduatedAt')
 && fieldUnchanged('affiliationConfirmPendingYear')
-// v3.19 (H-2): クラス替えは初回未設定時のみ。設定済みなら classId /
-// affiliations とも不変 (他クラスへの自己移動を禁止)。
-// v3.40 例外: 年度更新後の所属確認が未完了の生徒は、保存と同時に
-// affiliationConfirmedYear を pendingYear と同値にする場合に限り、
-// 自校範囲内でクラス・部活を変更できる。保存後は未完了でなくなるため
-// その年度内は本人変更不可に戻る。
 && (affiliationConfirmPending()
 ? (newData().get('affiliationConfirmedYear', null)
 == docData().affiliationConfirmPendingYear
@@ -3295,9 +2156,7 @@ allow update: if !isBlocked() && (hasUserDoc() && (
 : (fieldUnchanged('classId') && fieldUnchanged('affiliations')
 && fieldUnchanged('classIds')))))
 && fieldUnchanged('studentIds'))
-// v3.40: super_admin も卒業扱いへの遷移は年度更新期間内のみ
 || (isSuperAdmin() && graduatedTransitionOk())
-// 管理者・先生更新 (v3.18 M-1): locked / lockIncidentId は変更不可。
 || (hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId')
 && ('role' in docData()) && docData().role != 'super_admin'
 && newData().get('role', null) in ['student', 'teacher', 'school_admin', 'tenant_admin']
@@ -3305,14 +2164,11 @@ allow update: if !isBlocked() && (hasUserDoc() && (
 && mustChangeFieldsUnchanged()
 && (newData().get('schoolId', null) == null
 || schoolTenantMatches(newData().schoolId, userData().tenantId))
-// v3.19 (H-3): classId は所属校のクラスであること (他校侵入防止)
 && (newData().get('classId', null) == null
 || (('schoolId' in newData()) && newData().schoolId is string
 && classSchoolMatches(newData().classId, newData().schoolId)))
 && affiliationsWithinTenant(newData(), userData().tenantId)
-// v3.22: classIds があれば自テナント範囲のクラスのみ (型・サイズ含む)
 && classIdsWithinTenant(newData(), userData().tenantId)
-// v3.40: 卒業扱いへの遷移は年度更新期間 (3/20〜4/10 JST) のみ
 && graduatedTransitionOk())
 || (hasRole('school_admin') && myFieldEq(docData(), 'schoolId')
 && docData().get('role', null) in ['student', 'teacher']
@@ -3322,31 +2178,21 @@ allow update: if !isBlocked() && (hasUserDoc() && (
 && (newData().get('classId', null) == null
 || classSchoolMatches(newData().classId, docData().schoolId))
 && affiliationsWithinSchool(newData(), docData().schoolId)
-// v3.22: classIds があれば自校のクラスのみ (型・サイズ含む)
 && classIdsWithinSchool(newData(), docData().schoolId)
-// v3.40: 卒業扱いへの遷移は年度更新期間 (3/20〜4/10 JST) のみ
 && graduatedTransitionOk())
-// v3.21: 先生の users update は出席番号のみ・担当クラスの生徒のみ。
-// name / email / role / affiliations / classIds 等の改変 (なりすまし・
 || (hasRole('teacher') && myFieldEq(docData(), 'schoolId')
 && docData().get('role', '') == 'student'
 && docUserInMyClass()
 && changedOnly(['attendanceNumber'])
 && optEncAttendanceNumber(newData()))));
-// delete: super_admin、または同テナントの tenant_admin（super_admin 文書は除く）。自己削除は不可。
 allow delete: if isSuperAdmin() || (!isBlocked() && ((hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId')
 && ('role' in docData()) && docData().role != 'super_admin')
 || (hasRole('school_admin') && myFieldEq(docData(), 'schoolId')
 && myFieldEq(docData(), 'tenantId')
 && docData().get('role', null) in ['student', 'teacher'])));
 }
-// --- DM 索引 (v3.6 追補2) ---
-// users/{userId}/dmIndex/{channelId}: 本人の DM 一覧の索引 {channelId, partnerUid,
 match /users/{userId}/dmIndex/{dmId} {
-// read / delete: 本人のみ (v3.21: プロフィール削除済みでは読めない)
 allow read, delete: if !isBlocked() && (hasUserDoc() && myUid() == userId);
-// v3.7 (CSV 一括削除の後片付け): 所属範囲内の管理者も削除できる。
-// 対象ユーザーの所属は親文書 users/{userId} の get() で判定する。
 allow read, delete: if !isBlocked() && (hasUserDoc() && (
 (hasRole('tenant_admin') && pmUserDocExists(userId)
 && ('tenantId' in userDataOf(userId))
@@ -3357,7 +2203,6 @@ allow read, delete: if !isBlocked() && (hasUserDoc() && (
 && ('schoolId' in userData())
 && userDataOf(userId).schoolId == userData().schoolId)
 ));
-// create / update: 本人、または DM の相手のみ。相手の場合は、対象チャンネル文書が
 allow create, update: if !isBlocked() && (hasUserDoc()
 && (newData().get('channelId', null) is string)
 && newData().channelId == dmId
@@ -3376,12 +2221,8 @@ allow create, update: if !isBlocked() && (hasUserDoc()
 && (myUid() in channelData(dmId).memberUids))
 ));
 }
-// --- チャネル招待索引 (v3.10 追補2) ---
-// users/{userId}/channelIndex/{channelId}: 招待されたチャネルの本人の索引
 match /users/{userId}/channelIndex/{channelId} {
-// read / delete: 本人のみ (v3.21: プロフィール削除済みでは読めない)
 allow read, delete: if !isBlocked() && (hasUserDoc() && myUid() == userId);
-// CSV 一括削除の後片付け: dmIndex と同じ管理者分岐 (対象ユーザーの所属で判定)
 allow read, delete: if !isBlocked() && (hasUserDoc() && (
 (hasRole('tenant_admin') && pmUserDocExists(userId)
 && ('tenantId' in userDataOf(userId))
@@ -3392,7 +2233,6 @@ allow read, delete: if !isBlocked() && (hasUserDoc() && (
 && ('schoolId' in userData())
 && userDataOf(userId).schoolId == userData().schoolId)
 ));
-// create / update: 本人 (自己修復)、またはそのチャネルのメンバー管理者が、
 allow create, update: if !isBlocked() && (hasUserDoc()
 && (newData().get('channelId', null) is string)
 && newData().channelId == channelId
@@ -3411,7 +2251,6 @@ myUid() == userId
 || (hasRole('tenant_admin') && myFieldEq(channelData(channelId), 'tenantId'))
 ))
 ));
-// delete: メンバー管理者が招待を取り消した際の後片付け。対象は memberUids
 allow delete: if !isBlocked() && (hasUserDoc() && channelDocExists(channelId)
 && (channelData(channelId).get('type', '') != 'dm')
 && (
@@ -3420,8 +2259,6 @@ allow delete: if !isBlocked() && (hasUserDoc() && channelDocExists(channelId)
 || (hasRole('tenant_admin') && myFieldEq(channelData(channelId), 'tenantId'))
 ));
 }
-// --- 公開プロフィール (会議参加者表示用) ---
-// publicProfiles/{uid}: { name, role, schoolId, updatedAt } のみ。
 match /publicProfiles/{uid} {
 allow read: if isSuperAdmin() || (!isBlocked() && hasUserDoc() && (
 myUid() == uid
@@ -3435,7 +2272,6 @@ allow create, update: if !isBlocked() && isAuthenticated() && myUid() == uid
 && hasUserDoc()
 && newKeysOnly(['name', 'role', 'schoolId', 'updatedAt'])
 && reqEncStrMax(newData(), 'name', 100)
-// v3.23: どちらかが暗号文なら氏名一致検証をスキップ
 && (!('name' in userData()) || isEncValue(newData().name)
 || isEncValue(userData().name)
 || newData().name == userData().name)
@@ -3447,9 +2283,7 @@ allow create, update: if !isBlocked() && isAuthenticated() && myUid() == uid
 && schoolTenantMatches(newData().schoolId, userData().tenantId)));
 allow delete: if isSuperAdmin() || (!isBlocked() && isAuthenticated() && myUid() == uid);
 }
-// --- Whitelist（招待）---
 match /whitelist/{inviteId} {
-// v3.18 (H-4): get は認証済み＋自分のメール一致のみ (未認証での招待列挙・
 allow get: if isAuthenticated() && emailIsVerified() && ('email' in request.auth.token)
 && inviteId == request.auth.token.email;
 allow list: if !isBlocked() && (isAuthenticated() && (
@@ -3458,15 +2292,11 @@ allow list: if !isBlocked() && (isAuthenticated() && (
 || tenantAdminDoc()
 || schoolAdminDoc()
 ));
-// teacher の招待作成は不可。管理者のみ、所属内に限る。文書IDとメールアドレスの一致を必須にする。
-// v3.18 (H-2/M-6): 招待対象は student / teacher のみ (保護者は廃止)。
 allow create: if !isBlocked() && (hasUserDoc()
 && ('email' in newData()) && (newData().email == inviteId || isEncValue(newData().email))
 && newData().get('role', null) in ['student', 'teacher']
 && ('schoolId' in newData()) && ('tenantId' in newData())
 && schoolTenantMatches(newData().schoolId, newData().tenantId)
-// v3.21: expiresAt (timestamp) 必須、個人情報 (name / attendanceNumber 等)
-// は禁止、createdBy は本人一致必須。正規クライアントは name /
 && newKeysOnly(['email', 'role', 'schoolId', 'tenantId', 'classId', 'createdAt', 'createdBy', 'expiresAt'])
 && (newData().get('expiresAt', null) is timestamp)
 && newData().expiresAt <= request.time + duration.value(31, 'd')
@@ -3478,14 +2308,11 @@ isSuperAdmin()
 || (hasRole('tenant_admin') && newDocTenantIsMine())
 || (hasRole('school_admin') && newDocSchoolIsMine() && newDocTenantIsMine())
 ));
-// v3.5 (A-3): update にも作成時と同じ書き込み側検証を課す。
 allow update: if !isBlocked() && (hasUserDoc()
 && ('email' in newData()) && (newData().email == inviteId || isEncValue(newData().email))
 && newData().get('role', null) in ['student', 'teacher']
 && ('schoolId' in newData()) && ('tenantId' in newData())
 && schoolTenantMatches(newData().schoolId, newData().tenantId)
-// v3.21: expiresAt (timestamp) 必須、個人情報 (name / attendanceNumber 等)
-// は禁止、createdBy は本人一致必須。正規クライアントは name /
 && newKeysOnly(['email', 'role', 'schoolId', 'tenantId', 'classId', 'createdAt', 'createdBy', 'expiresAt'])
 && (newData().get('expiresAt', null) is timestamp)
 && newData().expiresAt <= request.time + duration.value(31, 'd')
@@ -3497,12 +2324,10 @@ isSuperAdmin()
 || (hasRole('tenant_admin') && docTenantIsMine() && newDocTenantIsMine())
 || (hasRole('school_admin') && docSchoolIsMine() && newDocSchoolIsMine() && newDocTenantIsMine())
 ));
-// delete: 管理者、または招待された本人（使用後の消費）。
 allow delete: if isSuperAdmin() || (!isBlocked() && (docAdminScope()
 || (isAuthenticated() && emailIsVerified() && hasUserDoc()
 && ('email' in request.auth.token) && inviteId == request.auth.token.email)));
 }
-// --- Daily Records（健康記録）---
 match /daily_records/{recordId} {
 allow read: if !isBlocked() && (isAuthenticated() && hasValidRole() && (
 docStudentIsSelf()
@@ -3510,7 +2335,6 @@ docStudentIsSelf()
 || healthStaffScope()
 || tenantAdminDoc()
 ));
-// create: 本人のみ。schoolId / classId は自分の所属と一致必須（他校への付け替えを防ぐ）。
 allow create: if !isBlocked() && (hasValidRole()
 && ('studentId' in newData()) && newData().studentId == myUid()
 && ('schoolId' in newData()) && mySchoolIdMatches(newData().schoolId)
@@ -3527,14 +2351,12 @@ allow create: if !isBlocked() && (hasValidRole()
 && !('handledAt' in newData())
 && !('notifiedAt' in newData())
 && (!('sos' in newData()) || newData().sos is bool)
-// v3.23: mood / temperature / comment / studentName は平文・暗号文両対応
 && optEncMood(newData())
 && optEncTemperature(newData())
 && newKeysMax(30)
 && newEncMax('studentName', 500)
 && newEncMax('comment', 2000));
 allow update: if !isBlocked() && (hasUserDoc() && (
-// v3.5 (A-1): 本人 update は健康入力フィールドのみ変更可。adminNotified / notifiedAt /
 (docStudentIsSelf()
 && changedOnly(['mood', 'temperature', 'comment', 'studentName'])
 && optEncMood(newData())
@@ -3545,7 +2367,6 @@ allow update: if !isBlocked() && (hasUserDoc() && (
 || (healthStaffScope()
 && affiliationFieldsUnchanged() && fieldUnchanged('studentId')
 && creatorFieldsUnchanged()
-// v3.21: 先生・管理者の対応更新にも型・長さ検証 (create と同等)
 && newKeysMax(30)
 && newEncMax('comment', 2000)
 && newEncMax('handlingNote', 5000)
@@ -3556,30 +2377,24 @@ allow update: if !isBlocked() && (hasUserDoc() && (
 ));
 allow delete: if isSuperAdmin() || (!isBlocked() && (docAdminScope()));
 }
-// --- Portal Links / Teaching Materials ---
 match /portal_links/{linkId} {
-// v3.18 (M-2): テナント共通リンク (classId 無し) は全員、クラス宛ては自クラスか管理者のみ
 allow read: if isSuperAdmin() || (!isBlocked() && ((docTenantIsMine()
 && (hasRole('tenant_admin') || docData().get('classId', null) == null
 || amMemberOfClass(docData().classId)))
 || docClassReadable()));
 allow create: if contentCreateAllowed();
-// v3.18 (H-3/M-7): 所属不変、作成者本人か学校管理者以上のみ
 allow update: if contentUpdateAllowed();
 allow delete: if contentDeleteAllowed();
 }
 match /materials/{materialId} {
 allow read: if docClassReadAllowed();
 allow create: if contentCreateAllowed();
-// v3.18 (H-3/M-7): 所属不変、作成者本人か学校管理者以上のみ
 allow update: if contentUpdateAllowed();
 allow delete: if contentDeleteAllowed();
 }
-// --- Assignments ---
 match /assignments/{assignmentId} {
 allow read: if docClassReadAllowed();
 allow create: if contentCreateAllowed();
-// v3.18 (H-3/M-7): 所属不変、作成者本人か学校管理者以上のみ
 allow update: if contentUpdateAllowed();
 allow delete: if contentDeleteAllowed();
 match /submissions/{submissionId} {
@@ -3588,26 +2403,19 @@ docStudentIsSelf()
 || isSuperAdmin()
 || (assignmentExists(assignmentId)
 && staffClassScope(assignmentData(assignmentId)))
-// v3.7: テナント管理者 (親課題の tenantId 一致) の読み取りを追加 (CSV 一括削除の対象確認用)
 || (hasRole('tenant_admin') && ('tenantId' in userData()) && ('tenantId' in assignmentData(assignmentId))
 && userData().tenantId == assignmentData(assignmentId).tenantId)
 ));
-// 生徒は feedback（先生コメント欄）を書けない。提出 URL は http / https のみ (v3.25)。
-// v3.18 (M-3): 親課題が自校・自クラスのものであることを照合し、
 allow create: if !isBlocked() && (hasValidRole()
 && ('studentId' in newData()) && newData().studentId == myUid()
 && !('feedback' in newData()) && !('score' in newData())
 && !('gradedBy' in newData()) && !('gradedAt' in newData())
-// v3.21: 親課題の classId が自クラス (クラス無し課題は自校) の場合のみ
-// 提出可。従来は自校であれば他クラスの課題にも提出できた。
 && parentAssignmentIsMine(assignmentId)
 && newKeysMax(30)
 && newEncMax('studentName', 200)
 && newEncMax('comment', 10000)
 && (!('url' in newData()) || ((newData().url is string && ((isEncValue(newData().url) && newData().url.size() <= encCap(2000)) || (newData().url.size() <= 2000 && newData().url.matches('^https?://.*')))))));
 allow update: if !isBlocked() && (hasUserDoc() && fieldUnchanged('studentId') && (
-// v3.21: 生徒本人の update は url / studentName / updatedAt のみ。
-// feedback / score / gradedBy / gradedAt 等の採点系フィールドは、
 (docStudentIsSelf()
 && parentAssignmentIsMine(assignmentId)
 && changedOnly(['url', 'studentName', 'comment', 'updatedAt'])
@@ -3615,7 +2423,6 @@ allow update: if !isBlocked() && (hasUserDoc() && fieldUnchanged('studentId') &&
 && newEncMax('comment', 10000)
 && (!('url' in newData()) || ((newData().url is string && ((isEncValue(newData().url) && newData().url.size() <= encCap(2000)) || (newData().url.size() <= 2000 && newData().url.matches('^https?://.*')))))))
 || isSuperAdmin()
-// v3.21: 先生・管理者の採点更新は feedback / score / gradedBy / gradedAt /
 || (assignmentExists(assignmentId)
 && staffClassScope(assignmentData(assignmentId))
 && changedOnly(['feedback', 'score', 'gradedBy', 'gradedAt', 'updatedAt'])
@@ -3628,16 +2435,13 @@ allow update: if !isBlocked() && (hasUserDoc() && fieldUnchanged('studentId') &&
 ));
 allow delete: if isSuperAdmin() || (!isBlocked() && ((assignmentExists(assignmentId)
 && staffClassScope(assignmentData(assignmentId)))
-// v3.7: テナント管理者 (親課題の tenantId 一致) の削除を追加 (CSV 一括削除の後片付け用)
 || (hasRole('tenant_admin') && ('tenantId' in userData()) && ('tenantId' in assignmentData(assignmentId))
 && userData().tenantId == assignmentData(assignmentId).tenantId)));
 }
 }
-// --- Surveys ---
 match /surveys/{surveyId} {
 allow read: if docClassReadAllowed();
 allow create: if contentCreateAllowed();
-// v3.18 (H-3/M-7): 所属不変、作成者本人か学校管理者以上のみ
 allow update: if contentUpdateAllowed();
 allow delete: if contentDeleteAllowed();
 match /responses/{responseId} {
@@ -3646,17 +2450,14 @@ docStudentIsSelf()
 || isSuperAdmin()
 || (surveyExists(surveyId)
 && staffClassScope(surveyData(surveyId)))
-// v3.10 追補3: テナント管理者の read 分岐を追加 (delete の v3.7 分岐と対。
 || (hasRole('tenant_admin') && ('tenantId' in userData())
 && ('tenantId' in surveyData(surveyId))
 && surveyData(surveyId).tenantId == userData().tenantId)
 ));
-// 複数回回答の防止はルールだけではできない。文書IDを uid にする運用（responseId == uid）と対で使うこと。
 allow create: if !isBlocked() && (hasValidRole() && ('studentId' in newData()) && newData().studentId == myUid() && surveyIsMine(surveyId) && newKeysMax(30)
 && newEncMax('studentName', 200)
 && (!('answers' in newData()) || reqEncAnswers(newData())));
 allow update: if isSuperAdmin();
-// v3.7 (CSV 一括削除の後片付け): 親アンケートの所属が一致する管理者も回答を削除できる
 allow delete: if isSuperAdmin() || (!isBlocked() && ((hasRole('school_admin') && ('schoolId' in userData())
 && ('schoolId' in surveyData(surveyId))
 && surveyData(surveyId).schoolId == userData().schoolId)
@@ -3665,15 +2466,11 @@ allow delete: if isSuperAdmin() || (!isBlocked() && ((hasRole('school_admin') &&
 && surveyData(surveyId).tenantId == userData().tenantId)));
 }
 }
-// --- Quizzes（小テスト。第2波-c で新設）---
 match /quizzes/{quizId} {
-// read: 先生・学校管理者は所属校、テナント管理者は所属テナント、生徒は所属クラスのみ
 allow read: if isSuperAdmin() || (!isBlocked() && ((docStaffClassScope()
-// v3.21: 作成者例外は現所属スコープ内のみ
 || quizCreatorInScope(docData()))
 || tenantAdminDoc()
 || (hasRole('student') && ('classId' in docData()) && amMemberOfClass(docData().classId))));
-// create: 先生・学校管理者のみ。所属（schoolId / tenantId / classId）が自分の範囲内で、
 allow create: if isSuperAdmin() || (!isBlocked() && (((roleIn(['teacher', 'school_admin']))
 && newData().createdBy == myUid()
 && newDocSchoolIsMine()
@@ -3687,11 +2484,8 @@ allow create: if isSuperAdmin() || (!isBlocked() && (((roleIn(['teacher', 'schoo
 && (!('status' in newData()) || newData().status == 'open')
 && (!('resultsPublished' in newData()) || newData().resultsPublished == false)
 && !('publishedAnswers' in newData()))));
-// update: 所属（classId / schoolId / tenantId）と作成者は不変。状態変更・結果公開は先生側の操作。
 allow update: if isSuperAdmin() || (!isBlocked() && (((docStaffClassScope() || contentTeacherAllowed())
 && creatorOrAdmin() && affiliationFieldsUnchanged() && creatorFieldsUnchanged()
-// v3.21: update 時の型・長さ検証 (create と同等。結果公開の
-// publishedAnswers / resultsPublished / status 変更は従来どおり可)
 && newContentTextValid()
 && (!('questions' in newData())
 || (((newData().questions is list) && newData().questions.size() > 0 && newData().questions.size() <= 200) || (isEncValue(newData().questions) && newData().questions.size() <= 200000)))
@@ -3701,14 +2495,10 @@ allow update: if isSuperAdmin() || (!isBlocked() && (((docStaffClassScope() || c
 || ((newData().publishedAnswers is list) && newData().publishedAnswers.size() <= 200)
 || (isEncValue(newData().publishedAnswers) && newData().publishedAnswers.size() <= 200000)))));
 allow delete: if isSuperAdmin() || (!isBlocked() && (((docStaffClassScope() || contentTeacherAllowed()) && creatorOrAdmin())));
-// 正解（answerKey）。read / write とも先生・学校管理者（所属校）と super_admin のみ。
-// 生徒には分岐自体が無いため一切アクセスできない。
 match /key/{keyId} {
 allow read: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quizId)
 && (staffClassScope(quizData(quizId))
 || quizCreatorInScope(quizData(quizId))))));
-// v3.18 (M-7): 正解の書き込みはクイズ作成者本人か学校管理者のみ
-// (createdBy の無い既存クイズは移行措置で自校の先生を許容)。
 allow create, update: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quizId)
 && (staffClassScope(quizData(quizId))
 || quizCreatorInScope(quizData(quizId)))
@@ -3724,7 +2514,6 @@ allow delete: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quizId)
 && (hasRole('school_admin') || !('createdBy' in quizData(quizId))
 || quizData(quizId).createdBy == myUid()))));
 }
-// 点数（scores）。文書ID = 生徒の uid、内容は {score, gradedAt, studentId}。
 match /scores/{studentUid} {
 allow read: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quizId)
 && (staffClassScope(quizData(quizId))
@@ -3740,10 +2529,8 @@ allow create, update: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quiz
 || quizData(quizId).createdBy == myUid())
 && ('studentId' in newData()) && newData().studentId == studentUid
 && pmUserDocExists(studentUid)
-// v3.19: 対象生徒がクイズと同じ学校であること
 && ('schoolId' in userDataOf(studentUid))
 && userDataOf(studentUid).schoolId == quizData(quizId).schoolId
-// v3.23: comment / studentName を許可キーへ追加 (平文・暗号文両対応)
 && newKeysOnly(['score', 'gradedAt', 'studentId', 'maxScore', 'answers', 'updatedAt', 'comment', 'studentName'])
 && newEncMax('comment', 2000)
 && newEncMax('studentName', 200)
@@ -3757,10 +2544,8 @@ allow create, update: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quiz
 allow delete: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quizId)
 && (staffClassScope(quizData(quizId))
 || quizCreatorInScope(quizData(quizId)))
-// v3.19: delete も書き込みと同じ作成者条件 (他先生の点数全削除防止)
 && (hasRole('school_admin') || !('createdBy' in quizData(quizId))
 || quizData(quizId).createdBy == myUid()))
-// v3.7: テナント管理者 (親クイズの tenantId 一致) の削除を追加 (read の分岐と揃える)
 || (hasRole('tenant_admin') && ('tenantId' in userData())
 && quizDocExists(quizId) && ('tenantId' in quizData(quizId)) && quizData(quizId).tenantId == userData().tenantId)));
 }
@@ -3772,7 +2557,6 @@ docStudentIsSelf()
 || docStaffClassScope()
 || tenantAdminDoc()
 ));
-// create: 生徒本人のみ。対象テストが存在し open で、所属クラス・学校が一致すること。
 allow create: if !isBlocked() && (hasUserDoc() && hasRole('student')
 && newData().studentId == myUid()
 && !('score' in newData())
@@ -3788,26 +2572,14 @@ allow create: if !isBlocked() && (hasUserDoc() && hasRole('student')
 && (newData().get('tenantId', null) == null
 || (('tenantId' in userData()) && newData().tenantId == userData().tenantId))
 && newKeysMax(20));
-// update: 分岐なし（回答は作成後不変。採点結果は quizzes/{quizId}/scores に書くため、
-// 回答文書を書き換える正規の操作は存在しない）。
 allow delete: if isSuperAdmin() || (!isBlocked() && ((docStaffClassScope()
-// v3.21: 親クイズが有る場合は現所属スコープ内であることも要求する
 && (!('quizId' in docData()) || !quizDocExists(docData().quizId)
 || creatorScopeIsMine(quizData(docData().quizId)))
 && (hasRole('school_admin') || !('quizId' in docData())
 || !quizDocExists(docData().quizId) || !('createdBy' in quizData(docData().quizId))
 || quizData(docData().quizId).createdBy == myUid()))
-// v3.7: テナント管理者の削除を追加 (read には既にあった分岐。CSV 一括削除の後片付け用)
 || tenantAdminDoc()));
 }
-// --- CBT 配信範囲の検証済みチャンク (v3.30 新設) ---
-// 12クラス/件、全要素の所属を作成時に検証。不変 (update 全面不可、
-// delete は super_admin のみ) のため、試験の classIds がチャンク
-// 和集合と一致すれば全要素の所属が保証される。schoolId が null の
-// チャンクはテナント全体配信用 (学校をまたぐ)、非null はその学校
-// 専用。作成できるのは学校管理者 (自校分)・テナント管理者
-// (テナント分)・super_admin のみで、自分の管轄外のクラスは
-// チャンクに入れられない (自己昇格不可)。
 match /cbtCounters/{counterId} {
 allow read: if counterId == request.auth.uid || isSuperAdmin();
 allow create: if cbtCounterCreate(counterId);
@@ -3821,19 +2593,6 @@ allow create: if cbtChunkCreate(chunkId);
 allow update: if false;
 allow delete: if isSuperAdmin();
 }
-// --- CBT (v3.28 新設、v3.31 で式数・分離・トグル強制) ---
-// 問題文は content/questions、正解は key/answerKey、結果公開用の
-// 正解・解説は published/answers、点数は scores/{studentUid}。
-// 試験文書自体はメタ情報のみ (title/description は暗号文)。
-// 【一覧クエリの形 (証明可能性のため必須)】
-//  生徒: classIds array-contains 自クラス + status in [open,closed,
-//        published] + tenantId == 自テナント + questions == null +
-//        publishedAnswers == null + publishedExplanations == null
-//        (旧形式インライン問題は startsAt <= now の第2クエリで拾う)
-//  先生: createdBy == 自分 + tenantId == 自テナント + schoolId == 自校
-//  学校管理者: schoolId == 自校 + tenantId == 自テナント
-//  テナント管理者: tenantId == 自テナント + scopeType == 'tenant'
-//  受験記録 (先生): examId == 試験ID。問題バンク: schoolId+tenantId。
 match /cbtExams/{examId} {
 allow get: if cbtOwnIdGet(examId);
 allow read: if cbtExamReadStaff();
@@ -3881,24 +2640,19 @@ allow create: if cbtBankCreate(questionId);
 allow update: if cbtBankUpdate();
 allow delete: if cbtBankDelete();
 }
-// --- GAKU-Talk: Channels & Messages ---
 match /channels/{channelId} {
-// v3.5: schoolId / tenantId を欠く旧チャンネル向けに、親クラス経由（school / tenant）と
 allow read: if isSuperAdmin() || (!isBlocked() && (docClassReadable() || docClassIsMine() || tenantAdminDoc()
 || (channelClassSchoolIsMine() && (roleIn(['school_admin', 'tenant_admin'])
 || (('classId' in docData()) && amMemberOfClass(docData().classId))))
 || channelAffiliationClassIsMine()
 || (hasRole('tenant_admin') && channelClassTenantIsMine())
-// GAKU-Talk 強化 (iii): DM は memberUids に自分が含まれる場合のみ。
 || (hasUserDoc()
 && (docData().get('memberUids', null) is list)
 && (myUid() in docData().memberUids)
 && ((docData().get('type', '') == 'dm')
 || (myFieldEq(docData(), 'tenantId'))))
-// v3.10: クラスをまたぐ招待メンバー（同一テナント + memberUids 所属）。
 || channelInvitedMemberDoc()));
 allow create: if isSuperAdmin() || (!isBlocked() && (
-// v3.19 (H-7): 通常チャンネルは所属整合・createdBy 本人・type 許可リスト・
 (contentAffiliationValid()
 && (!('type' in newData()) || newData().type in ['channel', 'class'])
 && newStrMax('name', 100)
@@ -3906,12 +2660,9 @@ allow create: if isSuperAdmin() || (!isBlocked() && (
 && (!('memberUids' in newData())
 || ((newData().memberUids is list) && newData().memberUids.size() <= 200))
 && optEncMemberNames(newData(), 200)))
-// GAKU-Talk 強化 (iii): DM の作成（メンバー2名・相手は同校）
 || dmCreateIsValid(channelId));
-// v3.18 (H-3/M-7): 所属と type は不変、作成者本人か学校管理者以上のみ
 allow update: if isSuperAdmin() || (!isBlocked() && (affiliationFieldsUnchanged()
 && fieldUnchanged('type') && creatorFieldsUnchanged()
-// v3.21: update 時の型・長さ検証 (create と同等)
 && newContentTextValid()
 && (!('memberUids' in newData())
 || ((newData().memberUids is list) && newData().memberUids.size() <= 200))
@@ -3921,7 +2672,6 @@ allow update: if isSuperAdmin() || (!isBlocked() && (affiliationFieldsUnchanged(
 && creatorOrAdmin()
 && (docAdminScope() || contentTeacherAllowed())));
 allow delete: if contentDeleteAllowed();
-// GAKU-Talk 強化 (iii): DM のメンバーは削除可。update は type / memberUids を変えない場合のみ
 allow update: if !isBlocked() && (hasUserDoc() && docData().get('type', '') == 'dm'
 && (docData().get('memberUids', null) is list)
 && (myUid() in docData().memberUids)
@@ -3929,25 +2679,16 @@ allow update: if !isBlocked() && (hasUserDoc() && docData().get('type', '') == '
 && changedOnly(['memberNames', 'memberRoles'])
 && newData().type == docData().type
 && newData().memberUids == docData().memberUids);
-// v3.10: クラスをまたぐ招待のメンバー管理（memberUids / memberNames のみの
 allow update: if !isBlocked() && (channelMembersUpdateAllowed());
 match /messages/{messageId} {
-// 所属判定は親チャンネル文書で行う（メッセージ文書自体に schoolId が無い場合があるため）
 allow read: if isSuperAdmin() || (!isBlocked() && (channelIsMine(channelId) || dmChannelIsMember(channelId)
-// v3.10: クラスをまたぐ招待メンバーも読める
 || channelInvitedMember(channelId)
-// v3.10 追補: CSV 一括削除の後片付けで、範囲内の管理者は DM の発言も読める
 || dmChannelAdminScope(channelId)));
-// 送信者は本人限定。senderId / senderName の偽装と createdAt の時刻偽装を防ぐ。
-// ※ createdAt == request.time はアプリが serverTimestamp() を使う前提。
 allow create: if !isBlocked() && (hasValidRole()
 && newKeysOnly(['senderId', 'senderName', 'text', 'createdAt', 'replyTo', 'mentions', 'mentionNames', 'announce', 'pinned', 'type', 'pollOptions', 'pollVotes', 'reactions', 'audioData', 'audioMime', 'audioDuration', 'editedAt'])
 && ('senderId' in newData()) && newData().senderId == myUid()
-// v3.19 (H-9): senderName は自分のプロフィール名と一致必須 (なりすまし防止)。
-// 初期 reactions / pollVotes は空のみ (他人名義の水増し防止)。
 && (!('senderName' in newData())
 || ((newData().senderName is string)
-// v3.23: senderName かプロフィール氏名が暗号文なら一致検証をスキップ
 && (isEncValue(newData().senderName)
 ? newData().senderName.size() <= encCap(100)
 : (newData().senderName.size() <= 100
@@ -3977,13 +2718,8 @@ allow create: if !isBlocked() && (hasValidRole()
 && (!('audioData' in newData())
 || (newData().audioData is string && newData().audioData.size() < 1100000))
 && (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
-// v3.10: クラスをまたぐ招待メンバーも送信できる（senderId 本人限定等の
-// ガードは上の条件で従来どおり全員に効く）
 || channelInvitedMember(channelId))
-// v3.6 追補3: 既存の生徒同士 DM では、学校設定が禁止の間は新規メッセージを作れない
 && dmMessageCreateIsAllowed(channelId));
-// v3.18 (M-4): 本人編集は text / editedAt のみ (announce / pinned 偽装、
-// senderId すり替え防止)。先生・学校管理者のモデレーション更新は
 allow update: if !isBlocked() && (hasUserDoc() && (
 ((('senderId' in docData()) && myUid() == docData().senderId)
 && changedOnly(['text', 'editedAt'])
@@ -4003,7 +2739,6 @@ allow delete: if !isBlocked() && (hasUserDoc() && (
 || (('classId' in channelData(channelId)) && classSchoolIsMine(channelData(channelId).classId))))
 || (hasRole('teacher') && channelIsMine(channelId)))
 ));
-// GAKU-Talk 強化 (iii): リアクションと投票は、チャンネル所属者（DM はメンバー）が
 allow update: if !isBlocked() && (hasUserDoc()
 && (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
 || channelInvitedMember(channelId))
@@ -4021,21 +2756,15 @@ allow update: if !isBlocked() && (hasUserDoc()
 && changedOnly(['reactions'])
 && (newData().get('reactions', null) is map)
 && newData().reactions.size() <= 30);
-// v3.7 (CSV 一括削除の後片付け): テナント管理者も自テナントの発言を削除できる。
-// update は上の分岐のまま変更しない (削除だけを別文で追加する)。
 allow delete: if !isBlocked() && (hasUserDoc() && hasRole('tenant_admin') && channelDocExists(channelId)
 && ((myFieldEq(channelData(channelId), 'tenantId'))
 || (('classId' in channelData(channelId)) && classTenantIsMine(channelData(channelId).classId))));
-// v3.10 追補 (CSV 一括削除の後片付け): DM チャンネルの発言も、範囲内の
 allow delete: if !isBlocked() && (dmChannelAdminScope(channelId));
 }
-// --- GAKU-Talk: 既読・入力中（強化 (iii) で新設）---
 match /reads/{readerUid} {
 allow read: if isSuperAdmin() || (!isBlocked() && (myUid() == readerUid
 || channelIsMine(channelId) || dmChannelIsMember(channelId)
-// v3.10: 招待メンバーも既読状況を読める（既読パネル・入力中表示のため）
 || channelInvitedMember(channelId)));
-// v3.10 追補 (CSV 一括削除の後片付け): DM チャンネルの既読は上の分岐では
 allow read: if !isBlocked() && (hasUserDoc() && (
 (hasRole('tenant_admin') && pmUserDocExists(readerUid)
 && ('tenantId' in userDataOf(readerUid))
@@ -4047,7 +2776,6 @@ allow read: if !isBlocked() && (hasUserDoc() && (
 && userDataOf(readerUid).schoolId == userData().schoolId)
 ));
 allow create, update: if !isBlocked() && (myUid() == readerUid
-// v3.26: 許可キー・型検証 (userName は暗号化対象)
 && newKeysOnly(['lastReadAt', 'typingAt', 'userName', 'role'])
 && optTimestamp(newData(), 'lastReadAt')
 && optTimestamp(newData(), 'typingAt')
@@ -4055,14 +2783,10 @@ allow create, update: if !isBlocked() && (myUid() == readerUid
 && (newData().get('role', null) == null
 || newData().role in ['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin', 'parent'])
 && (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
-// v3.10: 招待メンバーが自分の既読・入力中を書ける（未読バッジを消すため必須）
 || channelInvitedMember(channelId)));
 allow delete: if isSuperAdmin() || (!isBlocked() && (myUid() == readerUid));
-// v3.7 (CSV 一括削除の後片付け): 所属チャンネルの管理者も既読を削除できる
 allow delete: if !isBlocked() && (hasUserDoc()
 && (roleIn(['school_admin', 'tenant_admin'])) && channelIsMine(channelId));
-// v3.8 (CSV 一括削除の後片付け): DM チャンネルの既読は channelIsMine で判定できない
-// (DM 文書には schoolId / classId / tenantId が無い) ため、対象ユーザー
 allow delete: if !isBlocked() && (hasUserDoc() && (
 (hasRole('tenant_admin') && pmUserDocExists(readerUid)
 && ('tenantId' in userDataOf(readerUid))
@@ -4075,11 +2799,8 @@ allow delete: if !isBlocked() && (hasUserDoc() && (
 ));
 }
 }
-// --- GAKU-Talk: Meetings ---
 match /meetings/{meetingId} {
-// v3.15: 所属判定を affiliations 対応の meetingAffiliationIsMine に変更
 allow read: if isSuperAdmin() || (!isBlocked() && (resource == null || meetingAffiliationIsMine(docData()) || tenantAdminDoc()));
-// v3.16: 生徒が先に会議を開始した場合も親文書を作れるようにする。participants の
 allow create: if isSuperAdmin() || (!isBlocked()
 && meetingChannelMatches(meetingId)
 && ('tenantId' in newData()) && myTenantIdMatches(newData().tenantId)
@@ -4095,7 +2816,6 @@ allow create: if isSuperAdmin() || (!isBlocked()
 && ('ended' in newData()) && newData().ended == false
 && ('removedUids' in newData()) && newData().removedUids == []
 && ('spotlightUid' in newData()) && newData().spotlightUid == null)));
-// v3.18 (H-3): 所属フィールドは不変 (他校・他テナントへの会議注入防止)
 allow update: if isSuperAdmin() || (!isBlocked() && (affiliationFieldsUnchanged()
 && creatorFieldsUnchanged() && newKeysMax(40)
 && (!('ended' in newData()) || (newData().ended is bool))
@@ -4106,22 +2826,15 @@ allow update: if isSuperAdmin() || (!isBlocked() && (affiliationFieldsUnchanged(
 || ((roleIn(['school_admin', 'teacher'])) && meetingAffiliationIsMine(docData())))));
 allow delete: if isSuperAdmin() || (!isBlocked() && (tenantAdminDoc()
 || ((roleIn(['school_admin', 'teacher'])) && meetingAffiliationIsMine(docData()))));
-// 参加者リスト（リポジトリ版にルールが無かった保存先。所属判定は親ミーティング文書で行う）
 match /participants/{participantId} {
-// v3.15: 未ガード参照 (親文書が無い・schoolId を欠く・自分のトップレベル
-// schoolId が無い場合に評価エラーで全拒否) を、親文書の存在確認 +
 allow read: if isSuperAdmin() || (!isBlocked() && ((meetingExists(meetingId)
 && meetingAffiliationIsMine(meetingData(meetingId)))
-// v3.10 追補3: テナント管理者の read 分岐を追加 (delete の v3.7 分岐と対。
 || (hasUserDoc() && hasRole('tenant_admin')
 && meetingExists(meetingId)
 && ('tenantId' in userData())
 && ('tenantId' in meetingData(meetingId))
 && userData().tenantId == meetingData(meetingId).tenantId)));
-// v3.5 (A-6): 親会議の所属照合を追加（他校の会議への参加レコード作成を防止。割り切りは meetingParentIsMine のコメント参照）
-// v3.18 (L-2): userId は本人一致必須、isTeacher はプロフィール role と照合
 allow create: if !isBlocked() && (hasValidRole()
-// v3.26: 許可キー・型検証 (name/caption/displayName/email は暗号化対象)
 && newKeysOnly(['userId', 'uid', 'name', 'displayName', 'email', 'isTeacher', 'isCameraOn', 'isMicOn', 'handRaised', 'isSharing', 'waiting', 'lastActive', 'raisedAt', 'caption', 'captionAt', 'lastReaction'])
 && newEncMax('name', 200)
 && newEncMax('displayName', 200)
@@ -4148,7 +2861,6 @@ allow create: if !isBlocked() && (hasValidRole()
 || roleIn(['tenant_admin', 'super_admin']))
 && meetingParentIsMine(meetingId));
 allow update: if !isBlocked() && (hasUserDoc()
-// v3.26: create と同じ許可キー・型検証
 && newKeysOnly(['userId', 'uid', 'name', 'displayName', 'email', 'isTeacher', 'isCameraOn', 'isMicOn', 'handRaised', 'isSharing', 'waiting', 'lastActive', 'raisedAt', 'caption', 'captionAt', 'lastReaction'])
 && newEncMax('name', 200)
 && newEncMax('displayName', 200)
@@ -4182,7 +2894,6 @@ allow delete: if !isBlocked() && (hasUserDoc() && (
 && meetingExists(meetingId)
 && meetingAffiliationIsMine(meetingData(meetingId)))
 ));
-// v3.7 (CSV 一括削除の後片付け): テナント管理者 (親会議の tenantId 一致) の削除を追加
 allow delete: if !isBlocked() && (hasUserDoc() && hasRole('tenant_admin')
 && ('tenantId' in userData())
 && meetingExists(meetingId)
@@ -4190,9 +2901,7 @@ allow delete: if !isBlocked() && (hasUserDoc() && hasRole('tenant_admin')
 && userData().tenantId == meetingData(meetingId).tenantId);
 }
 }
-// --- Announcements（本番版で生徒でも投稿できた穴を塞ぐ）---
 match /announcements/{announceId} {
-// v3.6 (第4波): 保護者は学校全体ではなく「classId が無い (学校全体宛て) か、
 allow read: if isSuperAdmin() || (!isBlocked() && !hasRole('parent') && (tenantAdminDoc()
 || docClassReadable()));
 allow create: if isSuperAdmin() || (!isBlocked() && (contentAffiliationValid()
@@ -4200,10 +2909,8 @@ allow create: if isSuperAdmin() || (!isBlocked() && (contentAffiliationValid()
 || (newData().body is string && newData().body.size() <= 10000 * 4 + 256))
 && (!('title' in newData())
 || (newData().title is string && newData().title.size() <= 500 * 4 + 256))));
-// v3.18 (H-3/M-7): 所属不変、作成者本人か学校管理者以上のみ
 allow update: if contentUpdateAllowed();
 allow delete: if contentDeleteAllowed();
-// v3.6 (第3波-a): 緊急連絡の確認記録。文書ID = 確認した本人の uid。
 match /confirmations/{uid} {
 allow read: if isSuperAdmin() || (!isBlocked() && (myUid() == uid
 || (announceDocExists(announceId)
@@ -4213,18 +2920,14 @@ allow create, update: if !isBlocked() && (hasValidRole()
 && myUid() == uid
 && announceSchoolIsMine(announceId)
 && newKeysOnly(['confirmedAt'])
-// v3.26: confirmedAt は timestamp 必須・未来時刻禁止 (正規は serverTimestamp)
 && ('confirmedAt' in newData())
 && (newData().confirmedAt is timestamp)
 && newData().confirmedAt <= request.time);
-// v3.7 (CSV 一括削除の後片付け): read と同じ所属条件で管理者も削除できる (従来は super_admin のみ)
 allow delete: if isSuperAdmin() || (!isBlocked() && ((announceDocExists(announceId)
 && staffClassScope(announceData(announceId)))
 || (hasRole('tenant_admin') && announceTenantIsMine(announceId))));
 }
 }
-// --- School Events（学校行事カレンダー。第3波-a で追加）---
-// date は 'YYYY-MM-DD' 文字列。classId が無い文書 = 学校全体の行事。
 match /schoolEvents/{eventId} {
 allow read: if isSuperAdmin() || (!isBlocked() && (docSchoolIsMine() || tenantAdminDoc()));
 allow create: if isSuperAdmin() || (!isBlocked() && (((roleIn(['teacher', 'school_admin'])) && newDocSchoolIsMine()
@@ -4240,7 +2943,6 @@ allow update: if isSuperAdmin() || (!isBlocked() && (((roleIn(['teacher', 'schoo
 && ('schoolId' in docData()) && ('schoolId' in newData())
 && newData().schoolId == docData().schoolId
 && creatorFieldsUnchanged()
-// v3.21: update 時の型・長さ検証 (create と同等)
 && newContentTextValid()
 && (!('date' in newData())
 || ((newData().date is string) && newData().date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
@@ -4255,21 +2957,15 @@ allow delete: if isSuperAdmin() || (!isBlocked() && (schoolAdminDoc()
 && (fieldIsSelf(docData(), 'createdBy')
 || (('classId' in docData()) && amMemberOfClass(docData().classId))))));
 }
-// --- Activities（画面共有の制御フィールド。全面書き込みを廃止）---
 match /activities/{activityId} {
 allow read: if isSuperAdmin() || (!isBlocked() && (resource == null || docStaffClassScope()
 || (hasRole('student') && docSchoolIsMine()
 && (docData().get('classId', null) == null || amMemberOfClass(docData().classId)))
 || tenantAdminDoc()));
 allow create: if isSuperAdmin() || (!isBlocked() && affiliationValidNoCreator());
-// v3.18 (H-3): 所属フィールドは不変
 allow update: if isSuperAdmin() || (!isBlocked() && (affiliationFieldsUnchanged()
 && creatorFieldsUnchanged() && newKeysMax(40)
 && (docAdminScope() || contentTeacherAllowed())));
-// v3.30 (2026-12-26, 画面共有): 先生が studentCanShare を許可した生徒は、
-// 自クラスの activities の発表状態だけを変更できる。従来は生徒の update が
-// 全面拒否され、生徒発表が必ず失敗していた。開始は presenterUid=本人かつ
-// 他人が発表中でない場合のみ、停止は自分の発表のみ。許可フラグ自体は変更不可。
 allow update: if !isBlocked() && hasRole('student')
 && affiliationFieldsUnchanged() && creatorFieldsUnchanged() && newKeysMax(40)
 && changedOnly(['isPresenting', 'presenterPeerId', 'presenterUid'])
@@ -4285,16 +2981,13 @@ allow update: if !isBlocked() && hasRole('student')
 && docData().get('presenterUid', null) == myUid()));
 allow delete: if isSuperAdmin() || (!isBlocked() && (docAdminScope() || contentTeacherAllowed()));
 }
-// --- Attendance（本番版で全員に丸見え＋改ざん可だった穴を塞ぐ）---
 match /attendance/{attendId} {
 allow read: if !isBlocked() && (isAuthenticated() && hasValidRole() && (
 docStudentIsSelf()
 || isSuperAdmin()
 || healthStaffScope()
-// v3.10 追補3: テナント管理者の read 分岐を追加 (delete には既にあった分岐。
 || tenantAdminDoc()
 ));
-// v3.18 (L-1): 所属一致と種別許可リストを強制する
 allow create: if !isBlocked() && (hasValidRole()
 && ('studentId' in newData()) && newData().studentId == myUid()
 && ('schoolId' in newData()) && mySchoolIdMatches(newData().schoolId)
@@ -4305,11 +2998,9 @@ allow create: if !isBlocked() && (hasValidRole()
 && (newData().get('classId', null) == null)))
 && (!('type' in newData()) || newData().type in ['absent', 'late', 'suspend', 'early', 'present'])
 && (!('status' in newData()) || newData().status in ['absent', 'late', 'suspend', 'early', 'present'])
-// v3.23: studentName / reason は平文・暗号文の両対応
 && newEncMax('studentName', 500)
 && newEncMax('reason', 2000));
 allow update: if !isBlocked() && (hasUserDoc() && (
-// v3.5 (A-2): 本人 update は reason のみ変更可（出欠・所属の書き換え防止）
 (docStudentIsSelf()
 && changedOnly(['reason'])
 && newEncMax('reason', 2000))
@@ -4321,8 +3012,6 @@ allow update: if !isBlocked() && (hasUserDoc() && (
 && (!('type' in newData()) || newData().type in ['absent', 'late', 'suspend', 'early', 'present'])
 && (!('status' in newData()) || newData().status in ['absent', 'late', 'suspend', 'early', 'present']))
 ));
-// v3.25: 生徒本人が当日 (UTC) 以降の日付の自分の連絡を取り消せるようにした。
-// 過去日付の連絡は生徒では消せない (出欠履歴の改ざん防止)。
 allow delete: if isSuperAdmin() || (!isBlocked() && (tenantAdminDoc() || schoolAdminDoc()
 || (('studentId' in docData()) && docData().studentId == myUid()
 && (docData().get('date', null) is string)
@@ -4331,9 +3020,7 @@ allow delete: if isSuperAdmin() || (!isBlocked() && (tenantAdminDoc() || schoolA
 + (request.time.month() < 10 ? '0' + string(request.time.month()) : string(request.time.month())) + '-'
 + (request.time.day() < 10 ? '0' + string(request.time.day()) : string(request.time.day()))))));
 }
-// --- ルールが無かった保存先（削除処理が対象にしているもの）---
 match /integrations/{integrationId} {
-// v3.18 (L-6): create は newData() で判定する (従来は resource
 allow read, delete: if isSuperAdmin() || (!isBlocked() && (tenantAdminDoc()));
 allow create: if isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate() && ((hasRole('tenant_admin') && newDocTenantIsMine()
 && (newData().get('schoolId', null) == null
@@ -4346,8 +3033,6 @@ allow read: if !isBlocked() && (hasUserDoc() && (
 docStudentIsSelf()
 || isSuperAdmin()
 || docStaffClassScope()
-// v3.8: tenant_admin の read 分岐を追加 (従来は分岐自体が無く、CSV 一括削除の
-// 列挙が tenant_admin では常に permission-denied になっていた)。
 || tenantAdminDoc()
 ));
 allow create: if isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate() && ((hasRole('tenant_admin') && newDocTenantIsMine()) || (hasRole('school_admin') && newDocSchoolIsMine())));
@@ -4363,18 +3048,13 @@ allow create: if isSuperAdmin() || (!isBlocked() && (affiliationValidNoCreator()
 || (newData().body is string && newData().body.size() <= 10000 * 4 + 256))
 && (!('description' in newData())
 || (newData().description is string && newData().description.size() <= 10000 * 4 + 256))));
-// v3.18 (H-3/M-7): 所属不変、作成者本人か学校管理者以上のみ
 allow update: if contentUpdateAllowed();
 allow delete: if contentDeleteAllowed();
 }
-// --- Audit Logs（管理操作の監査ログ。第3波-b で追加）---
-// 書き込みは管理操作のときだけ (アプリ側の gbAudit ヘルパー経由)。
 match /auditCounters/{counterId} {
 allow read: if counterId == request.auth.uid || isSuperAdmin();
 allow create: if auditCounterCreate(counterId);
 allow update: if auditCounterUpdate(counterId);
-// 削除すると gen が 0 に戻り、既存監査文書ID (uid.seq.gen) と
-// 衝突して監査が書けなくなるため削除は全面禁止 (1人1文書)。
 allow delete: if false;
 }
 match /auditLogs/{logId} {
@@ -4384,11 +3064,7 @@ allow create: if auditCreate(logId);
 allow update: if false;
 allow delete: if isSuperAdmin();
 }
-// --- Parent Messages（保護者連絡。第4波で追加）---
-// 保護者 ⇔ その生徒の担任 (または学校管理者) の 1 対 1 連絡。
 match /parentMessages/{messageId} {
-// v3.18 (M-6): 保護者アカウント廃止に伴い、作成・更新は全面禁止。
-// 読み取り・削除は既存データの後片付け (CSV 一括削除) のため、
 allow read: if isSuperAdmin() || (!isBlocked() && (hasUserDoc() && (
 (hasRole('school_admin') && myFieldEq(docData(), 'schoolId'))
 || (hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId'))
@@ -4397,11 +3073,8 @@ allow create, update: if false;
 allow delete: if isSuperAdmin() || (!isBlocked() && ((hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId'))
 || (hasRole('school_admin') && myFieldEq(docData(), 'schoolId'))));
 }
-// --- Support Tickets（サポートチケット。v3.11、2026-12-10 新設）---
 match /supportTickets/{ticketId} {
-// read: スーパー管理者、または作成者本人 (自分の未対応件数の確認用)。
 allow read: if isSuperAdmin() || (!isBlocked() && ((isAuthenticated() && ('uid' in docData()) && docData().uid == myUid())));
-// create: テナント管理者は自分のテナント宛て (schoolId は null)、
 allow create: if !isBlocked() && (hasUserDoc()
 && newKeysOnly(['tenantId', 'schoolId', 'uid', 'email', 'role', 'category', 'subject', 'body', 'status', 'createdAt'])
 && newData().keys().hasAll(['tenantId', 'schoolId', 'uid', 'email', 'role', 'category', 'subject', 'body', 'status', 'createdAt'])
@@ -4410,12 +3083,9 @@ allow create: if !isBlocked() && (hasUserDoc()
 && newData().status == 'open'
 && newData().createdAt == request.time
 && newData().category in ['usage', 'bug', 'request', 'other']
-// v3.23: subject / body / email は平文・暗号文の両対応
 && reqEncStrMax(newData(), 'subject', 200)
 && reqEncStrMax(newData(), 'body', 2000)
 && reqEncStrMax(newData(), 'email', 200)
-// v3.18 (L-4): 返信先メールは自分のアカウントのメールと一致必須
-// (v3.23: email が暗号文なら一致検証をスキップ)
 && ('email' in request.auth.token)
 && (isEncValue(newData().email)
 || newData().email == request.auth.token.email)
@@ -4423,27 +3093,16 @@ allow create: if !isBlocked() && (hasUserDoc()
 (hasRole('tenant_admin') && newDocTenantIsMine() && newData().schoolId == null)
 || (hasRole('school_admin') && newDocTenantIsMine() && newDocSchoolIsMine())
 ));
-// update: スーパー管理者のみ。変更できるのは status だけで、
-// 所属・本文などのフィールドは不変 (diff の affectedKeys で限定)。
 allow update: if isSuperAdmin()
 && changedOnly(['status'])
 && newData().status in ['open', 'closed'];
-// delete: スーパー管理者、または作成者本人
-// (GAS が上限超過を返したときのアプリ側ロールバック用)。
 allow delete: if isSuperAdmin() || (!isBlocked() && ((isAuthenticated() && ('uid' in docData()) && docData().uid == myUid())));
 }
-// --- Incidents（緊急ロックアウト案件。v3.12、2026-12-10 新設）---
 match /incidents/{incidentId} {
-// read: スーパー管理者のみ (申請者本人にも開かない。状態はメールで通知する)。
 allow read: if isSuperAdmin();
-// create: クライアント全面禁止 (Actions の Admin SDK が書く)。
 allow create: if false;
-// delete: 終了した案件 (unlocked / rejected) のみスーパー管理者が削除可 (2026-12-25)。
-// 監査ログ (auditLogs) は別コレクションのため記録は残る。
 allow delete: if isSuperAdmin()
 && docData().state in ['unlocked', 'rejected'];
-// update: スーパー管理者のみ。変更できるのは判断記録 (state / history /
-// updatedAt) だけで、tenantId / schoolId / scope / 申請者などの所属・
 allow update: if isSuperAdmin()
 && changedOnly(['state', 'history', 'updatedAt'])
 && newData().state in ['applied', 'locked', 'encrypting', 'encrypted', 'restoring', 'unlocked', 'rejected', 'failed'];
