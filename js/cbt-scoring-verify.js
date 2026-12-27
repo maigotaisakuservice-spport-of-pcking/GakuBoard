@@ -39,7 +39,7 @@
     var CONFIG = {
         // デプロイ後に gas/cbt-scoring のウェブアプリ URL を設定する。
         // 空の間は fallback (現行クライアント採点) で動作する。
-        gasUrl: '',
+        gasUrl: 'https://script.google.com/macros/s/AKfycby6hmo60B8RR6hMMdS1yV3giIRog3BFMrF-G633S8C0xXiWCkN0t8I2z8cZ5R0oCuWY/exec',
         // true でサーバー検証必須 (required)。gasUrl 未設定のまま true に
         // しても fallback にはならない: 設定ミスで無検証保存に落ちないよう
         // required 扱いで保存を止める (resolveMode 参照)。
