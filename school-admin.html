@@ -34,10 +34,10 @@
     <script src="js/firebase-config.js?v=20261221b"></script>
     <script src="js/field-crypto.js?v=20261227d"></script>
     <script type="module" src="js/firebase-init.js?v=20261227d" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js?v=20261227d"></script>
+    <script src="js/auth.js?v=20261227h"></script>
     <script src="js/admin-mfa.js?v=20261226"></script>
     <script src="js/admin-utils.js?v=20261227d"></script>
-    <script src="js/admin-password.js?v=20261227d"></script>
+    <script src="js/admin-password.js?v=20261227h"></script>
     <script src="js/ai-service.js?v=20261227d"></script>
     <script src="js/qa-data.js?v=20261227d"></script>
     <script src="js/support-ticket.js?v=20261225"></script>
@@ -1999,7 +1999,7 @@
                         : '';
                     // パスワード直接設定は自校の生徒・先生のみ (GAS側でも配下確認)。
                     const setPasswordBtn = canManage
-                        ? `<button data-gb-action="openSetPasswordForUser" data-gb-arg="${escapeHtml(doc.id)}" data-gb-arg2="${escapeHtml((data.name || data.displayName || '') + (data.email ? ' (' + data.email + ')' : ''))}" title="このユーザーのパスワードを直接設定します。本人の次回ログイン時に変更が必須になります" class="text-indigo-700 text-xs border border-indigo-500 px-2 py-1 rounded hover:bg-indigo-50 mr-1">パスワードを設定</button>`
+                        ? `<button data-gb-action="openSetPasswordForUser" data-gb-arg="${escapeHtml(doc.id)}" data-gb-arg2="${escapeHtml((data.name || data.displayName || '') + (data.email ? ' (' + data.email + ')' : ''))}" title="このユーザーのパスワードを直接設定します。本人はこのパスワードのままログインできます" class="text-indigo-700 text-xs border border-indigo-500 px-2 py-1 rounded hover:bg-indigo-50 mr-1">パスワードを設定</button>`
                         : '';
                     const deleteBtn = canManage
                         ? `<button data-gb-action="deleteUserFull" data-gb-arg="${escapeHtml(doc.id)}" class="text-red-500 text-xs border border-red-500 px-2 py-1 rounded hover:bg-red-50">完全削除</button>`

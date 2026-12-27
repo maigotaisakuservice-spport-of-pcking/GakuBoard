@@ -15,12 +15,8 @@ let ttOverrideCache = {};    // dateStr -> { periods, note } | null (クラス�
 
 const TT_DAY_LABELS = ['日', '月', '火', '水', '木', '金', '土'];
 
-// 期間指定の上限 (開始日〜終了日の暦日数)。
-// 根拠: 学期内の特別期間 (試験期間・行事週間・長期休業前後の変則時間割など
-// 最大でも約2か月) を1回でカバーできる一方、誤って長期間を上書きする被害と
-// 書込み件数を62件以内に抑えられる。62件は Firestore のバッチ上限 (500件) の
-// 十分内側で、既存 override の確認も範囲クエリ1回で済む。
-const TT_RANGE_MAX_DAYS = 62;
+// 期間指定の上限は365日 (2026-12-27 ユーザー決定)。書込みは400件バッチ分割。
+const TT_RANGE_MAX_DAYS = 365;
 let ttSaving = false;        // 保存の二重実行防止
 
 // ローカル日付 (JST) の YYYY-MM-DD。toISOString() は UTC 基準で日付がずれるため使わない。
@@ -604,7 +600,7 @@ async function ttSaveOverride() {
 
 // 期間指定: 開始日〜終了日の対象曜日すべてに、編集欄の時間割を override として書く。
 // 既存 override の確認は範囲クエリ1回 (文書ID=日付文字列なので範囲指定できる)。
-// 書込みは1バッチ (最大62件) で、全部成功か全部失敗のどちらかになる。
+// 書込みは400件ずつバッチ分割 (最大365件)。途中失敗時は適用済み件数を伝える。
 async function ttSaveRangeOverride() {
     const startStr = document.getElementById('tt-range-start').value;
     const endStr = document.getElementById('tt-range-end').value;
@@ -676,17 +672,23 @@ async function ttSaveRangeOverride() {
             okText: targetDates.length + '日に適用する'
         })) return;
 
-        const batch = db.batch();
         const col = db.collection('classes').doc(ttClassId).collection('scheduleOverrides');
-        targetDates.forEach(dateStr => {
-            batch.set(col.doc(dateStr), {
-                periods: periods.map(p => ({ period: p.period, subject: p.subject })),
-                note: note,
-                updatedBy: ttUser.uid,
-                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        let applied = 0;
+        for (let i = 0; i < targetDates.length; i += 400) {
+            const batch = db.batch();
+            targetDates.slice(i, i + 400).forEach(dateStr => {
+                batch.set(col.doc(dateStr), {
+                    periods: periods.map(p => ({ period: p.period, subject: p.subject })),
+                    note: note,
+                    updatedBy: ttUser.uid,
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                });
             });
-        });
-        await batch.commit();
+            try { await batch.commit(); } catch (e) {
+                throw new Error(applied + '日まで適用済みで失敗しました。再度適用してください。(' + (e && e.message ? e.message : e) + ')');
+            }
+            applied += Math.min(400, targetDates.length - i);
+        }
         targetDates.forEach(dateStr => { ttOverrideCache[dateStr] = { periods: periods, note: note }; });
         await ttAudit('timetable_override_range_save',
             startStr + '〜' + endStr + '（対象曜日: ' + weekdayLabel + '）の' + targetDates.length

@@ -15,7 +15,7 @@
     <script src="js/firebase-config.js?v=20261221b"></script>
     <script src="js/field-crypto.js?v=20261227d"></script>
     <script type="module" src="js/firebase-init.js?v=20261227d" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js?v=20261227d"></script>
+    <script src="js/auth.js?v=20261227h"></script>
     <script src="js/admin-utils.js?v=20261227d"></script>
 </head>
 <body class="bg-gray-50 min-h-screen text-gray-800">
@@ -79,7 +79,7 @@
                         <label class="flex items-start gap-2 text-sm text-gray-700">
                             <input type="checkbox" id="tt-range-enabled" class="mt-0.5" onchange="ttToggleRangePanel()">
                             <span><span class="font-bold">期間にまとめて適用する</span><br>
-                            <span class="text-xs text-gray-400">開始日〜終了日の対象曜日に、上の時間割をそのまま適用します（最大62日間）。チェックしない場合は、選んでいる1日だけに保存します。</span></span>
+                            <span class="text-xs text-gray-400">開始日〜終了日の対象曜日に、上の時間割をそのまま適用します（最大365日間）。チェックしない場合は、選んでいる1日だけに保存します。</span></span>
                         </label>
                         <div id="tt-range-panel" class="hidden mt-3 border border-gray-200 rounded-lg p-3 bg-gray-50">
                             <div class="flex flex-wrap items-center gap-2 text-sm">
@@ -113,6 +113,6 @@
         <div id="empty" class="hidden text-center text-gray-500 py-10">表示できるクラスがありません。所属クラスが設定されているか、学校管理者に確認してください。</div>
     </main>
 
-    <script src="js/timetable.js?v=20261227d"></script>
+    <script src="js/timetable.js?v=20261227h"></script>
 </body>
 </html>

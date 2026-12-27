@@ -33,10 +33,10 @@
     <script src="js/field-crypto.js?v=20261227d"></script>
     <script type="module" src="js/firebase-init.js?v=20261227d" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
     <script src="js/escape.js?v=20261227d"></script>
-    <script src="js/auth.js?v=20261227d"></script>
+    <script src="js/auth.js?v=20261227h"></script>
     <script src="js/admin-mfa.js?v=20261226"></script>
     <script src="js/admin-utils.js?v=20261227d"></script>
-    <script src="js/admin-password.js?v=20261227d"></script>
+    <script src="js/admin-password.js?v=20261227h"></script>
     <script src="js/ai-service.js?v=20261227d"></script>
     <script src="js/qa-data.js?v=20261227d"></script>
     <script src="js/support-ticket.js?v=20261225"></script>
@@ -1061,7 +1061,7 @@
                     // 同格のテナント管理者・スーパー管理者・自分自身には出さない。
                     const setPasswordBtn = (!isSelf &&
                             ['school_admin', 'teacher', 'student'].indexOf(data.role) !== -1)
-                        ? `<button data-gb-action="openSetPasswordForUser" data-gb-arg="${escapeHtml(id)}" data-gb-arg2="${escapeHtml((data.name || data.displayName || '') + (data.email ? ' (' + data.email + ')' : ''))}" title="このユーザーのパスワードを直接設定します。本人の次回ログイン時に変更が必須になります" class="bg-indigo-500 text-white px-3 py-1 rounded text-xs hover:bg-indigo-600 ml-2">パスワードを設定</button>`
+                        ? `<button data-gb-action="openSetPasswordForUser" data-gb-arg="${escapeHtml(id)}" data-gb-arg2="${escapeHtml((data.name || data.displayName || '') + (data.email ? ' (' + data.email + ')' : ''))}" title="このユーザーのパスワードを直接設定します。本人はこのパスワードのままログインできます" class="bg-indigo-500 text-white px-3 py-1 rounded text-xs hover:bg-indigo-600 ml-2">パスワードを設定</button>`
                         : '';
                     const deleteBtn = (!isSelf && data.role !== 'super_admin')
                         ? `<button data-gb-action="deleteUser" data-gb-arg="${escapeHtml(id)}" class="bg-red-500 text-white px-3 py-1 rounded text-xs hover:bg-red-600 ml-2">完全削除</button>`
