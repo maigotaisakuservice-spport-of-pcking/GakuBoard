@@ -421,7 +421,7 @@ async function main() {
     + ` / 所属なし (全体のみ) ${grouped.unscopedCount}件 / 保存ファイル ${plan.length}件`,
   );
 
-  const auth = new GoogleAuth({ scopes: ['https://www.googleapis.com/auth/drive.file'] });
+  const auth = new GoogleAuth({ scopes: ['https://www.googleapis.com/auth/drive'] });
   const client = await auth.getClient();
   const token = (await client.getAccessToken()).token;
   const headers = { Authorization: `Bearer ${token}` };
