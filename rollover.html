@@ -15,8 +15,8 @@
     <script src="js/firebase-config.js?v=20261221b"></script>
     <script src="js/field-crypto.js?v=20261227d"></script>
     <script type="module" src="js/firebase-init.js?v=20261227d" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js?v=20261227h"></script>
-    <script src="js/admin-utils.js?v=20261227d"></script>
+    <script src="js/auth.js?v=20261227k"></script>
+    <script src="js/admin-utils.js?v=20261227k"></script>
 </head>
 <body class="bg-gray-50 min-h-screen text-gray-800">
 
@@ -46,8 +46,8 @@
                     <li>対象は<strong>生徒だけ</strong>です。先生アカウントの担当クラスの付け替えは、この画面では行いません（クラス設定や先生のプロフィールから行ってください）。</li>
                     <li><strong>部活動（クラブ）は対象外</strong>です。クラブの所属は変わりません。</li>
                     <li>進級した生徒には、次回ログイン時に<strong>所属（クラス・部活）の確認画面</strong>が表示されます。本人が修正して保存でき、保存後はその年度内は本人では変更できません（管理者はいつでも変更できます）。</li>
-                    <li>「卒業」を選んだクラスの生徒は、クラス所属を外して卒業扱いにします。アカウントとデータは<strong>4月11日以降に自動で完全削除</strong>されます（部活所属も除去されます）。</li>
-                    <li>旧クラスの内部データ（時間割・お知らせ・課題・教材・アンケート・リンク・小テスト）は、クラスごとに「そのまま残す／時間割だけ進級先へ引き継ぐ／初期化する（削除）」を選べます。初期化はプレビューで件数を確認してから実行され、削除は元に戻せません。出欠・提出物の記録は年度の記録として残ります。</li>
+                    <li>「卒業」を選んだクラスの生徒は、クラス所属を外して卒業扱いにします。アカウントとデータは<strong>年度更新期間中から自動で完全削除</strong>されます（部活所属も除去されます）。</li>
+                    <li>旧クラスの内部データ（時間割・お知らせ・課題・教材・アンケート・リンク・小テスト）は、クラスごとに設定でき、<strong>既定は「初期化する（削除）」</strong>です。一括適用で全クラスに同じ設定を入れてから、クラスごとに上書きもできます。「変更しない」クラスは内部データも変更しません。初期化はプレビューで件数を確認してから実行され、削除は元に戻せません。出欠・提出物の記録は年度の記録として残ります。</li>
                     <li>実行は<strong>取り消しが難しい操作</strong>です。プレビューの内容をよく確認してから実行してください。</li>
                 </ul>
                 <div class="flex flex-wrap items-center gap-2 pt-2">
@@ -59,6 +59,17 @@
 
             <section class="bg-white p-4 md:p-6 rounded-xl shadow-sm">
                 <h3 class="font-bold text-lg text-gray-700 mb-4">クラスごとの進級先</h3>
+                <div class="flex flex-wrap items-center gap-2 mb-4 p-3 bg-gray-50 border border-gray-200 rounded-lg">
+                    <label class="text-sm font-bold text-gray-700" for="ro-bulk-data-mode">旧クラスの内部データを全クラス一括で</label>
+                    <select id="ro-bulk-data-mode" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none">
+                        <option value="reset" selected>初期化する（削除）</option>
+                        <option value="keep">そのまま残す</option>
+                        <option value="carry">時間割だけ進級先へ引き継ぐ</option>
+                    </select>
+                    <button type="button" onclick="rolloverApplyBulkDataMode()" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-700">全クラスに適用</button>
+                    <span class="text-xs text-gray-500">適用したあと、クラスごとに変更できます。「変更しない」クラスは内部データも変更しません。</span>
+                    <span id="ro-bulk-data-note" class="text-xs text-indigo-700 w-full" role="status"></span>
+                </div>
                 <div id="ro-class-list" class="space-y-4"></div>
                 <div class="flex flex-wrap gap-2 mt-6">
                     <button type="button" id="ro-preview-btn" onclick="rolloverPreview()" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-700">プレビューを表示</button>
@@ -80,6 +91,6 @@
         <div id="empty" class="hidden text-center text-gray-500 py-10">年度更新の対象クラスがありません。先に学校管理画面でクラスを作成してください。</div>
     </main>
 
-    <script src="js/rollover.js?v=20261227g"></script>
+    <script src="js/rollover.js?v=20261227k"></script>
 </body>
 </html>

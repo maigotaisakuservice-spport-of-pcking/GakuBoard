@@ -3,8 +3,8 @@
 // プレビューで対象人数を確認してから実行する。
 // 対象は生徒のみ。先生の担当クラス付け替えと、部活動 (クラブ) の所属は扱わない。
 // 卒業はアカウントを消さず、classId を外して graduated / graduationYear /
-// graduatedAt を記録する。卒業済みアカウントは期間終了後 (4/11以降) に
-// 自動巡回 (tools/patrol/patrol.mjs) が完全削除する。
+// graduatedAt を記録する。卒業済みアカウントは年度更新期間 (3/20〜4/10) と
+// その後1週間 (4/17まで) に自動巡回 (tools/patrol/patrol.mjs) が完全削除する。
 // 進級した生徒には affiliationConfirmPendingYear (実行した年の西暦) を付け、
 // 次回ログイン時に生徒ダッシュボードで所属 (クラス・部活) の確認画面を出す。
 // 本人が保存すると affiliationConfirmedYear が同年になり、その年度内は
@@ -14,7 +14,9 @@
 // 期間外の個別修正は学校管理画面のクラス変更・部活メンバー追加/除名で可能)。
 // 読み取りは画面表示時だけ。購読・定期取得はしない。
 // クラス内部データ (時間割・お知らせ・課題・教材・アンケート・リンク・小テスト) は
-// クラスごとに「そのまま残す / 時間割だけ進級先へ引き継ぐ / 初期化 (削除)」を選べる。
+// クラスごとに「初期化 (削除、既定) / そのまま残す / 時間割だけ進級先へ引き継ぐ」
+// を選べ、一括適用ボタンで全クラスに同じ設定を入れてからクラス別に上書きできる。
+// 「変更しない」クラスは内部データも変更しない (既定の初期化で誤って消さないため)。
 // 出欠・提出物などの記録は年度の記録として残すため初期化対象にしない。
 // 削除はプレビューで件数を確認し、最終確認を経てから実行し、監査ログに記録する。
 
@@ -245,22 +247,44 @@ function rolloverRenderClassList() {
         dataLabel.textContent = '旧クラスの内部データ:';
         const dataSel = document.createElement('select');
         dataSel.className = 'ro-data-mode border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none';
-        [['keep', 'そのまま残す'], ['carry', '時間割だけ進級先へ引き継ぐ'], ['reset', '初期化する（削除）']].forEach(([v, label]) => {
+        [['reset', '初期化する（削除）'], ['keep', 'そのまま残す'], ['carry', '時間割だけ進級先へ引き継ぐ']].forEach(([v, label]) => {
             const opt = document.createElement('option');
             opt.value = v;
             opt.textContent = label;
             dataSel.appendChild(opt);
         });
+        dataSel.value = 'reset'; // 既定は初期化
         dataSel.addEventListener('change', rolloverInvalidatePlan);
         const dataNote = document.createElement('span');
         dataNote.className = 'text-xs text-gray-500';
-        dataNote.textContent = '対象: 時間割・お知らせ・課題・教材・アンケート・リンク・小テスト（出欠・提出物の記録は残ります）';
+        dataNote.textContent = '対象: 時間割・お知らせ・課題・教材・アンケート・リンク・小テスト（出欠・提出物の記録は残ります）。「変更しない」クラスは内部データも変更しません';
         dataRow.appendChild(dataLabel);
         dataRow.appendChild(dataSel);
         dataRow.appendChild(dataNote);
         row.appendChild(dataRow);
         wrap.appendChild(row);
     });
+}
+
+// 内部データの扱いを全クラスに一括適用する。適用後にクラス別の
+// セレクトで上書きできる。ここでは設定を入れるだけで、削除自体は
+// プレビュー確認後の実行時に行う。
+function rolloverApplyBulkDataMode() {
+    const bulk = document.getElementById('ro-bulk-data-mode');
+    if (!bulk) return;
+    const mode = bulk.value;
+    let n = 0;
+    document.querySelectorAll('#ro-class-list .ro-data-mode').forEach(sel => {
+        sel.value = mode;
+        n++;
+    });
+    rolloverInvalidatePlan();
+    const note = document.getElementById('ro-bulk-data-note');
+    if (note) {
+        const label = mode === 'reset' ? '初期化する（削除）'
+            : mode === 'carry' ? '時間割だけ進級先へ引き継ぐ' : 'そのまま残す';
+        note.textContent = `全 ${n} クラスに「${label}」を適用しました。クラスごとに変更もできます。内容はプレビューで確認してください。`;
+    }
 }
 
 function rolloverInvalidatePlan() {
@@ -277,8 +301,9 @@ function rolloverBuildPlan() {
         const cls = roClasses.find(c => c.id === classId);
         const type = row.querySelector('.ro-dest-type').value;
         const dataMode = row.querySelector('.ro-data-mode').value;
-        if (type === 'skip' && dataMode === 'keep') continue;
-        if (type === 'skip') return { error: `「${cls.name}」は進級先を指定するか、内部データを「そのまま残す」にしてください` };
+        // 「変更しない」クラスは内部データも変更しない。既定が初期化のため、
+        // ここで計画に入れると進級先を指定していないクラスまで消えてしまう。
+        if (type === 'skip') continue;
         if (type === 'graduate' && dataMode === 'carry') return { error: `「${cls.name}」は卒業のため引き継ぎ先がありません。内部データは「そのまま残す」か「初期化する」を選んでください` };
         const students = rolloverStudentsOf(classId);
         if (type === 'new') {
@@ -410,6 +435,13 @@ async function rolloverPreview() {
     sum.className = 'font-bold pt-2';
     sum.textContent = `対象の生徒は合計 ${total} 人です。`;
     wrap.appendChild(sum);
+    const skipped = roClasses.length - roPlan.length;
+    if (skipped > 0) {
+        const note = document.createElement('p');
+        note.className = 'text-gray-500';
+        note.textContent = `「変更しない」クラス ${skipped} 件は、内部データも変更しません。`;
+        wrap.appendChild(note);
+    }
     document.getElementById('ro-progress').textContent = '';
     document.getElementById('ro-preview-section').classList.remove('hidden');
 }
@@ -422,7 +454,7 @@ async function rolloverExecute() {
     if (isNaN(fiscalYear) || fiscalYear < 2000 || fiscalYear > 2100) { await showDialog('対象年度を正しく入力してください'); return; }
     const total = roPlan.reduce((n, item) => n + item.students.length, 0);
     const lines = roPlan.map(rolloverPlanLine).join('\n');
-    if (!await showConfirm(`年度更新を実行します。\n\n${lines}\n\n対象の生徒: 合計 ${total} 人\n対象年度: ${fiscalYear}年度\n\n進級した生徒には、次回ログイン時に所属（クラス・部活）の確認画面が表示されます。\n卒業した生徒のアカウントとデータは、4月11日以降に自動で完全削除されます。\n内部データを「初期化する」としたクラスは、時間割・お知らせ・課題・教材・アンケート・リンク・小テストが削除され、元に戻せません（出欠・提出物の記録は残ります）。\n\nこの操作は取り消しが難しいです。実行しますか？`)) return;
+    if (!await showConfirm(`年度更新を実行します。\n\n${lines}\n\n対象の生徒: 合計 ${total} 人\n対象年度: ${fiscalYear}年度\n\n進級した生徒には、次回ログイン時に所属（クラス・部活）の確認画面が表示されます。\n卒業した生徒のアカウントとデータは、年度更新期間中から自動で完全削除されます。\n内部データを「初期化する」としたクラスは、時間割・お知らせ・課題・教材・アンケート・リンク・小テストが削除され、元に戻せません（出欠・提出物の記録は残ります）。\n\nこの操作は取り消しが難しいです。実行しますか？`)) return;
 
     const execBtn = document.getElementById('ro-execute-btn');
     const progress = document.getElementById('ro-progress');
@@ -537,7 +569,7 @@ function rolloverBuildStudentUpdate(student, item, fiscalYear) {
         const update = {
             affiliations: kept,
             // 部活等の残る所属分だけを classIds に残す (卒業クラスの先生からは見えなくなる)。
-            // 部活所属自体は自動削除 (4/11以降) のときにアカウントごと除去される。
+            // 部活所属自体は自動削除のときにアカウントごと除去される。
             classIds: rolloverClassIdsOf(kept, isPrimary ? null : student.classId),
             graduated: true,
             graduationYear: fiscalYear,

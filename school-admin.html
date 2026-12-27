@@ -20,7 +20,7 @@
 -->
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-/QMfA1jGpj1L8WJtC0XHJNGvvkfR830CGiSoLtDBQ9M=' 'sha256-7bs5YLPZ0bi4iZ/jV6W6Nw6TywYL+IlgQXXbcecLuKE=' 'sha256-8hyLRARlJDHwz91a5z1B+3m9G5VTGiTrXkllECGSMnw=' 'sha256-M8ww7O6XTIb/NLkIzv8dB1W3+KILUmZbswk+lJln76w=' 'sha256-WW4YDxpJ7DQ7SHNwuVIFOpsIkWGoTSmf2BaZTlQHkqs='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-nEz9VR864A+//xIE99ExDbK+47RgfohXkdnhH5aseJU='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227"></script>
+    <meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-/QMfA1jGpj1L8WJtC0XHJNGvvkfR830CGiSoLtDBQ9M=' 'sha256-7bs5YLPZ0bi4iZ/jV6W6Nw6TywYL+IlgQXXbcecLuKE=' 'sha256-8hyLRARlJDHwz91a5z1B+3m9G5VTGiTrXkllECGSMnw=' 'sha256-JsqV7wrdXXjMSaav9hUWCIXFrzXzS86j5mRFLmgD0/o=' 'sha256-WW4YDxpJ7DQ7SHNwuVIFOpsIkWGoTSmf2BaZTlQHkqs='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-nEz9VR864A+//xIE99ExDbK+47RgfohXkdnhH5aseJU='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>学校管理 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
@@ -34,10 +34,10 @@
     <script src="js/firebase-config.js?v=20261221b"></script>
     <script src="js/field-crypto.js?v=20261227d"></script>
     <script type="module" src="js/firebase-init.js?v=20261227d" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js?v=20261227h"></script>
+    <script src="js/auth.js?v=20261227k"></script>
     <script src="js/admin-mfa.js?v=20261226"></script>
-    <script src="js/admin-utils.js?v=20261227d"></script>
-    <script src="js/admin-password.js?v=20261227j"></script>
+    <script src="js/admin-utils.js?v=20261227k"></script>
+    <script src="js/admin-password.js?v=20261227k"></script>
     <script src="js/ai-service.js?v=20261227d"></script>
     <script src="js/qa-data.js?v=20261227d"></script>
     <script src="js/support-ticket.js?v=20261225"></script>
@@ -228,6 +228,7 @@
                                 <th class="p-2 text-left">役割</th>
                                 <th class="p-2 text-left">クラス</th>
                                 <th class="p-2 text-left">状態</th>
+                                <th class="p-2 text-left">ログイン方式</th>
                                 <th class="p-2 text-left">作成日時</th>
                                 <th class="p-2 text-left">操作</th>
                             </tr>
@@ -1964,7 +1965,7 @@
                 const snap = await query.limit(USER_LIST_LIMIT).get();
                 tbody.innerHTML = '';
                 if (snap.empty) {
-                    tbody.innerHTML = '<tr><td colspan="7" class="gb-empty text-center py-4 text-gray-500">条件に合うユーザーがいません</td></tr>';
+                    tbody.innerHTML = '<tr><td colspan="8" class="gb-empty text-center py-4 text-gray-500">条件に合うユーザーがいません</td></tr>';
                     return;
                 }
                 snap.forEach(doc => {
@@ -1998,7 +1999,7 @@
                             : `<button data-gb-action="toggleSchoolUserSuspended" data-gb-arg="${escapeHtml(doc.id)}" class="text-yellow-700 text-xs border border-yellow-600 px-2 py-1 rounded hover:bg-yellow-50 mr-1">利用停止</button>`)
                         : '';
                     // パスワード直接設定は自校の生徒・先生のみ (GAS側でも配下確認)。
-                    const setPasswordBtn = canManage
+                    const setPasswordBtn = canManage && window.gbCanSetPasswordByProviders(data)
                         ? `<button data-gb-action="openSetPasswordForUser" data-gb-arg="${escapeHtml(doc.id)}" data-gb-arg2="${escapeHtml((data.name || data.displayName || '') + (data.email ? ' (' + data.email + ')' : ''))}" title="このユーザーのパスワードを直接設定します。本人はこのパスワードのままログインできます" class="text-indigo-700 text-xs border border-indigo-500 px-2 py-1 rounded hover:bg-indigo-50 mr-1">パスワードを設定</button>`
                         : '';
                     const deleteBtn = canManage
@@ -2014,6 +2015,7 @@
                         <td class="p-2"><span class="text-xs bg-gray-100 rounded px-2 py-1">${escapeHtml(schoolRoleLabelJa(data.role))}</span></td>
                         <td class="p-2 text-sm">${escapeHtml(className)}</td>
                         <td class="p-2">${isSuspended ? '<span class="bg-yellow-100 text-yellow-800 text-xs font-bold px-2 py-1 rounded">利用停止中</span>' : '<span class="text-gray-500 text-xs">利用中</span>'}</td>
+                        <td class="p-2 text-sm">${escapeHtml(window.gbAuthProvidersLabel(data))}</td>
                         <td class="p-2 text-sm text-gray-500">${escapeHtml(createdAtText)}</td>
                         <td class="p-2">
                             ${classChangeBtn}${teacherClassAddBtn}${setPasswordBtn}${suspendBtn}${deleteBtn}
@@ -2024,13 +2026,13 @@
                 if (snap.size >= USER_LIST_LIMIT) {
                     // 上限に達した場合は無言で打ち切らず、その旨を表示する
                     const noteTr = document.createElement('tr');
-                    noteTr.innerHTML = `<td colspan="7" class="text-center py-3 text-xs text-gray-500">表示上限 (${USER_LIST_LIMIT}件) に達しています。これより後のユーザーは表示されておらず、検索の対象にもなりません。クラス・役割で絞り込んでください。</td>`;
+                    noteTr.innerHTML = `<td colspan="8" class="text-center py-3 text-xs text-gray-500">表示上限 (${USER_LIST_LIMIT}件) に達しています。これより後のユーザーは表示されておらず、検索の対象にもなりません。クラス・役割で絞り込んでください。</td>`;
                     tbody.appendChild(noteTr);
                 }
                 applySchoolUserFilter();
             } catch (e) {
                 console.error("User list load error:", e);
-                showLoadError(tbody, 'ユーザー一覧を読み込めませんでした。通信環境を確認して、もう一度お試しください。', loadUsers, 7);
+                showLoadError(tbody, 'ユーザー一覧を読み込めませんでした。通信環境を確認して、もう一度お試しください。', loadUsers, 8);
             }
         }
 

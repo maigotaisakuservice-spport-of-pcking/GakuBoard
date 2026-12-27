@@ -1,7 +1,11 @@
 rules_version = '2';
 service cloud.firestore {
 match /databases/{database}/documents {
-// GakuBoard 修正版 Firestore ルール v3.40（要デプロイ）
+// GakuBoard 修正版 Firestore ルール v3.41（要デプロイ）
+// v3.41 (2026-12-27, ログイン方式表示): users.authProviders (password/
+// google.com/microsoft.com の一覧) は本人のログイン時記録のみ許可。
+// 本人以外 (super_admin 含む管理者) は作成時にも更新時にも設定・改変不可。
+// 本人の値も既知の3方式・最大5件に限定する。
 // v3.40 (2026-12-27, 年度更新の期間制限+所属確認): (1) users update で
 // graduated を false/欠落→true に変えるのは毎年3/20〜4/10 (JST) のみ
 // (super_admin 含む全管理者。卒業の取り消し true→false はいつでも可)。
@@ -1804,6 +1808,11 @@ return !('locked' in request.resource.data)
 && !('mustChangePasswordSetBy' in request.resource.data)
 && !('mustChangePasswordChangedAt' in request.resource.data);
 }
+function authProvidersValid(data) {
+return !('authProviders' in data)
+|| ((data.authProviders is list) && data.authProviders.size() <= 5
+&& data.authProviders.hasOnly(['password', 'google.com', 'microsoft.com']));
+}
 function mustChangeFieldsUnchanged() {
 return fieldUnchanged('mustChangePassword')
 && fieldUnchanged('mustChangePasswordSetAt')
@@ -2074,7 +2083,8 @@ myUid() == userId
 || teacherCanReadUser()
 ));
 allow create: if !isBlocked() && ((hasUserDoc() && (
-isSuperAdmin()
+(isSuperAdmin() && authProvidersValid(newData())
+&& (myUid() == userId || !('authProviders' in newData())))
 || (hasRole('tenant_admin') && myFieldEq(newData(), 'tenantId')
 && newData().get('role', null) in ['student', 'teacher', 'school_admin', 'tenant_admin']
 && (newData().get('schoolId', null) == null
@@ -2083,6 +2093,7 @@ isSuperAdmin()
 || (('schoolId' in newData()) && classSchoolMatches(newData().classId, newData().schoolId)))
 && affiliationsWithinTenant(newData(), userData().tenantId)
 && classIdsWithinTenant(newData(), userData().tenantId)
+&& !('authProviders' in newData())
 && noLockFieldsNew())
 || (hasRole('school_admin') && myFieldEq(newData(), 'schoolId')
 && myFieldEq(newData(), 'tenantId')
@@ -2092,6 +2103,7 @@ isSuperAdmin()
 || classSchoolMatches(newData().classId, newData().schoolId))
 && affiliationsWithinSchool(newData(), newData().schoolId)
 && classIdsWithinSchool(newData(), newData().schoolId)
+&& !('authProviders' in newData())
 && noLockFieldsNew())
 ))
 || (myUid() == userId
@@ -2102,7 +2114,8 @@ isSuperAdmin()
 && ('tenantId' in inviteData()) && ('schoolId' in inviteData())
 && (!('expiresAt' in inviteData())
 || ((inviteData().expiresAt is timestamp) && inviteData().expiresAt > request.time))
-&& newKeysOnly(['email', 'role', 'name', 'displayName', 'tenantId', 'schoolId', 'classId', 'classIds', 'affiliations', 'createdAt'])
+&& newKeysOnly(['email', 'role', 'name', 'displayName', 'tenantId', 'schoolId', 'classId', 'classIds', 'affiliations', 'authProviders', 'createdAt'])
+&& authProvidersValid(newData())
 && newEncMax('name', 100)
 && newEncMax('displayName', 100)
 && ('email' in newData())
@@ -2126,7 +2139,7 @@ allow update: if !isBlocked() && (hasUserDoc() && (
 && ('role' in docData()) && ('role' in newData()) && newData().role == docData().role
 && fieldUnchanged('tenantId') && fieldUnchanged('schoolId') && fieldUnchanged('email')
 && lockedFieldsUnchanged() && fieldUnchanged('suspended')
-&& mustChangeFieldsUnchanged()
+&& mustChangeFieldsUnchanged() && authProvidersValid(newData())
 && encNameChangeAllowed('name')
 && encNameChangeAllowed('displayName')
 && newEncMax('name', 200)
@@ -2156,12 +2169,13 @@ allow update: if !isBlocked() && (hasUserDoc() && (
 : (fieldUnchanged('classId') && fieldUnchanged('affiliations')
 && fieldUnchanged('classIds')))))
 && fieldUnchanged('studentIds'))
-|| (isSuperAdmin() && graduatedTransitionOk())
+|| (isSuperAdmin() && graduatedTransitionOk()
+&& (myUid() == userId ? authProvidersValid(newData()) : fieldUnchanged('authProviders')))
 || (hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId')
 && ('role' in docData()) && docData().role != 'super_admin'
 && newData().get('role', null) in ['student', 'teacher', 'school_admin', 'tenant_admin']
 && fieldUnchanged('tenantId') && lockedFieldsUnchanged() && fieldUnchanged('email')
-&& mustChangeFieldsUnchanged()
+&& mustChangeFieldsUnchanged() && fieldUnchanged('authProviders')
 && (newData().get('schoolId', null) == null
 || schoolTenantMatches(newData().schoolId, userData().tenantId))
 && (newData().get('classId', null) == null
@@ -2174,7 +2188,7 @@ allow update: if !isBlocked() && (hasUserDoc() && (
 && docData().get('role', null) in ['student', 'teacher']
 && newData().get('role', null) in ['student', 'teacher']
 && fieldUnchanged('tenantId') && fieldUnchanged('schoolId') && lockedFieldsUnchanged()
-&& fieldUnchanged('email') && mustChangeFieldsUnchanged()
+&& fieldUnchanged('email') && mustChangeFieldsUnchanged() && fieldUnchanged('authProviders')
 && (newData().get('classId', null) == null
 || classSchoolMatches(newData().classId, docData().schoolId))
 && affiliationsWithinSchool(newData(), docData().schoolId)

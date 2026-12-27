@@ -129,6 +129,9 @@ async function createAccountDirectly(primaryDb, email, password, displayName, ro
 
         // Clean undefined values
         Object.keys(userDoc).forEach(key => userDoc[key] === undefined && delete userDoc[key]);
+        // authProviders は本人のログイン時にだけ記録される (ルールで本人以外の設定不可)。
+        // additionalData に混ざっていても作成が拒否されないよう落とす。
+        delete userDoc.authProviders;
 
         // ルール v3.22: 所属クラス ID 一覧 (classIds) をトップ classId と
         // affiliations から導出して同期する (先生の users 読み取り判定・

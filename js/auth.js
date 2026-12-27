@@ -206,6 +206,7 @@ function hideAuthInfo() {
 // ------------------------------------------------------------
 var AUTH_ACTION_BUTTON_IDS = [
     'login-btn', 'register-btn', 'google-btn', 'microsoft-btn',
+    'reg-google-btn', 'reg-microsoft-btn',
     'verify-resend-btn', 'reset-btn'
 ];
 var _authOperationInProgress = false;
@@ -604,6 +605,41 @@ async function fetchInvite(email) {
 // 招待内容と完全一致するプロフィール文書データを作る。
 // affiliations は招待の classId のみから作る単一要素に固定する
 // (招待以外の所属を混入させない)。ID 系は文字列以外を null に倒す。
+// ログイン方式 (providerId) の一覧。管理画面のユーザー一覧表示と、
+// パスワード直接設定ボタンの表示判定に使う。本人のログイン時に
+// プロフィールへ記録する (既存ユーザーは次回ログインで付く)。
+var GB_AUTH_PROVIDER_IDS = ['password', 'google.com', 'microsoft.com'];
+function currentAuthProviders(user) {
+    var found = {};
+    if (user && Array.isArray(user.providerData)) {
+        user.providerData.forEach(function (pr) {
+            if (pr && GB_AUTH_PROVIDER_IDS.indexOf(pr.providerId) !== -1) {
+                found[pr.providerId] = true;
+            }
+        });
+    }
+    return GB_AUTH_PROVIDER_IDS.filter(function (id) { return found[id]; });
+}
+
+// 既存プロフィールの authProviders を現在のログイン方式に合わせる。
+// 変わっていない場合は書き込まない (Firestore 負荷対策)。
+// 失敗してもログインは止めない (表示が「不明」のままになるだけ)。
+async function syncAuthProviders(user, profile) {
+    try {
+        var providers = currentAuthProviders(user);
+        if (!providers.length) return;
+        var existing = (profile && Array.isArray(profile.authProviders))
+            ? profile.authProviders : [];
+        var same = existing.length === providers.length &&
+            providers.every(function (id) { return existing.indexOf(id) !== -1; });
+        if (same) return;
+        await db.collection('users').doc(user.uid).update({ authProviders: providers });
+        if (profile) profile.authProviders = providers;
+    } catch (e) {
+        console.warn('Failed to sync auth providers:', e);
+    }
+}
+
 function buildProfileData(user, invite, name) {
     var inviteTenantId = (typeof invite.tenantId === 'string' && invite.tenantId) ? invite.tenantId : null;
     var inviteSchoolId = (typeof invite.schoolId === 'string' && invite.schoolId) ? invite.schoolId : null;
@@ -623,6 +659,7 @@ function buildProfileData(user, invite, name) {
         // 所属クラス ID の一覧を classIds へ非正規化する (affiliations と同期)。
         // 招待にクラスが無ければ空配列。
         classIds: inviteClassId ? [inviteClassId] : [],
+        authProviders: currentAuthProviders(user),
         createdAt: firebase.firestore.FieldValue.serverTimestamp()
     };
     // ルール v3: 招待に classId がある場合、プロフィールにも一致する classId が必須
@@ -927,16 +964,17 @@ async function handleOAuthLoginInner(provider, providerLabel, button) {
     }
 }
 
-// Login with Google
-async function handleGoogleLogin() {
+// Login with Google (ログイン画面・新規登録画面の両ボタンから呼ばれる。
+// 招待があれば登録も自動で完了する)
+async function handleGoogleLogin(button) {
     var provider = new firebase.auth.GoogleAuthProvider();
-    await handleOAuthLogin(provider, 'Google', document.getElementById('google-btn'));
+    await handleOAuthLogin(provider, 'Google', button || document.getElementById('google-btn'));
 }
 
-// Login with Microsoft
-async function handleMicrosoftLogin() {
+// Login with Microsoft (同上)
+async function handleMicrosoftLogin(button) {
     var provider = new firebase.auth.OAuthProvider('microsoft.com');
-    await handleOAuthLogin(provider, 'Microsoft', document.getElementById('microsoft-btn'));
+    await handleOAuthLogin(provider, 'Microsoft', button || document.getElementById('microsoft-btn'));
 }
 
 // ------------------------------------------------------------
@@ -1135,6 +1173,9 @@ async function redirectBasedOnRole(deleteUninvited) {
                 }
             }
         }
+
+        // ログイン方式をプロフィールに記録する (既存ユーザーはここで付く)
+        await syncAuthProviders(user, userData);
 
         // 公開プロフィール（氏名・role・schoolId のみ）を同期する
         await syncPublicProfile(user, userData);

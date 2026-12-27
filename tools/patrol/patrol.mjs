@@ -3,19 +3,24 @@
 // 役割:
 // 1. Firebase Auth にだけ存在し、Firestore の users/{uid} プロフィール文書が
 //    無いアカウント（招待を経ずに作られた「空アカウント」）を検出する。
-// 2. 年度更新期間 (3/20〜4/10) 終了後、4/11以降に卒業済み (graduated) の
-//    生徒アカウントとそのデータを完全削除する。
+// 2. 年度更新期間 (3/20〜4/10) とその後1週間 (4/17まで) は上限を実質
+//    無制限 (1,000,000件/回) にして卒業済み (graduated) の生徒アカウントと
+//    そのデータを完全削除し、4/18〜12/31 は残りを通常上限で削除する。
 //
 // 安全設計:
 // - 削除候補は「users 文書が無い」かつ「アカウント作成から24時間以上経過」の両方を
 //   満たすものだけ。24時間の猶予は、登録フローの途中（アカウント作成直後で
 //   プロフィール未作成）のユーザーを誤って消さないため。
-// - 卒業ユーザーの削除は JST で4/11〜12/31 の間だけ行い (1/1〜4/10 は
+// - 卒業ユーザーの削除は JST で3/20〜12/31 の間だけ行い (1/1〜3/19 は
 //   候補の列挙自体をしない)、role='student'・graduated=true・
 //   graduationYear が今年以前・緊急ロック中でない・除外リスト外の
 //   すべてを満たすものだけを対象にする。graduatedAt がある場合は
 //   今年4/11 (JST) より前の卒業処理であることも要求する
-//   (年度途中に手作業で卒業扱いにされた人は翌年の4/11まで消えない)。
+//   (年度途中に手作業で卒業扱いにされた人は翌年の年度更新期間まで消えない)。
+//   3/20〜4/17 は卒業生削除の上限を1,000,000件/回 (実質無制限) にし、
+//   4/18以降は通常上限 (既定25件/回、空アカウント削除と共有) に戻す。
+//   実質無制限の期間でも列挙は500件ずつページングし、削除は1人ずつ
+//   順番に行って定期的に小休止を入れる (Firestore 負荷対策)。
 // - 卒業ユーザーの削除範囲は管理画面の完全削除
 //   (js/admin-utils.js gbCsvDeleteAllUserData + users文書 + whitelist +
 //   Authアカウント) と同範囲を Admin SDK で再現し、加えて部活・チャンネルの
@@ -28,7 +33,8 @@
 //   それ以外の値（未設定・'report'・タイプミス等）はすべて報告のみモードになり、
 //   一切削除しない（fail-safe）。
 // - 削除モードでも1回の実行で削除するのは最大 PATROL_MAX_DELETE 件（既定25件）。
-//   残りは翌日の実行に回る。
+//   残りは翌日の実行に回る。ただし卒業生削除だけは3/20〜4/17の間、
+//   上限を1,000,000件/回に引き上げる (空アカウント削除の上限は通常どおり)。
 // - 認証は Application Default Credentials（GitHub Actions では Workload Identity
 //   Federation 経由でサービスアカウント gakuboard-patrol を借用）。鍵ファイルは使わない。
 //
@@ -132,8 +138,15 @@ async function listAllUsers(auth) {
 
 // --- 卒業ユーザー自動削除 ---
 
-const GRADUATED_SCAN_LIMIT = 500; // 1回の列挙上限 (残りは翌日の実行に回る)
+const GRADUATED_SCAN_PAGE_SIZE = 500; // 列挙のページサイズ (負荷対策に小分け取得)
+const GRADUATED_UNLIMITED_CAP = 1000000; // 3/20〜4/17 の卒業生削除上限 (実質無制限)
+const GRADUATED_PAUSE_EVERY = 25; // この人数を処理するごとに小休止する
+const GRADUATED_PAUSE_MS = 200;
 const DELETE_BATCH_SIZE = 400; // Firestore バッチ上限500に対する余裕
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 // JST の年月日 (日本は夏時間が無いため UTC+9 の固定換算でよい)。
 function jstParts(now = new Date()) {
@@ -145,9 +158,24 @@ function jstParts(now = new Date()) {
   };
 }
 
-// 年度更新期間 (3/20〜4/10) 終了後の4/11以降か。1/1〜4/10 は対象外。
+// 年度更新期間 (3/20〜4/10) とその後1週間 (4/17まで) か。
+// この期間は卒業生削除の上限を実質無制限にする。
+function graduatedUnlimitedWindowOpen(parts) {
+  return (parts.month === 3 && parts.day >= 20) ||
+    (parts.month === 4 && parts.day <= 17);
+}
+
+// 卒業生削除を行ってよい期間か (3/20〜12/31)。1/1〜3/19 は対象外。
 function graduatedDeletionWindowOpen(parts) {
-  return parts.month > 4 || (parts.month === 4 && parts.day >= 11);
+  return graduatedUnlimitedWindowOpen(parts) ||
+    parts.month > 4 || (parts.month === 4 && parts.day >= 18);
+}
+
+// 卒業生削除の1回あたり上限。3/20〜4/17 は実質無制限、それ以外は通常上限。
+function graduatedDeleteCap(parts) {
+  return graduatedUnlimitedWindowOpen(parts)
+    ? Math.max(GRADUATED_UNLIMITED_CAP, MAX_DELETE)
+    : MAX_DELETE;
 }
 
 // 卒業ユーザーとして自動削除してよいか (fail-safe: 少しでも疑わしければ false)。
@@ -159,7 +187,7 @@ function isGraduatedDeletionEligible(data, parts) {
   if (!Number.isInteger(year) || year < 2000 || year > parts.year) return false;
   // graduatedAt がある場合は今年4/11 (JST) より前の卒業処理だけを対象にする。
   // 3月実行 (graduationYear=前年度) でも4月実行 (graduationYear=今年) でも
-  // その年の4/11から対象になる。年度途中の手作業卒業は翌年まで対象外。
+  // その年の年度更新期間 (3/20) から対象になる。年度途中の手作業卒業は翌年まで対象外。
   if (data.graduatedAt != null) {
     const at = typeof data.graduatedAt.toDate === 'function'
       ? data.graduatedAt.toDate()
@@ -416,33 +444,53 @@ async function patrolGraduatedUsers(auth, db, budget) {
   const parts = jstParts();
   if (!graduatedDeletionWindowOpen(parts)) {
     log(`graduated: window closed (JST ${parts.year}-${parts.month}-${parts.day}); ` +
-      'graduated users are deleted on/after Apr 11');
+      'graduated users are deleted between Mar 20 and Dec 31');
     return 0;
   }
-  const snap = await db.collection('users')
-    .where('graduated', '==', true)
-    .limit(GRADUATED_SCAN_LIMIT)
-    .get();
-  if (snap.size >= GRADUATED_SCAN_LIMIT) {
-    log(`graduated: scan limit ${GRADUATED_SCAN_LIMIT} reached; ` +
-      'remaining graduated users will be handled by the next run');
-  }
+  log(`graduated: delete cap=${budget} ` +
+    (graduatedUnlimitedWindowOpen(parts)
+      ? '(Mar 20-Apr 17: effectively unlimited)'
+      : '(normal cap)'));
+  // 列挙はページングして小分けに取得する (実質無制限の期間でも
+  // 1回のクエリで大量取得しない)。候補が上限に達したら列挙を止める。
   const candidates = [];
-  snap.forEach((doc) => {
-    const data = doc.data() || {};
-    if (!EXCLUDE_UIDS.has(doc.id) && isGraduatedDeletionEligible(data, parts)) {
-      candidates.push({ uid: doc.id, data });
-    } else {
-      progress.graduatedSkipped += 1;
+  let lastDoc = null;
+  let scanned = 0;
+  for (;;) {
+    let query = db.collection('users')
+      .where('graduated', '==', true)
+      .limit(GRADUATED_SCAN_PAGE_SIZE);
+    if (lastDoc) query = query.startAfter(lastDoc);
+    const snap = await query.get();
+    if (snap.empty) break;
+    scanned += snap.size;
+    lastDoc = snap.docs[snap.docs.length - 1];
+    snap.forEach((doc) => {
+      const data = doc.data() || {};
+      if (!EXCLUDE_UIDS.has(doc.id) && isGraduatedDeletionEligible(data, parts)) {
+        candidates.push({ uid: doc.id, data });
+      } else {
+        progress.graduatedSkipped += 1;
+      }
+    });
+    if (snap.size < GRADUATED_SCAN_PAGE_SIZE) break;
+    if (candidates.length >= budget) {
+      log(`graduated: candidate cap ${budget} reached while scanning ` +
+        `(scanned=${scanned}); remaining graduated users will be handled by the next run`);
+      break;
     }
-  });
+  }
   // 卒業年度が古い順に処理する
   candidates.sort((a, b) =>
     (a.data.graduationYear - b.data.graduationYear) || a.uid.localeCompare(b.uid));
   progress.graduatedCandidates = candidates.length;
-  for (const { uid, data } of candidates) {
+  // 候補が大量の日はログが膨らむため、先頭100件だけ個別に出す
+  for (const { uid, data } of candidates.slice(0, 100)) {
     log(`graduated candidate: uid=${uid} graduationYear=${data.graduationYear} ` +
       `schoolId=${data.schoolId || '(none)'} tenantId=${data.tenantId || '(none)'}`);
+  }
+  if (candidates.length > 100) {
+    log(`graduated candidate: ... and ${candidates.length - 100} more`);
   }
   if (!DELETE_ENABLED || candidates.length === 0 || budget <= 0) {
     if (DELETE_ENABLED && candidates.length > 0 && budget <= 0) {
@@ -462,6 +510,10 @@ async function patrolGraduatedUsers(auth, db, budget) {
       break;
     }
     attempted += 1;
+    // 大量削除の日でも Firestore へ一気に負荷をかけないよう定期的に小休止する
+    if (attempted > 1 && (attempted - 1) % GRADUATED_PAUSE_EVERY === 0) {
+      await sleep(GRADUATED_PAUSE_MS);
+    }
     try {
       // 削除直前再確認: 列挙後に卒業取り消し・ロック・除外追加があれば消さない
       const freshSnap = await db.collection('users').doc(uid).get();
@@ -599,11 +651,16 @@ async function main() {
     );
   }
 
-  // 4) 卒業ユーザーの自動削除 (4/11以降のみ・報告モードでは候補表示だけ)。
-  // 削除上限は空アカウント削除と共有する (合計で1回最大 MAX_DELETE 件)。
+  // 4) 卒業ユーザーの自動削除 (3/20〜12/31・報告モードでは候補表示だけ)。
+  // 通常期間は削除上限を空アカウント削除と共有する (合計で1回最大
+  // MAX_DELETE 件)。3/20〜4/17 は卒業生削除だけ上限を実質無制限にし、
+  // 空アカウント削除の上限 (MAX_DELETE 件) はそのまま残す。
   // 個人データの保持期間に関わるため卒業ユーザーを先に処理する。
-  const graduatedConsumed = await patrolGraduatedUsers(auth, db, MAX_DELETE);
-  const remainingBudget = Math.max(0, MAX_DELETE - graduatedConsumed);
+  const graduatedCap = graduatedDeleteCap(jstParts());
+  const graduatedConsumed = await patrolGraduatedUsers(auth, db, graduatedCap);
+  const remainingBudget = graduatedCap > MAX_DELETE
+    ? MAX_DELETE
+    : Math.max(0, MAX_DELETE - graduatedConsumed);
 
   // 5) 空アカウント削除（delete モードのときだけ・上限つき）
   if (DELETE_ENABLED && candidates.length > 0 && remainingBudget > 0) {

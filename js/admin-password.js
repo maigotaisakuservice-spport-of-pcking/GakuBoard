@@ -502,7 +502,30 @@
         });
     }
 
+    // ユーザー一覧のログイン方式表示。authProviders 未記録 (次回ログインで
+    // 記録される既存ユーザー等) は「不明」。
+    var PROVIDER_LABELS = {
+        'password': 'パスワード',
+        'google.com': 'Google',
+        'microsoft.com': 'Microsoft'
+    };
+    function authProvidersLabel(data) {
+        var list = data && Array.isArray(data.authProviders) ? data.authProviders : [];
+        var labels = list.map(function (id) { return PROVIDER_LABELS[id] || id; })
+            .filter(Boolean);
+        return labels.length ? labels.join(' / ') : '不明';
+    }
+    // パスワード方式が無いと記録されているユーザーには設定ボタンを出さない。
+    // 未記録 (不明) の場合はボタンを出し、最終判定は GAS に任せる。
+    function canSetPasswordByProviders(data) {
+        var list = data && Array.isArray(data.authProviders) ? data.authProviders : [];
+        if (!list.length) return true;
+        return list.indexOf('password') !== -1;
+    }
+
     window.openSetPasswordForUser = openSetPasswordForUser;
+    window.gbAuthProvidersLabel = authProvidersLabel;
+    window.gbCanSetPasswordByProviders = canSetPasswordByProviders;
     window.GbAdminPassword = {
         GAS_URL: GAS_URL,
         ensureChanged: ensureChanged

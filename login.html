@@ -71,10 +71,10 @@
              ボタンは常に DOM 上にあり、js/auth.js の data-captcha-gate 制御が効く。 -->
         <form id="login-section" class="space-y-4" novalidate onsubmit="event.preventDefault(); handleLogin();">
             <div class="space-y-2">
-                <button type="button" id="google-btn" data-captcha-gate disabled onclick="handleGoogleLogin()" class="w-full bg-white border border-gray-400 text-gray-800 font-bold py-3 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center">
+                <button type="button" id="google-btn" data-captcha-gate disabled onclick="handleGoogleLogin(this)" class="w-full bg-white border border-gray-400 text-gray-800 font-bold py-3 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center">
                     Googleでログイン
                 </button>
-                <button type="button" id="microsoft-btn" data-captcha-gate disabled onclick="handleMicrosoftLogin()" class="w-full bg-white border border-gray-400 text-gray-800 font-bold py-3 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center">
+                <button type="button" id="microsoft-btn" data-captcha-gate disabled onclick="handleMicrosoftLogin(this)" class="w-full bg-white border border-gray-400 text-gray-800 font-bold py-3 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center">
                     Microsoftでログイン
                 </button>
             </div>
@@ -106,18 +106,30 @@
                 <a href="#" onclick="toggleResetForm(event)" class="text-sm text-blue-700 hover:underline">パスワードをお忘れですか</a>
             </div>
 
-            <div class="bg-blue-50 border border-blue-200 rounded p-3 text-sm text-gray-700 space-y-1">
-                <p class="font-bold text-blue-800">初めての方（招待を受けた方）へ</p>
-                <p>招待されたメールアドレスのGoogleアカウント／Microsoftアカウントをお持ちの方は、上の「Googleでログイン」／「Microsoftでログイン」を押すだけで、登録が自動で完了してそのまま使えます。新規登録フォームの入力は不要です。</p>
-                <p>メールアドレスとパスワードで登録する方は
-                <a href="#" onclick="toggleAuthMode(event, true)" class="text-blue-700 hover:underline font-bold">新規登録はこちら</a></p>
+            <div class="text-center text-sm text-gray-600">
+                初めての方は
+                <a href="#" onclick="toggleAuthMode(event, true)" class="text-blue-700 hover:underline font-bold">新規登録はこちら</a>
+                <span class="block text-xs text-gray-500 mt-1">招待を受けた方は、上のGoogle／Microsoftボタンでも登録できます</span>
             </div>
         </form>
 
         <!-- ===== 新規登録（招待必須） ===== -->
         <form id="register-section" class="space-y-4 hidden" novalidate onsubmit="event.preventDefault(); handleRegister();">
-            <p class="text-sm text-gray-600">招待されたメールアドレスでのみ登録できます。登録後は確認メールのリンクを開いてからログインしてください。<a href="qa.html" class="text-blue-700 hover:underline">詳しくはQ&amp;Aへ</a></p>
-            <p class="bg-blue-50 border border-blue-200 rounded p-3 text-sm text-gray-700">招待されたメールアドレスのGoogleアカウント／Microsoftアカウントをお持ちの方は、このフォームは不要です。ログイン画面に戻って「Googleでログイン」／「Microsoftでログイン」を押すと、登録が自動で完了します。</p>
+            <p class="text-sm text-gray-600">招待されたメールアドレスでのみ登録できます。</p>
+            <div class="space-y-2">
+                <button type="button" id="reg-google-btn" data-captcha-gate disabled onclick="handleGoogleLogin(this)" class="w-full bg-white border border-gray-400 text-gray-800 font-bold py-3 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center">
+                    Googleで登録
+                </button>
+                <button type="button" id="reg-microsoft-btn" data-captcha-gate disabled onclick="handleMicrosoftLogin(this)" class="w-full bg-white border border-gray-400 text-gray-800 font-bold py-3 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center">
+                    Microsoftで登録
+                </button>
+                <p class="text-xs text-gray-500 text-center">招待されたメールアドレスのアカウントを選ぶと、登録が自動で完了します</p>
+            </div>
+            <div class="flex items-center gap-3" aria-hidden="true">
+                <span class="flex-1 border-t border-gray-300"></span>
+                <span class="text-xs text-gray-600">メールアドレスで登録</span>
+                <span class="flex-1 border-t border-gray-300"></span>
+            </div>
             <div>
                 <label for="reg-name" class="block text-gray-700 text-sm font-bold mb-2">名前 <span class="text-red-500">*</span></label>
                 <input type="text" maxlength="100" id="reg-name" required placeholder="例: 山田 太郎" autocomplete="name" class="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
@@ -137,6 +149,7 @@
             <button type="submit" id="register-btn" data-captcha-gate disabled class="w-full bg-green-600 text-white font-bold py-2 px-4 rounded hover:bg-green-700 transition disabled:opacity-50">
                 新規登録
             </button>
+            <p class="text-xs text-gray-500 text-center">メールで登録した方は、確認メールのリンクを開いてからログインしてください</p>
 
             <div class="text-center text-sm text-gray-600 pt-2">
                 既にアカウントをお持ちの方は
@@ -279,7 +292,7 @@
     </script>
     <script src="js/dialog.js?v=20261221b"></script>
     <script src="js/common-ui.js?v=20261221b"></script>
-    <script src="js/auth.js?v=20261227h"></script>
+    <script src="js/auth.js?v=20261227k"></script>
     <script src="js/admin-mfa.js?v=20261226"></script>
 </body>
 </html>
