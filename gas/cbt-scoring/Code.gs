@@ -203,7 +203,7 @@ function authenticate(idToken, props) {
 
   var profile = firestoreGetDocument('users/' + encodeURIComponent(uid), oauthToken);
   if (profile.status !== 'ok') {
-    return authFailure(profile.status === 'not_found' ? 'auth' : 'unavailable_profile');
+    return authFailure(profile.status === 'not_found' ? 'auth' : 'unavailable_profile_' + profile.status);
   }
   var f = profile.fields;
   if ((f.locked && f.locked.booleanValue === true) ||
@@ -540,7 +540,7 @@ function firestoreGetDocument(path, token) {
   try {
     res = UrlFetchApp.fetch(firestoreDocumentsUrl() + '/' + path, {
       method: 'get',
-      headers: { 'Authorization': 'Bearer ' + token },
+      headers: { 'Authorization': 'Bearer ' + token, 'x-goog-user-project': FIRESTORE_PROJECT_ID },
       muteHttpExceptions: true
     });
   } catch (err) {
@@ -550,7 +550,7 @@ function firestoreGetDocument(path, token) {
   if (code === 404) return { status: 'not_found' };
   if (code !== 200) {
     console.error('cbt-scoring firestore get failed: HTTP ' + code);
-    return { status: 'error' };
+    return { status: 'error_' + code };
   }
   var data = parseJson(res.getContentText());
   if (!data || !data.fields) return { status: 'error' };
@@ -573,7 +573,7 @@ function fetchAttempts(examId, scores, token) {
     res = UrlFetchApp.fetch(firestoreDocumentsUrl() + ':batchGet', {
       method: 'post',
       contentType: 'application/json',
-      headers: { 'Authorization': 'Bearer ' + token },
+      headers: { 'Authorization': 'Bearer ' + token, 'x-goog-user-project': FIRESTORE_PROJECT_ID },
       payload: JSON.stringify({ documents: names }),
       muteHttpExceptions: true
     });
