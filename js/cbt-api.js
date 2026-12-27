@@ -395,7 +395,12 @@
         if (auditCounterEnsuredUid === uid) return Promise.resolve();
         var ref = db.collection('auditCounters').doc(uid);
         return ref.get().then(function (snap) {
-            if (snap.exists) { auditCounterEnsuredUid = uid; return undefined; }
+            // v3.35: 必須フィールド欠落の旧形文書は初期形へ移行する。
+            var d = snap.exists ? (snap.data() || {}) : null;
+            if (d && d.count !== undefined && d.gen !== undefined
+                && d.windowStart !== undefined) {
+                auditCounterEnsuredUid = uid; return undefined;
+            }
             return ref.set({
                 count: 0, gen: 0, windowStart: serverTs(), updatedAt: serverTs()
             }).then(function () { auditCounterEnsuredUid = uid; }, function () {
@@ -1229,11 +1234,25 @@
         return caps[profile && profile.role] || caps.teacher;
     }
 
+    var COUNTER_FIELDS = ['examCount', 'examGen', 'examWindowStart',
+        'bankCount', 'bankGen', 'bankWindowStart',
+        'chunkCount', 'chunkGen', 'chunkWindowStart'];
+
+    function counterShapeOk(data) {
+        return !!data && COUNTER_FIELDS.every(function (k) {
+            return data[k] !== undefined && data[k] !== null;
+        });
+    }
+
     function ensureCounter(profile) {
         if (!profile || profile.role === 'super_admin') return Promise.resolve(null);
         var ref = db.collection('cbtCounters').doc(uidOf(profile));
         return ref.get().then(function (snap) {
-            if (snap.exists) return snap.data();
+            // v3.35: 旧スキーマ文書 (examCount 等を持たない) が残って
+            // いると増分がルールで拒否され作成全体が権限エラーに
+            // なる。必須フィールド欠落なら初期形へ移行してから進む
+            // (ルールも旧形→初期形の移行だけを許可する)。
+            if (snap.exists && counterShapeOk(snap.data())) return snap.data();
             var initial = {
                 examCount: 0, examGen: 0, examWindowStart: serverTs(),
                 bankCount: 0, bankGen: 0, bankWindowStart: serverTs(),
@@ -1242,7 +1261,10 @@
             };
             return ref.set(initial).then(function () { return initial; }, function () {
                 return ref.get().then(function (snap2) {
-                    return snap2.exists ? snap2.data() : initial;
+                    if (snap2.exists && counterShapeOk(snap2.data())) {
+                        return snap2.data();
+                    }
+                    throw new Error('作成回数カウンタを初期化できませんでした。再試行してください。');
                 });
             });
         });

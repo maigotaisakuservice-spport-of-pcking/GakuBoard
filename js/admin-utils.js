@@ -312,7 +312,11 @@ async function __gbAuditEnsureCounter(uid) {
     if (__gbAuditCounterEnsuredUid === uid) return;
     const ref = db.collection('auditCounters').doc(uid);
     const snap = await ref.get();
-    if (!snap.exists) {
+    // v3.35: 必須フィールド欠落の旧形文書は初期形へ移行する
+    // (ルールも旧形→初期形の移行だけを許可する)。
+    const d = snap.exists ? (snap.data() || {}) : null;
+    if (!d || d.count === undefined || d.gen === undefined
+        || d.windowStart === undefined) {
         try {
             await ref.set({
                 count: 0, gen: 0,

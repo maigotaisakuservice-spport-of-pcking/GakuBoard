@@ -3,7 +3,24 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3.34（要デプロイ）
+// GakuBoard 修正版 Firestore ルール v3.35（要デプロイ）
+// v3.35 (2026-12-27, GakuCabinet 本番権限エラーの真因修正):
+// cbtCounters/{uid} に旧スキーマ文書 (aiQuestions/exams/grades/
+// windowStart 等、現行の examCount 等を持たない) が存在すると、
+// クライアント ensureCounter が「存在すればそのまま」で初期化
+// せず、カウンタ増分が cbtCounterUpdate で拒否されて試験作成
+// 全体が権限エラーになっていた (デモ先生で実測)。旧形文書から
+// 初期形 (全 count/gen 0、窓・updatedAt=request.time、現行キー
+// のみ) への移行更新だけを許可する。旧形は現行 create では
+// 作れず (初期形のみ許可)、移行後は現行形になるため再移行は
+// 不可で、上限リセットには使えない。旧形のままでは作成自体が
+// できないため、移行で得られるのは通常の初期枠だけ。必須
+// フィールドの一部欠落 (examCount/bankCount/chunkCount のいずれか
+// 無し) も同様に移行可とする: 現行形で数えた文書は全フィールド
+// を持ち、update でフィールドを消す書込みは step/same 判定で
+// 拒否されるため、欠落状態を後から作ってリセットすることは
+// できない。auditCounters も同じ欠落リスクに備え同等の移行を
+// 許可する (count/gen/windowStart 欠落→初期形のみ)。
 // v3.34 (2026-12-27, GakuCabinet 本番検証の権限エラー修正):
 // CBT の所属判定をクライアント (cbt-api classIdsOf=union /
 // affiliationOf=空値フォールバック) と本体 (amMemberOfClass:
@@ -2097,7 +2114,22 @@ let o = resource.data;
 let d = request.resource.data;
 // 本人文書の増分のみで、ロール判定は作成側ルールが行う
 // (式数削減のためここでは users 文書を読まない)。
+// v3.35: 旧スキーマ文書 (必須フィールド欠落) から初期形への
+// 移行だけを許可する。旧形は現行 create で作れず、移行後は
+// 現行形になるため再移行不可 = 上限リセットに使えない。
 return counterId == request.auth.uid && (
+(!('examCount' in o) || !('bankCount' in o) || !('chunkCount' in o))
+? (d.keys().hasOnly(['examCount', 'examGen', 'examWindowStart',
+'bankCount', 'bankGen', 'bankWindowStart',
+'chunkCount', 'chunkGen', 'chunkWindowStart', 'updatedAt'])
+&& d.examCount == 0 && d.examGen == 0
+&& d.bankCount == 0 && d.bankGen == 0
+&& d.chunkCount == 0 && d.chunkGen == 0
+&& d.examWindowStart == request.time
+&& d.bankWindowStart == request.time
+&& d.chunkWindowStart == request.time
+&& d.updatedAt == request.time)
+: (
 (cbtCounterStep(o, d, 'examCount', 'examGen', 'examWindowStart', 100, 24)
 && cbtCounterSame(o, d, 'bankCount', 'bankGen', 'bankWindowStart')
 && cbtCounterSame(o, d, 'chunkCount', 'chunkGen', 'chunkWindowStart'))
@@ -2106,7 +2138,7 @@ return counterId == request.auth.uid && (
 && cbtCounterSame(o, d, 'chunkCount', 'chunkGen', 'chunkWindowStart'))
 || (cbtCounterStep(o, d, 'chunkCount', 'chunkGen', 'chunkWindowStart', 300, 24)
 && cbtCounterSame(o, d, 'examCount', 'examGen', 'examWindowStart')
-&& cbtCounterSame(o, d, 'bankCount', 'bankGen', 'bankWindowStart')));
+&& cbtCounterSame(o, d, 'bankCount', 'bankGen', 'bankWindowStart'))));
 }
 // v3.32: 作成/更新は単一 allow + ロール分岐 (allow ごとに cbtMe() を
 // 再評価すると式数予算を圧迫し、管理者60クラスで上限を超えるため)。
@@ -2608,10 +2640,14 @@ return counterId == request.auth.uid
 function auditCounterUpdate(counterId) {
 let o = resource.data;
 let d = request.resource.data;
+// v3.35: 必須フィールド欠落の旧形文書から初期形への移行のみ
+// 許可 (cbtCounterUpdate と同じ理由で上限リセットには使えない)。
 return counterId == request.auth.uid
 && d.keys().hasOnly(['count', 'gen', 'windowStart', 'updatedAt'])
 && d.updatedAt == request.time
-&& cbtCounterStep(o, d, 'count', 'gen', 'windowStart', 6000, 6);
+&& ((!('count' in o) || !('gen' in o) || !('windowStart' in o))
+? (d.count == 0 && d.gen == 0 && d.windowStart == request.time)
+: cbtCounterStep(o, d, 'count', 'gen', 'windowStart', 6000, 6));
 }
 function auditRateOk(logId, role) {
 let n = getAfter(/databases/$(database)/documents/auditCounters/$(request.auth.uid)).data;

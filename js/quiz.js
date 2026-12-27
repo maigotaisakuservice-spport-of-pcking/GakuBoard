@@ -809,7 +809,11 @@ async function qzAuditDuplicate(action, targetId, targetName, detail, quiz) {
     const cap = caps[qzProfile.role] || 600;
     const counterRef = db.collection('auditCounters').doc(qzUser.uid);
     const counterSnap = await counterRef.get();
-    if (!counterSnap.exists) {
+    // v3.35: 必須フィールド欠落の旧形文書は初期形へ移行する。
+    const counterData = counterSnap.exists ? (counterSnap.data() || {}) : null;
+    if (!counterData || counterData.count === undefined
+        || counterData.gen === undefined
+        || counterData.windowStart === undefined) {
         try {
             await counterRef.set({
                 count: 0, gen: 0,
@@ -894,7 +898,7 @@ function qzLoadCbtApi() {
     if (typeof CbtApi !== 'undefined' && CbtApi) return Promise.resolve(CbtApi);
     return new Promise(resolve => {
         const script = document.createElement('script');
-        script.src = 'js/cbt-api.js?v=20261227b';
+        script.src = 'js/cbt-api.js?v=20261227c';
         script.onload = () => resolve((typeof CbtApi !== 'undefined' && CbtApi) ? CbtApi : null);
         script.onerror = () => resolve(null);
         document.head.appendChild(script);
