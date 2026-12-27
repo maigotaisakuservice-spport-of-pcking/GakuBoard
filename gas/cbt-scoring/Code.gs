@@ -169,8 +169,7 @@ function authFailure(reason) {
 function authenticate(idToken, props) {
   var apiKey = props.getProperty('FIREBASE_WEB_API_KEY');
   if (!apiKey) {
-    console.error('cbt-scoring: FIREBASE_WEB_API_KEY が未設定です');
-    return authFailure('unavailable');
+    return authFailure('unavailable_no_key');
   }
   var res;
   try {
@@ -184,9 +183,9 @@ function authenticate(idToken, props) {
         muteHttpExceptions: true
       });
   } catch (err) {
-    return authFailure('unavailable');
+    return authFailure('unavailable_lookup_fetch');
   }
-  if (res.getResponseCode() !== 200) return authFailure('auth');
+  if (res.getResponseCode() !== 200) return authFailure('auth_lookup_' + res.getResponseCode());
   var data = parseJson(res.getContentText());
   if (!data || !data.users || !data.users.length) return authFailure('auth');
   var account = data.users[0];
@@ -198,13 +197,13 @@ function authenticate(idToken, props) {
   try {
     oauthToken = ScriptApp.getOAuthToken();
   } catch (err) {
-    return authFailure('unavailable');
+    return authFailure('unavailable_oauth');
   }
-  if (!oauthToken) return authFailure('unavailable');
+  if (!oauthToken) return authFailure('unavailable_oauth_empty');
 
   var profile = firestoreGetDocument('users/' + encodeURIComponent(uid), oauthToken);
   if (profile.status !== 'ok') {
-    return authFailure(profile.status === 'not_found' ? 'auth' : 'unavailable');
+    return authFailure(profile.status === 'not_found' ? 'auth' : 'unavailable_profile');
   }
   var f = profile.fields;
   if ((f.locked && f.locked.booleanValue === true) ||
