@@ -43,7 +43,7 @@
         // true でサーバー検証必須 (required)。gasUrl 未設定のまま true に
         // しても fallback にはならない: 設定ミスで無検証保存に落ちないよう
         // required 扱いで保存を止める (resolveMode 参照)。
-        requireServerVerify: false,
+        requireServerVerify: true,
         timeoutMs: 20000,
         chunkSize: 50 // GAS 側上限 100 件/リクエストに対する余裕
     };
