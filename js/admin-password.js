@@ -23,20 +23,24 @@
     var PASSWORD_MAX_LENGTH = 128;
 
     var REASON_MESSAGES = {
-        auth: '認証に失敗しました。再ログインしてください。',
-        email_unverified: 'メールアドレスが未確認のため実行できません。メール確認を完了してから、再度ログインしてください。',
-        mfa_required: '管理者ログイン確認 (MFA) が必要です。管理画面で確認を済ませてから実行してください。',
+        auth: 'ログイン状態を確認できませんでした。再ログインしてください。',
+        email_unverified: 'あなたのメールアドレスが未確認のため実行できません。メール確認を完了してから、再度ログインしてください。',
+        mfa_required: '管理者ログイン確認の有効期限が切れています。一度ログアウトして再ログインし、確認コードを入力してから実行してください。',
         forbidden: 'このユーザーはあなたの管理範囲外のため、パスワードを設定できません。',
         not_found: '対象ユーザーが見つかりませんでした。一覧を再読み込みしてください。',
         no_password_provider: 'このユーザーはメール+パスワード方式ではないため、パスワードを設定できません。',
         not_changed_yet: 'パスワードがまだ変更されていません。新しいパスワードを設定してください。',
         busy: '混み合っています。少し待ってからお試しください。',
         unavailable: '設定できませんでした。時間をおいて再度お試しください。',
-        bad_request: '入力内容を確認してください。'
+        bad_request: '入力を受け付けられませんでした。パスワードの長さを確認して、もう一度入力してください。'
     };
 
     function reasonMessage(data) {
-        if (data && data.detail) return data.detail;
+        // サーバー側 detail は日本語の案内のときだけ使う
+        // (英語の内部メッセージをそのまま画面に出さない)
+        if (data && data.detail && /[ぁ-んァ-ヶ一-龠]/.test(String(data.detail))) {
+            return String(data.detail);
+        }
         return REASON_MESSAGES[data && data.reason] ||
             'うまくいきませんでした。時間をおいて再度お試しください。';
     }
@@ -70,7 +74,10 @@
             return 'パスワードは' + PASSWORD_MIN_LENGTH + '〜' +
                 PASSWORD_MAX_LENGTH + '文字で入力してください。';
         }
-        if (pw !== confirmPw) return '確認用パスワードが一致しません。';
+        if (pw !== pw.trim()) {
+            return 'パスワードの前後に空白は使えません。空白を取り除いて入力してください。';
+        }
+        if (pw !== confirmPw) return '確認用パスワードが一致しません。同じパスワードをもう一度入力してください。';
         return null;
     }
 
@@ -147,7 +154,8 @@
         var input = document.createElement('input');
         input.type = 'password';
         input.autocomplete = autocomplete;
-        input.maxLength = PASSWORD_MAX_LENGTH;
+        // maxlength で黙って切り捨てると、伝えたパスワードと実際に
+        // 設定されたものが食い違うため付けない (長さは送信前に検証)
         input.setAttribute('aria-label', labelText);
         input.setAttribute('style',
             'width:100%;box-sizing:border-box;border:1px solid #9ca3af;border-radius:8px;' +
@@ -194,6 +202,12 @@
     // ユーザー一覧の「パスワードを設定」ボタンから呼ばれる
     // (data-gb-action="openSetPasswordForUser"、arg=uid、arg2=表示名)。
     function openSetPasswordForUser(uid, label) {
+        if (!uid) {
+            if (typeof showDialog === 'function') {
+                showDialog('対象ユーザーを特定できませんでした。一覧を再読み込みして、もう一度お試しください。');
+            }
+            return;
+        }
         var targetLabel = label || uid;
         if (!GAS_URL) {
             if (typeof showDialog === 'function') {
@@ -254,6 +268,12 @@
         }
         cancelBtn.addEventListener('click', function () {
             if (!busy) finish();
+        });
+        pwInput.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); confirmInput.focus(); }
+        });
+        confirmInput.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submitBtn.click(); }
         });
         submitBtn.addEventListener('click', function () {
             if (busy) return;
@@ -511,7 +531,7 @@
     };
     function authProvidersLabel(data) {
         var list = data && Array.isArray(data.authProviders) ? data.authProviders : [];
-        var labels = list.map(function (id) { return PROVIDER_LABELS[id] || id; })
+        var labels = list.map(function (id) { return PROVIDER_LABELS[id] || 'その他'; })
             .filter(Boolean);
         return labels.length ? labels.join(' / ') : '不明';
     }

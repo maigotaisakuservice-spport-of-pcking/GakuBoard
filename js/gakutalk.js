@@ -242,7 +242,7 @@ function gtUpdateDmComposerState() {
 // 空一覧の表示。所属が無い一般ユーザーには従来の専用メッセージを出す。
 function renderGroupsOrEmpty(groups) {
     if (groups.length === 0 && !gtIsAdminRole(userData.role) && !gtHasAffiliation(userData)) {
-        document.getElementById('groups-grid').innerHTML = '<p class="col-span-full text-center py-10 text-gray-400">所属しているグループがありません</p>';
+        document.getElementById('groups-grid').innerHTML = '<p class="col-span-full text-center py-10 text-gray-400">所属しているグループがありません。所属クラスが設定されているか、学校の管理者に確認してください。</p>';
     } else {
         renderGroups(groups);
     }
@@ -405,7 +405,11 @@ auth.onAuthStateChanged(async user => {
         doc = await db.collection('users').doc(user.uid).get();
     } catch (e) {
         console.error(e);
-        await showDialog('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
+        // 自分のアカウント情報が無い場合、存在しない文書への get は
+        // 権限エラーになる (ルールが文書の存在を要求するため)。
+        await showDialog(e && e.code === 'permission-denied'
+            ? 'アカウント情報が見つかりませんでした。招待が完了しているか確認し、学校の管理者に連絡してください。ログイン画面に戻ります。'
+            : 'アカウント情報の読み込みに失敗しました。通信環境を確認して、ログインし直してください。\n(' + (e && e.message ? e.message : e) + ')');
         window.location.href = 'login.html';
         return;
     }
@@ -477,20 +481,35 @@ async function gtUpdateMyPref(fieldPath, value) {
 // テナントの GAKU-Talk 有効チェック。グループ一覧の描画はブロックしない。
 // 無効ならダイアログを出して後から閉じる。取得失敗時はログイン画面へ戻る (従来どおり)。
 function checkTenantGakutalk(tenantId) {
+    var backToDashboard = function () {
+        var map = { student: 'student-dashboard.html', teacher: 'teacher-dashboard.html',
+            school_admin: 'school-admin.html', tenant_admin: 'tenant-admin.html',
+            super_admin: 'super-admin.html' };
+        window.close();
+        // window.close() が効かないタブ (スクリプトで開いていない場合) の保険:
+        // ログイン済みなのでログイン画面ではなく自分の画面へ戻す
+        setTimeout(() => {
+            window.location.href = map[userData && userData.role] || 'login.html';
+        }, 500);
+    };
+    if (!tenantId) {
+        showDialog('所属情報が設定されていないため、GAKU-Talkを利用できません。学校の管理者に連絡してください。')
+            .then(backToDashboard);
+        return;
+    }
     db.collection('tenants').doc(tenantId).get().then(tenantDoc => {
         gtMark('tenant-check');
-        if (!tenantDoc.exists || tenantDoc.data().gakutalkEnabled !== true) {
-            showDialog("GAKU-Talkは現在ご利用いただけません（テナント管理者により無効化されています）").then(() => {
-                window.close();
-                // window.close() が効かないタブ (スクリプトで開いていない場合) の保険:
-                // 閉じられなければログイン画面へ戻す
-                setTimeout(() => { window.location.href = 'login.html'; }, 500);
-            });
+        if (!tenantDoc.exists) {
+            showDialog('所属情報を確認できないため、GAKU-Talkを利用できません。学校の管理者に連絡してください。')
+                .then(backToDashboard);
+        } else if (tenantDoc.data().gakutalkEnabled !== true) {
+            showDialog('GAKU-Talkは現在ご利用いただけません（管理者により無効化されています）')
+                .then(backToDashboard);
         }
     }).catch(async e => {
         console.error(e);
-        await showDialog('テナント情報の読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
-        window.location.href = 'login.html';
+        await showDialog('所属情報の読み込みに失敗しました。通信環境を確認して、入り直してください。\n(' + (e && e.message ? e.message : e) + ')');
+        backToDashboard();
     });
 }
 
@@ -513,7 +532,7 @@ async function loadGroups() {
         groups = await fetchGroups();
     } catch (e) {
         console.error(e);
-        if (!cached) grid.innerHTML = '<p class="col-span-full text-center py-10 text-gray-400">グループの読み込みに失敗しました</p>';
+        if (!cached) grid.innerHTML = '<p class="col-span-full text-center py-10 text-gray-400">グループの読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。</p>';
         gtGroupsLoaded = true;
         return;
     }
@@ -584,7 +603,7 @@ function renderGroups(groups) {
     grid.innerHTML = '';
 
     if (groups.length === 0) {
-        grid.innerHTML = '<p class="col-span-full text-center py-10 text-gray-400">表示できるグループがありません</p>';
+        grid.innerHTML = '<p class="col-span-full text-center py-10 text-gray-400">表示できるグループがありません。所属クラスが設定されているか、学校の管理者に確認してください。DMや招待は上のタブから開けます。</p>';
         return;
     }
 
@@ -592,7 +611,11 @@ function renderGroups(groups) {
         const typeLabel = data.type === 'club' ? '部活動' : 'クラス';
         const card = document.createElement('div');
         card.className = "group-card bg-white p-6 rounded-2xl shadow-sm border border-gray-100 cursor-pointer transition hover:shadow-md hover:border-indigo-300 flex flex-col justify-between";
+        card.setAttribute('role', 'button');
+        card.setAttribute('tabindex', '0');
+        card.setAttribute('aria-label', (data.name || 'グループ') + 'に参加する');
         card.onclick = () => enterGroup(data.id, data.name);
+        card.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enterGroup(data.id, data.name); } };
         card.innerHTML = `
             <div>
                 <div class="flex items-start justify-between gap-2">
@@ -724,7 +747,7 @@ async function refreshChannelBadges(chanIds) {
 function gtUpdateTitleBadge() {
     let total = 0;
     Object.keys(gtUnread).forEach(id => { if (!gtMuted[id]) total += gtUnread[id] || 0; });
-    document.title = total > 0 ? `(${total}) GakuTalk | GakuBoard` : 'GakuTalk | GakuBoard';
+    document.title = total > 0 ? `(${total}) GAKU-Talk | GakuBoard` : 'GAKU-Talk | GakuBoard';
     try {
         let link = document.getElementById('gt-favicon');
         if (!link) {
@@ -838,13 +861,17 @@ async function loadDmList() {
         items.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
         list.innerHTML = '';
         if (items.length === 0) {
-            list.innerHTML = '<p class="text-gray-400 text-sm">DMはまだありません</p>';
+            list.innerHTML = '<p class="text-gray-400 text-sm">DMはまだありません。「DMを始める」から相手を選んで始められます。</p>';
             return;
         }
         items.forEach(({ id, partnerName }) => {
             const card = document.createElement('div');
             card.className = "bg-white p-4 rounded-2xl shadow-sm border border-gray-100 cursor-pointer transition hover:shadow-md hover:border-indigo-300 flex items-center justify-between gap-2";
+            card.setAttribute('role', 'button');
+            card.setAttribute('tabindex', '0');
+            card.setAttribute('aria-label', partnerName + 'さんとのDMを開く');
             card.onclick = () => enterDm(id);
+            card.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enterDm(id); } };
             card.innerHTML = `
                 <div class="flex items-center gap-2 min-w-0">
                     <span class="text-xs font-bold px-2 py-1 rounded bg-green-50 text-green-600">DM</span>
@@ -864,7 +891,7 @@ async function loadDmList() {
         gtUpdateTitleBadge();
     } catch (e) {
         console.error(e);
-        list.innerHTML = '<p class="text-gray-400 text-sm">DMの読み込みに失敗しました</p>';
+        list.innerHTML = '<p class="text-gray-400 text-sm">DMの読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。</p>';
     }
 }
 
@@ -1220,7 +1247,11 @@ async function loadInvitedChannels() {
         items.forEach(({ id, data, className }) => {
             const card = document.createElement('div');
             card.className = "bg-white p-4 rounded-2xl shadow-sm border border-gray-100 cursor-pointer transition hover:shadow-md hover:border-indigo-300 flex items-center justify-between gap-2";
+            card.setAttribute('role', 'button');
+            card.setAttribute('tabindex', '0');
+            card.setAttribute('aria-label', '招待されたチャンネル「' + (data.name || 'チャンネル') + '」を開く');
             card.onclick = () => enterInvitedChannel(id);
+            card.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enterInvitedChannel(id); } };
             card.innerHTML = `
                 <div class="flex items-center gap-2 min-w-0">
                     <span class="text-xs font-bold px-2 py-1 rounded bg-purple-50 text-purple-600">招待</span>
@@ -1244,6 +1275,8 @@ async function loadInvitedChannels() {
     } catch (e) {
         console.warn('招待されたチャンネルの読み込みに失敗しました:', e);
         section.classList.add('hidden');
+        const emptyEl = document.getElementById('gt-invited-empty');
+        if (emptyEl) emptyEl.textContent = '招待されたチャンネルの読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。';
     }
 }
 
@@ -1347,6 +1380,7 @@ function gtInitDeepLink() {
                 } catch (e) { console.warn('ディープリンク先 DM の取得に失敗しました:', e); }
             }
             if (gtDmChannels[link.dm]) enterDm(link.dm);
+            else showDialog('リンク先のDMを開けませんでした。削除されているか、参加していない会話の可能性があります。一覧から開き直してください。');
             return;
         }
         let name = null;
@@ -1475,6 +1509,7 @@ function loadChannels(groupId) {
                     // 読み込みで一度だけ権限エラーが表示されるため。
                     const ref = await createDefaultChannel(groupId);
                     if (ref && !currentChannelId) selectChannel(ref.id, '一般');
+                    else if (!ref) list.innerHTML = '<p class="text-xs text-red-500">チャンネルを作成できませんでした。通信環境を確認して、一覧に戻って入り直すか、「＋」から作成してください。</p>';
                 } else {
                     // 生徒等はチャンネルを作成できないため、自動作成を待つ表示にはしない
                     list.innerHTML = '<p class="text-xs text-gray-400">先生がチャンネルを作成するまでお待ちください</p>';
@@ -1512,6 +1547,7 @@ function loadChannels(groupId) {
                 const muteBtn = document.createElement('button');
                 muteBtn.className = "text-gray-300 hover:text-indigo-600 px-1 text-xs transition";
                 muteBtn.title = gtMuted[doc.id] ? 'ミュートを解除' : 'このチャンネルをミュート';
+                muteBtn.setAttribute('aria-label', muteBtn.title);
                 muteBtn.innerHTML = gtMuted[doc.id] ? '🔕' : '🔔';
                 muteBtn.onclick = (e) => { e.stopPropagation(); gtToggleMute(doc.id); };
                 div.appendChild(muteBtn);
@@ -1519,11 +1555,15 @@ function loadChannels(groupId) {
                 if (userData.role === 'teacher' || userData.role === 'school_admin') {
                     const editBtn = document.createElement('button');
                     editBtn.className = "opacity-0 group-hover:opacity-100 text-gray-400 hover:text-indigo-600 px-1 text-xs transition";
+                    editBtn.title = 'チャンネル名を変更';
+                    editBtn.setAttribute('aria-label', 'チャンネル名を変更');
                     editBtn.innerHTML = "✎";
                     editBtn.onclick = (e) => { e.stopPropagation(); editChannel(doc.id, data.name); };
 
                     const delBtn = document.createElement('button');
                     delBtn.className = "opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-600 px-1 text-xs transition";
+                    delBtn.title = 'チャンネルを削除';
+                    delBtn.setAttribute('aria-label', 'チャンネルを削除');
                     delBtn.innerHTML = "×";
                     delBtn.onclick = (e) => { e.stopPropagation(); deleteChannel(doc.id, data.name); };
 
@@ -1544,6 +1584,13 @@ function loadChannels(groupId) {
                 selectChannel(target.chanId, docSnap ? docSnap.data().name : '');
                 return;
             }
+            // リンク/ブックマーク先のチャンネルが一覧に無い場合は無言で
+            // 先頭チャンネルを開かず、開けなかったことを伝える
+            if (pendingChannelSelect && !snap.empty) {
+                pendingChannelSelect = null;
+                pendingJumpId = null;
+                showDialog('リンク先のチャンネルを開けませんでした。削除されているか、参加していないチャンネルの可能性があります。一覧から開き直してください。');
+            }
 
             if (!currentChannelId && !snap.empty) {
                 // サーバー未確定 (hasPendingWrites) の文書は自動選択しない。
@@ -1555,7 +1602,7 @@ function loadChannels(groupId) {
             }
         }, err => {
             console.error(err);
-            list.innerHTML = '<p class="text-xs text-red-500">チャンネルの読み込みに失敗しました: ' + escapeHtml(err.message) + '</p>';
+            list.innerHTML = '<p class="text-xs text-red-500">チャンネルの読み込みに失敗しました。通信環境を確認して、一覧に戻って入り直してください。</p>';
         });
     };
     subscribeChannels(chanQuery, false);
@@ -1610,7 +1657,7 @@ async function createDefaultChannel(groupId) {
 }
 
 async function createNewChannel() {
-    const name = (await showInputDialog("チャンネル名を入力してください", { title: 'チャンネルの作成', placeholder: '例: 連絡事項', okText: '作成' }) || '').trim();
+    const name = (await showInputDialog("チャンネル名を入力してください（100文字以内）", { title: 'チャンネルの作成', placeholder: '例: 連絡事項', okText: '作成', maxLength: 100, required: true, requiredMessage: 'チャンネル名を入力してください。' }) || '').trim();
     if (!name) return;
     try {
         await db.collection('channels').add({
@@ -1630,7 +1677,7 @@ async function createNewChannel() {
 }
 
 async function editChannel(id, oldName) {
-    const name = (await showInputDialog("チャンネル名を変更", { title: 'チャンネル名の変更', defaultValue: oldName, okText: '変更' }) || '').trim();
+    const name = (await showInputDialog("チャンネル名を変更（100文字以内）", { title: 'チャンネル名の変更', defaultValue: oldName, okText: '変更', maxLength: 100, required: true, requiredMessage: 'チャンネル名を入力してください。' }) || '').trim();
     if (!name || name === oldName) return;
     try {
         await db.collection('channels').doc(id).update({ name: name });
@@ -1659,7 +1706,7 @@ async function deleteChannel(id, name) {
         if (currentChannelId === id) currentChannelId = null;
     } catch (e) {
         console.error(e);
-        await showDialog("削除に失敗しました: " + e.message);
+        await showDialog('チャンネルの削除に失敗しました。一部のメッセージだけ先に削除されている可能性があります。ページを再読み込みして状態を確認し、残っていればもう一度削除してください。');
     }
 }
 
@@ -1854,7 +1901,7 @@ function loadMessages(chanId) {
             if (currentMessages.length > 0) gtMarkRead(false);
         }, err => {
             console.error(err);
-            container.innerHTML = '<p class="text-center py-10 text-red-500">メッセージの読み込みに失敗しました: ' + escapeHtml(err.message) + '</p>';
+            container.innerHTML = '<p class="text-center py-10 text-red-500">メッセージの読み込みに失敗しました。通信環境を確認して、チャンネルを選び直してください。直らない場合はページを再読み込みしてください。</p>';
         });
 }
 
@@ -2363,6 +2410,7 @@ async function gtSendPoll() {
         .map(i => i.value.trim()).filter(t => t.length > 0);
     if (!question) { await showDialog('質問を入力してください'); return; }
     if (options.length < 2) { await showDialog('選択肢を2つ以上入力してください'); return; }
+    if (new Set(options).size !== options.length) { await showDialog('同じ選択肢が重複しています。選択肢を変えてください。'); return; }
     if (question.length > 200 || options.some(o => o.length > 100)) { await showDialog('質問は200文字以内、選択肢は100文字以内で入力してください'); return; }
     try {
         await db.collection('channels').doc(currentChannelId).collection('messages').add({
@@ -2395,7 +2443,7 @@ function gtInitPollOptions() {
 }
 function gtAddPollOption() {
     const box = document.getElementById('poll-options');
-    if (box.children.length >= 6) return;
+    if (box.children.length >= 6) { showToast('選択肢は6つまでです'); return; }
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'poll-opt-input w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
@@ -2420,14 +2468,14 @@ async function gtStartRecording() {
     if (gtRecorder) return;
     if (gtUpdateDmComposerState()) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
-        await showDialog('このブラウザでは音声の録音ができません');
+        await showDialog('このブラウザでは音声の録音ができません。別のブラウザでお試しください。');
         return;
     }
     let stream;
     try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (e) {
-        await showDialog('マイクの使用が許可されませんでした');
+        await showDialog('マイクの使用が許可されませんでした。ブラウザのアドレスバー付近の設定で、このサイトのマイクを許可してからお試しください。');
         return;
     }
     gtRecStream = stream;
@@ -2552,7 +2600,7 @@ async function gtRunSearch() {
             .sort((a, b) => gtMsgTimeMs(a.data) - gtMsgTimeMs(b.data));
         box.innerHTML = '';
         if (hits.length === 0) {
-            box.innerHTML = '<p class="text-xs text-gray-400 py-2">見つかりませんでした</p>';
+            box.innerHTML = '<p class="text-xs text-gray-400 py-2">見つかりませんでした。言葉を変えてお試しください（検索対象は最近のメッセージです）。</p>';
             return;
         }
         const escKw = escapeHtml(kw).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -2569,12 +2617,12 @@ async function gtRunSearch() {
         if (hits.length > 50) {
             const note = document.createElement('p');
             note.className = "text-xs text-gray-400 py-1";
-            note.textContent = `他 ${hits.length - 50} 件（新しい順に 50 件まで表示）`;
+            note.textContent = `他 ${hits.length - 50} 件（古い順に 50 件まで表示しています。言葉を絞ると見つけやすくなります）`;
             box.appendChild(note);
         }
     } catch (e) {
         console.error(e);
-        box.innerHTML = '<p class="text-xs text-red-500 py-2">検索に失敗しました: ' + escapeHtml(e.message) + '</p>';
+        box.innerHTML = '<p class="text-xs text-red-500 py-2">検索に失敗しました。通信環境を確認して、もう一度お試しください。</p>';
     }
 }
 
@@ -2609,11 +2657,14 @@ function renderBookmarksPanel() {
         const key = bm.channelId + '_' + bm.messageId;
         const row = document.createElement('div');
         row.className = "border rounded-xl p-3 hover:border-indigo-300 cursor-pointer";
+        row.setAttribute('role', 'button');
+        row.setAttribute('tabindex', '0');
+        row.setAttribute('aria-label', '保存したメッセージを開く');
         const context = bm.dm ? 'DM' : `${bm.groupName || ''} / #${bm.channelName || ''}`;
         row.innerHTML = `
             <div class="flex justify-between items-start gap-2">
                 <p class="text-xs font-bold text-indigo-600">${escapeHtml(bm.senderName || '')}</p>
-                <button class="text-gray-300 hover:text-red-500 text-sm leading-none" title="ブックマークを削除">×</button>
+                <button class="text-gray-300 hover:text-red-500 text-sm leading-none" title="ブックマークを削除" aria-label="ブックマークを削除">×</button>
             </div>
             <p class="text-sm text-gray-700 mt-1">${escapeHtml(bm.text || '')}</p>
             <p class="text-xs text-gray-400 mt-1">${escapeHtml(context)}</p>`;
@@ -2625,6 +2676,7 @@ function renderBookmarksPanel() {
             renderBookmarksPanel();
             if (currentChannelId) renderMessages();
         };
+        row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); row.onclick(); } };
         row.onclick = async () => {
             gtCloseSidePanel();
             pendingJumpId = bm.messageId;
@@ -2636,6 +2688,7 @@ function renderBookmarksPanel() {
                     } catch (e) { console.warn('ブックマーク先 DM の取得に失敗しました:', e); }
                 }
                 if (gtDmChannels[bm.channelId]) enterDm(bm.channelId);
+                else showDialog('保存したメッセージの会話を開けませんでした。削除されている可能性があります。');
             } else if (bm.groupId) {
                 pendingChannelSelect = { chanId: bm.channelId, msgId: bm.messageId };
                 const g = gtLastGroups.find(x => x.id === bm.groupId);
@@ -2783,7 +2836,7 @@ function renderMembersPanel(statusMsg) {
     const data = gtCurrentChannelData();
     body.innerHTML = '';
     if (!data) {
-        body.innerHTML = '<p class="text-sm text-gray-400">チャンネル情報を読み込めませんでした</p>';
+        body.innerHTML = '<p class="text-sm text-gray-400">チャンネル情報を読み込めませんでした。チャンネルを選び直してから開いてください。</p>';
         return;
     }
     const canInvite = gtCanInvite(data);
@@ -2816,7 +2869,9 @@ function renderMembersPanel(statusMsg) {
         row.className = "flex gap-2";
         const input = document.createElement('input');
         input.type = 'email';
-        input.placeholder = 'メールアドレス';
+        input.maxLength = 254;
+        input.setAttribute('aria-label', '招待する人のメールアドレス');
+        input.placeholder = '招待する人のメールアドレス';
         input.className = "flex-grow border rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500";
         const btn = document.createElement('button');
         btn.className = "bg-indigo-600 text-white text-sm px-4 py-1.5 rounded-lg font-bold hover:bg-indigo-700 flex-shrink-0";
@@ -2872,8 +2927,12 @@ async function gtInviteByEmail(rawEmail) {
     const data = gtCurrentChannelData();
     if (!data || !currentChannelId) return;
     const email = (rawEmail || '').trim().toLowerCase();
-    if (!email || !email.includes('@')) {
-        await showDialog('メールアドレスを入力してください');
+    if (!email) {
+        await showDialog('招待する人のメールアドレスを入力してください。');
+        return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        await showDialog('メールアドレスの形式が正しくありません。入力を確認してください。');
         return;
     }
     let target = null;
@@ -2983,7 +3042,7 @@ function gtNotifyMention(data) {
     gtBeep();
     try {
         if (window.Notification && Notification.permission === 'granted') {
-            new Notification('GakuTalk: メンションされました', {
+            new Notification('GAKU-Talk: メンションされました', {
                 body: (data.senderName || '') + ': ' + gtExcerpt(data.text || '', 60)
             });
         }
@@ -2995,8 +3054,8 @@ function gtNotifyMention(data) {
 async function gtEditTopic() {
     if (isDmMode || !currentChannelId || !gtCanModerate()) return;
     const current = gtChannelTopics[currentChannelId] || '';
-    const value = await showInputDialog('チャンネルの説明（トピック）を入力してください', {
-        title: 'チャンネルの説明', defaultValue: current, okText: '保存'
+    const value = await showInputDialog('チャンネルの説明（トピック）を入力してください（500文字以内。空にすると説明なしになります）', {
+        title: 'チャンネルの説明', defaultValue: current, okText: '保存', maxLength: 500
     });
     if (value === null) return;
     const topic = value.trim();
@@ -3252,5 +3311,6 @@ function initComposer() {
 function startMeeting() {
     if (!currentChannelId || isDmMode || isInvitedMode) return;
     const url = `meeting.html?groupId=${encodeURIComponent(currentGroupId)}&channelId=${encodeURIComponent(currentChannelId)}`;
-    window.open(url, '_blank', 'noopener,width=1200,height=800');
+    const win = window.open(url, '_blank', 'noopener,width=1200,height=800');
+    if (!win) showDialog('会議画面を開けませんでした。ブラウザのポップアップブロックを解除して、もう一度お試しください。');
 }

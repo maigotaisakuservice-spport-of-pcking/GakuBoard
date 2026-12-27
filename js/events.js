@@ -76,7 +76,7 @@ window.__firebaseReady.then(() => {
         if (!evProfile.name && evProfile.displayName) evProfile.name = evProfile.displayName;
         const role = evProfile.role;
         if (!['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin'].includes(role)) {
-            await showDialog('権限がありません');
+            await showDialog('このアカウントでは学校行事を表示できません。ログイン画面に戻ります。');
             window.location.href = 'login.html';
             return;
         }
@@ -96,7 +96,9 @@ window.__firebaseReady.then(() => {
         document.getElementById('loading').classList.add('hidden');
         if (!evSchoolId) {
             const empty = document.getElementById('empty');
-            empty.textContent = '学校が指定されていないため、行事を表示できません。';
+            empty.textContent = (role === 'tenant_admin' || role === 'super_admin')
+                ? '学校が指定されていないため、行事を表示できません。管理画面で学校を選んでから開き直してください。'
+                : '所属学校が設定されていないため、行事を表示できません。学校管理者に所属学校の設定を確認してください。';
             empty.classList.remove('hidden');
             return;
         }
@@ -140,7 +142,7 @@ async function evLoadMonth() {
     } catch (e) {
         console.error(e);
         const code = (e && e.code) ? e.code : String((e && e.message) || e || '').slice(0, 40);
-        await showDialog('行事の読み込みに失敗しました。通信環境を確認してください。(code: ' + code + ')');
+        await showDialog('行事の読み込みに失敗しました。通信環境を確認して、「前の月」「今月」「次の月」のいずれかを押して読み込み直してください。(code: ' + code + ')');
     }
     evRenderGrid();
     evRenderDay();
@@ -310,7 +312,10 @@ async function evSaveEvent() {
     const classId = document.getElementById('ev-f-class').value;
     const note = document.getElementById('ev-f-note').value.trim();
     if (!title) { if (window.gbFieldError) gbFieldError('ev-f-title', 'タイトルを入力してください'); else showDialog('タイトルを入力してください'); return; }
-    if (!date) { if (window.gbFieldError) gbFieldError('ev-f-date', '日付を選んでください'); else showDialog('日付を選んでください'); return; }
+    if (title.length > 200) { await showDialog('タイトルは200文字以内で入力してください'); return; }
+    if (note.length > 2000) { await showDialog('メモは2000文字以内で入力してください'); return; }
+    const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date || '') ? evParseDateStr(date) : null;
+    if (!parsedDate || evLocalDateStr(parsedDate) !== date) { if (window.gbFieldError) gbFieldError('ev-f-date', '日付を選んでください'); else showDialog('日付を選んでください'); return; }
     const btn = document.getElementById('ev-f-save');
     btn.disabled = true;
     try {
@@ -338,18 +343,20 @@ async function evSaveEvent() {
         await showDialog('保存しました');
     } catch (e) {
         console.error(e);
-        await showDialog('保存に失敗しました。権限または通信環境を確認してください。');
+        await showDialog('保存に失敗しました。入力は残っています。通信環境を確認して、もう一度「保存」を押してください。繰り返し失敗する場合は、行事を登録できる権限があるか学校管理者に確認してください。');
     } finally {
         btn.disabled = false;
     }
 }
 
+let evDeleting = false;
 async function evDeleteEvent() {
-    if (!evEditingId) return;
+    if (!evEditingId || evDeleting) return;
     const evTitleEl = document.getElementById('ev-f-title');
     const evNameRaw = evTitleEl ? evTitleEl.value.trim() : '';
     const evName = evNameRaw.length > 30 ? evNameRaw.slice(0, 30) + '…' : (evNameRaw || 'この行事');
     if (!(await showConfirm(`行事「${evName}」を削除しますか？\n元に戻せません。`, { danger: true, okText: `「${evName}」を削除` }))) return;
+    evDeleting = true;
     try {
         await db.collection('schoolEvents').doc(evEditingId).delete();
         evCloseModal();
@@ -357,6 +364,8 @@ async function evDeleteEvent() {
         await showDialog('削除しました');
     } catch (e) {
         console.error(e);
-        await showDialog('削除に失敗しました。権限または通信環境を確認してください。');
+        await showDialog('削除に失敗しました。通信環境を確認して、もう一度お試しください。繰り返し失敗する場合は、削除できる権限があるか学校管理者に確認してください。');
+    } finally {
+        evDeleting = false;
     }
 }

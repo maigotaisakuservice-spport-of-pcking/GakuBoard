@@ -101,13 +101,15 @@ auth.onAuthStateChanged(async user => {
             doc = await db.collection('users').doc(user.uid).get();
         } catch (e) {
             console.error(e);
-            await rejectMeetingProfile('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。\n(' + (e && e.message ? e.message : e) + ')');
+            await rejectMeetingProfile(e && e.code === 'permission-denied'
+                ? 'アカウント情報が見つかりませんでした。招待が完了しているか確認し、学校の管理者に連絡してください。ログイン画面に戻ります。'
+                : 'アカウント情報の読み込みに失敗しました。通信環境を確認して、ログインし直してください。\n(' + (e && e.message ? e.message : e) + ')');
             return;
         }
         // M-2: プロフィール必須。無い/停止中/ロック中/保護者/不明ロールは
         // 生徒扱いで入室させず、サインアウトしてログイン画面へ戻す。
         if (!doc.exists) {
-            await rejectMeetingProfile('プロフィールが見つかりません。ログイン画面に戻ります。');
+            await rejectMeetingProfile('アカウント情報が見つかりませんでした。招待が完了しているか確認し、学校の管理者に連絡してください。ログイン画面に戻ります。');
             return;
         }
         userData = doc.data() || {};
@@ -124,14 +126,14 @@ auth.onAuthStateChanged(async user => {
             return;
         }
         if (!['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin'].includes(userData.role)) {
-            await rejectMeetingProfile('不明なロールです。管理者にお問い合わせください。');
+            await rejectMeetingProfile('アカウントの種類を確認できませんでした。学校の管理者にお問い合わせください。');
             return;
         }
         // 別タブでは鍵キャッシュが無いため、描画・参加前に鍵を確保する
         if (window.gbEnsureKey) {
             var keyOk = await window.gbEnsureKey(user, userData);
             if (!keyOk) {
-                await rejectMeetingProfile('暗号化キーを取得できないため入室できません。再ログインしてください。');
+                await rejectMeetingProfile('データを安全に扱う準備ができていないため入室できません。再ログインしてください。直らない場合は学校の管理者に連絡してください。');
                 return;
             }
             if (window.FieldCrypto && window.FieldCrypto.isEncryptedValue(userData.name)) {
@@ -151,7 +153,7 @@ auth.onAuthStateChanged(async user => {
             if (endBtn) endBtn.classList.remove('hidden');
         }
         init();
-    } else { window.close(); }
+    } else { window.location.href = 'login.html'; }
 });
 });
 
@@ -421,9 +423,12 @@ async function joinMeetingRoom() {
         && (!channelData.tenantId || myTenantIds.includes(channelData.tenantId)
             || userData.role === 'super_admin');
     if (!channelOk) {
+        document.getElementById('room-name').textContent = '入室できません';
         if (typeof showDialog === 'function') {
-            await showDialog('この会議のチャンネルを確認できないため入室できません。GAKU-Talk から開き直してください。');
+            await showDialog('この会議のチャンネルを確認できないため入室できません。削除されているか、所属していないクラス・学校の会議の可能性があります。GAKU-Talk から開き直してください。');
         }
+        teardownPeerAndMedia();
+        window.location.href = isTeacher ? 'teacher-dashboard.html' : 'student-dashboard.html';
         return;
     }
     const meetingRef = db.collection('meetings').doc(channelId);
@@ -802,7 +807,11 @@ function ensureVerifiedProfiles(docs) {
         // まず公開プロフィール (氏名・role・schoolId のみ、同校所属者が読める) を
         // 引き、無い場合のみ users 文書へフォールバックする (先生・管理者は読める)。
         db.collection('publicProfiles').doc(uid).get()
-        .then(pubDoc => (pubDoc.exists ? pubDoc : db.collection('users').doc(uid).get()))
+        .then(pubDoc => (pubDoc.exists ? pubDoc : db.collection('users').doc(uid).get()),
+            // 他人の publicProfiles が無い場合、存在しない文書への get は
+            // 権限エラーになる。その場合も users 文書へフォールバックする
+            // (読めなければ下の catch で未確認として扱う)。
+            () => db.collection('users').doc(uid).get())
         .then(profileDoc => {
             if (!profileDoc.exists) {
                 verifiedProfiles.set(uid, null);
@@ -961,7 +970,7 @@ async function toggleCam() {
             const videoTrack = videoStream.getVideoTracks()[0];
             if (myStream) myStream.addTrack(videoTrack);
             else myStream = videoStream; // メディア取得に失敗した環境 (myStream === null) では新しいストリーム自体を採用する
-        } catch(e) { isCamOn = false; updateLocalPreview(); return showDialog("カメラを起動できません"); }
+        } catch(e) { isCamOn = false; updateLocalPreview(); return showDialog("カメラを起動できませんでした。ブラウザのアドレスバー付近の設定で、このサイトのカメラを許可し、他のアプリがカメラを使っていないか確認してください。"); }
     } else {
         if (myStream) myStream.getVideoTracks().forEach(t => { t.stop(); myStream.removeTrack(t); });
     }
@@ -1020,7 +1029,11 @@ async function toggleShare() {
             if (!pinnedKey) pinTile('local', true);
             updateLocalBadges();
             screenTrack.onended = () => { if(isSharing) toggleShare(); };
-        } catch (e) { console.error(e); }
+        } catch (e) {
+            console.error(e);
+            if (e && e.name === 'NotAllowedError') showToast('画面共有をキャンセルしました');
+            else if (typeof showDialog === 'function') showDialog('画面共有を開始できませんでした。ブラウザの共有許可を確認して、もう一度お試しください。');
+        }
     }
     document.getElementById('local-video').srcObject = myStream;
     attachAudioMonitor('local', myStream);
@@ -1051,7 +1064,7 @@ function updatePresence(data) {
         console.error('Presence update failed:', e);
         if (!presenceErrorShown && typeof showDialog === 'function') {
             presenceErrorShown = true;
-            showDialog('状態の更新に失敗しました。マイク/カメラの状態が他の参加者に反映されない場合があります。');
+            showDialog('状態の更新に失敗しました。マイク/カメラの状態が他の参加者に反映されない場合があります。通信環境を確認してください。');
         }
     });
 }
@@ -1225,7 +1238,7 @@ function renderParticipantPanel() {
         }
         return `<li class="participant-row"><span class="text-sm truncate">${escapeHtml(name)}</span>${controls}<span class="p-state">${state}</span></li>`;
     }).join('');
-    list.innerHTML = html;
+    list.innerHTML = html || '<li class="px-2 py-3 text-sm text-gray-400">参加者を読み込んでいます…</li>';
 }
 
 // 参加者パネルのホスト操作ボタン (イベント委譲)
@@ -1292,7 +1305,7 @@ function unpinTile() {
 async function endMeeting() {
     if (!isTeacher || !channelId) return;
     if (typeof showConfirm === 'function') {
-        const ok = await showConfirm('会議を全員終了しますか？\n全参加者に「会議は終了しました」と表示されます。');
+        const ok = await showConfirm('会議を全員終了しますか？\n全参加者に「会議は終了しました」と表示されます。', { danger: true, okText: '全員終了する' });
         if (!ok) return;
     }
     try {
@@ -1650,7 +1663,7 @@ function requestMute(uid) {
     if (!isTeacher || !uid) return;
     updateMeetingDoc({ ['muteRequests.' + uid]: Date.now() })
         .then(() => showToast('ミュートを依頼しました'))
-        .catch(e => { console.error('Mute request failed:', e); if (typeof showDialog === 'function') showDialog('ミュート依頼に失敗しました。'); });
+        .catch(e => { console.error('Mute request failed:', e); if (typeof showDialog === 'function') showDialog('ミュート依頼に失敗しました。通信環境を確認して、もう一度お試しください。'); });
 }
 
 function requestMuteAll() {
@@ -1666,7 +1679,7 @@ function requestMuteAll() {
     if (!count) { showToast('ミュートを依頼できる参加者がいません'); return; }
     updateMeetingDoc(patch)
         .then(() => showToast('全員にミュートを依頼しました'))
-        .catch(e => { console.error('Mute request (all) failed:', e); if (typeof showDialog === 'function') showDialog('ミュート依頼に失敗しました。'); });
+        .catch(e => { console.error('Mute request (all) failed:', e); if (typeof showDialog === 'function') showDialog('ミュート依頼に失敗しました。通信環境を確認して、もう一度お試しください。'); });
 }
 
 // ミュート済み・退出済みの宛先の依頼は会議文書から消す (ホストのクライアントが実施)
@@ -1695,7 +1708,7 @@ async function removeParticipant(uid) {
     let name = '';
     participantsState.forEach(d => { if (participantUid(d) === uid) name = formatParticipantName(d); });
     if (typeof showConfirm === 'function') {
-        const ok = await showConfirm(`「${name || 'この参加者'}」さんを退出させますか？`);
+        const ok = await showConfirm(`「${name || 'この参加者'}」さんを退出させますか？退出させた人は、この会議に入り直せません。`, { danger: true, okText: '退出させる' });
         if (!ok) return;
     }
     const patch = {};
@@ -1708,7 +1721,7 @@ async function removeParticipant(uid) {
         showToast('退出させました');
     } catch (e) {
         console.error('Remove participant failed:', e);
-        if (typeof showDialog === 'function') showDialog('退出処理に失敗しました。');
+        if (typeof showDialog === 'function') showDialog('退出処理に失敗しました。通信環境を確認して、もう一度お試しください。');
     }
 }
 
@@ -1719,7 +1732,7 @@ async function toggleSpotlight(uid) {
         await updateMeetingDoc({ spotlightUid: next });
     } catch (e) {
         console.error('Spotlight update failed:', e);
-        if (typeof showDialog === 'function') showDialog('指名に失敗しました。');
+        if (typeof showDialog === 'function') showDialog('指名に失敗しました。通信環境を確認して、もう一度お試しください。');
     }
 }
 
@@ -1758,7 +1771,7 @@ async function admitParticipant(uid) {
         showToast('入室を承認しました');
     } catch (e) {
         console.error('Admit participant failed:', e);
-        if (typeof showDialog === 'function') showDialog('承認に失敗しました。');
+        if (typeof showDialog === 'function') showDialog('入室の承認に失敗しました。通信環境を確認して、もう一度お試しください。');
     }
 }
 
@@ -1819,7 +1832,11 @@ function initChat() {
     // 購読開始後の新規分だけが対象なので、この絞り込みで壊れない。
     chatUnsub = db.collection('channels').doc(channelId).collection('messages')
         .orderBy('createdAt', 'asc').limitToLast(50)
-        .onSnapshot(snap => { renderChatMessages(snap); }, err => { console.warn('Chat watch failed:', err); });
+        .onSnapshot(snap => { renderChatMessages(snap); }, err => {
+            console.warn('Chat watch failed:', err);
+            const box = document.getElementById('chat-messages');
+            if (box && !chatInitialized) box.innerHTML = '<p class="text-red-300 text-sm">チャットを読み込めませんでした。通信環境を確認して、ページを再読み込みしてください。</p>';
+        });
 }
 
 function renderChatMessages(snap) {
@@ -1843,7 +1860,8 @@ function renderChatMessages(snap) {
             + `<div class="inline-block px-3 py-2 rounded-lg ${isMe ? 'bg-indigo-600' : 'bg-gray-700'} whitespace-pre-wrap break-words text-left max-w-full">${escapeHtml(d.text || '')}</div>`
             + '</div>');
     });
-    box.innerHTML = parts.join('');
+    box.innerHTML = parts.length ? parts.join('')
+        : '<p class="text-gray-400 text-sm">まだメッセージはありません。下の欄から送信できます（このチャンネルの GAKU-Talk に残ります）。</p>';
     chatInitialized = true;
     if (chatOpen) {
         box.scrollTop = box.scrollHeight;
@@ -1951,7 +1969,7 @@ async function applyAudioSettings() {
         attachAudioMonitor('local', myStream);
     } catch (e) {
         console.error('Apply audio settings failed:', e);
-        if (typeof showDialog === 'function') showDialog('音声設定の適用に失敗しました。');
+        if (typeof showDialog === 'function') showDialog('音声設定の適用に失敗しました。マイクの許可を確認して、もう一度お試しください。');
     }
 }
 
@@ -1992,7 +2010,7 @@ async function onLobbySettingChange() {
     } catch (e) {
         console.error('Lobby setting failed:', e);
         checkbox.checked = !checkbox.checked;
-        if (typeof showDialog === 'function') showDialog('待機室の設定に失敗しました。');
+        if (typeof showDialog === 'function') showDialog('待機室の設定に失敗しました。通信環境を確認して、もう一度お試しください。');
     }
 }
 
@@ -2119,7 +2137,7 @@ function startRecording() {
     } catch (e) {
         console.error('Recording start failed:', e);
         mediaRecorder = null;
-        if (typeof showDialog === 'function') showDialog('録画を開始できませんでした。');
+        if (typeof showDialog === 'function') showDialog('録画を開始できませんでした。カメラまたは画面共有の状態を確認して、もう一度お試しください。');
         return;
     }
     recordedChunks = [];

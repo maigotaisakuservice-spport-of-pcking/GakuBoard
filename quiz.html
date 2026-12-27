@@ -1,21 +1,21 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227"></script>
+    <meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>小テスト | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
     <link rel="stylesheet" href="css/common.css?v=20261221b">
-    <script src="js/display-settings.js?v=20261221b"></script>
-    <script src="js/dialog.js?v=20261221b"></script>
-    <script src="js/common-ui.js?v=20261221b"></script>
-    <script src="js/escape.js?v=20261227l"></script>
-    <script src="js/firebase-ready.js?v=20261221b"></script>
-    <script src="js/firebase-config.js?v=20261221b"></script>
-    <script src="js/field-crypto.js?v=20261227l"></script>
-    <script type="module" src="js/firebase-init.js?v=20261227d" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js?v=20261227p"></script>
+    <script src="js/display-settings.js?v=20261227q"></script>
+    <script src="js/dialog.js?v=20261227q"></script>
+    <script src="js/common-ui.js?v=20261227q"></script>
+    <script src="js/escape.js?v=20261227q"></script>
+    <script src="js/firebase-ready.js?v=20261227q"></script>
+    <script src="js/firebase-config.js?v=20261227q"></script>
+    <script src="js/field-crypto.js?v=20261227q"></script>
+    <script type="module" src="js/firebase-init.js?v=20261227q" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/auth.js?v=20261227q"></script>
 </head>
 <body class="bg-gray-50 min-h-screen text-gray-800">
 
@@ -33,7 +33,7 @@
         <div id="main" class="hidden space-y-6">
             <div class="flex flex-wrap items-center gap-3">
                 <h2 class="text-2xl font-bold text-gray-800 flex items-center gap-2"><span class="text-indigo-400"><i class="fa-solid fa-list-check"></i></span> 小テスト</h2>
-                <select id="qz-class-select" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none"></select>
+                <select id="qz-class-select" aria-label="クラスを選ぶ" title="テストを表示するクラスを選ぶ" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none"></select>
             </div>
 
             <!-- 先生・学校管理者用 -->
@@ -54,7 +54,7 @@
                     <div id="qz-editor-errors" class="hidden text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3"></div>
                     <div class="max-w-3xl space-y-4">
                         <div>
-                            <label class="block text-sm font-bold text-gray-700 mb-1">タイトル</label>
+                            <label for="qz-title" class="block text-sm font-bold text-gray-700 mb-1">タイトル（200文字以内）</label>
                             <input type="text" id="qz-title" maxlength="200" class="w-full border p-2 rounded text-sm" placeholder="例: 漢字テスト（第3回）">
                         </div>
                         <div class="text-sm text-gray-500">対象クラス: <span id="qz-editor-class" class="font-bold text-gray-700"></span></div>
@@ -122,6 +122,6 @@
         </div>
     </main>
 
-    <script src="js/quiz.js?v=20261227d"></script>
-<script src="js/key-issue.js?v=20261227f"></script></body>
+    <script src="js/quiz.js?v=20261227q"></script>
+<script src="js/key-issue.js?v=20261227q"></script></body>
 </html>

@@ -124,6 +124,14 @@ function gbLocalDateStr(d) {
     return `${x.getFullYear()}-${m}-${day}`;
 }
 
+// 期限表示の統一 (生の ISO 文字列や Invalid Date を出さない)
+function gbFormatDueDate(dueDate) {
+    if (!dueDate) return 'なし';
+    const d = new Date(dueDate);
+    if (isNaN(d.getTime())) return '表示できません（先生に確認してください）';
+    return d.toLocaleString('ja-JP');
+}
+
 // カードの1行を DOM で組み立てる (タイトル等の利用者データは textContent で入れる)
 function buildTodayRow(iconClass, opts) {
     const row = document.createElement('div');
@@ -203,7 +211,7 @@ function renderTodayCard() {
         if (st.assign.error) {
             rowsEl.appendChild(buildTodayRow('fa-file-lines', { text: '課題の読み込みができませんでした', error: true, onRetry: () => loadTodayAssignments(true) }));
         } else if (st.assign.total > 0) {
-            const sub = st.assign.items.map(i => i.title + (i.dueDate ? ' (期限: ' + i.dueDate + ')' : '')).join('、') + (st.assign.more ? ' ほか' : '')
+            const sub = st.assign.items.map(i => i.title + (i.dueDate ? ' (期限: ' + gbFormatDueDate(i.dueDate) + ')' : '')).join('、') + (st.assign.more ? ' ほか' : '')
                 + (st.assign.limited ? '（新しい順に ' + st.assign.checked + ' 件を確認。全 ' + st.assign.totalAssignments + ' 件）' : '');
             rowsEl.appendChild(buildTodayRow('fa-file-lines', {
                 text: st.assign.limited
@@ -852,8 +860,10 @@ if (isPreview) {
         initDashboard(mockData);
     }).catch(e => {
         console.error('Preview verification failed:', e);
-        showDialog('プレビューの確認に失敗しました。通信環境を確認して、もう一度お試しください。')
-            .then(() => { window.location.href = 'login.html'; });
+        const msg = (e && e.code === 'permission-denied')
+            ? 'プレビュー対象のクラス・学校が見つからないか、表示する権限がありません。先生・管理者アカウントで、自分の担当クラス・学校のプレビューを開いてください。'
+            : 'プレビューの確認に失敗しました。通信環境を確認して、もう一度お試しください。';
+        showDialog(msg).then(() => { window.location.href = 'login.html'; });
     });
 } else {
     auth.onAuthStateChanged(async user => {
@@ -872,8 +882,9 @@ if (isPreview) {
                 userData = doc.data();
                 if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
                 if (userData.role !== 'student') {
-                    await showDialog('生徒用アカウントではありません');
-                    window.location.href = 'login.html';
+                    const backMap = { teacher: 'teacher-dashboard.html', school_admin: 'school-admin.html', tenant_admin: 'tenant-admin.html', super_admin: 'super-admin.html' };
+                    await showDialog('生徒用アカウントではありません。あなたの画面に戻ります。');
+                    window.location.href = backMap[userData.role] || 'login.html';
                     return;
                 }
                 // 年度更新後の初回ログイン: 所属確認画面を先に出す (保存するまで
@@ -1255,6 +1266,7 @@ async function initDashboard(data) {
 async function checkGakuTalkSettings() {
     const nav = document.getElementById('nav-gakutalk');
     if(!nav) return;
+    if (!userData.tenantId) { nav.style.display = 'none'; gakuTalkEnabled = false; computeTodayTalk(); return; }
     try {
         const tenantDoc = await db.collection('tenants').doc(userData.tenantId).get();
         if(!tenantDoc.exists || tenantDoc.data().gakutalkEnabled !== true) {
@@ -1283,21 +1295,43 @@ async function resolveAffiliations(userData) {
         contextSelect.innerHTML = '';
         const classGroup = document.createElement('optgroup'); classGroup.label = "クラス";
         const clubGroup = document.createElement('optgroup'); clubGroup.label = "部活";
+        const existingAffiliations = [];
         for (const aff of currentAffiliations) {
-            const clsDoc = await db.collection('classes').doc(aff.classId).get();
+            let clsDoc;
+            try {
+                clsDoc = await db.collection('classes').doc(aff.classId).get();
+            } catch (e) {
+                // 削除済みクラスは存在しない文書の取得が権限エラーになる。
+                // 1件の失敗で所属全体を落とさず、その所属だけ除外する。
+                console.warn('所属クラスの読み込みに失敗しました (除外して続行):', aff.classId, e);
+                continue;
+            }
             if (clsDoc.exists) {
+                existingAffiliations.push(aff);
                 const d = clsDoc.data();
                 classDataById[aff.classId] = d; // 「今日やること」の時間割表示に再利用する (追加読み取りなし)
                 const opt = document.createElement('option');
                 opt.value = aff.classId;
-                opt.textContent = d.name;
+                opt.textContent = d.name || '(名称未設定)';
                 if (aff.classId === primaryClassId) opt.selected = true;
                 if (d.type === 'club') clubGroup.appendChild(opt);
                 else classGroup.appendChild(opt);
             }
         }
+        currentAffiliations = existingAffiliations;
+        if (!existingAffiliations.some(a => a.classId === primaryClassId)) {
+            const primaryAff = existingAffiliations.find(a => a.yearType === 'current');
+            primaryClassId = primaryAff ? primaryAff.classId : (existingAffiliations[0] ? existingAffiliations[0].classId : null);
+            if (primaryClassId) contextSelect.value = primaryClassId;
+        }
         if(classGroup.children.length > 0) contextSelect.appendChild(classGroup);
         if(clubGroup.children.length > 0) contextSelect.appendChild(clubGroup);
+        if (!existingAffiliations.length) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = '所属クラスがありません（先生に確認してください）';
+            contextSelect.appendChild(opt);
+        }
     }
 }
 
@@ -1467,6 +1501,7 @@ async function loadMaterials() {
     }
     snap.forEach(doc => {
         const d = doc.data();
+        const safeUrl = sanitizeUrl(d.url);
         const div = document.createElement('div');
         div.className = "bg-white p-4 rounded-xl shadow-sm border border-blue-50 flex items-center justify-between group hover:shadow-md transition";
         div.innerHTML = `
@@ -1474,13 +1509,19 @@ async function loadMaterials() {
                 <span class="text-2xl"><i class="fa-solid fa-file"></i></span>
                 <div>
                     <h4 class="font-bold text-gray-800">${escapeHtml(d.title)}</h4>
-                    <a href="${sanitizeUrl(d.url)}" target="_blank" rel="noopener" class="text-xs text-blue-500 hover:underline">資料を開く</a>
+                    ${safeUrl !== '#' ? `<a href="${safeUrl}" target="_blank" rel="noopener" class="text-xs text-blue-500 hover:underline">資料を開く（別タブ）</a>` : '<span class="text-xs text-gray-400">リンクが設定されていません（先生に確認してください）</span>'}
                 </div>
             </div>
             <span class="text-blue-200 group-hover:text-blue-500 transition">→</span>
         `;
         list.appendChild(div);
     });
+    if (snap.size >= 100) {
+        const note = document.createElement('p');
+        note.className = 'text-xs text-gray-400';
+        note.textContent = '教材が多いため、新しいものから100件までを表示しています。見つからない場合は先生に確認してください。';
+        list.appendChild(note);
+    }
     } catch (e) { console.error(e); if (classId === primaryClassId) showListError(list, undefined, loadMaterials); }
 }
 
@@ -1529,7 +1570,7 @@ async function loadAssignments() {
                 </div>
                 <span data-submit-badge class="text-xs px-3 py-1 rounded-full font-bold ${isSubmitted ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-600'}">${isSubmitted ? '提出済み（出せたよ）' : '未提出（まだ出してない）'}</span>
             </div>
-            <div class="text-xs text-gray-400 mb-4">期限（いつまでに出すか）: ${escapeHtml(d.dueDate ? new Date(d.dueDate).toLocaleString() : 'なし')}</div>
+            <div class="text-xs text-gray-400 mb-4">期限（いつまでに出すか）: ${escapeHtml(gbFormatDueDate(d.dueDate))}</div>
             ${isSubmitted ?
                 `<div class="bg-green-50 p-3 rounded-lg text-sm text-green-800 space-y-2">
                     <div><strong>提出したURL:</strong> ${submittedUrl ? `<a data-submitted-url href="${sanitizeUrl(submittedUrl)}" target="_blank" rel="noopener" class="text-blue-600 underline break-all">${escapeHtml(submittedUrl)}</a>` : '（URLが記録されていません）'}</div>
@@ -1544,6 +1585,12 @@ async function loadAssignments() {
             }
         `;
         list.appendChild(div);
+    }
+    if (assignDocs.length >= 100) {
+        const note = document.createElement('p');
+        note.className = 'text-xs text-gray-400';
+        note.textContent = '課題が多いため、新しいものから100件までを表示しています。見つからない場合は先生に確認してください。';
+        list.appendChild(note);
     }
     } catch (e) { console.error(e); if (classId === primaryClassId) showListError(list, undefined, loadAssignments); }
 }
@@ -1606,8 +1653,17 @@ async function openSubmitModal(id) {
     let title = '', desc = '', existingUrl = '';
     try {
         const snap = await db.collection('assignments').doc(id).get();
-        if (snap.exists) { title = snap.data().title || ''; desc = snap.data().description || ''; activeAssignDueDate = snap.data().dueDate || ''; }
-    } catch (e) {}
+        if (!snap.exists) {
+            await showDialog('この課題は見つかりませんでした。削除された可能性があります。課題一覧を読み込み直します。');
+            loadAssignments();
+            return;
+        }
+        title = snap.data().title || ''; desc = snap.data().description || ''; activeAssignDueDate = snap.data().dueDate || '';
+    } catch (e) {
+        console.error(e);
+        await showDialog('課題の読み込みに失敗しました。通信環境を確認して、もう一度お試しください。');
+        return;
+    }
     // 再提出の場合は既存の提出文書を特定し、現在のURLを初期表示する
     // (新規文書を増やすと先生側に重複して見えるため、同じ文書の url を更新する。
     //  Firestore ルールでも生徒本人の url / updatedAt 更新は許可されている)
@@ -1650,7 +1706,7 @@ async function performSubmitAssignment() {
         '',
         '課題: ' + (activeAssignTitle || document.getElementById('modal-assign-title').textContent || ''),
         '提出URL: ' + url,
-        activeAssignDueDate ? '期限: ' + new Date(activeAssignDueDate).toLocaleString('ja-JP') : '',
+        activeAssignDueDate ? '期限: ' + gbFormatDueDate(activeAssignDueDate) : '',
         (!activeSubmissionId && overdue) ? '※ 期限を過ぎています。' : ''
     ].filter(Boolean).join('\n');
     if (!await showConfirm(confirmMsg, { title: activeSubmissionId ? '再提出の確認' : '提出の確認', okText: activeSubmissionId ? '再提出する' : '提出する' })) return;
@@ -1744,6 +1800,12 @@ async function loadSurveys() {
         `;
         list.appendChild(div);
     }
+    if (surveyDocs.length >= 100) {
+        const note = document.createElement('p');
+        note.className = 'text-xs text-gray-400';
+        note.textContent = 'アンケートが多いため、新しいものから100件までを表示しています。見つからない場合は先生に確認してください。';
+        list.appendChild(note);
+    }
     } catch (e) { console.error(e); if (classId === primaryClassId) showListError(list, undefined, loadSurveys); }
 }
 
@@ -1755,7 +1817,23 @@ async function openSurveyModal(id) {
     activeSurveyTitle = '';
     // タイトル/説明/選択肢は Firestore から取得する (onclick 文字列埋め込み廃止)
     let title = '', desc = '', options = [];
-    try { const snap = await db.collection('surveys').doc(id).get(); if (snap.exists) { const sd = snap.data(); title = sd.title || ''; desc = sd.description || ''; options = sd.options || []; } } catch (e) {}
+    try {
+        const snap = await db.collection('surveys').doc(id).get();
+        if (!snap.exists) {
+            await showDialog('このアンケートは見つかりませんでした。削除された可能性があります。アンケート一覧を読み込み直します。');
+            loadSurveys();
+            return;
+        }
+        const sd = snap.data(); title = sd.title || ''; desc = sd.description || ''; options = Array.isArray(sd.options) ? sd.options.filter(o => o) : [];
+    } catch (e) {
+        console.error(e);
+        await showDialog('アンケートの読み込みに失敗しました。通信環境を確認して、もう一度お試しください。');
+        return;
+    }
+    if (!options.length) {
+        await showDialog('このアンケートには選択肢が設定されていないため、回答できません。先生に確認してください。');
+        return;
+    }
     activeSurveyTitle = title;
     document.getElementById('modal-survey-title').textContent = title;
     document.getElementById('modal-survey-desc').textContent = desc;
@@ -1773,7 +1851,7 @@ async function openSurveyModal(id) {
 async function performSubmitSurvey() {
     if (previewWriteBlocked()) return;
     const selected = document.querySelector('input[name="survey-opt"]:checked');
-    if(!selected) return showDialog("選択してください");
+    if(!selected) return showDialog("回答を1つ選んでください");
     const confirmMsg = [
         '次の内容で回答を送信しますか？',
         '',
@@ -1839,7 +1917,7 @@ async function loadHomeAnnouncements() {
     if(homeAnnounceDocs.length === 0) { list.innerHTML = '<p class="text-gray-400 text-sm">お知らせはありません</p>'; return; }
     homeAnnounceDocs.slice(0, 3).forEach(doc => {
         const d = doc.data();
-        const date = (d.createdAt && d.createdAt.toDate) ? d.createdAt.toDate().toLocaleDateString() : '';
+        const date = (d.createdAt && d.createdAt.toDate) ? d.createdAt.toDate().toLocaleDateString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric' }) : '';
         const div = document.createElement('div');
         div.className = "bg-gray-50 p-4 rounded-xl border-l-4 border-blue-400";
         div.innerHTML = `<div class="flex justify-between mb-1"><span class="font-bold text-gray-800 text-sm">${escapeHtml(d.title)}</span><span class="text-xs text-gray-400">${escapeHtml(date)}</span></div><p class="text-xs text-gray-600 truncate">${escapeHtml(d.body)}</p>`;
@@ -1860,7 +1938,7 @@ async function loadAnnouncementsList() {
     const classId = primaryClassId;
     const list = document.getElementById('announce-list-full');
     if (!list) return;
-    list.innerHTML = '読み込み中...';
+    list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
     try {
     // クラス宛て + 学校全体宛て (classId: null。学校管理者の緊急連絡など) を合わせて読む
     const [classSnap, schoolSnap] = await Promise.all([
@@ -1876,7 +1954,7 @@ async function loadAnnouncementsList() {
     if(fullAnnounceDocs.length === 0) { list.innerHTML = '<p class="text-gray-400">お知らせはありません</p>'; return; }
     fullAnnounceDocs.forEach(doc => {
         const d = doc.data();
-        const date = (d.createdAt && d.createdAt.toDate) ? d.createdAt.toDate().toLocaleDateString() : '';
+        const date = (d.createdAt && d.createdAt.toDate) ? d.createdAt.toDate().toLocaleDateString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric' }) : '';
         const div = document.createElement('div');
         div.className = "bg-white p-6 rounded-2xl shadow-sm border border-blue-50";
         div.innerHTML = `<div class="flex justify-between mb-2"><span class="font-bold text-lg">${escapeHtml(d.title)}</span><span class="text-xs text-gray-400">${escapeHtml(date)}</span></div><p class="text-sm text-gray-700 whitespace-pre-wrap leading-relaxed">${escapeHtml(d.body)}</p>`;
@@ -1931,7 +2009,7 @@ function renderUrgentBanner() {
     }
     const date = document.createElement('span');
     date.className = 'text-xs text-gray-500 ml-auto';
-    date.textContent = item.createdAt ? item.createdAt.toDate().toLocaleString('ja-JP') : '';
+    date.textContent = (item.createdAt && item.createdAt.toDate) ? item.createdAt.toDate().toLocaleString('ja-JP') : '';
     head.appendChild(date);
     box.appendChild(head);
     const title = document.createElement('div');
@@ -2006,34 +2084,44 @@ async function loadUnifiedPortal(schoolId) {
 
     // 各クエリは独立に失敗を許容する (1件の拒否で全体が止まらないようにする)。
     // ルール v3.3 でテナント共通リンクも同一テナントの全員が読めるようになった。
+    let portalLoadFailed = false;
     try {
         const snapTenant = await db.collection('portal_links').where('tenantId', '==', userData.tenantId).where('isTenantWide', '==', true).get();
         if (classId !== primaryClassId) return; // 旧クラスの取得結果で二重に足さない
         snapTenant.forEach(doc => renderPortalLink(doc.data(), gridSchool)); // Show tenant wide in school grid for students
-    } catch (e) { console.warn('Tenant-wide portal links unavailable:', e); }
+    } catch (e) { console.warn('Tenant-wide portal links unavailable:', e); portalLoadFailed = true; }
 
     try {
         const snapSchool = await db.collection('portal_links').where('schoolId', '==', schoolId).where('isSchoolWide', '==', true).get();
         if (classId !== primaryClassId) return;
         snapSchool.forEach(doc => renderPortalLink(doc.data(), gridSchool));
-    } catch (e) { console.warn('School-wide portal links unavailable:', e); }
+    } catch (e) { console.warn('School-wide portal links unavailable:', e); portalLoadFailed = true; }
 
     if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら旧クラスのリンクを足さない
     try {
         const snapClass = await db.collection('portal_links').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get();
         if (classId !== primaryClassId) return;
         snapClass.forEach(doc => renderPortalLink(doc.data(), gridClass));
-    } catch (e) { console.warn('Class portal links unavailable:', e); }
+    } catch (e) { console.warn('Class portal links unavailable:', e); portalLoadFailed = true; }
     if (classId !== primaryClassId) return;
-    if (!gridClass.children.length) gridClass.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">登録されたアプリはありません</p>';
-    if (!gridSchool.children.length) gridSchool.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">登録されたアプリはありません</p>';
+    const portalEmptyText = portalLoadFailed
+        ? 'アプリ一覧を読み込めませんでした。通信環境を確認して、ページを再読み込みしてください。'
+        : '登録されたアプリはありません';
+    if (!gridClass.children.length) gridClass.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">' + portalEmptyText + '</p>';
+    if (!gridSchool.children.length) gridSchool.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">' + portalEmptyText + '</p>';
 }
 
 function renderPortalLink(d, container) {
-    const a = document.createElement('a');
-    a.href = isPreview ? '#' : (function(){ try { var u = new URL(d.url, window.location.href); return (u.protocol === 'https:' || u.protocol === 'http:') ? u.href : '#'; } catch (e) { return '#'; } })(); a.target = "_blank"; a.rel = "noopener";
+    const url = (function(){ try { var u = new URL(d.url, window.location.href); return (u.protocol === 'https:' || u.protocol === 'http:') ? u.href : null; } catch (e) { return null; } })();
+    const a = document.createElement(url && !isPreview ? 'a' : 'div');
+    if (url && !isPreview) { a.href = url; a.target = "_blank"; a.rel = "noopener"; }
     a.className = "bg-white p-4 rounded-2xl shadow-sm border border-blue-50 flex flex-col items-center hover:shadow-md transition transform hover:-translate-y-1";
-    a.innerHTML = `<img src="${sanitizeUrl(d.iconUrl || 'https://via.placeholder.com/64')}" class="w-12 h-12 mb-2 rounded-xl object-cover shadow-sm"><span class="text-[10px] font-bold text-center leading-tight text-gray-700">${escapeHtml(d.title)}</span>`;
+    const iconUrl = d.iconUrl ? sanitizeUrl(d.iconUrl) : '#';
+    const iconHtml = iconUrl !== '#'
+        ? `<img src="${iconUrl}" alt="" class="w-12 h-12 mb-2 rounded-xl object-cover shadow-sm">`
+        : '<span class="w-12 h-12 mb-2 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center text-xl"><i class="fa-solid fa-globe"></i></span>';
+    a.innerHTML = iconHtml + `<span class="text-[10px] font-bold text-center leading-tight text-gray-700">${escapeHtml(d.title)}</span>`
+        + (url ? '' : '<span class="text-[10px] text-gray-400 text-center">リンク未設定</span>');
     container.appendChild(a);
 }
 
@@ -2272,6 +2360,7 @@ async function submitDaily() {
     const temp = Number(tempRaw);
     // 現実的な範囲外 (入力ミス・改変) は送信しない
     if (!Number.isFinite(temp) || temp < 30 || temp > 45) return showDialog("体温は30.0〜45.0℃の範囲で入力してね");
+    if (Math.abs(temp * 10 - Math.round(temp * 10)) > 1e-9) return showDialog("体温は36.5のように、小数点以下1桁で入力してね");
     const comment = document.getElementById('daily-comment').value.trim();
     if (comment.length > 500) return showDialog("コメントは500文字以内で入力してね");
     const confirmMsg = [
@@ -2455,7 +2544,7 @@ window.submitAttendance = async function() {
     const suspendUntil = document.getElementById('suspend-until').value;
     const todayStr = gbLocalDateStr();
     if (!date) return showDialog('日付を選択してね');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(new Date(date + 'T00:00:00').getTime())) return showDialog('日付の形式が正しくありません');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || gbLocalDateStr(new Date(date + 'T00:00:00')) !== date) return showDialog('日付の形式が正しくありません。カレンダーから選び直してください。');
     if (date < todayStr) return showDialog('過去の日付は選べません。今日以降の日付を選んでください。\n過去の欠席・遅刻について連絡が必要な場合は先生に相談してください。');
     const maxDate = new Date(); maxDate.setFullYear(maxDate.getFullYear() + 1);
     if (date > gbLocalDateStr(maxDate)) return showDialog('日付が1年以上先になっています。入力ミスがないか確かめてください');
@@ -2464,7 +2553,7 @@ window.submitAttendance = async function() {
     if (reason.length > 1000) return showDialog('理由は1000文字以内で入力してね');
     if (type === 'suspend') {
         if (!suspendUntil) return showDialog('出席停止の終了日（いつまで休むか）を選んでね');
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(suspendUntil) || isNaN(new Date(suspendUntil + 'T00:00:00').getTime())) return showDialog('終了日の形式が正しくありません');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(suspendUntil) || gbLocalDateStr(new Date(suspendUntil + 'T00:00:00')) !== suspendUntil) return showDialog('終了日の形式が正しくありません。カレンダーから選び直してください。');
         if (suspendUntil < date) return showDialog('終了日が開始日より前になっています。日付を確かめてください');
         if (suspendUntil > gbLocalDateStr(maxDate)) return showDialog('終了日が1年以上先になっています。入力ミスがないか確かめてください');
     }
@@ -2476,6 +2565,15 @@ window.submitAttendance = async function() {
         '理由: ' + reason
     ].join('\n');
     if (!await showConfirm(confirmMsg, { title: '連絡の確認', okText: 'この内容で送信する' })) return;
+    // 同じ日の連絡が既にある場合は二重送信にならないよう確認する
+    try {
+        const existingSnap = await db.collection('attendance').where('studentId', '==', currentUser.uid).where('date', '==', date).get();
+        if (!existingSnap.empty) {
+            const existingLabels = [];
+            existingSnap.forEach(d => existingLabels.push(attendTypeLabel(d.data().type)));
+            if (!await showConfirm(formatAttendDate(date) + ' には、すでに「' + existingLabels.join('・') + '」の連絡を送信しています。\n追加でもう1件送信しますか？（内容を直したい場合は、履歴から前の連絡を取り消してから送信してください）', { title: '送信済みの連絡があります', okText: '追加で送信する' })) return;
+        }
+    } catch (e) { console.warn('既存連絡の確認に失敗しました (送信は続行):', e); }
     const ok = await withBusy(document.getElementById('btn-submit-attendance'), '送信中...', async () => {
         await db.collection('attendance').add({
         studentId: currentUser.uid, studentName: userData.name, classId: primaryClassId, schoolId: userData.schoolId,

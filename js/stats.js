@@ -106,8 +106,9 @@ window.__firebaseReady.then(() => {
         statsProfile = doc.data();
         const role = statsProfile.role;
         if (role !== 'teacher' && role !== 'school_admin') {
-            await showDialog('出欠・健康の集計は先生と学校管理者用です');
-            window.location.href = 'login.html';
+            const backMap = { student: 'student-dashboard.html', tenant_admin: 'tenant-admin.html', super_admin: 'super-admin.html' };
+            await showDialog('出欠・健康の集計は先生と学校管理者用です。あなたの画面に戻ります。');
+            window.location.href = backMap[role] || 'login.html';
             return;
         }
         // 先生は記録セクション (#daily) に戻す。teacher-dashboard.js の初期
@@ -115,15 +116,19 @@ window.__firebaseReady.then(() => {
         const backLink = document.getElementById('stats-back-link');
         if (backLink) backLink.href =
             role === 'school_admin' ? 'school-admin.html' : 'teacher-dashboard.html#daily';
+        let classLoadFailed = false;
         try {
             await statsLoadClasses();
         } catch (e) {
             console.error(e);
-            await showDialog('クラスの読み込みに失敗しました。');
+            classLoadFailed = true;
+            await showDialog('クラスの読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。');
         }
         document.getElementById('loading').classList.add('hidden');
         if (!statsClasses.length) {
-            document.getElementById('empty').classList.remove('hidden');
+            const emptyEl = document.getElementById('empty');
+            if (classLoadFailed) emptyEl.textContent = 'クラスの読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。';
+            emptyEl.classList.remove('hidden');
             return;
         }
         document.getElementById('main').classList.remove('hidden');
@@ -342,6 +347,12 @@ async function statsAggregate(cls, startStr, effEndStr, onProgress) {
             const row = byStudent.get(d.studentId);
             if (!row) return; // 名簿外の記録は集計に入れない
             if (!cal.counted.has(d.date)) return; // 授業日でない日の出欠は数えない
+            // 同じ生徒・同じ日・同じ区分の連絡が複数あっても1日分として数える
+            // (二重送信で欠席日数が授業日数を超える表示にならないようにする)
+            if (!row.attendSeen) row.attendSeen = new Set();
+            const seenKey = d.date + '|' + d.type;
+            if (row.attendSeen.has(seenKey)) return;
+            row.attendSeen.add(seenKey);
             if (d.type === 'absent') row.absent++;
             else if (d.type === 'late') row.late++;
             else if (d.type === 'suspend') row.suspend++;
@@ -412,7 +423,7 @@ async function statsRun() {
     const start = statsParseDateStr(startStr);
     const end = statsParseDateStr(endStr);
     if (!start || !end) { await showDialog('期間の開始日と終了日を選んでください'); return; }
-    if (start.getTime() > end.getTime()) { await showDialog('開始日が終了日より後になっています'); return; }
+    if (start.getTime() > end.getTime()) { await showDialog('開始日が終了日より後になっています。開始日と終了日を入れ替えるか、日付を選び直してください。'); return; }
     if (statsSpanDays(startStr, endStr) > STATS_MAX_DAYS) {
         await showDialog('期間は最大1年度（366日）までにしてください。');
         return;
@@ -420,7 +431,7 @@ async function statsRun() {
     // 終了日が未来なら今日までで集計する (未来の記録は存在しないため)
     const todayStr = statsLocalDateStr();
     const effEndStr = endStr > todayStr ? todayStr : endStr;
-    if (effEndStr < startStr) { await showDialog('期間が未来だけになっています'); return; }
+    if (effEndStr < startStr) { await showDialog('選んだ期間は未来だけのため、まだ集計できません。今日を含む期間を選んでください。'); return; }
 
     const status = document.getElementById('stats-status');
     status.textContent = '集計中... 0%（目安）';
@@ -446,7 +457,7 @@ async function statsDownloadYearCsv() {
     if (!cls || statsBusy) return;
     const yearEl = document.getElementById('stats-year');
     const year = parseInt(yearEl && yearEl.value, 10);
-    if (!year || year < 2000 || year > 2100) { await showDialog('年度を入力してください（例: 2026）'); return; }
+    if (!year || year < 2000 || year > 2100) { await showDialog('年度を2000〜2100の範囲で入力してください（例: 2026）'); return; }
     const startStr = year + '-04-01';
     const endStr = (year + 1) + '-03-31';
     const todayStr = statsLocalDateStr();

@@ -19,27 +19,27 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-7bs5YLPZ0bi4iZ/jV6W6Nw6TywYL+IlgQXXbcecLuKE=' 'sha256-8hyLRARlJDHwz91a5z1B+3m9G5VTGiTrXkllECGSMnw=' 'sha256-FGT//5F+22A6bxor3iyXwZsqYbW54sPjbP03Q5+NRO4=' 'sha256-awLImNJ+Of75wyVSgJdboBIKyzFr2cNBdViRGDskFAM=' 'sha256-hcjhPAx9c1XuMTUby8rqaGwWgeLHDJ9XeuJGn91p7cM='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-nEz9VR864A+//xIE99ExDbK+47RgfohXkdnhH5aseJU='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227"></script>
+    <!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-7bs5YLPZ0bi4iZ/jV6W6Nw6TywYL+IlgQXXbcecLuKE=' 'sha256-8hyLRARlJDHwz91a5z1B+3m9G5VTGiTrXkllECGSMnw=' 'sha256-awLImNJ+Of75wyVSgJdboBIKyzFr2cNBdViRGDskFAM=' 'sha256-hcjhPAx9c1XuMTUby8rqaGwWgeLHDJ9XeuJGn91p7cM=' 'sha256-u0yvg3KDuSadvJMiT0IgJb3lGvKdWATlTONr2iaTyEY='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-nEz9VR864A+//xIE99ExDbK+47RgfohXkdnhH5aseJU='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>テナント管理 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
     <link rel="stylesheet" href="css/common.css?v=20261226b">
-    <script src="js/display-settings.js?v=20261221b"></script>
-    <script src="js/dialog.js?v=20261221b"></script>
-    <script src="js/common-ui.js?v=20261221b"></script>
-    <script src="js/firebase-ready.js?v=20261221b"></script>
-    <script src="js/firebase-config.js?v=20261221b"></script>
-    <script src="js/field-crypto.js?v=20261227l"></script>
-    <script type="module" src="js/firebase-init.js?v=20261227d" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/escape.js?v=20261227l"></script>
-    <script src="js/auth.js?v=20261227p"></script>
-    <script src="js/admin-mfa.js?v=20261226"></script>
-    <script src="js/admin-utils.js?v=20261227k"></script>
-    <script src="js/admin-password.js?v=20261227k"></script>
-    <script src="js/ai-service.js?v=20261227d"></script>
-    <script src="js/qa-data.js?v=20261227d"></script>
-    <script src="js/support-ticket.js?v=20261225"></script>
+    <script src="js/display-settings.js?v=20261227q"></script>
+    <script src="js/dialog.js?v=20261227q"></script>
+    <script src="js/common-ui.js?v=20261227q"></script>
+    <script src="js/firebase-ready.js?v=20261227q"></script>
+    <script src="js/firebase-config.js?v=20261227q"></script>
+    <script src="js/field-crypto.js?v=20261227q"></script>
+    <script type="module" src="js/firebase-init.js?v=20261227q" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/escape.js?v=20261227q"></script>
+    <script src="js/auth.js?v=20261227q"></script>
+    <script src="js/admin-mfa.js?v=20261227q"></script>
+    <script src="js/admin-utils.js?v=20261227q"></script>
+    <script src="js/admin-password.js?v=20261227q"></script>
+    <script src="js/ai-service.js?v=20261227q"></script>
+    <script src="js/qa-data.js?v=20261227q"></script>
+    <script src="js/support-ticket.js?v=20261227q"></script>
 </head>
 <body class="bg-gray-100 min-h-screen gb-admin-page">
     <nav class="gb-header bg-indigo-800 text-white p-4 flex justify-between items-center">
@@ -98,7 +98,8 @@
                     <!-- AI Toggle for Tenant Admin -->
                     <div id="ai-toggle-container" class="flex items-center bg-gray-50 px-4 py-2 rounded border">
                         <span class="font-bold text-gray-700 mr-3">AI機能:</span>
-                        <button id="btn-ai-toggle" onclick="toggleTenantAI()" disabled class="bg-gray-400 text-white px-3 py-1 rounded text-sm font-bold opacity-50 cursor-not-allowed">停止中</button>
+                        <button id="btn-ai-toggle" onclick="toggleTenantAI()" disabled title="現在利用できません（MiikunAI移行中）" class="bg-gray-400 text-white px-3 py-1 rounded text-sm font-bold opacity-50 cursor-not-allowed">停止中</button>
+                        <span class="text-sm text-gray-500 ml-3">現在利用できません（MiikunAI移行中）</span>
                     </div>
 
                     <!-- GAKU-Talk Toggle -->
@@ -212,7 +213,7 @@
             <div class="bg-white p-6 rounded shadow mb-8">
                 <div class="flex justify-between items-center mb-4">
                     <h3 class="text-lg font-bold">テナント内ユーザー一覧</h3>
-                    <button onclick="loadTenantUsers()" class="text-blue-500 underline text-sm">更新</button>
+                    <button onclick="loadTenantUsers()" title="ユーザー一覧を読み直します" class="text-blue-500 underline text-sm">更新</button>
                 </div>
                 <p class="text-sm text-gray-500 mb-4">「パスワードリセット」を押すと、そのユーザー宛にパスワード再設定メールが送信されます。再設定は本人がメール内のリンクから行います (管理者がパスワードを直接決めることはできません)。</p>
                 <div class="flex flex-wrap items-center gap-2 mb-3">
@@ -421,9 +422,9 @@
             const h2 = document.querySelector('#tenant-info h2');
             if (h2) h2.textContent = heading;
             const schoolList = document.getElementById('school-list');
-            if (schoolList) schoolList.innerHTML = '<tr><td colspan="6" class="px-5 py-5 text-center text-gray-500">' + listText + '</td></tr>';
+            if (schoolList) schoolList.innerHTML = '<tr><td colspan="7" class="px-5 py-5 text-center text-gray-500">' + listText + '</td></tr>';
             const userList = document.getElementById('tenant-users-list');
-            if (userList) userList.innerHTML = '<tr><td colspan="6" class="px-5 py-5 text-center text-gray-500">' + listText + '</td></tr>';
+            if (userList) userList.innerHTML = '<tr><td colspan="8" class="px-5 py-5 text-center text-gray-500">' + listText + '</td></tr>';
             const portalList = document.getElementById('portal-list');
             if (portalList) portalList.innerHTML = '<p class="text-sm text-gray-500 col-span-full">' + listText + '</p>';
         }
@@ -445,8 +446,8 @@
             btn.type = 'button';
             btn.className = 'bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700 text-sm font-bold';
             btn.textContent = 'このテナントを開く';
-            btn.addEventListener('click', () => {
-                if (!select.value) return;
+            btn.addEventListener('click', async () => {
+                if (!select.value) { await showDialog('表示するテナントを選んでください'); select.focus(); return; }
                 window.location.href = 'tenant-admin.html?tenantId=' + encodeURIComponent(select.value);
             });
             wrap.appendChild(select);
@@ -461,6 +462,12 @@
                     select.appendChild(opt);
                 });
                 if (snap.empty) select.innerHTML = '<option value="">テナントがありません</option>';
+                if (snap.size >= 200) {
+                    const note = document.createElement('span');
+                    note.className = 'text-xs text-gray-500';
+                    note.textContent = 'テナントは200件まで表示しています。それより後のテナントは表示されません。';
+                    wrap.appendChild(note);
+                }
             } catch (e) {
                 console.error('Tenant picker load error:', e);
                 select.innerHTML = '<option value="">テナント一覧の読み込みに失敗しました</option>';
@@ -486,7 +493,7 @@
                 }
                 const profile = userDoc.data();
                 if (profile.role !== 'tenant_admin' && profile.role !== 'super_admin') {
-                     await showDialog('権限がありません');
+                     await showDialog('テナント管理画面はテナント管理者・スーパー管理者用です。ログイン画面に戻ります。');
                      window.location.href = 'login.html';
                      return;
                 }
@@ -732,7 +739,12 @@
             const adminEmail = document.getElementById('existing-admin-email').value.trim();
             const adminPass = document.getElementById('existing-admin-password').value;
 
-            if (!schoolId || !adminName || !adminEmail || !adminPass) return await showDialog('全ての項目を入力してください');
+            if (!schoolId) return await showDialog('学校を選んでください（学校が無い場合は、先に「新規学校作成」で作成してください）');
+            if (!adminName) return await showDialog('学校管理者の名前を入力してください');
+            if (!adminEmail) return await showDialog('学校管理者のメールアドレスを入力してください');
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail)) return await showDialog('メールアドレスの形式を確認してください（例: admin@example.com）');
+            if (!adminPass) return await showDialog('パスワードを入力するか、「自動生成」にチェックしてください');
+            if (adminPass.length < 6) return await showDialog('パスワードは6文字以上で入力してください');
 
             try {
                 // 学校文書は作らない。既存校の schoolId で管理者ユーザーを作成する。
@@ -859,7 +871,9 @@
                 await gbAudit('gakutalk_setting_change', 'tenant', currentTenantId, '', `GAKU-Talkを${newState ? 'ON' : 'OFF'}に変更`);
                 updateGakuTalkToggleUI(newState);
             } catch(e) {
-                await showDialog("更新失敗: " + e.message);
+                console.error(e);
+                await showDialog('GAKU-Talk設定を更新できませんでした。通信環境を確認して、もう一度お試しください。', { detail: e });
+                loadTenantInfo();
             }
         }
 
@@ -1276,7 +1290,13 @@
             const adminEmail = document.getElementById('admin-email').value.trim();
             const adminPass = document.getElementById('admin-password').value;
 
-            if (!schoolName || !adminName || !adminEmail || !adminPass) return await showDialog('全ての項目を入力してください');
+            if (!schoolName) return await showDialog('学校名を入力してください');
+            if (!adminName) return await showDialog('学校管理者の名前を入力してください');
+            if (!adminEmail) return await showDialog('学校管理者のメールアドレスを入力してください');
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail)) return await showDialog('メールアドレスの形式を確認してください（例: admin@example.com）');
+            if (!adminPass) return await showDialog('パスワードを入力するか、「自動生成」にチェックしてください');
+            if (adminPass.length < 6) return await showDialog('パスワードは6文字以上で入力してください');
+            if (!currentTenantId) return await showDialog('テナント情報の読み込みが終わっていません。少し待ってから再度お試しください');
 
             // 同名の学校の重複作成を防ぐ (一覧取得済みの名前で照合、追加読み取りなし)
             const dupSchool = schoolListCache.some(x => normalizeNameForDup(x.name) === normalizeNameForDup(schoolName));
@@ -1332,7 +1352,16 @@
             const cached = (typeof schoolListCache !== 'undefined' ? schoolListCache : []).find(s => s.id === id);
             let currentName = (cached && cached.name) || '';
             if (!currentName) {
-                try { const d = await db.collection('schools').doc(id).get(); if (d.exists) currentName = d.data().name || ''; } catch (e) { /* 取得失敗時は空のまま続行 */ }
+                try {
+                    const d = await db.collection('schools').doc(id).get();
+                    if (d.exists) currentName = d.data().name || '';
+                } catch (e) { console.error('School load error:', e); }
+                if (!currentName) {
+                    // 削除済み・権限外の学校を空欄のまま改名させない
+                    await showDialog('学校情報を取得できないため、名前の変更を中止しました。一覧を再読み込みして確認してください。');
+                    loadSchools();
+                    return;
+                }
             }
             const name = await showInputDialog('新しい学校名を入力してください', { title: '学校名の変更', defaultValue: currentName || '', placeholder: '例: ○○小学校' });
             if (name === null) return;
@@ -1411,6 +1440,12 @@
         }
 
         async function toggleDailyRecord(schoolId, newState) {
+            const cachedSchool = (schoolListCache || []).find(s => s.id === schoolId);
+            const schoolName = (cachedSchool && cachedSchool.name) || 'この学校';
+            const msg = newState
+                ? `「${schoolName}」で健康観察（毎日の記録）を有効にしますか？\n生徒が体温・気分などを記録できるようになります。`
+                : `「${schoolName}」で健康観察（毎日の記録）を無効にしますか？\n生徒は新たに記録できなくなります（過去の記録は消えません）。`;
+            if (!await showConfirm(msg, { title: '健康観察設定の確認', okText: newState ? `「${schoolName}」で有効にする` : `「${schoolName}」で無効にする` })) return;
             try {
                 await db.collection('schools').doc(schoolId).update({
                     'features.dailyRecord': newState
@@ -1419,7 +1454,8 @@
                 loadSchools();
             } catch (e) {
                 console.error(e);
-                await showDialog('更新失敗');
+                await showDialog('健康観察設定を更新できませんでした。通信環境を確認して、もう一度お試しください。', { detail: e });
+                loadSchools();
             }
         }
 
@@ -1494,6 +1530,9 @@
             if (isStats) {
                 const sel = document.getElementById('export-school');
                 sel.innerHTML = '';
+                if (!(schoolListCache || []).length) {
+                    sel.innerHTML = '<option value="">学校がありません（先に学校を作成してください）</option>';
+                }
                 (schoolListCache || []).forEach(s => {
                     const opt = document.createElement('option');
                     opt.value = s.id;
@@ -1529,6 +1568,10 @@
                 });
             } catch (e) {
                 console.error('Export class list load error:', e);
+                sel.innerHTML = '<option value="">クラス一覧を読み込めませんでした（学校を選び直してください）</option>';
+            }
+            if (!sel.options.length) {
+                sel.innerHTML = '<option value="">クラスがありません</option>';
             }
         }
 
@@ -1543,11 +1586,18 @@
                 if (type === 'users') note = await exportUsersCsv();
                 else if (type === 'classes') note = await exportClassesCsv();
                 else note = await exportStatsCsv();
+                if (note === null) {
+                    // 入力不足・出力中止のときは「ダウンロードしました」と言わない (監査も残さない)
+                    status.textContent = 'エクスポートしていません。入力内容を確認してください。';
+                    return;
+                }
                 await gbAudit('data_export', 'tenant', currentTenantId, '', `種類: ${type}${note ? ' / ' + note : ''}`);
                 status.textContent = 'ダウンロードしました' + (note ? ` (${note})` : '');
             } catch (e) {
                 console.error('Export error:', e);
-                status.textContent = 'エクスポートに失敗しました。通信環境を確認してください。';
+                status.textContent = (e && e.code === 'permission-denied')
+                    ? 'エクスポートする権限がありません。ログインし直しても直らない場合は、スーパー管理者に連絡してください。'
+                    : 'エクスポートに失敗しました。通信環境を確認して、もう一度お試しください。';
             } finally {
                 btn.disabled = false;
             }
@@ -1582,8 +1632,8 @@
                     data.createdAt ? data.createdAt.toDate().toLocaleString('ja-JP') : ''
                 ]);
             });
-            gbDownloadCsv(`ユーザー一覧_${exportLocalDateStr()}.csv`, rows);
-            return userSnap.size >= LIMIT ? `上限 ${LIMIT} 件まで` : '';
+            if (!gbDownloadCsv(`ユーザー一覧_${exportLocalDateStr()}.csv`, rows)) return null;
+            return `${users.length}件` + (userSnap.size >= LIMIT ? `（上限 ${LIMIT} 件まで。それより後のユーザーは含まれません）` : '');
         }
 
         async function exportClassesCsv() {
@@ -1608,8 +1658,8 @@
                     data.createdAt ? data.createdAt.toDate().toLocaleString('ja-JP') : ''
                 ]);
             });
-            gbDownloadCsv(`クラス一覧_${exportLocalDateStr()}.csv`, rows);
-            return '';
+            if (!gbDownloadCsv(`クラス一覧_${exportLocalDateStr()}.csv`, rows)) return null;
+            return `${classes.length}件`;
         }
 
         async function exportStatsCsv() {
@@ -1617,19 +1667,19 @@
             const classSel = document.getElementById('export-class');
             const classId = classSel.value;
             const className = classSel.selectedOptions && classSel.selectedOptions[0] ? classSel.selectedOptions[0].textContent : '';
-            if (!schoolId || !classId) { await showDialog('学校とクラスを選んでください'); return ''; }
+            if (!schoolId || !classId) { await showDialog('学校とクラスを選んでください'); return null; }
             const startStr = document.getElementById('export-start').value;
             const endStr = document.getElementById('export-end').value;
             const start = exportParseDateStr(startStr);
             const end = exportParseDateStr(endStr);
-            if (!start || !end) { await showDialog('期間の開始日と終了日を選んでください'); return ''; }
-            if (start.getTime() > end.getTime()) { await showDialog('開始日が終了日より後になっています'); return ''; }
+            if (!start || !end) { await showDialog('期間の開始日と終了日を選んでください'); return null; }
+            if (start.getTime() > end.getTime()) { await showDialog('開始日が終了日より後になっています'); return null; }
             const spanDays = Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
-            if (spanDays > EXPORT_STATS_MAX_DAYS) { await showDialog('期間は最大1年度（366日）までにしてください'); return ''; }
+            if (spanDays > EXPORT_STATS_MAX_DAYS) { await showDialog('期間は最大1年度（366日）までにしてください'); return null; }
             const todayStr = exportLocalDateStr();
             const effEndStr = endStr > todayStr ? todayStr : endStr;
             const effEnd = exportParseDateStr(effEndStr);
-            if (effEnd.getTime() < start.getTime()) { await showDialog('期間が未来だけになっています'); return ''; }
+            if (effEnd.getTime() < start.getTime()) { await showDialog('期間が未来だけになっています'); return null; }
 
             let schoolDays = 0;
             for (let d = new Date(start); d.getTime() <= effEnd.getTime(); d.setDate(d.getDate() + 1)) {
@@ -1708,8 +1758,8 @@
                     r.flags
                 ]);
             });
-            gbDownloadCsv(`出欠健康集計_${className}_${startStr}_${effEndStr}.csv`, rows);
-            return `${startStr} 〜 ${effEndStr} (授業日数 ${schoolDays} 日)`;
+            if (!gbDownloadCsv(`出欠健康集計_${className}_${startStr}_${effEndStr}.csv`, rows)) return null;
+            return `${startStr} 〜 ${effEndStr} (授業日数 ${schoolDays} 日・生徒 ${roster.length} 人)`;
         }
 
         // --- Tenant Portal ---
@@ -1744,9 +1794,9 @@
                 div.className = "bg-gray-100 p-4 rounded flex flex-col items-center relative group";
                 const img = d.iconUrl || 'https://via.placeholder.com/64';
                 div.innerHTML = `
-                    <img src="${sanitizeUrl(img)}" class="w-16 h-16 rounded mb-2 object-cover">
-                    <span class="font-bold text-sm text-center truncate w-full">${escapeHtml(d.title || '')}</span>
-                    <button data-gb-action="deletePortalLink" data-gb-arg="${escapeHtml(doc.id)}" class="absolute top-1 right-1 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition">×</button>
+                    <img src="${sanitizeUrl(img)}" alt="" class="w-16 h-16 rounded mb-2 object-cover">
+                    <span class="font-bold text-sm text-center truncate w-full" title="${escapeHtml(d.title || '')}">${escapeHtml(d.title || '')}</span>
+                    <button data-gb-action="deletePortalLink" data-gb-arg="${escapeHtml(doc.id)}" title="このリンクを削除します" aria-label="リンク「${escapeHtml(d.title || '')}」を削除" class="absolute top-1 right-1 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 focus:opacity-100 transition">×</button>
                 `;
                 container.appendChild(div);
             });
@@ -1757,11 +1807,15 @@
         }
 
         async function addTenantPortalLink() {
-            const title = document.getElementById('portal-title').value;
-            const url = document.getElementById('portal-url').value;
-            const iconUrl = document.getElementById('portal-icon').value;
+            const title = document.getElementById('portal-title').value.trim();
+            const url = document.getElementById('portal-url').value.trim();
+            const iconUrl = document.getElementById('portal-icon').value.trim();
 
-            if (!title || !url) return await showDialog('タイトルとURLは必須です');
+            if (!title) return await showDialog('タイトルを入力してください');
+            if (!url) return await showDialog('URLを入力してください（例: https://example.com/）');
+            const validHttpUrl = v => { try { const u = new URL(v); return (u.protocol === 'https:' || u.protocol === 'http:') && !!u.hostname && !u.username && !u.password; } catch (e) { return false; } };
+            if (!validHttpUrl(url)) return await showDialog('URLは https:// または http:// で始まる正しいURLで入力してください');
+            if (iconUrl && !validHttpUrl(iconUrl)) return await showDialog('アイコンURLは https:// または http:// で始まる正しいURLで入力してください（不要な場合は空欄にしてください）');
 
             try {
                 const portalRef = await db.collection('portal_links').add({
@@ -1778,7 +1832,8 @@
                 document.getElementById('portal-icon').value = '';
                 loadTenantPortalLinks();
             } catch(e) {
-                await showDialog("追加失敗: " + e.message);
+                console.error(e);
+                await showDialog('リンクを追加できませんでした。入力内容はそのまま残してあります。通信環境を確認して、もう一度お試しください。', { detail: e });
             }
         }
 
@@ -1815,7 +1870,8 @@
                 frame.src = `student-dashboard.html?preview=true&schoolId=${encodeURIComponent(schoolId)}`;
                 modal.classList.remove('hidden');
             } catch(e) {
-                await showDialog("プレビュー準備エラー: " + e.message);
+                console.error(e);
+                await showDialog('プレビューを開けませんでした。通信環境を確認して、もう一度お試しください。', { detail: e });
             }
         }
 
@@ -1893,6 +1949,10 @@
             if (!file) return;
             document.getElementById('tcsv-filename').textContent = file.name;
 
+            if (!/\.csv$/i.test(file.name || '')) {
+                showTenantCsvMessage('CSVファイルを選んでください。テンプレート（Excel）は「入力」シートを「CSV UTF-8」で保存してから選んでください', false);
+                return;
+            }
             if (file.size > TCSV_MAX_FILE_BYTES) {
                 showTenantCsvMessage(`ファイルが大きすぎます（${(file.size / 1024 / 1024).toFixed(1)}MB）。CSVファイルは5MBまでにしてください`, false);
                 return;
@@ -1913,7 +1973,13 @@
                 return;
             }
             // 説明行 (テンプレート内の '#' / '説明' 始まりの行) は読み飛ばす
-            const rawRows = gbCsvParseText(text).filter(cols => !gbCsvIsNoteRow(cols));
+            let rawRows;
+            try {
+                rawRows = gbCsvParseText(text).filter(cols => !gbCsvIsNoteRow(cols));
+            } catch (e) {
+                showTenantCsvMessage(e.message || 'CSVファイルを読み取れませんでした', false);
+                return;
+            }
             if (rawRows.length === 0) {
                 showTenantCsvMessage('ファイルにデータがありません（説明行だけのファイルです）', false);
                 return;
@@ -2637,6 +2703,6 @@ switchTab('schools');
   if(b)b.addEventListener('click',function(){if(tid){window.location.href='super-admin.html';}else if(window.history.length>1){window.history.back();}});
 })();
 </script>
-<script src="js/key-issue.js?v=20261227f"></script>
-<script src="js/transfer.js?v=20261227m"></script></body>
+<script src="js/key-issue.js?v=20261227q"></script>
+<script src="js/transfer.js?v=20261227q"></script></body>
 </html>

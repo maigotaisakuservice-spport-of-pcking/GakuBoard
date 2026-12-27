@@ -12,6 +12,7 @@ let ttClassId = null;
 let ttWeekOffset = 0;        // 表示中の週 (0 = 今週)
 let ttSelectedDate = null;   // 日表示で選択中の日付 (YYYY-MM-DD)
 let ttOverrideCache = {};    // dateStr -> { periods, note } | null (クラス切替でリセット)
+let ttOverrideLoadFailed = new Set(); // 読み込み失敗日 (「変更なし」と誤認させないため表示で警告する)
 
 const TT_DAY_LABELS = ['日', '月', '火', '水', '木', '金', '土'];
 
@@ -130,7 +131,7 @@ window.__firebaseReady.then(() => {
         ttProfile = doc.data();
         const role = ttProfile.role;
         if (!['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin'].includes(role)) {
-            await showDialog('権限がありません');
+            await showDialog('このアカウントでは時間割を表示できません。ログイン画面に戻ります。');
             window.location.href = 'login.html';
             return;
         }
@@ -140,15 +141,21 @@ window.__firebaseReady.then(() => {
         };
         document.getElementById('tt-back-link').href = backMap[role] || 'index.html';
 
+        let classLoadFailed = false;
         try {
             await ttLoadClasses();
         } catch (e) {
             console.error(e);
-            await showDialog('クラスの読み込みに失敗しました。');
+            classLoadFailed = true;
+            await showDialog('クラスの読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。');
         }
         document.getElementById('loading').classList.add('hidden');
         if (!ttClasses.length) {
-            document.getElementById('empty').classList.remove('hidden');
+            const emptyEl = document.getElementById('empty');
+            if (classLoadFailed) emptyEl.textContent = 'クラスの読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。';
+            else if (role === 'super_admin') emptyEl.textContent = '表示するクラスが指定されていません。管理画面でクラスを選んでから開き直してください。';
+            else if (role === 'school_admin' || role === 'tenant_admin') emptyEl.textContent = '表示できるクラスがありません。学校・テナントにクラスが登録されているか、管理画面で確認してください。';
+            emptyEl.classList.remove('hidden');
             return;
         }
         document.getElementById('main').classList.remove('hidden');
@@ -215,6 +222,7 @@ async function ttSelectClass(classId) {
     ttSaveClassId(classId);
     ttWeekOffset = 0;
     ttOverrideCache = {};
+    ttOverrideLoadFailed = new Set();
     ttCloseEditor();
     await ttLoadWeek();
     await ttLoadDay();
@@ -234,22 +242,40 @@ function ttWeekDates() {
 }
 
 async function ttLoadWeek() {
+    const classId = ttClassId;
     const dates = ttWeekDates();
     const missing = dates.map(x => x.dateStr).filter(s => !(s in ttOverrideCache));
-    if (missing.length && ttClassId) {
+    if (missing.length && classId) {
         try {
-            const snap = await db.collection('classes').doc(ttClassId).collection('scheduleOverrides')
+            const snap = await db.collection('classes').doc(classId).collection('scheduleOverrides')
                 .where(firebase.firestore.FieldPath.documentId(), 'in', missing).get();
+            if (classId !== ttClassId) return; // 取得中にクラスが切り替わっていたら破棄する
             const found = {};
             snap.forEach(d => { found[d.id] = d.data(); });
-            missing.forEach(s => { ttOverrideCache[s] = found[s] || null; });
+            missing.forEach(s => { ttOverrideCache[s] = found[s] || null; ttOverrideLoadFailed.delete(s); });
         } catch (e) {
-            // ルール未公開・通信失敗など。標準の時間割だけで表示する
+            // 失敗を「変更なし」としてキャッシュしない (既存の変更を上書きする事故防止)。
+            // 標準の時間割で表示しつつ、警告と再試行を出す。
             console.warn('scheduleOverrides の読み込みに失敗しました', e);
-            missing.forEach(s => { ttOverrideCache[s] = null; });
+            if (classId !== ttClassId) return;
+            missing.forEach(s => ttOverrideLoadFailed.add(s));
         }
     }
     ttRenderWeek(dates);
+}
+
+// その日だけ変更の読み込み失敗警告 (週表示・日表示で共用)
+function ttOverrideWarningEl() {
+    const p = document.createElement('p');
+    p.className = 'text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3';
+    p.textContent = '「その日だけの変更」を読み込めなかったため、標準の時間割で表示しています。変更が登録されている日も標準の内容に見える場合があります。通信環境を確認して再試行してください。編集・保存する前に必ず読み込み直してください。 ';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'gb-btn gb-btn-sm';
+    btn.textContent = '再試行';
+    btn.addEventListener('click', () => { ttLoadWeek(); ttLoadDay(); });
+    p.appendChild(btn);
+    return p;
 }
 
 function ttMoveWeek(delta) {
@@ -262,7 +288,8 @@ function ttRenderWeek(dates) {
     wrap.innerHTML = '';
     const todayStr = ttLocalDateStr();
     document.getElementById('tt-week-range').textContent =
-        dates.length ? `${dates[0].date.getMonth() + 1}/${dates[0].date.getDate()} 〜 ${dates[dates.length - 1].date.getMonth() + 1}/${dates[dates.length - 1].date.getDate()}` : '';
+        dates.length ? `${dates[0].date.getFullYear()}年${dates[0].date.getMonth() + 1}/${dates[0].date.getDate()} 〜 ${dates[dates.length - 1].date.getFullYear()}年${dates[dates.length - 1].date.getMonth() + 1}/${dates[dates.length - 1].date.getDate()}` : '';
+    if (dates.some(x => ttOverrideLoadFailed.has(x.dateStr))) wrap.appendChild(ttOverrideWarningEl());
     let anyEntries = false;
     dates.forEach(({ dateStr, date }) => {
         const eff = ttEffectiveFor(dateStr);
@@ -330,17 +357,21 @@ async function ttSelectDate(dateStr) {
 
 async function ttLoadDay() {
     const dateStr = ttSelectedDate;
-    if (!dateStr || !ttClassId) return;
+    const classId = ttClassId;
+    if (!dateStr || !classId) return;
     if (!(dateStr in ttOverrideCache)) {
         try {
-            const doc = await db.collection('classes').doc(ttClassId).collection('scheduleOverrides').doc(dateStr).get();
+            const doc = await db.collection('classes').doc(classId).collection('scheduleOverrides').doc(dateStr).get();
+            if (classId !== ttClassId) return; // 取得中にクラスが切り替わっていたら破棄する
             ttOverrideCache[dateStr] = doc.exists ? doc.data() : null;
+            ttOverrideLoadFailed.delete(dateStr);
         } catch (e) {
             console.warn('scheduleOverrides の読み込みに失敗しました', e);
-            ttOverrideCache[dateStr] = null;
+            if (classId !== ttClassId) return;
+            ttOverrideLoadFailed.add(dateStr); // 「変更なし」として確定させない
         }
     }
-    if (dateStr !== ttSelectedDate) return; // 取得中に日付が切り替わっていたら破棄する
+    if (dateStr !== ttSelectedDate || classId !== ttClassId) return;
     ttRenderDay();
 }
 
@@ -351,6 +382,7 @@ function ttRenderDay() {
     const date = ttParseDateStr(dateStr);
     const eff = ttEffectiveFor(dateStr);
 
+    if (ttOverrideLoadFailed.has(dateStr)) wrap.appendChild(ttOverrideWarningEl());
     const head = document.createElement('div');
     head.className = 'flex flex-wrap items-center gap-2 mb-3';
     const title = document.createElement('span');
@@ -485,9 +517,12 @@ async function ttCopyPrevWeek() {
         try {
             const doc = await db.collection('classes').doc(ttClassId).collection('scheduleOverrides').doc(prevStr).get();
             ttOverrideCache[prevStr] = doc.exists ? doc.data() : null;
+            ttOverrideLoadFailed.delete(prevStr);
         } catch (e) {
             console.warn('scheduleOverrides の読み込みに失敗しました', e);
-            ttOverrideCache[prevStr] = null;
+            ttOverrideLoadFailed.add(prevStr);
+            await showDialog('前週の同じ曜日（' + prevStr + '）の読み込みに失敗しました。通信環境を確認して、もう一度お試しください。');
+            return;
         }
     }
     const eff = ttEffectiveFor(prevStr);
@@ -576,6 +611,10 @@ async function ttSaveOverride() {
     const dateStr = ttSelectedDate;
     const periods = ttEditorPeriods();
     const note = document.getElementById('tt-editor-note').value.trim();
+    if (note.length > 200) { await showDialog('メモは200文字以内で入力してください'); return; }
+    if (!periods.some(p => p.subject)) {
+        if (!await showConfirm(dateStr + ' の時間割が空欄のため、この日は「設定なし」になります。保存しますか？', { danger: true, okText: '空欄のまま保存する' })) return;
+    }
     ttSaving = true;
     try {
         await db.collection('classes').doc(ttClassId).collection('scheduleOverrides').doc(dateStr).set({
@@ -585,6 +624,7 @@ async function ttSaveOverride() {
             updatedAt: firebase.firestore.FieldValue.serverTimestamp()
         });
         ttOverrideCache[dateStr] = { periods: periods, note: note };
+        ttOverrideLoadFailed.delete(dateStr);
         await ttAudit('timetable_override_save', dateStr + ' の時間割を変更');
         ttCloseEditor();
         ttRenderDay();
@@ -592,7 +632,7 @@ async function ttSaveOverride() {
         await showDialog('その日だけの変更を保存しました');
     } catch (e) {
         console.error(e);
-        await showDialog('保存に失敗しました: ' + (e && e.message ? e.message : e));
+        await showDialog('保存に失敗しました。入力は残っています。通信環境を確認して、もう一度お試しください。' + (e && e.code ? ' (code: ' + e.code + ')' : (e && e.message && /日まで適用済み/.test(e.message) ? '\n' + e.message : '')));
     } finally {
         ttSaving = false;
     }
@@ -636,6 +676,7 @@ async function ttSaveRangeOverride() {
     }
     const periods = ttEditorPeriods();
     const note = document.getElementById('tt-editor-note').value.trim();
+    if (note.length > 200) { await showDialog('メモは200文字以内で入力してください'); return; }
     const cls = ttCurrentClass();
     const className = ttShortName(cls && cls.name, 'このクラス');
     const weekdayLabel = [1, 2, 3, 4, 5, 6, 0].filter(d => weekdays.has(d))
@@ -689,7 +730,7 @@ async function ttSaveRangeOverride() {
             }
             applied += Math.min(400, targetDates.length - i);
         }
-        targetDates.forEach(dateStr => { ttOverrideCache[dateStr] = { periods: periods, note: note }; });
+        targetDates.forEach(dateStr => { ttOverrideCache[dateStr] = { periods: periods, note: note }; ttOverrideLoadFailed.delete(dateStr); });
         await ttAudit('timetable_override_range_save',
             startStr + '〜' + endStr + '（対象曜日: ' + weekdayLabel + '）の' + targetDates.length
             + '日に時間割を適用（上書き' + existing.size + '件）');
@@ -699,7 +740,7 @@ async function ttSaveRangeOverride() {
         await showDialog(targetDates.length + '日に時間割を適用しました');
     } catch (e) {
         console.error(e);
-        await showDialog('保存に失敗しました: ' + (e && e.message ? e.message : e));
+        await showDialog('保存に失敗しました。入力は残っています。通信環境を確認して、もう一度お試しください。' + (e && e.code ? ' (code: ' + e.code + ')' : (e && e.message && /日まで適用済み/.test(e.message) ? '\n' + e.message : '')));
     } finally {
         ttSaving = false;
     }
@@ -713,6 +754,7 @@ async function ttRevertOverride() {
     try {
         await db.collection('classes').doc(ttClassId).collection('scheduleOverrides').doc(dateStr).delete();
         ttOverrideCache[dateStr] = null;
+        ttOverrideLoadFailed.delete(dateStr);
         await ttAudit('timetable_override_revert', dateStr + ' の時間割変更を取り消して標準に戻した');
         ttCloseEditor();
         ttRenderDay();
@@ -720,6 +762,6 @@ async function ttRevertOverride() {
         await showDialog('標準の時間割に戻しました');
     } catch (e) {
         console.error(e);
-        await showDialog('取り消しに失敗しました: ' + (e && e.message ? e.message : e));
+        await showDialog('取り消しに失敗しました。通信環境を確認して、もう一度お試しください。' + (e && e.code ? ' (code: ' + e.code + ')' : ''));
     }
 }

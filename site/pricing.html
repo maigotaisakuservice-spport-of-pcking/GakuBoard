@@ -1,12 +1,12 @@
-<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; script-src-elem 'self' 'sha256-kzeHPncGl46MsM0EF9JzMoQlJcgGvHhhRJ3GVB56u7s='; script-src-attr 'unsafe-inline'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'none'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="../js/frame-guard.js?v=20261227"></script><meta name="viewport" content="width=device-width,initial-scale=1">
+<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; script-src-elem 'self' 'sha256-3zjZr7oMQ6SUr0/EB26HIzrT4z0BEfyV2P/mCoHRL+I='; script-src-attr 'unsafe-inline'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'none'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="../js/frame-guard.js?v=20261227q"></script><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>料金 | GakuBoard</title><link rel="stylesheet" href="style.css?v=20261227"></head><body>
 <div class="banner">⚠️ メンテナンス期間：2026年12月25日〜終了時期未定<br><small style="color:#fff">期間中は予告なくサービスをご利用いただけない場合があります。</small> <a href="https://stats.uptimerobot.com/tslrXdYFLN" target="_blank" rel="noopener">稼働状況はこちら</a></div>
-<header class="site"><a class="logo" href="index.html">GakuBoard</a><nav>
+<header class="site"><a class="logo" href="../index.html">GakuBoard</a><nav>
 <a href="features.html">機能</a><a href="security.html">セキュリティ</a><a href="pricing.html">料金</a><a href="onboarding.html">導入の流れ</a><a href="qa.html">Q&amp;A</a>
 </nav></header>
 <main><h2>料金の目安</h2><p>学校全体でご利用いただく年額制です。生徒1人あたり年250〜500円程度が目安です。</p>
 <div class="card"><table><tr><th>学校規模（生徒数）</th><th>年額の目安</th></tr>
-<tr><td>500人程度</td><td>20万〜30万円</td></tr><tr><td>1,000人程度</td><td>30万〜50万円</td></tr>
+<tr><td>500人程度</td><td>13万〜25万円</td></tr><tr><td>1,000人程度</td><td>30万〜50万円</td></tr>
 <tr><td>2,400人程度（800人×3学年）</td><td>60万〜120万円</td></tr></table></div>
 <div class="card"><h3>クラウド費用試算計算機（Firestore＋Auth全部入り）</h3>
 <p>学校規模を入れると、GakuBoardの土台であるクラウド（Firebase）の利用料の目安が分かります。<strong>これは販売価格ではありません。</strong>正式な料金は未定で、個別にご相談のうえ決定します。</p>
@@ -37,7 +37,7 @@
 <small>※ 実請求ではなく目安です。単価は us-central1／Standard edition（読み $0.03／10万、書き $0.09／10万、削除 $0.01／10万、保存 $0.00020／GiB時）。Spark無料枠は読み50,000／日・書き20,000／日・削除20,000／日・保存1GiBで、Blazeでも無料枠分は無料です。Authは通常基本無料、Identity Platformは50,000 MAUまで無料（超過分 $0.0055／MAUで試算）、SAML／OIDCは50 MAUまで無料（超過分 $0.015／MAU）。出典: <a href="https://firebase.google.com/docs/firestore/pricing" target="_blank" rel="noopener noreferrer">Firestore料金</a>／<a href="https://firebase.google.com/pricing" target="_blank" rel="noopener noreferrer">Firebase料金</a>／<a href="https://firebase.google.com/docs/auth" target="_blank" rel="noopener noreferrer">Firebase Authentication</a>（いずれも2026-12-27確認）。為替・利用量・保存量で変わります。</small></div>
 <script>
 (function(){
-function num(id){var v=parseFloat(document.getElementById(id).value);return isNaN(v)||v<0?0:v;}
+function num(id){var el=document.getElementById(id);var v=parseFloat(el.value);if(isNaN(v)||v<0)return 0;var mx=parseFloat(el.max);return (!isNaN(mx)&&v>mx)?mx:v;}
 function fmt(n){return Math.round(n).toLocaleString('ja-JP');}
 function calc(){
  var students=num('calc-students'),teachers=num('calc-teachers');

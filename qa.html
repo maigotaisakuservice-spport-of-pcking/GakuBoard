@@ -7,14 +7,14 @@
 -->
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; script-src-elem 'self' 'sha256-EYKtX0Ct3hfI2lEuzr6I6lo0c9W8ZmgfFHu606QC3yA='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-bsokIy133xX8BiBknKFU+SkV21wjee2ZzF7oA9d6KyE='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'none'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227"></script>
+    <meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; script-src-elem 'self' 'sha256-EYKtX0Ct3hfI2lEuzr6I6lo0c9W8ZmgfFHu606QC3yA='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-bsokIy133xX8BiBknKFU+SkV21wjee2ZzF7oA9d6KyE='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'none'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
     <title>Q&A・ヘルプ | GakuBoard</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
     <link rel="stylesheet" href="css/common.css?v=20261221b">
-    <script src="js/display-settings.js?v=20261221b"></script>
-    <script src="js/common-ui.js?v=20261221b"></script>
+    <script src="js/display-settings.js?v=20261227q"></script>
+    <script src="js/common-ui.js?v=20261227q"></script>
     <style>
         html { scroll-behavior: smooth; }
         details.qa-item summary { cursor: pointer; list-style: none; }
@@ -303,12 +303,12 @@
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">どんな道具がありますか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> ペン、AI Magic Pen（魔法の杖のアイコン）、消しゴム、色の選択、現在のページをすべて消すゴミ箱です。AI Magic Pen は現在停止中です（MiikunAI移行中）。ゴミ箱も先生だけが使えます。ボードは全6ページあり、上部の左右の矢印と「1 / 6」の表示でページを切り替えます。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> ペン、消しゴム、色の選択、現在のページをすべて消す「全消去」です。「全消去」は先生だけが使えます。AI Magic Pen は現在停止中（MiikunAI移行中）で、ボタンは表示されません。ボードは全6ページあり、上部の「前へ」「次へ」と「1 / 6」の表示でページを切り替えます。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">書いた内容は保存されますか？「保存」ボタンがありません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 保存ボタンはありません。描画は参加者へリアルタイムに共有され、自分の端末にも自動保存されます。同じ端末で同じボードを開き直すと保存された内容が表示されますが、別の端末では表示されません。残しておきたい内容は、紙飛行機のボタンから画像として保存してください。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 保存ボタンはありません。描画は参加者へリアルタイムに共有され、自分の端末にも自動保存されます。同じ端末で同じボードを開き直すと保存された内容が表示されますが、別の端末では表示されません。先生は「送信」ボタンから全ページの画像を保存できます（送信先が設定されている場合はあわせて送信されます）。生徒の画面に保存ボタンはありません。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
@@ -317,13 +317,13 @@
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
-                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「Connecting...」のままつながりません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 接続の確立に少し時間がかかる場合があります。先生側は「Online (Waiting for students)」、生徒側は「Connected」「閲覧のみ」「書き込み可能」のいずれかになれば接続できています。数十秒待っても「Connecting...」のままの場合は、ページを再読み込みし、通信環境を確認し、別のブラウザでも試してください。</div>
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">「接続中…」のままつながりません。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 接続の確立に少し時間がかかる場合があります。先生側は「接続済み（生徒の参加を待っています）」、生徒側は「接続済み（閲覧のみ）」「接続済み（書き込み可能）」のいずれかになれば接続できています。数十秒待っても「接続中…」のままの場合は、ページを再読み込みし、通信環境を確認し、別のブラウザでも試してください。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
-                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">ボードの内容を外部に送る機能（紙飛行機のボタン）は何ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 紙飛行機のボタンは、内容のあるページを PNG 画像としてこの端末に保存し、クラスに Webhook URL が設定されている場合は、その送信先（Teams / Google Chat 等）へもボード画像を送信します。Webhook URL が未設定の場合は、端末への画像保存だけが行われます。</div>
+                <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">ボードの内容を保存・外部に送る機能（「送信」ボタン）は何ですか？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 先生の画面の「送信」ボタンは、内容のあるページを PNG 画像としてこの端末に保存し、クラスに Webhook URL が設定されている場合は、その送信先（Teams / Google Chat 等）へもボード画像を送信します。Webhook URL が未設定の場合は、端末への画像保存だけが行われます。送信してもボードは閉じません。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
@@ -338,7 +338,7 @@
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">退出するには？</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 左上の「退出」ボタンです。生徒が退出してもボードは続きますが、先生が退出・終了するとボードは閉じられ、生徒側には「先生がボードを閉じました」と表示されます。必要な内容は、先生が閉じる前に画像として保存してください。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 左上の「退出」ボタンです。生徒が退出してもボードは続きますが、先生が退出・終了するとボードは閉じられ、生徒側には「先生がボードを閉じました」と表示されます。必要な内容は、先生が閉じる前に先生の「送信」ボタンで画像として保存してください（生徒の画面に保存ボタンはありません）。</div>
             </details>
         </section>
 
@@ -438,7 +438,7 @@
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">
                 <summary class="px-5 py-4 font-bold text-gray-800 flex items-start gap-2 rounded-lg"><span class="text-blue-600">Q.</span><span class="flex-1">送信に失敗しました。</span><span class="qa-chevron text-gray-400"><i class="fa-solid fa-chevron-down"></i></span></summary>
-                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 通信が切れているか、所属情報の不整合で弾かれている可能性があります。ページを再読み込みしてから送り直してください。失敗時は「送信に失敗しました: （理由）」というダイアログが表示されます。入力した本文は画面から消えるため、長い文章は送信前に確認してください。生徒同士の DM で「学校の設定で、この会話への送信は停止中です」と表示される場合は、学校設定による停止です。過去のメッセージは読めますが、設定が許可に変わるまで送信できません。繰り返す場合はその文面を管理者へ伝えてください。</div>
+                <div class="px-5 pb-5 pt-3 text-gray-700 leading-relaxed border-t border-gray-100"><span class="font-bold text-blue-600">A.</span> 通信が切れているか、所属情報の不整合で弾かれている可能性があります。ページを再読み込みしてから送り直してください。失敗時は「送信に失敗しました: （理由）」というダイアログが表示されます。送信に失敗した本文は入力欄に戻るので、内容を確認して送り直してください。生徒同士の DM で「学校の設定で、この会話への送信は停止中です」と表示される場合は、学校設定による停止です。過去のメッセージは読めますが、設定が許可に変わるまで送信できません。繰り返す場合はその文面を管理者へ伝えてください。</div>
             </details>
 
             <details class="qa-item bg-white rounded-lg shadow-sm mb-3">

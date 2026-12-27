@@ -70,6 +70,24 @@
         }).join('');
         return raw.replace(/(.{4})(?=.)/g, '$1-');
     }
+    // 生の英語エラー (permission-denied 等) をそのまま出さないための変換。
+    // 日本語の自前エラーはそのまま返す。
+    function friendlyError(e, fallback) {
+        var code = (e && e.code) || '';
+        var msg = (e && e.message) || '';
+        if (/[ぁ-んァ-ヶ一-龠]/.test(msg)) return msg;
+        if (code === 'permission-denied' || /insufficient permissions/i.test(msg)) {
+            return 'この操作を行う権限がありません。対象の所属（自校・自テナント）を確認してください。' +
+                '受け入れの場合は、同じメールアドレスの招待が他の学校・組織に既にある可能性もあります。';
+        }
+        if (code === 'not-found' || /no document/i.test(msg)) {
+            return '対象が見つかりませんでした。画面を再読み込みして、もう一度お試しください。';
+        }
+        if (/network|unavailable|deadline|timeout|offline/i.test(code + ' ' + msg)) {
+            return '通信がうまくいきませんでした。通信環境を確認して、少し待ってからもう一度お試しください。';
+        }
+        return fallback || 'うまくいきませんでした。時間をおいて、もう一度お試しください。';
+    }
     function normalizeCode(code) {
         return String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     }
@@ -122,8 +140,13 @@
             .where('tenantId', '==', p.tenantId).get();
         dsnap.forEach(function (d) {
             var r = d.data() || {};
-            var date = r.createdAt && r.createdAt.toDate
-                ? r.createdAt.toDate().toISOString().slice(0, 10) : null;
+            var date = null;
+            if (r.createdAt && r.createdAt.toDate) {
+                // toISOString() は UTC 基準で朝の記録が前日になるため、ローカル日付で作る
+                var rd = r.createdAt.toDate();
+                date = rd.getFullYear() + '-' + String(rd.getMonth() + 1).padStart(2, '0') +
+                    '-' + String(rd.getDate()).padStart(2, '0');
+            }
             if (date && date >= range.from && date <= range.to) {
                 daily.push({
                     date: date, mood: r.mood || null,
@@ -182,6 +205,9 @@
         var box = el('div',
             'background:#fff;border-radius:1rem;max-width:560px;width:100%;' +
             'max-height:90vh;overflow:auto;padding:1.25rem;color:#111827;');
+        box.setAttribute('role', 'dialog');
+        box.setAttribute('aria-modal', 'true');
+        box.setAttribute('aria-label', title);
         box.appendChild(el('h2', 'font-size:1.1rem;font-weight:bold;margin:0 0 .75rem;', title));
         var body = el('div', 'font-size:.9rem;line-height:1.7;');
         box.appendChild(body);
@@ -189,11 +215,20 @@
             'margin-top:1rem;padding:.5rem 1rem;border:1px solid #d1d5db;border-radius:.5rem;background:#fff;',
             '閉じる');
         close.type = 'button';
-        close.addEventListener('click', function () { back.remove(); });
+        close.title = 'この画面を閉じて、管理画面に戻ります';
+        function closeOverlay() {
+            document.removeEventListener('keydown', onKey, true);
+            back.remove();
+        }
+        function onKey(e) {
+            if (e.key === 'Escape' && !close.disabled) { e.preventDefault(); closeOverlay(); }
+        }
+        close.addEventListener('click', closeOverlay);
+        document.addEventListener('keydown', onKey, true);
         box.appendChild(close);
         back.appendChild(box);
         document.body.appendChild(back);
-        return { back: back, body: body };
+        return { back: back, body: body, closeBtn: close };
     }
     function primaryBtn(label) {
         var b = el('button',
@@ -208,6 +243,9 @@
         ui.body.appendChild(el('p', '',
             '転校先の学校でもGakuBoardが使われていれば、移行コードで氏名・読み仮名や' +
             '今年度の出欠データを引き継げます。発行中です…'));
+        // 発行中に閉じるとコードを確認できないまま発行だけ済んでしまうため、完了まで閉じられない
+        ui.closeBtn.disabled = true;
+        ui.closeBtn.textContent = '発行中…';
         try {
             var res = await issueTransferCode(uid);
             ui.body.innerHTML = '';
@@ -226,9 +264,13 @@
                 '生徒本人が次回ログインしたときに、移行元のデータは自動で削除され、' +
                 '移行先で使えるようになります（管理者の削除操作は不要です）。'));
         } catch (e) {
+            console.warn('transfer issue failed:', e);
             ui.body.innerHTML = '';
             ui.body.appendChild(el('p', 'color:#b91c1c;',
-                '発行に失敗しました: ' + (e && e.message ? e.message : e)));
+                '発行に失敗しました。' + friendlyError(e)));
+        } finally {
+            ui.closeBtn.disabled = false;
+            ui.closeBtn.textContent = '閉じる';
         }
     };
 
@@ -237,12 +279,15 @@
     // ---------------------------------------------------------------
     async function fetchPackage(code) {
         var normalized = normalizeCode(code);
-        if (normalized.length !== 16) throw new Error('コードの形式が正しくありません');
+        if (normalized.length !== 16) {
+            throw new Error('コードの形式が正しくありません。XXXX-XXXX-XXXX-XXXX の16文字（ハイフンは省略可）で入力してください');
+        }
         var packageId = await sha256Hex(normalized);
         var doc = await db.collection('transferPackages').doc(packageId).get();
-        if (!doc.exists) throw new Error('コードが見つかりません');
+        if (!doc.exists) throw new Error('コードが見つかりません。入力した文字を確認してください（移行元で発行し直した場合は、新しいコードを使ってください）');
         var pkg = doc.data() || {};
-        if (pkg.status !== 'issued') throw new Error('このコードは既に使用されています');
+        if (pkg.status === 'consumed') throw new Error('このコードは既に受け入れ済みです。生徒本人の次回ログインで移行が完了します');
+        if (pkg.status !== 'issued') throw new Error('このコードは既に使用されています。移行元で再発行してください');
         if (pkg.expiresAt && pkg.expiresAt.toDate() < new Date()) {
             throw new Error('コードの有効期限が切れています。移行元で再発行してください');
         }
@@ -345,6 +390,9 @@
             'width:100%;padding:.6rem;border:1px solid #d1d5db;border-radius:.5rem;' +
             'font-size:1.05rem;letter-spacing:.06em;box-sizing:border-box;');
         input.placeholder = 'XXXX-XXXX-XXXX-XXXX';
+        input.setAttribute('aria-label', '移行コード');
+        input.autocomplete = 'off';
+        input.title = '転校元の学校から受け取った16文字の移行コードを入力します';
         ui.body.appendChild(input);
         var msg = el('p', 'color:#b91c1c;');
         ui.body.appendChild(msg);
@@ -357,7 +405,8 @@
                 var found = await fetchPackage(input.value);
                 await renderImportChoices(ui, found);
             } catch (e) {
-                msg.textContent = e && e.message ? e.message : String(e);
+                console.warn('transfer fetch failed:', e);
+                msg.textContent = friendlyError(e, 'コードを確認できませんでした。入力を確認して、もう一度お試しください。');
                 btn.disabled = false;
             }
         });
@@ -394,6 +443,11 @@
             (sameYear ? '' : ' ※今年度分ではないため引き継げません'),
             false, !sameYear || !payload.daily.length);
         var schools = await destinationSchools(me);
+        if (!schools.length || !schools[0].id) {
+            ui.body.appendChild(el('p', 'color:#b91c1c;',
+                '受け入れ先の学校がありません。先に学校を作成してから、もう一度コードを入力してください。'));
+            return;
+        }
         var schoolSelect = el('select',
             'width:100%;padding:.55rem;border:1px solid #d1d5db;border-radius:.5rem;margin:.4rem 0;');
         schools.forEach(function (s) {
@@ -412,7 +466,16 @@
             var none = el('option', '', 'クラス未定');
             none.value = '';
             classSelect.appendChild(none);
-            var classes = await destinationClasses(schoolSelect.value);
+            var classes;
+            try {
+                classes = await destinationClasses(schoolSelect.value);
+            } catch (e) {
+                console.warn('transfer class load failed:', e);
+                var errOpt = el('option', '', 'クラス一覧を読み込めませんでした（クラス未定で受け入れ、後で変更できます）');
+                errOpt.value = '';
+                classSelect.appendChild(errOpt);
+                return;
+            }
             classes.forEach(function (c) {
                 var o = el('option', '', c.name);
                 o.value = c.id;
@@ -426,6 +489,16 @@
         var btn = primaryBtn('この内容で受け入れる');
         ui.body.appendChild(btn);
         btn.addEventListener('click', async function () {
+            if (typeof window.showConfirm === 'function') {
+                var schoolName = schoolSelect.selectedOptions && schoolSelect.selectedOptions[0]
+                    ? schoolSelect.selectedOptions[0].textContent : '';
+                var ok = await window.showConfirm(
+                    '「' + payload.name + '」さんを' + (schoolName ? '「' + schoolName + '」' : '受け入れ先の学校') +
+                    'へ受け入れますか？\n\n受け入れると移行コードは使用済みになり、生徒本人の次回ログイン時に' +
+                    '移行元のデータが自動で削除されます。取り消しはできません。',
+                    { danger: true, okText: '受け入れる' });
+                if (!ok) return;
+            }
             btn.disabled = true;
             msg.textContent = '';
             try {
@@ -441,7 +514,9 @@
                     '移行元のデータが自動で削除され、選んだデータが自動で取り込まれます。' +
                     '移行元への削除依頼は不要です。'));
             } catch (e) {
-                msg.textContent = '受け入れに失敗しました: ' + (e && e.message ? e.message : e);
+                console.warn('transfer import failed:', e);
+                msg.textContent = '受け入れに失敗しました。' + friendlyError(e) +
+                    '（途中まで登録されている可能性があるため、招待一覧も確認してください）';
                 btn.disabled = false;
             }
         });
@@ -480,8 +555,13 @@
                 (function (row) {
                     var line = el('div',
                         'border:1px solid #e5e7eb;border-radius:.5rem;padding:.6rem;margin:.4rem 0;');
+                    var expired = row.pkg.status !== 'consumed' && row.pkg.expiresAt
+                        && row.pkg.expiresAt.toDate() < new Date();
                     var statusText = row.pkg.status === 'consumed'
                         ? '移行先で受け入れ済み。生徒本人の次回ログイン時に移行元データが自動削除されます（操作不要）。'
+                        : expired
+                        ? '期限切れです（期限: ' + row.pkg.expiresAt.toDate().toLocaleDateString('ja-JP') +
+                            '）。移行先では使えないため、必要な場合はユーザー一覧から発行し直してください。'
                         : '移行先の受け入れ待ち（期限: ' +
                             (row.pkg.expiresAt ? row.pkg.expiresAt.toDate().toLocaleDateString('ja-JP') : '-') + '）';
                     line.appendChild(el('p', '', statusText));
@@ -489,8 +569,9 @@
                 })(rows[i]);
             }
         } catch (e) {
+            console.warn('transfer panel load failed:', e);
             list.appendChild(el('p', 'color:#b91c1c;',
-                '移行状況を読み込めませんでした: ' + (e && e.message ? e.message : e)));
+                '移行状況を読み込めませんでした。' + friendlyError(e)));
         }
     }
 

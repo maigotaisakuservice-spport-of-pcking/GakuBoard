@@ -45,19 +45,24 @@ window.__firebaseReady.then(() => {
         }
         subProfile = doc.data();
         if (subProfile.role !== 'teacher') {
-            await showDialog('提出状況一覧は先生用です');
-            window.location.href = 'teacher-dashboard.html';
+            const backMap = { student: 'student-dashboard.html', school_admin: 'school-admin.html', tenant_admin: 'tenant-admin.html', super_admin: 'super-admin.html' };
+            await showDialog('提出状況一覧は先生用です。あなたの画面に戻ります。');
+            window.location.href = backMap[subProfile.role] || 'login.html';
             return;
         }
+        let classLoadFailed = false;
         try {
             await subLoadClasses();
         } catch (e) {
             console.error(e);
-            await showDialog('クラスの読み込みに失敗しました。');
+            classLoadFailed = true;
+            await showDialog('クラスの読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。');
         }
         document.getElementById('loading').classList.add('hidden');
         if (!subClasses.length) {
-            document.getElementById('empty').classList.remove('hidden');
+            const emptyEl = document.getElementById('empty');
+            if (classLoadFailed) emptyEl.textContent = 'クラスの読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。';
+            emptyEl.classList.remove('hidden');
             return;
         }
         document.getElementById('main').classList.remove('hidden');
@@ -130,12 +135,15 @@ async function subSelectClass(classId) {
     } catch (e) {
         console.error(e);
         select.innerHTML = '<option value="">読み込みに失敗しました</option>';
+        const ph = document.getElementById('sub-placeholder');
+        ph.classList.remove('hidden');
+        ph.textContent = '課題一覧の読み込みに失敗しました。通信環境を確認して、クラスを選び直すか、ページを再読み込みしてください。';
         return;
     }
     select.innerHTML = '';
     const head = document.createElement('option');
     head.value = '';
-    head.textContent = subAssignments.length ? '課題を選んでください' : '課題がありません';
+    head.textContent = subAssignments.length ? '課題を選んでください' : 'このクラスには課題がありません';
     select.appendChild(head);
     subAssignments.forEach(a => {
         const opt = document.createElement('option');
@@ -222,6 +230,7 @@ async function subSelectAssignment(assignId) {
 
     const due = assignment.dueDate ? new Date(assignment.dueDate) : null;
     const dueValid = due && !isNaN(due.getTime());
+    if (assignment.dueDate && !dueValid) console.warn('課題の期限が不正な形式のため「遅れ」判定をしません:', assignment.dueDate);
     const byStudent = new Map();
     subSnap.forEach(doc => {
         const d = doc.data();

@@ -23,7 +23,13 @@ async function checkAndShowProfileSetup(user, db, force = false) {
         const userDocRef = db.collection('users').doc(user.uid);
         const doc = await userDocRef.get();
 
-        if (!doc.exists) return; // Should not happen if logged in properly
+        if (!doc.exists) {
+            // 明示的に開いた場合に無反応にしない (自動表示時は邪魔しない)
+            if (force && typeof showDialog === 'function') {
+                await showDialog('アカウント情報が見つかりませんでした。一度ログアウトしてログインし直してください。直らない場合は学校の管理者に連絡してください。');
+            }
+            return;
+        }
 
         const data = doc.data();
 
@@ -36,6 +42,13 @@ async function checkAndShowProfileSetup(user, db, force = false) {
 
     } catch (e) {
         console.error("Error checking profile:", e);
+        if (force && typeof showDialog === 'function') {
+            // 存在しない文書の get は権限エラーになることがあるため、
+            // 英語の生エラーではなく次の手順を案内する
+            await showDialog(e && (e.code === 'permission-denied' || e.code === 'failed-precondition')
+                ? 'アカウント情報を確認できませんでした。一度ログアウトしてログインし直してください。直らない場合は学校の管理者に連絡してください。'
+                : 'プロフィールを読み込めませんでした。通信環境を確認して、もう一度お試しください。');
+        }
     }
 }
 
@@ -66,17 +79,18 @@ function showProfileModal(userDocRef, userData, db, closeable) {
 
             <div class="space-y-4">
                 <!-- Name Section -->
-                <div class="grid grid-cols-2 gap-4">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                        <label class="block text-gray-700 text-sm font-bold mb-1">名前 (姓・名)</label>
-                        <input type="text" maxlength="100" id="setup-name" value="${nameEditable ? '' : escapeHtml(existingName)}" ${nameEditable ? '' : 'readonly'} class="w-full border p-2 rounded ${nameEditable ? '' : 'bg-gray-100 text-gray-600'}">
+                        <label for="setup-name" class="block text-gray-700 text-sm font-bold mb-1">名前 (姓・名)</label>
+                        <input type="text" maxlength="100" id="setup-name" autocomplete="name" placeholder="例: 山田 太郎" value="${nameEditable ? '' : escapeHtml(existingName)}" ${nameEditable ? '' : 'readonly'} class="w-full border p-2 rounded ${nameEditable ? '' : 'bg-gray-100 text-gray-600'}">
                         <p class="text-xs text-gray-500 mt-1">${nameEditable
                             ? '※ 氏名は初回だけ入力できます。保存後の変更は学校の管理者に連絡してください。'
                             : '※ 氏名の変更は学校の管理者に連絡してください。'}</p>
                     </div>
                     <div>
-                        <label class="block text-gray-700 text-sm font-bold mb-1">名前 (ふりがな)</label>
-                        <input type="text" maxlength="100" id="setup-kana" value="${escapeHtml(userData.kana || '')}" placeholder="やまだ たろう" class="w-full border p-2 rounded">
+                        <label for="setup-kana" class="block text-gray-700 text-sm font-bold mb-1">名前 (ふりがな)</label>
+                        <input type="text" maxlength="100" id="setup-kana" value="${escapeHtml(userData.kana || '')}" placeholder="例: やまだ たろう" aria-describedby="setup-kana-note" class="w-full border p-2 rounded">
+                        <p id="setup-kana-note" class="text-xs text-gray-500 mt-1">ひらがなで入力してください。</p>
                     </div>
                 </div>
 
@@ -101,11 +115,12 @@ function showProfileModal(userDocRef, userData, db, closeable) {
                 </div>
 
                 <!-- Error Msg -->
-                <div id="setup-error" class="text-red-500 text-sm hidden"></div>
+                <div id="setup-error" class="text-red-500 text-sm hidden" role="alert"></div>
 
                 <!-- Footer -->
                 <div class="flex justify-end gap-2 pt-4 border-t mt-4">
-                    ${closeable ? '<button type="button" id="cancel-profile-btn" class="bg-gray-200 text-gray-700 font-bold py-2 px-6 rounded hover:bg-gray-300">閉じる</button>' : ''}
+                    ${closeable ? '<button type="button" id="cancel-profile-btn" class="bg-gray-200 text-gray-700 font-bold py-2 px-6 rounded hover:bg-gray-300">閉じる</button>'
+                        : '<button type="button" id="logout-profile-btn" class="bg-gray-200 text-gray-700 font-bold py-2 px-6 rounded hover:bg-gray-300">ログアウト</button>'}
                     <button id="save-profile-btn" class="bg-blue-600 text-white font-bold py-2 px-6 rounded hover:bg-blue-700">保存する</button>
                 </div>
             </div>
@@ -114,8 +129,26 @@ function showProfileModal(userDocRef, userData, db, closeable) {
 
     document.body.appendChild(modal);
 
+    const logoutBtn = document.getElementById('logout-profile-btn');
+    if (logoutBtn) {
+        // 初回設定で閉じられない場合でも、別アカウントで入り直せる導線を残す
+        logoutBtn.addEventListener('click', () => {
+            if (typeof handleLogout === 'function') handleLogout();
+            else window.location.href = 'login.html';
+        });
+    }
     if (closeable) {
-        const closeModal = () => { document.removeEventListener('keydown', onEsc); modal.remove(); };
+        const initialName = document.getElementById('setup-name').value;
+        const initialKana = document.getElementById('setup-kana').value;
+        const closeModal = async () => {
+            const dirty = document.getElementById('setup-name').value !== initialName
+                || document.getElementById('setup-kana').value !== initialKana;
+            if (dirty && typeof showConfirm === 'function') {
+                const ok = await showConfirm('入力した内容は保存されていません。閉じてもよろしいですか？');
+                if (!ok) return;
+            }
+            document.removeEventListener('keydown', onEsc); modal.remove();
+        };
         const onEsc = (e) => { if (e.key === 'Escape') closeModal(); };
         document.addEventListener('keydown', onEsc);
         modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
@@ -161,7 +194,9 @@ function showProfileModal(userDocRef, userData, db, closeable) {
             if (aff.yearType) {
                 const yearEl = document.createElement('span');
                 yearEl.className = 'text-xs text-gray-500';
-                yearEl.textContent = aff.yearType === 'indefinite' ? '無期限' : '現在の年度';
+                yearEl.textContent = aff.yearType === 'indefinite' ? '無期限'
+                    : aff.yearType === 'club' ? '部活動'
+                    : aff.yearType === 'current' ? '現在の年度' : '';
                 row.appendChild(yearEl);
             }
             const numEl = document.createElement('span');
@@ -177,7 +212,9 @@ function showProfileModal(userDocRef, userData, db, closeable) {
                     ? (clsDoc.data().name || 'クラス名未設定')
                     : 'クラスが見つかりません（学校の管理者に連絡してください）';
             }).catch(() => {
-                classNameEl.textContent = 'クラス名を取得できませんでした';
+                // 存在しないクラス文書の get は権限エラーになるため、
+                // 「取得失敗」とだけ言わず連絡先まで案内する
+                classNameEl.textContent = 'クラス名を確認できませんでした（学校の管理者に連絡してください）';
             });
         });
     }
@@ -186,14 +223,28 @@ function showProfileModal(userDocRef, userData, db, closeable) {
         const kana = document.getElementById('setup-kana').value.trim();
         const name = document.getElementById('setup-name').value.trim();
 
-        if (kana.length > 100 || (nameEditable && name.length > 100)) {
-            document.getElementById('setup-error').textContent = "名前・ふりがなは100文字以内で入力してください";
-            document.getElementById('setup-error').classList.remove('hidden');
+        const showSetupError = (message, inputId) => {
+            const errorEl = document.getElementById('setup-error');
+            errorEl.textContent = message;
+            errorEl.classList.remove('hidden');
+            errorEl.scrollIntoView({ block: 'nearest' });
+            const input = document.getElementById(inputId);
+            if (input) input.focus();
+        };
+        if (nameEditable && name.length > 100) {
+            showSetupError('名前は100文字以内で入力してください。', 'setup-name');
             return;
         }
-        if (!kana || (nameEditable && !name)) {
-            document.getElementById('setup-error').textContent = nameEditable ? "名前とふりがなは必須です" : "ふりがなは必須です";
-            document.getElementById('setup-error').classList.remove('hidden');
+        if (kana.length > 100) {
+            showSetupError('ふりがなは100文字以内で入力してください。', 'setup-kana');
+            return;
+        }
+        if (nameEditable && !name) {
+            showSetupError('名前を入力してください。', 'setup-name');
+            return;
+        }
+        if (!kana) {
+            showSetupError('ふりがなを入力してください。', 'setup-kana');
             return;
         }
 
@@ -219,7 +270,14 @@ function showProfileModal(userDocRef, userData, db, closeable) {
         } catch (e) {
             console.error(e);
             if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '保存する'; }
-            await showDialog("保存に失敗しました: " + e.message);
+            // 英語の生エラー (permission-denied 等) をそのまま出さない
+            if (typeof window.gbShowErrorDialog === 'function') {
+                await window.gbShowErrorDialog('プロフィールの保存', e);
+            } else if (typeof authErrorMessageJa === 'function') {
+                await showDialog('保存に失敗しました。' + authErrorMessageJa(e));
+            } else {
+                await showDialog('保存に失敗しました。通信環境を確認して、もう一度お試しください。');
+            }
         }
     };
 }

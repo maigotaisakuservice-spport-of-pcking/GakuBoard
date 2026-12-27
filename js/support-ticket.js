@@ -166,7 +166,12 @@ box.setAttribute('style', 'background:#fff;color:#1f2937;border-radius:0.75rem;b
 var title = el('div', null, 'サポートへ問い合わせ');
 title.setAttribute('style', 'font-weight:bold;font-size:1.125rem;margin-bottom:0.5rem;');
 box.appendChild(title);
-var intro = el('p', null, '返信はメールでお送りします。送信前に、近いQ&Aがないか自動で確認します。');
+var introText = '返信はメールでお送りします。送信前に、近いQ&Aがないか自動で確認します。';
+// サポート休業期間中は、対応時期を先に伝える (公式サイトのお知らせと同文面)
+if (new Date() < new Date(2027, 2, 1)) {
+introText += ' 現在サポートは休業中（2026年12月25日〜2027年3月1日）のため、期間中のお問い合わせは休業明けに順次対応いたします。緊急停止等の重大な事案への対応は、休業期間中も引き続き行います。';
+}
+var intro = el('p', null, introText);
 intro.setAttribute('style', 'font-size:13px;color:#4b5563;margin-bottom:1rem;');
 box.appendChild(intro);
 
@@ -193,9 +198,9 @@ field('カテゴリ').appendChild(categorySelect);
 var subjectInput = el('input');
 subjectInput.type = 'text';
 subjectInput.maxLength = MAX_SUBJECT_LENGTH;
-subjectInput.placeholder = '例: 招待メールが届きません';
+subjectInput.placeholder = '例: 招待した人が登録できません';
 subjectInput.setAttribute('style', inputStyle);
-field('件名').appendChild(subjectInput);
+field('件名（' + MAX_SUBJECT_LENGTH + '字まで）').appendChild(subjectInput);
 
 var bodyInput = el('textarea');
 bodyInput.rows = 6;
@@ -300,11 +305,12 @@ var subject = subjectInput.value.trim();
 var body = bodyInput.value.trim();
 var email = emailInput.value.trim();
 showError('');
-if (!subject) { showError('件名を入力してください。'); return;}
+if (!subject) { showError('件名を入力してください。'); subjectInput.focus(); return;}
 if (subject.length > MAX_SUBJECT_LENGTH) { showError('件名は' + MAX_SUBJECT_LENGTH + '字以内で入力してください。'); return;}
-if (!body) { showError('本文を入力してください。'); return;}
+if (!body) { showError('本文を入力してください。'); bodyInput.focus(); return;}
 if (body.length > MAX_BODY_LENGTH) { showError('本文は' + MAX_BODY_LENGTH + '字以内で入力してください。'); return;}
-if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showError('連絡先メールアドレスの形式を確認してください。'); return;}
+if (!email) { showError('連絡先メールアドレス（返信先）を入力してください。'); emailInput.focus(); return;}
+if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showError('連絡先メールアドレスの形式を確認してください（例: name@example.com）。'); emailInput.focus(); return;}
 
 submitBtn.disabled = true;
 cancelBtn.disabled = true;
@@ -391,8 +397,7 @@ return { ok: false, message: limitMessage(gasResult.detail || '')};
 }
 if (!gasResult || gasResult.ok!== true) {
 console.error('support ticket GAS notify rejected:', gasResult);
-var reasonCode = (gasResult && gasResult.reason) ? '（理由コード: ' + gasResult.reason + '）' : '';
-return { ok: true, message: '問い合わせを受け付けました（通知に失敗した可能性があります' + reasonCode + '）。返信はメールでお送りします。'};
+return { ok: true, message: '問い合わせを受け付けました（通知に失敗した可能性があります）。返信はメールでお送りします。'};
 }
 return { ok: true, message: '問い合わせを受け付けました。受付完了のメールをお送りしました。返信はメールでお送りします。'};
 }

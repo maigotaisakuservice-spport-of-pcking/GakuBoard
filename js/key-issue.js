@@ -44,10 +44,11 @@
             '生徒・先生の方は、学校の管理者に「GakuCabinet／クイズを開くと暗号化キーのエラーになる」と伝えてください。' +
             '管理者の方は、管理画面の「利用開始手続き（暗号化鍵）」から発行・申請できます。'));
         var links = el('p', 'margin:0;display:flex;gap:0.5rem;flex-wrap:wrap;');
-        [['tenant-admin.html', 'テナント管理画面へ'],
-         ['school-admin.html', '学校管理画面へ'],
-         ['super-admin.html', '運用管理画面へ']].forEach(function (pair) {
+        [['tenant-admin.html', 'テナント管理画面へ（管理者用）'],
+         ['school-admin.html', '学校管理画面へ（管理者用）'],
+         ['super-admin.html', '運用管理画面へ（管理者用）']].forEach(function (pair) {
             var a = el('a', ghostBtnStyle + 'text-decoration:none;', pair[1]);
+            a.title = '管理者の方だけが開けます。生徒・先生の方は学校の管理者に伝えてください';
             a.href = base + pair[0];
             links.appendChild(a);
         });
@@ -129,7 +130,8 @@
         btn.addEventListener('click', function () {
             btn.disabled = true;
             Promise.resolve(onClick()).catch(function (e) {
-                setStatus(panel, '処理に失敗しました: ' + (e && e.message ? e.message : e), true);
+                console.warn('key-issue action failed:', e);
+                setStatus(panel, '処理に失敗しました。通信環境を確認して、画面を再読み込みしてからもう一度お試しください。直らない場合は運用管理者に連絡してください。', true);
             }).then(function () { btn.disabled = false; });
         });
         panel.actions.appendChild(btn);
@@ -156,11 +158,21 @@
             return;
         }
         setStatus(panel,
-            '暗号化鍵が未発行のテナントが ' + missing.length + ' 件あります。' +
-            '未発行のままでは、その組織で GakuCabinet／クイズが起動エラーになります。' +
-            (corrupt.length ? '（破損が疑われる鍵: ' + corrupt.length + ' 件。自動では上書きしません）' : ''),
+            (missing.length
+                ? '暗号化鍵が未発行のテナントが ' + missing.length + ' 件あります。' +
+                  '未発行のままでは、その組織で GakuCabinet／クイズが起動エラーになります。'
+                : '未発行のテナントはありません。') +
+            (corrupt.length
+                ? '破損が疑われる鍵が ' + corrupt.length + ' 件あります。自動では上書きしないため、' +
+                  '対象テナントを確認して個別に対応してください（この画面の一括発行では直りません）。'
+                : ''),
             true);
-        if (!missing.length) return;
+        if (!missing.length) {
+            addButton(panel, '画面を再読み込みして再確認する', ghostBtnStyle, function () {
+                window.location.reload();
+            });
+            return;
+        }
         addButton(panel, '未発行テナントの鍵を一括発行する', btnStyle, async function () {
             panel.actions.innerHTML = '';
             var okCount = 0;
@@ -215,6 +227,9 @@
         if (reason !== 'noKey') {
             setStatus(panel, '鍵サーバーに接続できないため状態を確認できませんでした。' +
                 '時間をおいて再読み込みしてください。', true);
+            addButton(panel, '画面を再読み込みして再確認する', ghostBtnStyle, function () {
+                window.location.reload();
+            });
             return;
         }
         setStatus(panel,
@@ -274,6 +289,7 @@
             var unsub = auth.onAuthStateChanged(async function (user) {
                 if (!user) return;
                 unsub();
+                var panelRef = null;
                 try {
                     var doc = await db.collection('users').doc(user.uid).get();
                     if (!doc.exists) return;
@@ -282,6 +298,7 @@
                         .indexOf(profile.role) === -1) return;
                     if (!window.FieldCrypto) return;
                     var panel = buildPanel();
+                    panelRef = panel;
                     var main = document.querySelector('main');
                     if (main) {
                         if (main.firstChild) main.insertBefore(panel.details, main.firstChild);
@@ -298,11 +315,19 @@
                             document.body.appendChild(panel.details);
                         }
                     }
+                    if (window.AdminMfa && typeof window.AdminMfa.token === 'function'
+                        && !window.AdminMfa.token(user.uid)) {
+                        setStatus(panel, '管理者ログイン確認（MFA）の完了後に、暗号化鍵の状態を確認します…', false);
+                    }
                     await waitForMfaToken(user);
                     if (profile.role === 'super_admin') await superFlow(panel, user);
                     else await tenantFlow(panel, user, profile);
                 } catch (e) {
                     console.warn('key-issue panel failed:', e);
+                    // パネル表示後に失敗したら「確認しています…」のまま止めない
+                    if (panelRef) {
+                        setStatus(panelRef, '暗号化鍵の状態を確認できませんでした。通信環境を確認して、画面を再読み込みしてください。', true);
+                    }
                 }
             });
         }).catch(function () { /* 初期化失敗は firebase-ready 側の表示に任せる */ });

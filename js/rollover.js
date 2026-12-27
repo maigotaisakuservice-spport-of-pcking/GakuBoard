@@ -93,31 +93,45 @@ window.__firebaseReady.then(() => {
             doc = await db.collection('users').doc(user.uid).get();
         } catch (e) {
             console.error(e);
-            await showDialog('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。');
+            await showDialog('アカウント情報の読み込みに失敗しました。通信環境を確認して、ログインし直してください。', { detail: e });
             window.location.href = 'login.html';
             return;
         }
         if (!doc.exists) {
-            await showDialog('プロフィールが見つかりませんでした。ログイン画面に戻ります。');
+            await showDialog('アカウント情報が見つかりませんでした。招待・登録が完了しているか確認して、ログインし直してください。');
             window.location.href = 'login.html';
             return;
         }
         roProfile = doc.data();
         const role = roProfile.role;
         if (!['school_admin', 'tenant_admin', 'super_admin'].includes(role) || !roProfile.schoolId) {
-            await showDialog('年度更新は学校管理者用です');
+            await showDialog(!['school_admin', 'tenant_admin', 'super_admin'].includes(role)
+                ? '年度更新は管理者用です。ログイン画面に戻ります。'
+                : 'このアカウントには所属学校が設定されていないため、年度更新を開けません。学校管理者のアカウントでログインしてください。');
             window.location.href = 'login.html';
             return;
         }
         document.getElementById('ro-fiscal-year').value = rolloverDefaultFiscalYear();
+        // 対象年度を変えたらプレビューは古くなるため破棄する
+        document.getElementById('ro-fiscal-year').addEventListener('input', rolloverInvalidatePlan);
+        let loadFailed = false;
         try {
             await rolloverLoad();
         } catch (e) {
             console.error(e);
-            await showDialog('クラスと生徒の読み込みに失敗しました。');
+            loadFailed = true;
+            await showDialog((e && e.code === 'permission-denied')
+                ? 'この学校のクラス・生徒を見る権限がありません。所属学校を確認してください。'
+                : 'クラスと生徒の読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。',
+                { detail: e });
         }
         document.getElementById('loading').classList.add('hidden');
         if (!roClasses.length) {
+            if (loadFailed) {
+                // 読み込み失敗を「対象クラスがありません」と誤表示しない
+                document.getElementById('empty').textContent =
+                    'クラスと生徒を読み込めなかったため、年度更新を表示できません。通信環境と所属学校を確認して、ページを再読み込みしてください。';
+            }
             rolloverApplyWindowState();
             document.getElementById('empty').classList.remove('hidden');
             return;
@@ -130,7 +144,11 @@ window.__firebaseReady.then(() => {
 
 async function rolloverLoad() {
     const schoolDoc = await db.collection('schools').doc(roProfile.schoolId).get();
-    roSchoolName = schoolDoc.exists ? (schoolDoc.data().name || '') : '';
+    if (!schoolDoc.exists) {
+        // 存在しない学校はルールで権限エラーになる場合もあるが、ここまで来たら不存在として伝える
+        throw new Error('所属学校の情報が見つかりませんでした。テナント管理者に連絡してください。');
+    }
+    roSchoolName = schoolDoc.data().name || '';
     document.getElementById('ro-school-name').textContent = roSchoolName;
 
     const classSnap = await db.collection('classes').where('schoolId', '==', roProfile.schoolId).get();
@@ -295,6 +313,7 @@ function rolloverInvalidatePlan() {
 // 画面の設定から実行計画を作る。不正な設定があればメッセージを返す。
 function rolloverBuildPlan() {
     const plan = [];
+    const newNames = new Set();
     const rows = document.querySelectorAll('#ro-class-list > div[data-class-id]');
     for (const row of rows) {
         const classId = row.dataset.classId;
@@ -309,6 +328,10 @@ function rolloverBuildPlan() {
         if (type === 'new') {
             const newName = row.querySelector('.ro-new-name').value.trim();
             if (!newName) return { error: `「${cls.name}」の新しいクラス名を入力してください` };
+            if (newNames.has(newName)) {
+                return { error: `新しいクラス名「${newName}」が複数のクラスで指定されています。同名のクラスが複数できて見分けられなくなるため、名前を変えてください` };
+            }
+            newNames.add(newName);
             plan.push({ fromId: classId, fromName: cls.name, action: 'new', newName: newName, destId: null, students: students, dataMode: dataMode, schedule: cls.schedule });
         } else if (type === 'existing') {
             const destId = row.querySelector('.ro-existing').value;
@@ -414,14 +437,17 @@ async function rolloverPreview() {
     const built = rolloverBuildPlan();
     if (built.error) { await showDialog(built.error); return; }
     if (!built.plan.length) { await showDialog('進級先が指定されているクラスがありません。「変更しない」以外の指定をしてください。'); return; }
+    const previewBtn = document.getElementById('ro-preview-btn');
+    if (previewBtn) { previewBtn.disabled = true; previewBtn.textContent = '件数を確認しています...'; }
     roPlan = built.plan;
     // 初期化/引き継ぎ対象の件数を数えてプレビューに出す (誤削除防止)
     for (const item of roPlan) {
         if (item.dataMode !== 'keep') {
-            try { item.dataCounts = await rolloverCountClassData(item.fromId); }
-            catch (e) { console.error(e); item.dataCounts = '件数確認に失敗'; }
+            try { item.dataCounts = await rolloverCountClassData(item.fromId); item.dataCountFailed = false; }
+            catch (e) { console.error(e); item.dataCounts = '件数確認に失敗'; item.dataCountFailed = true; }
         }
     }
+    if (previewBtn) { previewBtn.disabled = false; previewBtn.textContent = 'プレビューを表示'; }
     const wrap = document.getElementById('ro-preview');
     wrap.innerHTML = '';
     let total = 0;
@@ -435,6 +461,31 @@ async function rolloverPreview() {
     sum.className = 'font-bold pt-2';
     sum.textContent = `対象の生徒は合計 ${total} 人です。`;
     wrap.appendChild(sum);
+    const fiscalYear = parseInt(document.getElementById('ro-fiscal-year').value, 10);
+    const yearLine = document.createElement('p');
+    yearLine.className = 'text-gray-500';
+    yearLine.textContent = `対象年度: ${isNaN(fiscalYear) ? '（未入力）' : fiscalYear + '年度'}（卒業年度の記録に使います）`;
+    wrap.appendChild(yearLine);
+    // 同名の既存クラス・進級先自体も移動対象、といった見落としやすい組み合わせを注意表示する
+    const plannedFromIds = new Set(roPlan.map(i => i.fromId));
+    roPlan.forEach(item => {
+        const warns = [];
+        if (item.action === 'new' && roClasses.some(c => c.name === item.newName)) {
+            warns.push(`新しいクラス名「${item.newName}」は既存のクラスと同名です（別のクラスとして新規作成されます）`);
+        }
+        if (item.action === 'existing' && plannedFromIds.has(item.destId)) {
+            warns.push(`進級先「${item.destName}」自体も今回の移動・卒業の対象です。移る生徒は進級先の元の生徒とは別に扱われます`);
+        }
+        if (item.dataCountFailed) {
+            warns.push(`「${item.fromName}」の内部データ件数を確認できませんでした。件数を確認できるまで実行できません`);
+        }
+        warns.forEach(w => {
+            const wp = document.createElement('p');
+            wp.className = 'text-amber-700 font-bold';
+            wp.textContent = '注意: ' + w;
+            wrap.appendChild(wp);
+        });
+    });
     const skipped = roClasses.length - roPlan.length;
     if (skipped > 0) {
         const note = document.createElement('p');
@@ -451,10 +502,19 @@ async function rolloverExecute() {
     if (!state.open) { rolloverApplyWindowState(); await showDialog(state.message); return; }
     if (!roPlan) { await showDialog('先にプレビューを表示してください'); return; }
     const fiscalYear = parseInt(document.getElementById('ro-fiscal-year').value, 10);
-    if (isNaN(fiscalYear) || fiscalYear < 2000 || fiscalYear > 2100) { await showDialog('対象年度を正しく入力してください'); return; }
+    const defaultYear = rolloverDefaultFiscalYear();
+    if (isNaN(fiscalYear) || fiscalYear < defaultYear - 1 || fiscalYear > defaultYear + 1) {
+        await showDialog(`対象年度を確認してください（通常は ${defaultYear} 年度です）。卒業年度の記録に使われるため、大きくずれた年度では実行できません。`);
+        return;
+    }
+    if (roPlan.some(item => item.dataCountFailed)) {
+        await showDialog('内部データの件数を確認できていないクラスがあります。誤削除を防ぐため、通信環境を確認してプレビューを表示し直してから実行してください。');
+        return;
+    }
     const total = roPlan.reduce((n, item) => n + item.students.length, 0);
     const lines = roPlan.map(rolloverPlanLine).join('\n');
-    if (!await showConfirm(`年度更新を実行します。\n\n${lines}\n\n対象の生徒: 合計 ${total} 人\n対象年度: ${fiscalYear}年度\n\n進級した生徒には、次回ログイン時に所属（クラス・部活）の確認画面が表示されます。\n卒業した生徒のアカウントとデータは、年度更新期間中から自動で完全削除されます。\n内部データを「初期化する」としたクラスは、時間割・お知らせ・課題・教材・アンケート・リンク・小テストが削除され、元に戻せません（出欠・提出物の記録は残ります）。\n\nこの操作は取り消しが難しいです。実行しますか？`)) return;
+    if (!await showConfirm(`年度更新を実行します。\n\n${lines}\n\n対象の生徒: 合計 ${total} 人\n対象年度: ${fiscalYear}年度\n\n進級した生徒には、次回ログイン時に所属（クラス・部活）の確認画面が表示されます。\n卒業した生徒のアカウントとデータは、年度更新期間中から自動で完全削除されます。\n内部データを「初期化する」としたクラスは、時間割・お知らせ・課題・教材・アンケート・リンク・小テストが削除され、元に戻せません（出欠・提出物の記録は残ります）。\n\nこの操作は取り消しが難しいです。実行しますか？`,
+        { title: '年度更新の最終確認', danger: true, okText: '年度更新を実行する' })) return;
 
     const execBtn = document.getElementById('ro-execute-btn');
     const progress = document.getElementById('ro-progress');
@@ -521,7 +581,7 @@ async function rolloverExecute() {
             { schoolId: roProfile.schoolId, tenantId: roProfile.tenantId });
 
         if (failed) {
-            await showDialog(`年度更新が完了しましたが、${failed} 人分の更新に失敗しました。\n更新できた生徒: ${updated} 人\n\n失敗した生徒は元のクラスのままです。通信環境を確認して、もう一度実行してください。`);
+            await showDialog(`年度更新が完了しましたが、${failed} 人分の更新に失敗しました。\n更新できた生徒: ${updated} 人\n\n失敗した生徒は元のクラスのままです。画面は最新の状態に読み直されます。新しいクラスが既に作成されている場合があるため、クラス一覧を確認したうえで、失敗した生徒だけを学校管理画面のクラス変更で直してください（同じ内容で再実行すると同名クラスが増える場合があります）。内部データの初期化・引き継ぎは実行済みの場合があります。`);
         } else {
             await showDialog(`年度更新が完了しました。\n更新した生徒: ${updated} 人`);
         }
@@ -533,7 +593,7 @@ async function rolloverExecute() {
         rolloverRenderClassList();
     } catch (e) {
         console.error(e);
-        await showDialog('年度更新に失敗しました: ' + (e && e.message ? e.message : e));
+        await showDialog('年度更新の途中で失敗しました。新しいクラスが既に作成されている場合があるため、ページを再読み込みしてクラス一覧と生徒の所属を確認してから、残りを個別に直してください。同じ内容で再実行すると同名クラスが増える場合があります。', { detail: e });
     } finally {
         execBtn.disabled = false;
         progress.textContent = '';

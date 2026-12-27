@@ -43,7 +43,15 @@ function showLoadError(container, msg, retryFn, colSpan) {
         btn.className = 'gb-btn gb-btn-sm';
         btn.style.marginLeft = '0.5rem';
         btn.textContent = '再試行';
-        btn.addEventListener('click', () => retryFn());
+        btn.title = 'もう一度読み込みます';
+        btn.addEventListener('click', async () => {
+            if (btn.disabled) return;
+            btn.disabled = true;
+            btn.textContent = '読み込み中...';
+            try { await retryFn(); }
+            catch (e) { console.warn('再試行に失敗しました:', e); }
+            finally { btn.disabled = false; btn.textContent = '再試行'; }
+        });
         host.appendChild(btn);
     }
 }
@@ -148,7 +156,18 @@ async function createAccountDirectly(primaryDb, email, password, displayName, ro
             userDoc.classIds = ids;
         }
 
-        await primaryDb.collection('users').doc(uid).set(userDoc);
+        try {
+            await primaryDb.collection('users').doc(uid).set(userDoc);
+        } catch (profileError) {
+            // Auth アカウントだけ作られた状態。同じメールで作り直すと
+            // email-already-in-use になるため、その旨を伝える
+            const err = new Error('ログイン用アカウントは作成できましたが、プロフィールの保存に失敗しました。' +
+                '同じメールアドレスでは作り直せない場合があります。一覧に表示されない場合は、' +
+                '本人がログイン画面から登録するか、サポートへ連絡してください。');
+            err.code = profileError && profileError.code;
+            err.cause = profileError;
+            throw err;
+        }
 
         return { uid, email, password, displayName };
 
@@ -156,8 +175,8 @@ async function createAccountDirectly(primaryDb, email, password, displayName, ro
         console.error("Error creating user directly:", error);
         throw error;
     } finally {
-        // 5. Cleanup Secondary App
-        await secondaryApp.delete();
+        // 5. Cleanup Secondary App (削除失敗で本来の結果を上書きしない)
+        try { await secondaryApp.delete(); } catch (e) { /* 補助処理 */ }
     }
 }
 
@@ -328,7 +347,9 @@ async function __gbAuditEnsureCounter(uid) {
             });
         } catch (e) {
             // 同時作成の競合なら既に存在する。トランザクション側で
-            // 読めなければそちらで失敗として伝える。
+            // 読めなければそちらで失敗として伝える。初期化できたとは
+            // 記録しない (次回も初期化を試みる)。
+            return;
         }
     }
     __gbAuditCounterEnsuredUid = uid;
@@ -443,7 +464,7 @@ function gbDownloadCsv(filename, rows) {
         const msg = '暗号化データを読み取れない項目があるため、CSV出力を中止しました。再ログインしてからお試しください。';
         if (typeof window.showDialog === 'function') window.showDialog(msg);
         else alert(msg);
-        return;
+        return false;
     }
     const csv = '\uFEFF' + rows.map(r => r.map(gbCsvCell).join(',')).join('\r\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
@@ -455,6 +476,7 @@ function gbDownloadCsv(filename, rows) {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
 }
 window.gbDownloadCsv = gbDownloadCsv;
 
@@ -490,6 +512,10 @@ function gbCsvParseText(text) {
         else if (ch === '\n') { row.push(field); rows.push(row); row = []; field = ''; }
         else if (ch === '\r') { /* \n で処理する */ }
         else field += ch;
+    }
+    if (inQuotes) {
+        // 引用符が閉じていないと以降の行が全部1セルに吸い込まれるため、明示的に失敗させる
+        throw new Error('CSVの引用符（"）が閉じていません。Excelで「CSV UTF-8」で保存し直してください。');
     }
     if (field !== '' || row.length > 0) { row.push(field); rows.push(row); }
     return rows.filter(r => r.some(c => c.trim() !== ''));
@@ -623,8 +649,9 @@ async function gbCsvDeleteAllUserData(db, uid, scope) {
         return n;
     });
 
-    // 保護者連絡: 送信者 (fromUid) / 受信者 (toUid) / 対象生徒 (studentId) のいずれかで関係するもの。
-    await step('保護者連絡', async () => {
+    // 旧・保護者連絡 (保護者アカウントは廃止済み。廃止前の残データ): 送信者 (fromUid) /
+    // 受信者 (toUid) / 対象生徒 (studentId) のいずれかで関係するもの。
+    await step('旧・保護者連絡（廃止前のデータ）', async () => {
         const refs = new Map();
         for (const f of ['fromUid', 'toUid', 'studentId']) {
             let q = db.collection('parentMessages').where(f, '==', uid);

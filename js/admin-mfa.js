@@ -72,7 +72,7 @@
     }
 
     var REASON_MESSAGES = {
-        mismatch: 'コードが違います。',
+        mismatch: 'コードが違います。最新のメールに書かれた6桁の数字を入力してください。',
         expired: 'コードの有効期限が切れました。再送してください。',
         locked: '試行回数の上限に達しました。コードを再送してください。',
         no_code: 'コードが発行されていません。再送してください。',
@@ -80,9 +80,9 @@
         daily_limit: '本日の送信上限に達しました。明日以降にお試しください。',
         busy: '混み合っています。少し待ってからお試しください。',
         unavailable: '確認コードを送信できませんでした。時間をおいてお試しください。',
-        email_unverified: 'メールアドレスが未確認のため、確認コードを送信できません。' +
+        email_unverified: 'あなたのメールアドレスが未確認のため、確認コードを送信できません。' +
             'メール確認を完了してから、再度ログインしてください。',
-        auth: '認証に失敗しました。再ログインしてください。'
+        auth: 'ログイン状態を確認できませんでした。再ログインしてください。'
     };
 
     // コード送信 (モーダル表示直後の自動送信を含む) の失敗文言。
@@ -145,7 +145,7 @@
             input.type = 'text';
             input.inputMode = 'numeric';
             input.autocomplete = 'one-time-code';
-            input.maxLength = 6;
+            input.maxLength = 12; // 全角・空白入りで貼っても受け付ける (送信時に正規化)
             input.placeholder = '6桁コード';
             input.setAttribute('aria-label', 'メールで届いた6桁の確認コード');
             input.setAttribute('style',
@@ -171,6 +171,7 @@
             var logoutBtn = document.createElement('button');
             logoutBtn.type = 'button';
             logoutBtn.textContent = 'ログアウト';
+            logoutBtn.setAttribute('aria-label', '確認をやめてログアウトする');
             logoutBtn.setAttribute('style',
                 'background:none;border:0;color:#4b5563;font-size:14px;cursor:pointer;padding:0;');
             row.appendChild(resendBtn);
@@ -187,6 +188,7 @@
             input.focus();
 
             var busy = false;
+            var finished = false;
             function setBusy(v) {
                 busy = v;
                 verifyBtn.disabled = v;
@@ -234,6 +236,8 @@
                     .then(function () { setBusy(false); });
             }
             function finish(ok) {
+                if (finished) return;
+                finished = true;
                 document.removeEventListener('keydown', onOverlayKeydown, true);
                 if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
                 if (previouslyFocused && previouslyFocused !== document.body &&
@@ -265,10 +269,16 @@
             document.addEventListener('keydown', onOverlayKeydown, true);
             verifyBtn.addEventListener('click', function () {
                 if (busy) return;
-                var code = input.value.trim();
+                // 全角数字・空白・ハイフン入りでも受け付ける
+                var code = input.value
+                    .replace(/[０-９]/g, function (c) {
+                        return String.fromCharCode(c.charCodeAt(0) - 0xFEE0);
+                    })
+                    .replace(/[\s-]/g, '');
                 if (!/^\d{6}$/.test(code)) {
                     msg.style.color = '#b91c1c';
-                    msg.textContent = '6桁の数字を入力してください。';
+                    msg.textContent = 'メールに書かれた6桁の数字を入力してください。';
+                    input.focus();
                     return;
                 }
                 setBusy(true);
@@ -276,7 +286,7 @@
                 callGas(user, { action: 'mfaVerify', code: code })
                     .then(function (data) {
                         if (data && data.ok && data.mfaToken) {
-                            saveSession(user.uid, data.mfaToken, data.expiresAt);
+                            if (!finished) saveSession(user.uid, data.mfaToken, data.expiresAt);
                             finish(true);
                             return;
                         }
@@ -387,6 +397,13 @@
                 unsub();
                 db.collection('users').doc(user.uid).get().then(function (doc) {
                     var profile = doc.exists ? doc.data() : null;
+                    if (!profile) {
+                        // プロフィールが無いまま管理画面に置き去りにしない
+                        // (auth.js 共通ブロック側でも同じ判定で戻される)
+                        if (typeof handleLogout === 'function') handleLogout();
+                        else window.location.replace('login.html');
+                        return false;
+                    }
                     return ensure(user, profile);
                 }).then(function (ok) {
                     if (!ok && typeof handleLogout === 'function') handleLogout();

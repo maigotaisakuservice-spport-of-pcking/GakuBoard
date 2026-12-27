@@ -65,6 +65,7 @@ function calOnToggle(detailsEl) {
         calSetFormEnabled(false);
         return;
     }
+    calSetFormEnabled(true); // 前回開いた時に無効化されていた場合に備えて戻す
     if (!calSchoolId()) {
         calSetStatus('学校情報の読み込みが終わっていません。少し待ってから開き直してください。');
         return;
@@ -84,7 +85,7 @@ async function calLoadList() {
     if (!schoolId || calBusy) return;
     calInitYearInput();
     const year = parseInt(document.getElementById('cal-year').value, 10);
-    if (!year || year < 2000 || year > 2100) { await showDialog('年度を入力してください（例: 2026）'); return; }
+    if (!year || year < 2000 || year > 2100) { await showDialog('年度を2000〜2100の範囲で入力してください（例: 2026）'); return; }
     const startStr = year + '-04-01';
     const endStr = (year + 1) + '-03-31';
     const list = document.getElementById('cal-list');
@@ -185,6 +186,7 @@ async function calSave() {
         { title: '出欠カレンダーの登録', okText: dateStr + ' を「' + label + '」で登録する' })) return;
     calBusy = true;
     calSetFormEnabled(false);
+    let calSaveOk = false;
     try {
         await db.collection('schools').doc(schoolId).collection('calendarDays').doc(dateStr).set({
             date: dateStr,
@@ -202,14 +204,15 @@ async function calSave() {
         const yearEl = document.getElementById('cal-year');
         if (yearEl) yearEl.value = calSchoolYearOf(dateStr);
         calLoadedSchoolId = null;
+        calSaveOk = true;
     } catch (e) {
         console.error('calendarDays save error:', e);
-        await showDialog('登録に失敗しました: ' + (e && e.message ? e.message : e));
+        await showDialog('登録に失敗しました。入力は残っています。通信環境を確認して、もう一度登録してください。' + (e && e.code ? ' (code: ' + e.code + ')' : ''));
     } finally {
         calBusy = false;
         calSetFormEnabled(true);
     }
-    if (calLoadedSchoolId === null) await calLoadList();
+    if (calSaveOk && calLoadedSchoolId === null) await calLoadList();
 }
 
 async function calDelete(dateStr, title) {
@@ -221,17 +224,19 @@ async function calDelete(dateStr, title) {
         + '削除すると、その日は平日かどうかで数える通常の扱いに戻ります。元に戻せません。',
         { danger: true, title: '出欠カレンダーの削除', okText: dateStr + ' の登録を削除する' })) return;
     calBusy = true;
+    let calDeleteOk = false;
     try {
         await db.collection('schools').doc(schoolId).collection('calendarDays').doc(dateStr).delete();
         await gbAudit('attendance_calendar_change', 'school', schoolId, calSchoolName(),
             dateStr + ' の登録を削除' + (title ? '（' + title + '）' : ''),
             { schoolId: schoolId, tenantId: calTenantId() });
         calLoadedSchoolId = null;
+        calDeleteOk = true;
     } catch (e) {
         console.error('calendarDays delete error:', e);
-        await showDialog('削除に失敗しました: ' + (e && e.message ? e.message : e));
+        await showDialog('削除に失敗しました。通信環境を確認して、もう一度お試しください。' + (e && e.code ? ' (code: ' + e.code + ')' : ''));
     } finally {
         calBusy = false;
     }
-    if (calLoadedSchoolId === null) await calLoadList();
+    if (calDeleteOk && calLoadedSchoolId === null) await calLoadList();
 }

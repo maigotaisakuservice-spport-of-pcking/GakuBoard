@@ -3,10 +3,12 @@
 // ============================================================
 // バッチA2（2026-12-03）での変更点
 // 1. 招待フロー（Firestore ルール v3 前提。whitelist 文書ID = メールアドレス）:
-//    - メール+パスワードの新規登録（handleRegister）を追加。アカウントを先に作成し、
-//      認証後に whitelist/{email} を get して招待を確認する。招待が無ければ
-//      作成直後のアカウント自体を削除する（未認証 get への依存を無くすため。
-//      削除に失敗した孤立アカウントは定期パトロールが掃除する）。
+//    - メール+パスワードの新規登録（handleRegister）を追加。アカウント作成後、
+//      確認メールを送ってサインアウトする。招待 (whitelist/{email}) の確認は
+//      ルール上メール確認済みでないと get 自体が権限エラーになるため、
+//      確認後のログイン時 (redirectBasedOnRole) に行う。招待が無ければ
+//      その時点で案内してサインアウトする（プロフィール無しアカウントは
+//      定期パトロールが掃除する）。
 //    - 招待があればプロフィール（users/{uid}）を招待と完全一致する内容で作成し、
 //      招待文書を削除（消費）してからロール別ダッシュボードへ遷移する。
 //    - Google / Microsoft ログインでプロフィールが無い場合は招待を確認し、
@@ -57,25 +59,31 @@
 var AUTH_ERROR_MESSAGES_JA = {
     'auth/invalid-email': 'メールアドレスの形式が正しくありません。',
     'auth/user-disabled': 'このアカウントは緊急停止中です。学校の管理者にお問い合わせください。',
-    'auth/user-not-found': 'このメールアドレスのアカウントは見つかりませんでした。',
+    'auth/user-not-found': 'このメールアドレスのアカウントは見つかりませんでした。入力を確認してください。初めての方は、招待を受けたメールアドレスで新規登録してください。',
     'auth/wrong-password': 'パスワードが間違っています。',
     'auth/invalid-credential': 'メールアドレスまたはパスワードが間違っています。',
     'auth/invalid-login-credentials': 'メールアドレスまたはパスワードが間違っています。',
     'auth/email-already-in-use': 'このメールアドレスは既に登録されています。ログイン画面からログインしてください。',
     'auth/weak-password': 'パスワードが弱すぎます。6文字以上で設定してください。',
-    'auth/operation-not-allowed': 'このログイン方法は現在有効になっていません。管理者にお問い合わせください。',
+    'auth/operation-not-allowed': 'このログイン方法は現在有効になっていません。学校から案内された方法でログインするか、学校の管理者にお問い合わせください。',
     'auth/too-many-requests': '試行回数が多すぎます。しばらく時間をおいてから再度お試しください。',
     'auth/network-request-failed': 'ネットワークに接続できませんでした。通信環境を確認して再度お試しください。',
     'auth/popup-closed-by-user': 'ログイン画面が閉じられました。もう一度お試しください。',
     'auth/cancelled-popup-request': 'ログイン処理がキャンセルされました。もう一度お試しください。',
     'auth/popup-blocked': 'ポップアップがブロックされました。ブラウザのポップアップ許可設定を確認してください。',
-    'auth/account-exists-with-different-credential': 'このメールアドレスは別のログイン方法で登録されています。',
-    'auth/credential-already-in-use': 'この認証情報は既に別のアカウントで使われています。',
+    'auth/account-exists-with-different-credential': 'このメールアドレスは別のログイン方法で登録されています。学校から案内された方法（Google／Microsoft／メール）でログインしてください。',
+    'auth/credential-already-in-use': 'この認証情報は既に別のアカウントで使われています。招待を受けたメールアドレスのアカウントでログインしてください。直らない場合は学校の管理者に連絡してください。',
     'auth/requires-recent-login': '安全のため、再ログインが必要です。一度ログアウトしてから再度お試しください。',
-    'auth/expired-action-code': 'リンクの有効期限が切れています。再度お手続きください。',
-    'auth/invalid-action-code': 'リンクが無効です。再度お手続きください。',
+    'auth/expired-action-code': 'リンクの有効期限が切れています。ログイン画面から確認メール／再設定メールを再送して、新しいリンクを開いてください。',
+    'auth/invalid-action-code': 'リンクが無効です。既に使用済みか、途中で切れた可能性があります。ログイン画面からメールを再送して、新しいリンクを開いてください。',
     'auth/missing-email': 'メールアドレスを入力してください。',
-    'auth/unauthorized-domain': 'このドメインからのログインは許可されていません。管理者にお問い合わせください。',
+    'auth/unauthorized-domain': 'このページからのログインは許可されていません。学校から案内されたアドレスで開き直してください。直らない場合は学校の管理者にお問い合わせください。',
+    'auth/user-token-expired': 'ログインの有効期限が切れました。もう一度ログインしてください。',
+    'auth/invalid-user-token': 'ログイン状態を確認できませんでした。もう一度ログインしてください。',
+    'auth/quota-exceeded': '利用が集中しているか、上限に達しています。時間をおいてからもう一度お試しください。',
+    'auth/operation-not-supported-in-this-environment': 'このブラウザ／表示方法ではそのログイン方法を使えません。ブラウザで直接このページを開いてお試しください。',
+    'auth/missing-password': 'パスワードを入力してください。',
+    'auth/email-change-needs-verification': 'メールアドレスの確認が完了していません。確認メールのリンクを開いてから、もう一度お試しください。',
     'auth/timeout': '処理に時間がかかりすぎました。通信環境を確認して再度お試しください。',
     'auth/internal-error': 'うまくいきませんでした。時間をおいて再度お試しください。',
     // アカウント情報の取得など、ログイン後の読み取りで出るコード
@@ -160,6 +168,11 @@ function showAuthError(message, error) {
             errorDiv.appendChild(detailsEl);
         }
         errorDiv.classList.remove('hidden');
+        // 入力欄の下のボタンから実行した場合でも、画面上部のエラーに
+        // 気付けるよう表示位置へ寄せる。
+        if (typeof errorDiv.scrollIntoView === 'function') {
+            errorDiv.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
     } else if (window.showDialog) {
         window.showDialog(text, detail ? { detail: detail } : undefined);
     } else {
@@ -180,6 +193,9 @@ function showAuthInfo(message) {
     if (infoDiv) {
         infoDiv.textContent = message;
         infoDiv.classList.remove('hidden');
+        if (typeof infoDiv.scrollIntoView === 'function') {
+            infoDiv.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
     } else if (window.showDialog) {
         window.showDialog(message);
     } else {
@@ -419,6 +435,9 @@ function onCaptchaExpired() {
 // data-captcha-gate が付いたボタンを押せないようにする。
 // 必須でない間はウィジェットを隠し、ボタンはそのまま押せる。
 function refreshCaptchaGate() {
+    // auth.js が読み込めた時点で「読み込み中」の案内は不要
+    var loadingNote = document.getElementById('auth-loading');
+    if (loadingNote) loadingNote.classList.add('hidden');
     var required = captchaRequired();
     var section = document.getElementById('captcha-section');
     if (section) {
@@ -495,13 +514,31 @@ refreshCaptchaGate();
 // 入力チェック
 // ------------------------------------------------------------
 function isValidEmail(email) {
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+    // 学校配布アドレス想定のASCII形式。日本語ドメイン等は Firebase 側でも
+    // 弾かれるため、送信前に分かりやすく止める。
+    return /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(email);
+}
+
+// 入力エラー時は該当欄へフォーカスを移す（どの欄か迷わせない）。
+function focusAuthInput(input) {
+    if (input && typeof input.focus === 'function') input.focus();
+}
+
+// ロボット認証の失敗回数に数えるのは、入力内容に起因する認証失敗だけ。
+// 通信障害・上限・内部エラーで数えると、回線が悪いだけで確認が
+// 必須になってしまうため数えない。
+function shouldCountAuthFailure(error) {
+    var code = error && error.code;
+    return code === 'auth/wrong-password' || code === 'auth/invalid-credential'
+        || code === 'auth/invalid-login-credentials' || code === 'auth/user-not-found'
+        || code === 'auth/invalid-email' || code === 'auth/email-already-in-use'
+        || code === 'auth/weak-password';
 }
 
 // ------------------------------------------------------------
 // 招待（whitelist）まわり
 // ------------------------------------------------------------
-var NOT_INVITED_MESSAGE = '招待されていません。学校の管理者に招待を依頼してください。招待を受けたメールアドレスでログインしているかも確認してください。';
+var NOT_INVITED_MESSAGE = '招待されていません。学校の管理者に招待を依頼してください。招待を受けたメールアドレスでログインしているかも確認してください。後から招待された場合は、登録し直さず、同じ方法でもう一度ログインしてください。';
 
 // 利用停止 (users/{uid}.suspended === true) の共通メッセージ。
 // CSV 一括処理 (状態 2) などで管理者が付け外しする。
@@ -915,7 +952,7 @@ function isPasswordProviderUser(user) {
 // ログイン / 登録 / 確認案内 / 再設定は排他表示とし、確認案内を出すときは
 // 他のセクションを必ず隠す（login.html の showAuthSection に委ね、
 // 無い画面ではここで同じ排他処理を行う）。
-function showVerificationNotice() {
+function showVerificationNotice(sentJustNow, extraNote) {
     if (typeof showAuthSection === 'function') {
         showAuthSection('verify');
     } else {
@@ -926,7 +963,12 @@ function showVerificationNotice() {
         }
         refreshCaptchaGate();
     }
-    showAuthInfo('確認メールを送りました。メール内のリンクを開いてからログインしてください。');
+    // 未確認のままログインして来た場合は、このタイミングではメールを
+    // 送っていないため「送りました」とは言わない。
+    showAuthInfo((sentJustNow
+        ? '確認メールを送りました。メール内のリンクを開いてからログインしてください。招待の確認は、そのログイン時に行います。'
+        : 'メールアドレスの確認がまだ完了していません。確認メールのリンクを開いてから、もう一度ログインしてください。')
+        + (extraNote || ''));
 }
 
 // 確認メールの再送（未確認でログインした状態で押す）
@@ -946,20 +988,26 @@ async function handleResendVerificationInner() {
     hideAuthInfo();
     var user = auth.currentUser;
     if (!user) {
-        showAuthError('先にログインしてください。ログイン後に確認メールを再送できます。');
+        // 登録直後はサインアウト済みで再送できない。行き止まりにせず
+        // ログイン画面へ戻し、未確認のままログインすれば再送できる旨を伝える。
+        if (typeof showAuthSection === 'function') showAuthSection('login');
+        showAuthError('再送するには、先にログインしてください。確認が済んでいないままログインすると、再送ボタンが表示されます。');
         return;
     }
     try {
         if (typeof user.reload === 'function') { try { await user.reload(); } catch (e) { /* 再送は続ける */ } }
         if (user.emailVerified) {
-            showAuthInfo('メールアドレスの確認は完了しています。もう一度ログインしてください。');
+            if (typeof showAuthSection === 'function') showAuthSection('login');
+            showAuthInfo('メールアドレスの確認は完了しています。そのままログインしてください。');
             return;
         }
         await user.sendEmailVerification();
         showAuthInfo('確認メールを再送しました。メール内のリンクを開いてからログインしてください。');
     } catch (error) {
         console.error('Resend verification failed:', error);
-        showAuthError('確認メールの再送に失敗しました。' + authErrorMessageJa(error), error);
+        showAuthError('確認メールの再送に失敗しました。' + authErrorMessageJa(error)
+            + (error && error.code === 'auth/too-many-requests'
+                ? '短時間に何度も再送はできません。届いたメール（迷惑メールフォルダ含む）を先に確認してください。' : ''), error);
     }
 }
 
@@ -1006,7 +1054,8 @@ async function handleLoginInner() {
     var emailInput = document.getElementById('email');
     var passwordInput = document.getElementById('password');
     var button = document.getElementById('login-btn');
-    var email = emailInput ? emailInput.value.trim() : '';
+    // 招待文書IDは小文字のメールアドレスのため、入力も小文字にそろえる
+    var email = emailInput ? emailInput.value.trim().toLowerCase() : '';
     var password = passwordInput ? passwordInput.value : '';
 
     hideAuthError();
@@ -1014,10 +1063,12 @@ async function handleLoginInner() {
 
     if (!isValidEmail(email)) {
         showAuthError('メールアドレスの形式が正しくありません。入力を確認してください。');
+        focusAuthInput(emailInput);
         return;
     }
     if (!password) {
         showAuthError('パスワードを入力してください。');
+        focusAuthInput(passwordInput);
         return;
     }
     if (!checkCaptchaOrWarn()) return;
@@ -1028,7 +1079,7 @@ async function handleLoginInner() {
         await redirectBasedOnRole(false);
     } catch (error) {
         console.error("Login failed:", error);
-        var captchaJustShown = recordAuthFailure();
+        var captchaJustShown = shouldCountAuthFailure(error) ? recordAuthFailure() : false;
         showAuthError('ログインに失敗しました。' + authErrorMessageJa(error)
             + (captchaJustShown ? ' ロボットでないことの確認が表示されました。完了してから再度お試しください。' : ''), error);
         resetCaptcha();
@@ -1052,28 +1103,39 @@ async function handleRegisterInner() {
     var nameInput = document.getElementById('reg-name');
     var emailInput = document.getElementById('reg-email');
     var passwordInput = document.getElementById('reg-password');
+    var passwordConfirmInput = document.getElementById('reg-password-confirm');
     var button = document.getElementById('register-btn');
     var name = nameInput ? nameInput.value.trim() : '';
-    var email = emailInput ? emailInput.value.trim() : '';
+    var email = emailInput ? emailInput.value.trim().toLowerCase() : '';
     var password = passwordInput ? passwordInput.value : '';
+    var passwordConfirm = passwordConfirmInput ? passwordConfirmInput.value : '';
 
     hideAuthError();
     hideAuthInfo();
 
     if (!name) {
         showAuthError('名前を入力してください。');
+        focusAuthInput(nameInput);
         return;
     }
     if (name.length > 100) {
         showAuthError('名前は100文字以内で入力してください。');
+        focusAuthInput(nameInput);
         return;
     }
     if (!isValidEmail(email)) {
-        showAuthError('メールアドレスの形式が正しくありません。');
+        showAuthError('メールアドレスの形式が正しくありません。入力を確認してください。');
+        focusAuthInput(emailInput);
         return;
     }
-    if (!password || password.length < 6) {
-        showAuthError('パスワードは6文字以上で入力してください。');
+    if (!password || password.length < 6 || password.length > 128) {
+        showAuthError('パスワードは6〜128文字で入力してください。');
+        focusAuthInput(passwordInput);
+        return;
+    }
+    if (password !== passwordConfirm) {
+        showAuthError('パスワード（確認）が一致しません。同じパスワードをもう一度入力してください。');
+        focusAuthInput(passwordConfirmInput);
         return;
     }
     if (!checkCaptchaOrWarn()) return;
@@ -1082,32 +1144,14 @@ async function handleRegisterInner() {
     var verificationSent = false;
     try {
 
-        // 1. アカウントを先に作成し、認証後に招待を確認する
-        //    （未認証で whitelist を読める前提に依存しないため）。
+        // 1. アカウントを作成する。招待の確認はここでは行わない:
+        //    whitelist の get はルール上メール確認済みが必須で、作成直後
+        //    （未確認）に読むと招待の有無にかかわらず権限エラーになる。
+        //    招待判定は確認後のログイン時 (redirectBasedOnRole) が行う。
         var credential = await auth.createUserWithEmailAndPassword(email, password);
         createdUser = credential.user;
 
-        // 2. 認証済みの状態で招待を確認する。招待が無い・保護者の招待の場合は
-        //    作成直後のアカウント自体を削除し、孤立アカウントを残さない
-        //    （削除に失敗しても定期パトロールがプロフィール無しアカウントを掃除する）。
-        var invite = await fetchInvite(createdUser.email || email);
-        if (!invite || invite.role === 'parent') {
-            var rejectMessage = !invite ? NOT_INVITED_MESSAGE : PARENT_ACCOUNT_CLOSED_MESSAGE;
-            try { await createdUser.delete(); } catch (e) {
-                console.warn('Failed to delete uninvited account:', e);
-                try { await auth.signOut(); } catch (e2) { /* 無視 */ }
-            }
-            // ログイン画面に留まって再試行できるよう Firestore 消去だけ省く
-            await clearLocalUserData({ skipFirestore: true });
-            createdUser = null; // 削除済み（catch 側の孤立アカウント掃除を二重に走らせない）
-            var captchaJustShown = recordAuthFailure();
-            showAuthError(rejectMessage
-                + (captchaJustShown ? ' ロボットでないことの確認が表示されました。完了してから再度お試しください。' : ''));
-            resetCaptcha();
-            return;
-        }
-
-        // 3. 名前を Auth の displayName に保存し（確認後のログインでプロフィール
+        // 2. 名前を Auth の displayName に保存し（確認後のログインでプロフィール
         //    作成に使う）、確認メールを送る。プロフィールはここでは作らない
         //    （ルール v3.18: 招待経由の本人作成は email_verified 必須）。
         try { await createdUser.updateProfile({ displayName: name }); } catch (e) {
@@ -1115,13 +1159,17 @@ async function handleRegisterInner() {
         }
         await createdUser.sendEmailVerification();
         verificationSent = true;
-        recordAuthSuccess();
+        // 確認メールの連送抑止のため、再設定メールと同様に送信自体を
+        // ロボット認証の失敗回数に数える（成功でリセットすると、招待の
+        // 有無が分かる前に任意のアドレスへ送り続けられてしまうため）。
+        var captchaJustShownOnSend = recordAuthFailure();
 
-        // 4. 確認リンクを開いてからログインしてもらうため、いったんサインアウトする
+        // 3. 確認リンクを開いてからログインしてもらうため、いったんサインアウトする
         try { await auth.signOut(); } catch (e) { /* 案内表示は続ける */ }
         await clearLocalUserData({ skipFirestore: true });
         createdUser = null; // アカウントは残す（catch 側の削除を走らせない）
-        showVerificationNotice();
+        showVerificationNotice(true, captchaJustShownOnSend
+            ? 'ログイン時にロボットでないことの確認が表示されます。完了してからログインしてください。' : '');
         resetCaptcha();
     } catch (error) {
         console.error("Registration failed:", error);
@@ -1133,8 +1181,10 @@ async function handleRegisterInner() {
             // ログイン画面に留まって再試行できるよう Firestore 消去だけ省く
             await clearLocalUserData({ skipFirestore: true });
         }
-        var captchaJustShownOnError = recordAuthFailure();
+        var captchaJustShownOnError = shouldCountAuthFailure(error) ? recordAuthFailure() : false;
         showAuthError('登録に失敗しました。' + authErrorMessageJa(error)
+            + (error && error.code === 'auth/email-already-in-use'
+                ? '登録済みの方はログインしてください。パスワードが分からない場合は、ログイン画面の「パスワードをお忘れですか？」から再設定できます。' : '')
             + (captchaJustShownOnError ? ' ロボットでないことの確認が表示されました。完了してから再度お試しください。' : ''), error);
         resetCaptcha();
     }
@@ -1165,7 +1215,13 @@ async function handleOAuthLoginInner(provider, providerLabel, button) {
     } catch (error) {
         // ソーシャルログインの失敗・キャンセルでは失敗カウンタを増やさない
         console.error(providerLabel + " Login failed:", error);
-        showAuthError(providerLabel + 'ログインに失敗しました。' + authErrorMessageJa(error), error);
+        if (error && (error.code === 'auth/popup-closed-by-user'
+                || error.code === 'auth/cancelled-popup-request')) {
+            // 本人が閉じただけなので、エラー色ではなく案内として出す
+            showAuthInfo(providerLabel + 'ログインをキャンセルしました。続ける場合は、もう一度ボタンを押してください。');
+        } else {
+            showAuthError(providerLabel + 'ログインに失敗しました。' + authErrorMessageJa(error), error);
+        }
         resetCaptcha();
     }
 }
@@ -1200,9 +1256,9 @@ async function handlePasswordResetInner() {
     var emailInput = document.getElementById('reset-email');
     var loginEmailInput = document.getElementById('email');
     var button = document.getElementById('reset-btn');
-    var email = emailInput ? emailInput.value.trim() : '';
+    var email = emailInput ? emailInput.value.trim().toLowerCase() : '';
     if (!email && loginEmailInput) {
-        email = loginEmailInput.value.trim();
+        email = loginEmailInput.value.trim().toLowerCase();
         if (emailInput) emailInput.value = email;
     }
 
@@ -1211,6 +1267,7 @@ async function handlePasswordResetInner() {
 
     if (!isValidEmail(email)) {
         showAuthError('メールアドレスの形式が正しくありません。入力を確認してください。');
+        focusAuthInput(emailInput);
         return;
     }
     // メール爆撃対策: 失敗カウンタが閾値以上なら hCaptcha 必須。
@@ -1219,12 +1276,21 @@ async function handlePasswordResetInner() {
 
     try {
         await auth.sendPasswordResetEmail(email);
-        recordAuthFailure();
+        var captchaJustShownOnReset = recordAuthFailure();
         resetCaptcha();
-        showAuthInfo('パスワード再設定用のメールを送信しました。メール内のリンクから新しいパスワードを設定してください。');
+        // 未登録アドレスでも成功として返る設定があり得るため断定しない
+        showAuthInfo('登録されているメールアドレスの場合は、パスワード再設定用のメールを送信しました。'
+            + 'メール内のリンクから新しいパスワードを設定してください。'
+            + '届かない場合は、アドレスの入力間違いと迷惑メールフォルダを確認してください。'
+            + (captchaJustShownOnReset
+                ? '次回からロボットでないことの確認が表示されます。完了してからお試しください。' : ''));
     } catch (error) {
         console.error("Password reset failed:", error);
-        showAuthError('パスワード再設定メールの送信に失敗しました。' + authErrorMessageJa(error), error);
+        var captchaJustShownOnResetError = recordAuthFailure();
+        showAuthError('パスワード再設定メールの送信に失敗しました。' + authErrorMessageJa(error)
+            + (captchaJustShownOnResetError
+                ? ' ロボットでないことの確認が表示されました。完了してから再度お試しください。' : ''), error);
+        resetCaptcha();
     }
 }
 
@@ -1263,7 +1329,18 @@ async function redirectBasedOnRole(deleteUninvited) {
             if (!cleanupProfile || cleanupProfile.role === 'student') {
                 var cleanup = await maybeAutoTransferSourceCleanup(user, cleanupProfile);
                 if (cleanup && cleanup.profileGone && userDoc.exists) {
-                    userDoc = await db.collection('users').doc(user.uid).get();
+                    try {
+                        userDoc = await db.collection('users').doc(user.uid).get();
+                    } catch (regetError) {
+                        if (!regetError || (regetError.code !== 'permission-denied'
+                                && regetError.code !== 'failed-precondition')) {
+                            throw regetError;
+                        }
+                        // 移行元プロフィール削除後は自分の文書が無く
+                        // get が権限エラーになる。「プロフィールなし」
+                        // として下の招待分岐へ進む。
+                        userDoc = { exists: false, data: function () { return null; } };
+                    }
                 }
             }
         } catch (e) {
@@ -1307,6 +1384,20 @@ async function redirectBasedOnRole(deleteUninvited) {
                     }
                 }
                 await forceSignOutWithCleanup(PARENT_ACCOUNT_CLOSED_MESSAGE, { alreadySignedOut: parentAccountDeleted });
+                return;
+            }
+
+            // 招待の期限切れ・内容不正は、汎用の権限エラーにせず
+            // 再招待の依頼として案内する（ルールでも作成は拒否される）。
+            var inviteExpiresAt = invite && invite.expiresAt
+                && typeof invite.expiresAt.toDate === 'function'
+                ? invite.expiresAt.toDate().getTime() : null;
+            if (invite && inviteExpiresAt !== null && inviteExpiresAt <= Date.now()) {
+                await forceSignOutWithCleanup('招待の有効期限が切れています。学校の管理者に、もう一度招待を依頼してください。');
+                return;
+            }
+            if (invite && GB_ALLOWED_ROLES.indexOf(invite.role) === -1) {
+                await forceSignOutWithCleanup('招待の内容を確認できませんでした。学校の管理者に、招待のやり直しを依頼してください。');
                 return;
             }
 
@@ -1454,7 +1545,14 @@ async function redirectBasedOnRole(deleteUninvited) {
 
     } catch (error) {
         console.error("Error fetching user profile:", error);
-        showAuthError('アカウント情報の取得に失敗しました。' + authErrorMessageJa(error), error);
+        if (error && !error.code && error.message
+                && /[ぁ-んァ-ヶ一-龠]/.test(error.message)) {
+            // 鍵未発行・MFAキャンセル等の自前案内はそのまま出す
+            // (「取得に失敗しました。キャンセルしました」のような矛盾を避ける)
+            showAuthError(String(error.message), error);
+        } else {
+            showAuthError('アカウント情報の取得に失敗しました。' + authErrorMessageJa(error), error);
+        }
     }
 }
 
@@ -1610,7 +1708,19 @@ async function handleLogout() {
         auth.onAuthStateChanged(async function (user) {
             if (!user) return;
             try {
-                var doc = await db.collection('users').doc(user.uid).get();
+                var doc;
+                try {
+                    doc = await db.collection('users').doc(user.uid).get();
+                } catch (profileError) {
+                    if (profileError && (profileError.code === 'permission-denied'
+                            || profileError.code === 'failed-precondition')) {
+                        // 自分の users 文書が無い場合、get 自体が権限エラーになる。
+                        // 壊れた画面に置き去りにせず、理由を出してログインへ戻す。
+                        await forceSignOutWithCleanup(checkProfileAccess(null));
+                        return;
+                    }
+                    throw profileError;
+                }
                 var profile = doc.exists ? doc.data() : null;
                 var blockReason = checkProfileAccess(profile);
                 if (blockReason) {

@@ -123,8 +123,11 @@
         el._gbBlurBound = true;
         el.addEventListener('blur', function () {
             if (!(el.value || '').trim()) {
-                // blur 直後の focus 戻しはしない (移動を妨げない)
-                gbFieldError(el, '入力してください', { focus: false });
+                // blur 直後の focus 戻しはしない (移動を妨げない)。
+                // 何を入力するか分かるよう、ラベル名を添える
+                var label = findLabel(el);
+                var name = label ? label.textContent.replace(/（必須）/g, '').trim() : '';
+                gbFieldError(el, name ? '「' + name + '」を入力してください' : '入力してください', { focus: false });
             }
         });
     }

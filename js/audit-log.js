@@ -86,7 +86,9 @@ const AUDIT_ACTION_LABELS = {
     tenant_key_issue: '暗号化鍵の発行',
     timetable_override_save: '時間割の変更（その日だけ）',
     timetable_override_range_save: '時間割の変更（期間指定）',
-    timetable_override_revert: '時間割変更の取り消し'
+    timetable_override_revert: '時間割変更の取り消し',
+    class_data_carry: '年度更新での時間割引き継ぎ',
+    class_data_reset: '年度更新での内部データ初期化'
 };
 
 const AUDIT_ROLE_LABELS = {
@@ -120,19 +122,19 @@ window.__firebaseReady.then(() => {
             doc = await db.collection('users').doc(user.uid).get();
         } catch (e) {
             console.error(e);
-            await showDialog('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。');
+            await showDialog('アカウント情報の読み込みに失敗しました。通信環境を確認して、ログインし直してください。', { detail: e });
             window.location.href = 'login.html';
             return;
         }
         if (!doc.exists) {
-            await showDialog('プロフィールが見つかりませんでした。ログイン画面に戻ります。');
+            await showDialog('アカウント情報が見つかりませんでした。招待・登録が完了しているか確認して、ログインし直してください。');
             window.location.href = 'login.html';
             return;
         }
         auditProfile = doc.data();
         const role = auditProfile.role;
         if (role !== 'super_admin' && role !== 'tenant_admin' && role !== 'school_admin') {
-            await showDialog('監査ログは管理者用です');
+            await showDialog('監査ログは学校管理者・テナント管理者・スーパー管理者用です。ログイン画面に戻ります。');
             window.location.href = 'login.html';
             return;
         }
@@ -170,6 +172,9 @@ function auditSetPreset(kind) {
     }
     document.getElementById('audit-start').value = auditLocalDateStr(start);
     document.getElementById('audit-end').value = auditLocalDateStr(today);
+    // プリセットは期間を入れるだけ。読み込み済みの場合は「表示する」が必要なことを伝える
+    const statusEl = document.getElementById('audit-status');
+    if (statusEl && auditLoaded) statusEl.textContent = '期間を変更しました。新しい期間で見るには「表示する」を押してください。';
 }
 
 async function auditRun() {
@@ -195,10 +200,10 @@ async function auditRun() {
         let query = db.collection('auditLogs');
         const role = auditProfile.role;
         if (role === 'tenant_admin') {
-            if (!auditProfile.tenantId) throw new Error('tenantId がありません');
+            if (!auditProfile.tenantId) throw new Error('所属テナントが設定されていないため、監査ログを表示できません。スーパー管理者に連絡してください。');
             query = query.where('tenantId', '==', auditProfile.tenantId);
         } else if (role === 'school_admin') {
-            if (!auditProfile.schoolId) throw new Error('schoolId がありません');
+            if (!auditProfile.schoolId) throw new Error('所属学校が設定されていないため、監査ログを表示できません。テナント管理者に連絡してください。');
             query = query.where('schoolId', '==', auditProfile.schoolId);
         }
         query = query
@@ -229,7 +234,13 @@ async function auditRun() {
             : '';
     } catch (e) {
         console.error(e);
-        status.textContent = '読み込みに失敗しました。通信環境を確認してください（インデックス作成待ちの場合は少し待ってから再試行してください）。';
+        status.textContent = (e && e.code === 'permission-denied')
+            ? 'この範囲の監査ログを見る権限がありません。ログインし直しても直らない場合は、上位の管理者に連絡してください。'
+            : (e && e.code === 'failed-precondition')
+            ? '読み込みに失敗しました。検索用の準備（インデックス作成）が終わっていない可能性があります。少し待ってから再試行してください。'
+            : (e && /所属(テナント|学校)が設定されていない/.test(e.message || ''))
+            ? e.message
+            : '読み込みに失敗しました。通信環境を確認して、もう一度「表示する」を押してください。';
     } finally {
         btn.disabled = false;
     }

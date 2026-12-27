@@ -263,8 +263,24 @@
             }
             entry.close = close;
 
+            var inputErrorEl = null;
             function closeWithOk() {
-                if (opts.input) { close(inputEl ? inputEl.value : null); }
+                if (opts.input) {
+                    var v = inputEl ? inputEl.value : null;
+                    if (opts.required && !(v || '').trim()) {
+                        // 空のまま「作成」等を押しても無言で閉じない
+                        if (!inputErrorEl) {
+                            inputErrorEl = document.createElement('div');
+                            inputErrorEl.setAttribute('role', 'alert');
+                            inputErrorEl.setAttribute('style', 'margin-top:0.5rem;font-size:0.8125rem;color:#b91c1c;');
+                            box.insertBefore(inputErrorEl, actions);
+                        }
+                        inputErrorEl.textContent = opts.requiredMessage || '入力してください。';
+                        if (inputEl) inputEl.focus();
+                        return;
+                    }
+                    close(v);
+                }
                 else { close(isConfirm ? true : undefined); }
             }
 
@@ -375,7 +391,8 @@
     };
 
     // 入力付きダイアログ (prompt() の置き換え)。入力文字列を返し、キャンセル時は null。
-    // opts: { title, placeholder, defaultValue, okText, cancelText, danger, inputLabel }
+    // opts: { title, placeholder, defaultValue, okText, cancelText, danger, inputLabel,
+    //         maxLength, required, requiredMessage }  required: 空入力では閉じず欄下に知らせる
     // danger: true でも使える (削除の最終確認で対象名を入力させる場合など)。
     window.showInputDialog = function (message, opts) {
         var o = Object.assign({}, opts || {}, { input: true });

@@ -378,20 +378,34 @@ window.__firebaseReady.then(() => {
             doc = await db.collection('users').doc(user.uid).get();
         } catch (e) {
             console.error(e);
-            await showDialog('プロフィールの読み込みに失敗しました。ログイン画面に戻ります。');
+            await showDialog(e && e.code === 'permission-denied'
+                ? 'アカウント情報が見つかりませんでした。招待が完了しているか確認し、学校の管理者に連絡してください。ログイン画面に戻ります。'
+                : 'アカウント情報の読み込みに失敗しました。通信環境を確認して、ログインし直してください。');
             window.location.href = 'login.html';
             return;
         }
         if (!doc.exists) {
-            await showDialog('プロフィールが見つかりませんでした。ログイン画面に戻ります。');
+            await showDialog('アカウント情報が見つかりませんでした。招待が完了しているか確認し、学校の管理者に連絡してください。ログイン画面に戻ります。');
             window.location.href = 'login.html';
             return;
         }
         qzProfile = doc.data();
         const role = qzProfile.role;
         if (!['student', 'teacher', 'school_admin'].includes(role)) {
-            await showDialog('権限がありません');
-            window.location.href = 'login.html';
+            // 役割ごとに案内と戻り先を分ける (ログイン画面へ放り出さない)
+            if (role === 'parent') {
+                await showDialog('保護者用のアカウントは終了しました。お子さまのアカウントでログインしてご覧ください。');
+                window.location.href = 'login.html';
+            } else if (role === 'tenant_admin') {
+                await showDialog('小テストは先生・学校管理者・生徒の画面です。テナント管理画面に戻ります。');
+                window.location.href = 'tenant-admin.html';
+            } else if (role === 'super_admin') {
+                await showDialog('小テストは先生・学校管理者・生徒の画面です。管理画面に戻ります。');
+                window.location.href = 'super-admin.html';
+            } else {
+                await showDialog('アカウントの種類を確認できませんでした。学校の管理者にお問い合わせください。');
+                window.location.href = 'login.html';
+            }
             return;
         }
         const backMap = {
@@ -416,7 +430,7 @@ window.__firebaseReady.then(() => {
             console.error(e);
             // 失敗を「クラスがありません」と誤表示しないよう、失敗として覚えておく
             qzClassLoadError = true;
-            await showDialog('クラスの読み込みに失敗しました。');
+            await showDialog('クラスの読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。');
         }
         document.getElementById('loading').classList.add('hidden');
         if (qzClassLoadError || !qzClasses.length) {
@@ -695,7 +709,7 @@ async function qzToggleStatus(quiz, btn) {
             await showDialog('結果が公開済みのため、受付を再開できません。');
             return;
         }
-        if (next === 'closed' && !await showConfirm('「' + (quiz.title || '') + '」を受付締め切りにしますか？生徒は回答できなくなります。')) return;
+        if (next === 'closed' && !await showConfirm('「' + (quiz.title || '') + '」を受付締め切りにしますか？生徒は回答できなくなります（あとから受付を再開できます）。', { okText: '締め切る' })) return;
         try {
             // 再開時は、表示後に他の先生が公開していないか最新状態でも確認する
             if (next === 'open') {
@@ -714,7 +728,12 @@ async function qzToggleStatus(quiz, btn) {
             if (qzDetail && qzDetail.quiz.id === quiz.id) { qzDetail.quiz.status = next; qzRenderDetail(); }
         } catch (e) {
             console.error(e);
-            await qzShowError('状態の変更', e);
+            if (e && e.code === 'permission-denied') {
+                await showDialog('このテストが見つかりませんでした。削除されている可能性があります。一覧を再読み込みします。');
+                await qzLoadQuizzes();
+            } else {
+                await qzShowError('状態の変更', e);
+            }
         }
     } finally {
         qzEndBusy(busyKey, btn);
@@ -742,10 +761,11 @@ async function qzDeleteQuiz(quiz, btn) {
             }
             if (qzDetail && qzDetail.quiz.id === quiz.id) qzCloseDetail();
             await qzLoadQuizzes();
-            await showDialog('削除しました');
+            if (typeof showToast === 'function') showToast('削除しました'); else await showDialog('削除しました');
         } catch (e) {
             console.error(e);
-            await qzShowError('削除', e);
+            await showDialog('削除に失敗しました。一部の回答や点数だけ先に削除されている可能性があります。一覧を再読み込みして状態を確認し、残っていればもう一度削除してください。');
+            await qzLoadQuizzes();
         }
     } finally {
         qzEndBusy(busyKey, btn);
@@ -1284,7 +1304,7 @@ async function qzSaveQuiz() {
             qzSetDraftStatus('');
             qzCloseEditor();
             await qzLoadQuizzes();
-            await showDialog('テストを作成しました。受付中です。');
+            if (typeof showToast === 'function') showToast('テストを作成しました。受付中です。'); else await showDialog('テストを作成しました。受付中です。');
         } catch (e) {
             console.error(e);
             qzSaveEditorDraft(); // 失敗時も入力を失わない
@@ -1517,7 +1537,7 @@ function qzRenderDetail() {
     if (!roster.length && !answeredCount) {
         const none = document.createElement('p');
         none.className = 'text-gray-400 text-sm';
-        none.textContent = 'このクラスの生徒が見つかりませんでした。';
+        none.textContent = 'このクラスの生徒が見つかりませんでした。生徒の所属設定を確認してください（学校管理者の画面で確認できます）。';
         list.appendChild(none);
     }
     body.appendChild(list);
@@ -1611,7 +1631,7 @@ async function qzGrade() {
     try {
         if (!keyAnswers) { await showDialog('正解データが無いため採点できません'); return; }
         if (!Array.isArray(quiz.questions)) { await showDialog('問題データを読み取れないため採点できません。再ログインしてからお試しください。'); return; }
-        if (!await showConfirm('全員の回答を採点しますか？（採点済みの回答も再計算します）')) return;
+        if (!await showConfirm('全員の回答を採点しますか？（採点済みの回答も再計算します）', { okText: '採点する' })) return;
         try {
             const snap = await qzAnswersQuery(quiz).get();
             const updates = [];
@@ -1626,7 +1646,7 @@ async function qzGrade() {
                 updates.push({ studentId: a.studentId, score: score });
             });
             if (undecryptable) { await showDialog('回答データを読み取れない生徒がいるため採点を中止しました（点数は上書きしていません）。再ログインしてからお試しください。'); return; }
-            if (!updates.length) { await showDialog('回答がありません'); return; }
+            if (!updates.length) { await showDialog('採点できる回答がありません。生徒が回答してから採点してください。'); return; }
             // 点数は回答文書ではなく quizzes/{quizId}/scores/{studentUid} に書く
             // (生徒は結果公開まで自分の scores 文書を読めない)
             const scoresRef = db.collection('quizzes').doc(quiz.id).collection('scores');
@@ -1642,7 +1662,7 @@ async function qzGrade() {
                 await batch.commit();
             }
             await qzOpenDetail(quiz.id);
-            await showDialog('採点しました（' + updates.length + ' 件）');
+            if (typeof showToast === 'function') showToast('採点しました（' + updates.length + ' 件）'); else await showDialog('採点しました（' + updates.length + ' 件）');
         } catch (e) {
             console.error(e);
             await qzShowError('採点', e);
@@ -1689,7 +1709,7 @@ async function qzDoPublish(quiz, keyAnswers, btn, busyHeld) {
             await showDialog('受付中のため結果を公開できません。先に受付を締め切ってから公開してください。');
             return;
         }
-        if (!await showConfirm('結果を公開しますか？生徒が自分の点数と正解を見られるようになります。')) return;
+        if (!await showConfirm('結果を公開しますか？生徒が自分の点数と正解を見られるようになります。公開は取り消せません。', { danger: true, okText: '結果を公開する' })) return;
         try {
             // 確認の間に受付が再開されていないか、最新状態でも確認する
             const fresh = await db.collection('quizzes').doc(quiz.id).get();
@@ -1716,7 +1736,7 @@ async function qzDoPublish(quiz, keyAnswers, btn, busyHeld) {
             quiz.publishedAnswers = keyAnswers;
             qzRenderList();
             if (qzDetail && qzDetail.quiz.id === quiz.id) qzRenderDetail();
-            await showDialog('結果を公開しました');
+            if (typeof showToast === 'function') showToast('結果を公開しました'); else await showDialog('結果を公開しました');
         } catch (e) {
             console.error(e);
             await qzShowError('公開', e);
@@ -1770,7 +1790,7 @@ function qzRenderStudentList() {
         none.className = 'text-gray-400 text-sm';
         none.textContent = qzListLoadError
             ? 'テスト一覧の読み込みに失敗しました。ページを再読み込みしてください。'
-            : 'テストはまだありません。';
+            : 'テストはまだありません。先生がテストを作ると、ここに表示されます。';
         wrap.appendChild(none);
         return;
     }
@@ -2010,7 +2030,7 @@ async function qzSubmitAnswers() {
             return;
         }
         const answers = collected;
-        if (!await showConfirm('回答を送信しますか？送信は1回だけで、あとから変更できません。')) return;
+        if (!await showConfirm('回答を送信しますか？送信は1回だけで、あとから変更できません。', { danger: true, okText: '回答を送信する' })) return;
         try {
             // 二重送信の最終確認 (受付状態・結果公開も合わせて再確認する)
             const quizDoc = await db.collection('quizzes').doc(quiz.id).get();
@@ -2051,7 +2071,13 @@ async function qzSubmitAnswers() {
             await showDialog('回答を送信しました');
         } catch (e) {
             console.error(e);
-            await qzShowError('送信', e);
+            if (e && e.code === 'permission-denied') {
+                await showDialog('このテストが見つかりませんでした。削除されたか、受付が終了した可能性があります。一覧を再読み込みします。');
+                qzCloseTake();
+                await qzLoadStudentData();
+            } else {
+                await qzShowError('送信', e);
+            }
         }
     } finally {
         qzEndBusy('submit', btn);
