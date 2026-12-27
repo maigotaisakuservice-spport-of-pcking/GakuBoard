@@ -1,12 +1,12 @@
 // 出欠・健康の集計ページ (第2波-b)
-// クラスと期間 (最大8か月=244日) を選んで「集計する」を押したときだけ、その範囲の
+// クラスと期間 (最大1年度=366日) を選んで「集計する」を押したときだけ、その範囲の
 // attendance と daily_records と名簿と出欠カレンダーを読む。ページを開いただけでは
 // 集計用データを読まない。購読・定期取得はしない。
 // 取得は月ごとに分割して順に行い (1回の取得範囲は最大31日)、各取得に件数上限を
 // 付ける。上限を超えたら途中までの数字で集計せず、エラーにして期間を短く
 // するよう案内する (黙って欠けた集計を出さない)。
-// 「年度一括ダウンロード」は 4/1〜翌3/31 を対象にするが、8か月上限を超えるため
-// 内部で月ごとに分割取得して合算し、CSV は1ファイルで出す (1回の取得は上限内)。
+// 「年度一括ダウンロード」は 4/1〜翌3/31 を対象にし、内部で月ごとに
+// 分割取得して合算し、CSV は1ファイルで出す。
 //
 // 集計の定義:
 // - 授業日数 = 期間内の平日 (月〜金) の日数。ただし学校管理者が登録した
@@ -28,7 +28,7 @@ let statsClassId = null;
 let statsRows = [];         // 集計結果 { number, name, present, absent, late, suspend, healthDays, healthMissing, flags }
 let statsMeta = null;       // { startStr, endStr, schoolDays, className }
 
-const STATS_MAX_DAYS = 244;  // 8か月の上限 (手動で選べる期間の上限)
+const STATS_MAX_DAYS = 366;  // 1年度の上限 (手動で選べる期間の上限、うるう年含む)
 // 月ごとの分割取得1回あたりの記録件数上限 (attendance / daily_records 共通)。
 // 通常のクラス (40人×31日=1,240件程度) には十分で、上限超過時は集計を止める。
 const STATS_CHUNK_RECORD_LIMIT = 10000;
@@ -414,7 +414,7 @@ async function statsRun() {
     if (!start || !end) { await showDialog('期間の開始日と終了日を選んでください'); return; }
     if (start.getTime() > end.getTime()) { await showDialog('開始日が終了日より後になっています'); return; }
     if (statsSpanDays(startStr, endStr) > STATS_MAX_DAYS) {
-        await showDialog('期間は8か月（244日）までにしてください。年度分をまとめて出す場合は「年度一括ダウンロード」を使ってください。');
+        await showDialog('期間は最大1年度（366日）までにしてください。');
         return;
     }
     // 終了日が未来なら今日までで集計する (未来の記録は存在しないため)
@@ -438,8 +438,8 @@ async function statsRun() {
     }
 }
 
-// 年度一括ダウンロード: 4/1〜翌3/31 は8か月上限 (244日) を超えるため、
-// 内部で月ごとに分割取得して合算し、CSV は1ファイルで出す。
+// 年度一括ダウンロード: 4/1〜翌3/31 を内部で月ごとに分割取得して合算し、
+// CSV は1ファイルで出す。
 // 終了日が未来の年度は今日までで集計する。
 async function statsDownloadYearCsv() {
     const cls = statsCurrentClass();

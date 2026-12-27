@@ -47,14 +47,14 @@
                     <input type="date" id="stats-end" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none">
                     <button type="button" id="stats-run-btn" onclick="statsRun()" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-700">集計する</button>
                 </div>
-                <p class="text-xs text-gray-400">期間は最大8か月（244日）までです。選んだクラスと期間の記録だけを、月ごとに分けて読み込んで集計します。</p>
+                <p class="text-xs text-gray-400">期間は最大1年度（366日）までです。選んだクラスと期間の記録だけを、月ごとに分けて読み込んで集計します。</p>
                 <div class="flex flex-wrap items-center gap-2">
                     <span class="text-sm font-bold text-gray-700 mr-1">年度一括</span>
                     <input type="number" id="stats-year" min="2000" max="2100" step="1" class="border p-2 rounded-lg text-sm bg-white shadow-sm w-24 focus:ring-2 focus:ring-indigo-500 outline-none" aria-label="年度">
                     <span class="text-sm text-gray-500">年度（4月1日〜翌年3月31日）</span>
                     <button type="button" id="stats-year-btn" onclick="statsDownloadYearCsv()" class="gb-btn gb-btn-sm"><i class="fa-solid fa-download"></i> 年度一括ダウンロード</button>
                 </div>
-                <p class="text-xs text-gray-400">「年度一括ダウンロード」は、選んだクラスの1年分を集計してCSVを1ファイルで保存します（年度の途中では今日まで）。1年分は期間の上限を超えるため、内部で月ごとに分けて読み込んで合算します。</p>
+                <p class="text-xs text-gray-400">「年度一括ダウンロード」は、選んだクラスの1年分を集計してCSVを1ファイルで保存します（年度の途中では今日まで）。内部で月ごとに分けて読み込んで合算します。</p>
 
                 <div id="stats-status" class="text-sm text-gray-400">クラスと期間を選んで「集計する」を押してください。</div>
 
@@ -90,6 +90,6 @@
         <div id="empty" class="hidden text-center text-gray-500 py-10">表示できるクラスがありません。所属クラスが設定されているか、学校管理者に確認してください。</div>
     </main>
 
-    <script src="js/stats.js?v=20261227d"></script>
+    <script src="js/stats.js?v=20261227i"></script>
 </body>
 </html>

@@ -17,7 +17,7 @@
 
     // デプロイ後に admin-password GAS のウェブアプリ URL を設定する。
     // 未設定の間は設定ダイアログが未設定案内を表示する (fail-closed)。
-    var GAS_URL = '';
+    var GAS_URL = 'https://script.google.com/macros/s/AKfycbzE_Czs3j-A--bb2-EDONlve1yeajt0N4RRfUFwOyfuRH4elDtCS1FOZAcBMoLS1Cgt9Q/exec';
 
     var PASSWORD_MIN_LENGTH = 8;
     var PASSWORD_MAX_LENGTH = 128;
