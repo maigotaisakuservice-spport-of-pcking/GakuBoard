@@ -19,7 +19,7 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-7bs5YLPZ0bi4iZ/jV6W6Nw6TywYL+IlgQXXbcecLuKE=' 'sha256-8hyLRARlJDHwz91a5z1B+3m9G5VTGiTrXkllECGSMnw=' 'sha256-957b7zFoxObiZRp0Wu+Pa3Cora0URbwXLcmNjwYUOss=' 'sha256-d5EJ+PbmnSoGOIyev1UsV78ywFYUV9MRZ2u94+nz2JU=' 'sha256-hcjhPAx9c1XuMTUby8rqaGwWgeLHDJ9XeuJGn91p7cM='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-nEz9VR864A+//xIE99ExDbK+47RgfohXkdnhH5aseJU='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://generativelanguage.googleapis.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227"></script>
+    <!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-7bs5YLPZ0bi4iZ/jV6W6Nw6TywYL+IlgQXXbcecLuKE=' 'sha256-8hyLRARlJDHwz91a5z1B+3m9G5VTGiTrXkllECGSMnw=' 'sha256-957b7zFoxObiZRp0Wu+Pa3Cora0URbwXLcmNjwYUOss=' 'sha256-hcjhPAx9c1XuMTUby8rqaGwWgeLHDJ9XeuJGn91p7cM=' 'sha256-y33HpyqvLZ8xXNF1287bqAQ9TlCh6eiINGMFD/+kPo0='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-nEz9VR864A+//xIE99ExDbK+47RgfohXkdnhH5aseJU='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://generativelanguage.googleapis.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>テナント管理 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
@@ -36,6 +36,7 @@
     <script src="js/auth.js?v=20261226d"></script>
     <script src="js/admin-mfa.js?v=20261226"></script>
     <script src="js/admin-utils.js?v=20261227c"></script>
+    <script src="js/admin-password.js"></script>
     <script src="js/ai-service.js?v=20261221b"></script>
     <script src="js/qa-data.js?v=20261221b"></script>
     <script src="js/support-ticket.js?v=20261225"></script>
@@ -270,7 +271,7 @@
                         <li>列の順番は「メールアドレス、役割、学校名、クラス名、状態」です。列の順番や1行目の見出しは変えないでください。テンプレート内に説明が書いてあります（「#」で始まる説明行は読み飛ばされるので、残したままでかまいません）。</li>
                         <li>5列目の「状態」で処理を選びます。1 = 追加・有効（招待の作成、利用停止の解除）、2 = 利用停止、0 = 削除。状態の列が無いファイルは、すべて「1」として扱います。</li>
                         <li>役割は「生徒」か「先生」と書きます。学校名は、このテナントにある学校名とまったく同じ文字で書いてください。クラス名は、その学校にあるクラス名とまったく同じ文字で書いてください（先生のクラス名は空欄でもかまいません）。</li>
-                        <li>1つのファイルは200人分までです。200人を超える場合はファイルを分けてください。</li>
+                        <li>1つのファイルは3000人分までです。3000人を超える場合はファイルを分けてください。件数が多い場合は400件ずつ分けて処理し、進捗（処理済み／全体・エラー件数）が表示されます。処理中は画面を閉じないでください。</li>
                         <li class="text-red-600 font-bold">削除（状態 0）は、その人のデータをすべて消します。元に戻せません。利用停止（状態 2）はデータを残したままログインだけを止め、「1」で元に戻せます。</li>
                         <li>自分自身と、スーパー管理者の行は処理できません。</li>
                         <li>Excelで保存するときは「CSV UTF-8（コンマ区切り）」を選ぶと文字化けしません。Shift_JISで保存されたファイルも読み込めます。</li>
@@ -301,7 +302,8 @@
                             <tbody id="tcsv-preview"></tbody>
                         </table>
                     </div>
-                    <button id="tcsv-execute-btn" onclick="executeTenantCsvRows()" class="bg-indigo-600 text-white px-6 py-2 rounded hover:bg-indigo-700 w-full mt-4 font-bold">実行</button>
+                    <p id="tcsv-progress" class="text-sm mt-4 hidden" role="status" aria-live="polite"></p>
+                    <button id="tcsv-execute-btn" onclick="executeTenantCsvRows()" class="bg-indigo-600 text-white px-6 py-2 rounded hover:bg-indigo-700 w-full mt-4 font-bold">実行（表示中の件数をまとめて処理します）</button>
                 </div>
                 <p id="tcsv-message" class="text-sm mt-4 hidden"></p>
             </div>
@@ -1080,6 +1082,12 @@
                             ? `<button data-gb-action="toggleTenantUserSuspended" data-gb-arg="${escapeHtml(id)}" class="bg-green-600 text-white px-3 py-1 rounded text-xs hover:bg-green-700 ml-2">利用停止を解除</button>`
                             : `<button data-gb-action="toggleTenantUserSuspended" data-gb-arg="${escapeHtml(id)}" class="bg-yellow-500 text-white px-3 py-1 rounded text-xs hover:bg-yellow-600 ml-2">利用停止</button>`)
                         : '';
+                    // パスワード直接設定は配下 (学校管理者・先生・生徒) のみ。
+                    // 同格のテナント管理者・スーパー管理者・自分自身には出さない。
+                    const setPasswordBtn = (!isSelf &&
+                            ['school_admin', 'teacher', 'student'].indexOf(data.role) !== -1)
+                        ? `<button data-gb-action="openSetPasswordForUser" data-gb-arg="${escapeHtml(id)}" data-gb-arg2="${escapeHtml((data.name || data.displayName || '') + (data.email ? ' (' + data.email + ')' : ''))}" title="このユーザーのパスワードを直接設定します。本人の次回ログイン時に変更が必須になります" class="bg-indigo-500 text-white px-3 py-1 rounded text-xs hover:bg-indigo-600 ml-2">パスワードを設定</button>`
+                        : '';
                     const deleteBtn = (!isSelf && data.role !== 'super_admin')
                         ? `<button data-gb-action="deleteUser" data-gb-arg="${escapeHtml(id)}" class="bg-red-500 text-white px-3 py-1 rounded text-xs hover:bg-red-600 ml-2">完全削除</button>`
                         : '';
@@ -1109,7 +1117,7 @@
                         </td>
                         <td class="px-5 py-5 border-b border-gray-200 bg-white text-sm">
                             <button data-gb-action="sendPasswordResetForUser" data-gb-arg="${escapeHtml(id)}" class="bg-blue-500 text-white px-3 py-1 rounded text-xs hover:bg-blue-600">パスワードリセット</button>
-                            ${suspendBtn}${deleteBtn}
+                            ${setPasswordBtn}${suspendBtn}${deleteBtn}
                         </td>
                     `;
                     tbody.appendChild(tr);
@@ -1830,8 +1838,16 @@
         // 1 = 追加・有効 (招待作成 / 利用停止の解除)、2 = 利用停止、0 = 削除 (全データ)。
         // 状態列が無い CSV は全行 1 として従来どおり動作する。
         // テンプレート内の説明行 (1列目が '#' または '説明' で始まる行) は読み飛ばす。
-        const TCSV_MAX_ROWS = 200;
-        const TCSV_MAX_FILE_BYTES = 5 * 1024 * 1024; // CSVインポートのファイルサイズ上限 (5MB)
+        const TCSV_MAX_ROWS = 3000;
+        // ファイルサイズ上限 5MB は据え置き: 1行はメールアドレス (最大254字) +
+        // 役割・学校名・クラス名・状態で通常100字前後、長くても数百バイトのため、
+        // 3000行でも通常0.3〜1MB程度。5MBは1行あたり約1.6KBの余裕があり十分で、
+        // これ以上広げても巨大ファイルの解析負荷 (DoS) が増えるだけになる。
+        const TCSV_MAX_FILE_BYTES = 5 * 1024 * 1024;
+        // Firestore のバッチ上限は500件。余裕を持って400件ずつ分割し、
+        // バッチ間隔を空けて書き込み負荷を分散する。
+        const TCSV_BATCH_SIZE = 400;
+        const TCSV_BATCH_INTERVAL_MS = 300;
         let tcsvRows = [];
         // row: {email, role, roleLabel, schoolName, schoolId, className, classId, state, stateLabel,
         //       action: 'invite'|'activate'|'suspend'|'delete'|'invite_delete'|null,
@@ -1881,6 +1897,7 @@
             event.target.value = '';
             document.getElementById('tcsv-preview-wrap').classList.add('hidden');
             document.getElementById('tcsv-message').classList.add('hidden');
+            document.getElementById('tcsv-progress').classList.add('hidden');
             tcsvRows = [];
             if (!file) return;
             document.getElementById('tcsv-filename').textContent = file.name;
@@ -2097,6 +2114,7 @@
                 (doneCount ? `、${doneCount}件を実行しました` : '') +
                 (skipCount ? `、${skipCount}件は対象外のためスキップします` : '') +
                 (errorCount ? `、${errorCount}件に問題があります` : '');
+            const frag = document.createDocumentFragment();
             tcsvRows.forEach(r => {
                 const tr = document.createElement('tr');
                 tr.className = 'border-b' + (r.action === 'delete' || r.action === 'invite_delete' ? ' bg-red-50' : r.action === 'suspend' ? ' bg-yellow-50' : '');
@@ -2124,8 +2142,9 @@
                 tr.appendChild(tdClass);
                 tr.appendChild(tdState);
                 tr.appendChild(tdResult);
-                tbody.appendChild(tr);
+                frag.appendChild(tr);
             });
+            tbody.appendChild(frag);
             execBtn.textContent = okRows.length > 0 ? `${okRows.length}件を実行` : '実行できる行がありません';
             execBtn.disabled = tcsvExecuting || okRows.length === 0;
             execBtn.classList.toggle('opacity-50', execBtn.disabled);
@@ -2203,70 +2222,178 @@
             tcsvExecuting = true;
             renderTenantCsvPreview();
             let invited = 0, activated = 0, suspendedCount = 0, deletedCount = 0, failed = 0;
-            try {
-                for (const row of targets) {
+            let doneCount = 0;
+            const totalCount = targets.length;
+            const progressEl = document.getElementById('tcsv-progress');
+            // 進捗はこの1行だけを更新する。3000行のプレビュー表を
+            // 1件ごとに再描画すると画面が固まるため、表の再描画は最後に1回だけ。
+            const showProgress = (finished) => {
+                progressEl.textContent = finished
+                    ? `処理完了: ${doneCount}/${totalCount}件（エラー ${failed}件）`
+                    : `処理中… ${doneCount}/${totalCount}件（エラー ${failed}件）。画面を閉じずにお待ちください`;
+                progressEl.className = 'text-sm mt-4 ' + (failed ? 'text-red-500' : 'text-gray-600');
+                progressEl.classList.remove('hidden');
+            };
+            const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+            const inviteDataOf = (row) => {
+                const inviteData = {
+                    email: row.email,
+                    role: row.role,
+                    tenantId: currentTenantId,
+                    schoolId: row.schoolId,
+                    createdBy: auth.currentUser.uid,
+                    createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                    // v3.21: 招待期限30日 (ルールで expiresAt 必須・期限切れ登録拒否)
+                    expiresAt: firebase.firestore.Timestamp.fromMillis(Date.now() + 30*24*60*60*1000)
+                };
+                if (row.classId) inviteData.classId = row.classId;
+                return inviteData;
+            };
+            // バッチに入れられる単一文書操作 (招待作成 / 有効化 / 停止 / 招待取消)。
+            // 状態0のアカウント削除は関連データが多コレクションに渡るため
+            // バッチ化せず、従来どおり1人ずつ処理する (下の deleteRows)。
+            const queueBatchWrite = (batch, row) => {
+                if (row.action === 'invite') batch.set(db.collection('whitelist').doc(row.email), inviteDataOf(row));
+                else if (row.action === 'activate') batch.update(db.collection('users').doc(row.targetUid), { suspended: false });
+                else if (row.action === 'suspend') batch.update(db.collection('users').doc(row.targetUid), { suspended: true });
+                else if (row.action === 'invite_delete') batch.delete(db.collection('whitelist').doc(row.email));
+            };
+            const applySingleWrite = async (row) => {
+                if (row.action === 'invite') {
                     try {
-                        if (row.action === 'invite') {
-                            const inviteData = {
-                                email: row.email,
-                                role: row.role,
-                                tenantId: currentTenantId,
-                                schoolId: row.schoolId,
-                                createdBy: auth.currentUser.uid,
-                                createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-                                // v3.21: 招待期限30日 (ルールで expiresAt 必須・期限切れ登録拒否)
-                                expiresAt: firebase.firestore.Timestamp.fromMillis(Date.now() + 30*24*60*60*1000)
-                            };
-                            if (row.classId) inviteData.classId = row.classId;
-                            // プレビュー後に招待が作られていた場合も上書きしない
-                            if (await hasOwnTenantInvite(row.email)) {
-                                throw new Error('既にこの組織への招待があるため上書きしませんでした');
-                            }
-                            try {
-                                await db.collection('whitelist').doc(row.email).set(inviteData);
-                            } catch (e) {
-                                if (e && e.code === 'permission-denied') {
-                                    throw new Error('他の組織の招待が既に存在する可能性があるため作成できませんでした');
-                                }
-                                throw e;
-                            }
-                            row.message = '招待を作成しました';
-                            invited++;
-                        } else if (row.action === 'activate') {
-                            await db.collection('users').doc(row.targetUid).update({ suspended: false });
-                            await gbAudit('csv_user_activate', 'user', row.targetUid, row.targetName || row.email, `メール: ${row.email}`, { schoolId: row.targetSchoolId || null, tenantId: currentTenantId });
-                            row.message = '利用停止を解除しました';
-                            activated++;
-                        } else if (row.action === 'suspend') {
-                            await db.collection('users').doc(row.targetUid).update({ suspended: true });
-                            await gbAudit('csv_user_suspend', 'user', row.targetUid, row.targetName || row.email, `メール: ${row.email}`, { schoolId: row.targetSchoolId || null, tenantId: currentTenantId });
-                            row.message = '利用停止にしました';
-                            suspendedCount++;
-                        } else if (row.action === 'invite_delete') {
-                            await db.collection('whitelist').doc(row.email).delete();
-                            await gbAudit('csv_user_delete', 'invite', row.email, row.email, 'CSV一括処理で招待を取り消し', { schoolId: row.schoolId || null, tenantId: currentTenantId });
-                            row.message = '招待を取り消しました';
-                            deletedCount++;
-                        } else if (row.action === 'delete') {
-                            const result = await executeTenantCsvDeleteUser(row);
-                            row.message = result.message;
-                            if (!result.profileDeleted) {
-                                row._keepMessage = true;
-                                throw new Error('プロフィール文書の削除に失敗しました');
-                            }
-                            deletedCount++;
+                        await db.collection('whitelist').doc(row.email).set(inviteDataOf(row));
+                    } catch (e) {
+                        if (e && e.code === 'permission-denied') {
+                            throw new Error('他の組織の招待が既に存在する可能性があるため作成できませんでした');
                         }
-                        row.status = 'done';
+                        throw e;
+                    }
+                } else if (row.action === 'activate') {
+                    await db.collection('users').doc(row.targetUid).update({ suspended: false });
+                } else if (row.action === 'suspend') {
+                    await db.collection('users').doc(row.targetUid).update({ suspended: true });
+                } else if (row.action === 'invite_delete') {
+                    await db.collection('whitelist').doc(row.email).delete();
+                }
+            };
+            // 監査ログは従来どおり1件ずつ gbAudit で書く。監査文書IDと
+            // auditCounters の増分を同一トランザクションで照合するルール
+            // (v3.33) のため、複数監査を1バッチにまとめることはできない。
+            // 招待作成は従来どおり最後に件数サマリーを1件だけ記録する。
+            const auditBatchableRow = async (row) => {
+                if (row.action === 'activate') {
+                    await gbAudit('csv_user_activate', 'user', row.targetUid, row.targetName || row.email, `メール: ${row.email}`, { schoolId: row.targetSchoolId || null, tenantId: currentTenantId });
+                } else if (row.action === 'suspend') {
+                    await gbAudit('csv_user_suspend', 'user', row.targetUid, row.targetName || row.email, `メール: ${row.email}`, { schoolId: row.targetSchoolId || null, tenantId: currentTenantId });
+                } else if (row.action === 'invite_delete') {
+                    await gbAudit('csv_user_delete', 'invite', row.email, row.email, 'CSV一括処理で招待を取り消し', { schoolId: row.schoolId || null, tenantId: currentTenantId });
+                }
+            };
+            const markDone = (row) => {
+                row.status = 'done';
+                if (row.action === 'invite') { row.message = '招待を作成しました'; invited++; }
+                else if (row.action === 'activate') { row.message = '利用停止を解除しました'; activated++; }
+                else if (row.action === 'suspend') { row.message = '利用停止にしました'; suspendedCount++; }
+                else if (row.action === 'invite_delete') { row.message = '招待を取り消しました'; deletedCount++; }
+            };
+            const markFailed = (row, e) => {
+                console.error(e);
+                row.status = 'error';
+                if (!row._keepMessage) row.message = '処理に失敗しました: ' + (e && e.message ? e.message : e);
+                failed++;
+            };
+            try {
+                showProgress(false);
+                let batchableRows = targets.filter(r => r.action !== 'delete');
+                const deleteRows = targets.filter(r => r.action === 'delete');
+
+                // プレビュー後に招待が作られていた場合も上書きしないための確認。
+                // 以前は招待1件ごとに招待一覧を全件読み直していた (3000件では
+                // 最大900万件読み取り) ため、実行前に1回だけ読んで照合する。
+                if (batchableRows.some(r => r.action === 'invite')) {
+                    let existingInviteEmails = null;
+                    try {
+                        const snap = await db.collection('whitelist').where('tenantId', '==', currentTenantId).get();
+                        existingInviteEmails = new Set(snap.docs.map(doc => doc.id.toLowerCase()));
                     } catch (e) {
                         console.error(e);
-                        row.status = 'error';
-                        if (!row._keepMessage) row.message = '処理に失敗しました: ' + e.message;
-                        failed++;
                     }
-                    renderTenantCsvPreview();
+                    const rest = [];
+                    for (const row of batchableRows) {
+                        if (row.action === 'invite' && existingInviteEmails === null) {
+                            markFailed(row, new Error('招待済み一覧の確認に失敗したため招待を作成できませんでした'));
+                            doneCount++;
+                        } else if (row.action === 'invite' && existingInviteEmails.has(row.email)) {
+                            markFailed(row, new Error('既にこの組織への招待があるため上書きしませんでした'));
+                            doneCount++;
+                        } else {
+                            rest.push(row);
+                        }
+                    }
+                    batchableRows = rest;
+                    showProgress(false);
+                }
+
+                // 400件ずつ分割バッチで書き込み、バッチ間に間隔を空ける。
+                for (let i = 0; i < batchableRows.length; i += TCSV_BATCH_SIZE) {
+                    const chunk = batchableRows.slice(i, i + TCSV_BATCH_SIZE);
+                    try {
+                        const batch = db.batch();
+                        chunk.forEach(row => queueBatchWrite(batch, row));
+                        await batch.commit();
+                        for (const row of chunk) {
+                            markDone(row);
+                            await auditBatchableRow(row);
+                            doneCount++;
+                            showProgress(false);
+                        }
+                    } catch (batchError) {
+                        // バッチは原子的なので、1件の失敗で全体が失敗する。
+                        // 失敗した行だけを特定できるよう、この塊だけ1件ずつ
+                        // 再実行して行ごとの成否・エラー表示を従来どおりにする。
+                        console.warn('バッチ書き込みに失敗したため1件ずつ再実行します:', batchError);
+                        for (const row of chunk) {
+                            try {
+                                await applySingleWrite(row);
+                                markDone(row);
+                                await auditBatchableRow(row);
+                            } catch (e) {
+                                markFailed(row, e);
+                            }
+                            doneCount++;
+                            showProgress(false);
+                        }
+                    }
+                    if (i + TCSV_BATCH_SIZE < batchableRows.length || deleteRows.length > 0) {
+                        await sleep(TCSV_BATCH_INTERVAL_MS);
+                    }
+                }
+
+                // アカウント削除 (状態0) は関連データをすべて消す重い処理のため
+                // 1人ずつ順に実行し、50件ごとに間隔を空けて負荷を分散する。
+                for (let i = 0; i < deleteRows.length; i++) {
+                    const row = deleteRows[i];
+                    try {
+                        const result = await executeTenantCsvDeleteUser(row);
+                        row.message = result.message;
+                        if (!result.profileDeleted) {
+                            row._keepMessage = true;
+                            throw new Error('プロフィール文書の削除に失敗しました');
+                        }
+                        row.status = 'done';
+                        deletedCount++;
+                    } catch (e) {
+                        markFailed(row, e);
+                    }
+                    doneCount++;
+                    showProgress(false);
+                    if ((i + 1) % 50 === 0 && i + 1 < deleteRows.length) {
+                        await sleep(TCSV_BATCH_INTERVAL_MS);
+                    }
                 }
             } finally {
                 tcsvExecuting = false;
+                showProgress(true);
             }
             if (invited > 0) {
                 await gbAudit('invite_create', 'invite', '', 'CSV一括招待', `${invited}件作成`);
@@ -2519,5 +2646,5 @@ switchTab('schools');
   if(b)b.addEventListener('click',function(){if(tid){window.location.href='super-admin.html';}else if(window.history.length>1){window.history.back();}});
 })();
 </script>
-<script src="js/key-issue.js?v=20261227c"></script></body>
+<script src="js/key-issue.js?v=20261227f"></script></body>
 </html>

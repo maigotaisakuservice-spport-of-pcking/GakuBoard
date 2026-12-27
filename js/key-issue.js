@@ -151,7 +151,8 @@
         var missing = res.missing || [];
         var corrupt = res.corrupt || [];
         if (!missing.length && !corrupt.length) {
-            setStatus(panel, '全テナントの暗号化鍵が発行済みです（' + res.count + '件）。', false);
+            // 全件発行済みならパネル自体を出さない (未発行時のみ表示)
+            if (panel.details.parentNode) panel.details.parentNode.removeChild(panel.details);
             return;
         }
         setStatus(panel,
@@ -205,11 +206,8 @@
         if (got && window.FieldCrypto.hasKey(tid, user.uid)) {
             var st = window.FieldCrypto.cacheStatus
                 ? window.FieldCrypto.cacheStatus(user.uid) : null;
-            setStatus(panel, '暗号化鍵は発行済みです。' +
-                (st && st.expiresAt
-                    ? '（鍵サーバー障害時は ' + new Date(st.expiresAt).toLocaleString('ja-JP')
-                        + ' までキャッシュ鍵で継続できます）'
-                    : ''), false);
+            // 発行済みならパネル自体を出さない (未発行時のみ表示)
+            if (panel.details.parentNode) panel.details.parentNode.removeChild(panel.details);
             return;
         }
         var reason = window.FieldCrypto.lastKeyError
