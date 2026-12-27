@@ -1,8 +1,16 @@
-// 監査ログ月次アーカイブ (2026-12-25 作成 / 2026-12-27 テナント・学校別フォルダ対応)
+// 監査ログ月次アーカイブ (2026-12-25 作成 / 2026-12-27 テナント・学校別フォルダ対応 /
+// 2026-12-28 GAS 中継方式へ変更)
 // auditLogs 全件を Google Drive「GakuBoard(削除厳禁)」フォルダへ JSON 保存し、
 // 全ファイルの保存成功を確認してから Firestore 側を削除する。
 // 一部でも保存に失敗したら削除しない (次回実行で再試行する)。
-// 認証: WIF で借用したサービスアカウント (datastore.user + Drive フォルダ共有が必要)。
+//
+// 保存は GAS「GakuBoard 監査ログ保存」への中継で行う。Actions の
+// サービスアカウントは Drive 容量ゼロでアップロードが 403 になるため、
+// ファイル内容を GAS Web アプリへ POST し、オーナー権限で保存してもらう。
+// 認証は共有シークレット (環境変数 AUDIT_ARCHIVE_GAS_URL /
+// AUDIT_ARCHIVE_SECRET。GitHub Secrets から渡す。未設定なら実行前に中止し、
+// Firestore 側は一切削除しない)。
+// Firestore の読み取り・削除は従来どおり WIF のサービスアカウントで行う。
 //
 // 保存先の構成:
 //   GakuBoard(削除厳禁)/
@@ -23,22 +31,20 @@
 // フォルダ名の名前部分は tenants / schools 文書の name (平文フィールド)。
 // 文書が削除済み等で名前が取れない場合は ID のみで作る。
 //
-// drive.file スコープの制約への対応:
-//   - ルートフォルダは従来どおり、サービスアカウントへ共有されたものを名前検索する。
-//   - テナント/学校フォルダと各 JSON はこのスクリプトが作成するので、
-//     以後の実行でも検索できる。フォルダは appProperties の gbTenantId /
-//     gbSchoolId で同定するため、テナント名・学校名が変わっても同じフォルダを
-//     再利用する (フォルダ名は現行名へ追随させるが、追随失敗は警告のみ)。
-//   - 人が手作業で作った同名フォルダは drive.file では見えないことがあり、
-//     その場合はスクリプト作成のフォルダが別にできる (手作業で作らないこと)。
-//   - 部分失敗後の再実行で同じ内容を二重保存しないよう、各 JSON には
-//     appProperties.gbArchiveHash (内容ハッシュ) を付け、同名・同ハッシュの
-//     既存ファイルがあれば保存済みとして扱う。
-import { createHash, randomUUID } from 'node:crypto';
+// 重複防止・保存確認 (GAS 側と合わせて従来の保証を維持):
+//   - 各 JSON には内容ハッシュ (exportedAt を除く) を付け、GAS 側で
+//     appProperties.gbArchiveHash として記録する。同名・同ハッシュ・
+//     同サイズの既存ファイルがあれば保存済みとして扱い、部分失敗後の
+//     再実行で二重保存しない。
+//   - 本文そのものの SHA-256 (bodySha256) も送り、GAS 側で照合して
+//     転送破損を検知する。
+//   - GAS は Drive 上のサイズ一致まで確認した場合のみ ok を返し、
+//     こちらも応答の size / hash が期待値と一致することまで確認する。
+//   - フォルダは GAS 側で appProperties の gbTenantId / gbSchoolId で
+//     同定するため、テナント名・学校名が変わっても同じフォルダを再利用する。
+import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
-const ROOT_FOLDER_NAMES = ['GakuBoard(削除厳禁)', 'GakuBoard（削除厳禁）'];
-const DRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder';
 const UNKNOWN_TENANT_KEY = '__unknown__';
 
 // ---------------------------------------------------------------
@@ -57,11 +63,6 @@ export function sanitizeDriveName(raw, fallback) {
     .slice(0, 100)
     .trim();
   return cleaned || fallback;
-}
-
-// Drive 検索クエリの文字列リテラル用エスケープ (' と \ をエスケープする)。
-export function escapeDriveQueryValue(raw) {
-  return String(raw).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
 // tenantId / schoolId として有効な値か (空でない文字列のみ)。
@@ -170,185 +171,79 @@ export function buildArchivePlan(rows, { stamp, exportedAt, schoolTenant, tenant
   return { plan, grouped };
 }
 
-// appProperties の値には長さ制限があるため、長すぎる ID はハッシュ化する。
-export function propValueFor(id) {
-  const s = String(id);
-  return Buffer.byteLength(s, 'utf8') <= 100
-    ? s
-    : 'sha256:' + createHash('sha256').update(s).digest('hex');
-}
-
 // ---------------------------------------------------------------
-// Drive API (fetch を差し替え可能にしてある)
+// GAS 中継 (fetch を差し替え可能にしてある)
 // ---------------------------------------------------------------
 
-export class DriveError extends Error {
+export class ArchiveSaveError extends Error {
   constructor(message, status) {
     super(message);
     this.status = status;
   }
 }
 
-async function driveList(headers, query, fetchImpl) {
-  const files = [];
-  let pageToken = null;
-  do {
-    const params = new URLSearchParams({
-      q: query,
-      fields: 'nextPageToken,files(id,name,size,appProperties,createdTime)',
-      pageSize: '100',
-      orderBy: 'createdTime',
-      supportsAllDrives: 'true',
-      includeItemsFromAllDrives: 'true',
-    });
-    if (pageToken) params.set('pageToken', pageToken);
-    const res = await fetchImpl(`https://www.googleapis.com/drive/v3/files?${params}`, { headers });
-    if (!res.ok) throw new DriveError('Drive 検索失敗: ' + res.status, res.status);
-    const data = await res.json();
-    files.push(...(data.files ?? []));
-    pageToken = data.nextPageToken ?? null;
-  } while (pageToken);
-  return files;
-}
-
-// 親フォルダ直下でフォルダを探す。まず appProperties の同定キー、
-// 次にフォルダ名で探す (どちらも最古のものを採用し、複数あれば警告)。
-export async function findChildFolder(headers, parentId, folderName, propKey, propValue, fetchImpl = fetch) {
-  const base = `'${escapeDriveQueryValue(parentId)}' in parents`
-    + ` and mimeType='${DRIVE_FOLDER_MIME}' and trashed=false`;
-  const byProp = await driveList(
-    headers,
-    `${base} and appProperties has { key='${escapeDriveQueryValue(propKey)}' and value='${escapeDriveQueryValue(propValue)}' }`,
-    fetchImpl,
-  );
-  if (byProp.length) {
-    if (byProp.length > 1) console.warn(`警告: 同定キー ${propKey}=${propValue} のフォルダが ${byProp.length} 件あります。最古のものを使います。`);
-    return byProp[0];
-  }
-  const byName = await driveList(
-    headers,
-    `${base} and name='${escapeDriveQueryValue(folderName)}'`,
-    fetchImpl,
-  );
-  if (byName.length) {
-    if (byName.length > 1) console.warn(`警告: フォルダ「${folderName}」が ${byName.length} 件あります。最古のものを使います。`);
-    return byName[0];
-  }
-  return null;
-}
-
-// フォルダが無ければ作る。既存フォルダの名前が現行名と違う場合は
-// 追随を試みるが、失敗しても保存自体は続ける (警告のみ)。
-export async function ensureChildFolder(headers, parentId, folderName, propKey, propValue, fetchImpl = fetch) {
-  const existing = await findChildFolder(headers, parentId, folderName, propKey, propValue, fetchImpl);
-  if (existing) {
-    // 名前検索で見つけたフォルダには同定キーが無いことがあるので付与し、
-    // 名前が現行名と違えば追随させる。どちらも失敗は警告のみ。
-    if (existing.name !== folderName || existing.appProperties?.[propKey] !== propValue) {
-      try {
-        const res = await fetchImpl(
-          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(existing.id)}?supportsAllDrives=true`,
-          {
-            method: 'PATCH',
-            headers: { ...headers, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: folderName, appProperties: { [propKey]: propValue } }),
-          },
-        );
-        if (!res.ok) throw new DriveError('フォルダ名の追随失敗: ' + res.status, res.status);
-        if (existing.name !== folderName) console.log(`フォルダ名を更新: ${existing.name} → ${folderName}`);
-      } catch (e) {
-        console.warn(`警告: フォルダ「${folderName}」の名前・同定キーを更新できませんでした (${e.message})。既存フォルダへ保存を続けます。`);
-      }
-    }
-    return existing.id;
-  }
-  const res = await fetchImpl('https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,name', {
-    method: 'POST',
-    headers: { ...headers, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: folderName,
-      parents: [parentId],
-      mimeType: DRIVE_FOLDER_MIME,
-      appProperties: { [propKey]: propValue },
-    }),
-  });
-  if (!res.ok) {
-    throw new DriveError(`Drive フォルダ作成失敗 (${folderName}): ${res.status} ${(await res.text()).slice(0, 200)}`, res.status);
-  }
-  const created = await res.json();
-  if (!created.id) throw new DriveError(`Drive フォルダ作成応答に id がありません (${folderName})`, res.status);
-  console.log('フォルダ作成:', folderName);
-  return created.id;
-}
-
-// JSON を1ファイル保存する。同名・同内容ハッシュの既存ファイルがあれば
-// 保存済みとして扱う (部分失敗後の再実行で二重保存しない)。
-// 保存後は応答のサイズが本文バイト数と一致することまで確認する。
-export async function uploadJsonFile(headers, parentId, file, stamp, fetchImpl = fetch) {
+// GAS へ1ファイル保存を依頼する。応答の ok / size / hash が期待値と
+// 一致することまで確認して初めて成功とする。
+// 通信失敗・5xx は、GAS 側の重複防止 (内容ハッシュ) により再送しても
+// 二重保存にならないため、間隔を空けて最大3回まで再試行する。
+// 認証失敗 (unauthorized) は再試行しても直らないので即座に失敗させる。
+export async function saveViaGas(config, file, stamp, fetchImpl = fetch) {
   const expectedSize = Buffer.byteLength(file.body, 'utf8');
-  const existing = await driveList(
-    headers,
-    `'${escapeDriveQueryValue(parentId)}' in parents and trashed=false`
-      + ` and name='${escapeDriveQueryValue(file.fileName)}'`
-      + ` and appProperties has { key='gbArchiveHash' and value='${file.hash}' }`,
-    fetchImpl,
-  );
-  const already = existing.find((f) => Number(f.size) === expectedSize);
-  if (already) {
-    console.log(`保存済みのためスキップ: ${file.fileName} (${file.kind}, ${file.count}件)`);
-    return { status: 'existing', id: already.id };
-  }
-
-  const boundary = 'gb' + randomUUID();
-  const meta = JSON.stringify({
-    name: file.fileName,
-    parents: [parentId],
-    mimeType: 'application/json',
-    appProperties: {
-      gbArchiveHash: file.hash,
-      gbArchiveKind: file.kind,
-      gbArchiveStamp: stamp,
+  const payload = JSON.stringify({
+    action: 'saveArchiveFile',
+    secret: config.secret,
+    file: {
+      kind: file.kind,
+      tenantId: file.tenantId,
+      schoolId: file.schoolId,
+      tenantFolderName: file.tenantFolderName,
+      schoolFolderName: file.schoolFolderName,
+      fileName: file.fileName,
+      stamp,
+      count: file.count,
+      hash: file.hash,
+      bodySha256: createHash('sha256').update(file.body, 'utf8').digest('hex'),
+      body: file.body,
     },
   });
-  const payload = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n`
-    + `--${boundary}\r\nContent-Type: application/json\r\n\r\n${file.body}\r\n--${boundary}--`;
-  const up = await fetchImpl(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,size',
-    {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': `multipart/related; boundary=${boundary}` },
-      body: payload,
-    },
-  );
-  if (!up.ok) {
-    throw new DriveError(`Drive アップロード失敗 (${file.kind} ${file.fileName}): ${up.status} ${(await up.text()).slice(0, 200)}`, up.status);
-  }
-  const uploaded = await up.json();
-  if (!uploaded.id || Number(uploaded.size) !== expectedSize) {
-    throw new DriveError(
-      `Drive 保存確認失敗 (${file.kind} ${file.fileName}): 応答 size=${uploaded.size} / 期待 ${expectedSize}`,
-      up.status,
-    );
-  }
-  console.log(`Drive 保存完了: ${file.fileName} (${file.kind}, ${file.count}件, ${uploaded.size} bytes)`);
-  return { status: 'uploaded', id: uploaded.id };
-}
 
-// ルートフォルダ「GakuBoard(削除厳禁)」を探す (従来方式)。
-async function findRootFolder(headers, fetchImpl = fetch) {
-  for (const name of ROOT_FOLDER_NAMES) {
-    const files = await driveList(
-      headers,
-      `name='${escapeDriveQueryValue(name)}' and mimeType='${DRIVE_FOLDER_MIME}' and trashed=false`,
-      fetchImpl,
-    );
-    if (files.length) {
-      if (files.length > 1) console.warn(`警告: ルートフォルダ「${name}」が ${files.length} 件見えています。最古のものを使います。`);
-      console.log('保存先フォルダ:', name);
-      return files[0].id;
+  let lastError = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    if (attempt > 1) await new Promise((r) => setTimeout(r, 2000 * attempt));
+    let res;
+    try {
+      res = await fetchImpl(config.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+        redirect: 'follow', // GAS は script.googleusercontent.com へリダイレクトする
+      });
+    } catch (e) {
+      lastError = new ArchiveSaveError(`GAS への送信失敗 (${file.kind} ${file.fileName}): ${e.message}`);
+      continue;
     }
+    const text = await res.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch { /* JSON でなければ下で失敗扱い */ }
+    if (res.ok && data?.ok === true) {
+      if (Number(data.size) !== expectedSize || data.hash !== file.hash) {
+        throw new ArchiveSaveError(
+          `保存確認失敗 (${file.kind} ${file.fileName}): 応答 size=${data.size} hash=${data.hash}`
+          + ` / 期待 size=${expectedSize} hash=${file.hash}`,
+          res.status,
+        );
+      }
+      console.log(data.status === 'existing'
+        ? `保存済みのためスキップ: ${file.fileName} (${file.kind}, ${file.count}件)`
+        : `Drive 保存完了: ${file.fileName} (${file.kind}, ${file.count}件, ${data.size} bytes)`);
+      return { status: data.status, id: data.id };
+    }
+    const reason = data?.reason ?? `HTTP ${res.status}`;
+    lastError = new ArchiveSaveError(
+      `GAS 保存失敗 (${file.kind} ${file.fileName}): ${reason}`, res.status);
+    if (reason === 'unauthorized' || (res.status >= 400 && res.status < 500)) break;
   }
-  return null;
+  throw lastError;
 }
 
 // ---------------------------------------------------------------
@@ -393,7 +288,6 @@ async function main() {
   // 依存パッケージは実行時のみ読み込む (純粋関数のテストで不要なため)。
   const { initializeApp, applicationDefault } = await import('firebase-admin/app');
   const { getFirestore } = await import('firebase-admin/firestore');
-  const { GoogleAuth } = await import('google-auth-library');
 
   initializeApp({ credential: applicationDefault(), projectId: 'gakuboard' });
   const db = getFirestore();
@@ -421,52 +315,33 @@ async function main() {
     + ` / 所属なし (全体のみ) ${grouped.unscopedCount}件 / 保存ファイル ${plan.length}件`,
   );
 
-  const auth = new GoogleAuth({ scopes: ['https://www.googleapis.com/auth/drive'] });
-  const client = await auth.getClient();
-  const token = (await client.getAccessToken()).token;
-  const headers = { Authorization: `Bearer ${token}` };
-
-  const rootFolderId = await findRootFolder(headers);
-  if (!rootFolderId) {
-    throw new Error('Drive フォルダ「GakuBoard(削除厳禁)」が見つかりません。サービスアカウントへフォルダを共有してください。削除はしていません。');
+  // GAS 中継の設定が無ければ、保存も削除もせず中止する (fail-closed)。
+  const gasConfig = {
+    url: process.env.AUDIT_ARCHIVE_GAS_URL,
+    secret: process.env.AUDIT_ARCHIVE_SECRET,
+  };
+  if (!gasConfig.url || !gasConfig.secret) {
+    throw new Error(
+      'AUDIT_ARCHIVE_GAS_URL / AUDIT_ARCHIVE_SECRET が未設定のため中止しました。'
+      + 'Firestore 側は削除していません。GitHub Secrets と GAS の'
+      + 'スクリプトプロパティを確認してください。');
   }
 
   // 全ファイルを保存する。1件失敗しても残りは試み、失敗が1件でもあれば
   // 最後にエラーとして終了し、Firestore 側は一切削除しない。
-  // 認証切れ (401) のときだけ残りを打ち切る。
+  // 認証失敗のときだけ残りを打ち切る (全部同じ理由で失敗するため)。
   const errors = [];
-  const tenantFolderIds = new Map(); // tenantFolderName -> folderId
-  const schoolFolderIds = new Map(); // tenantFolderName + '\n' + schoolFolderName -> folderId
   let saved = 0;
   for (const file of plan) {
     try {
-      let parentId = rootFolderId;
-      if (file.kind !== 'all') {
-        if (!tenantFolderIds.has(file.tenantFolderName)) {
-          tenantFolderIds.set(file.tenantFolderName, await ensureChildFolder(
-            headers, rootFolderId, file.tenantFolderName,
-            'gbTenantId', propValueFor(file.tenantId ?? UNKNOWN_TENANT_KEY),
-          ));
-        }
-        parentId = tenantFolderIds.get(file.tenantFolderName);
-      }
-      if (file.kind === 'school') {
-        const key = file.tenantFolderName + '\n' + file.schoolFolderName;
-        if (!schoolFolderIds.has(key)) {
-          schoolFolderIds.set(key, await ensureChildFolder(
-            headers, parentId, file.schoolFolderName,
-            'gbSchoolId', propValueFor(file.schoolId),
-          ));
-        }
-        parentId = schoolFolderIds.get(key);
-      }
-      await uploadJsonFile(headers, parentId, file, stamp);
+      await saveViaGas(gasConfig, file, stamp);
       saved += 1;
     } catch (e) {
       errors.push(`${file.kind} tenant=${file.tenantId ?? '-'} school=${file.schoolId ?? '-'}: ${e.message}`);
       console.error('保存失敗:', errors[errors.length - 1]);
-      if (e instanceof DriveError && e.status === 401) {
-        errors.push('認証エラーのため残りの保存を打ち切りました。');
+      if (e.message.includes('unauthorized')) {
+        errors.push('認証エラーのため残りの保存を打ち切りました。'
+          + 'AUDIT_ARCHIVE_SECRET が GAS 側と一致しているか確認してください。');
         break;
       }
     }
