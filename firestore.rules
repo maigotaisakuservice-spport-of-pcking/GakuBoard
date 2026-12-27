@@ -3,7 +3,26 @@ service cloud.firestore {
 match /databases/{database}/documents {
 
 // ============================================================
-// GakuBoard 修正版 Firestore ルール v3.33（要デプロイ）
+// GakuBoard 修正版 Firestore ルール v3.34（要デプロイ）
+// v3.34 (2026-12-27, GakuCabinet 本番検証の権限エラー修正):
+// CBT の所属判定をクライアント (cbt-api classIdsOf=union /
+// affiliationOf=空値フォールバック) と本体 (amMemberOfClass:
+// classId + affiliations[0..9]) に一致させた。従来 cbtMyClassIds
+// は classIds 非空ならそれだけ・無ければ classId・無ければ
+// affiliations[0] だけを見る優先式で、classIds が古い/空で
+// classId・affiliations 側に担当クラスがあるプロフィール形状
+// (デモ先生等) では画面にクラスが出るのに作成が権限エラーに
+// なっていた。担当集合は classIds ∪ {classId} ∪
+// affiliations[0..9].classId の和集合で判定する (先生の対象
+// 検証・受験開始・content/published)。生徒一覧クエリ証明の
+// 制約で試験文書 read だけは単一 hasAny の三項選択形にし、
+// affiliations[0] が classIds に無ければ主所属を優先する
+// (affiliations[1..] のみのクラスは一覧に出ない残制限)。
+// tenantId/schoolId もトップレベルが
+// null/空文字なら affiliations[0] へフォールバックする
+// (従来は 'in' 判定で null/空をそのまま返し不一致になっていた)。
+// affiliations/classIds は管理者操作で自校・自テナント範囲に
+// 検証されて書かれるため、和集合化で管轄外クラスは増えない。
 // v3.33 (2026-12-27, 残制限対応): 監査ログ大量投入のレート制限
 // (auditCounters/{uid}、6時間窓、先生600・学校管理者3000・
 // テナント/スーパー管理者6000件。文書ID uid.seq.gen とカウンタ
@@ -1729,8 +1748,16 @@ function cbtAff0(me, name) {
 let a = me.get('affiliations', []);
 return (a is list && a.size() > 0 && a[0] is map) ? a[0].get(name, null) : null;
 }
-function cbtMyTenant(me) { return 'tenantId' in me ? me.tenantId : cbtAff0(me, 'tenantId'); }
-function cbtMySchool(me) { return 'schoolId' in me ? me.schoolId : cbtAff0(me, 'schoolId'); }
+// v3.34: トップレベルが null/空文字の旧形状でも affiliations[0]
+// へフォールバックする (クライアント affiliationOf と同じ判定)。
+function cbtMyTenant(me) {
+let t = me.get('tenantId', null);
+return (t is string && t != '') ? t : cbtAff0(me, 'tenantId');
+}
+function cbtMySchool(me) {
+let s = me.get('schoolId', null);
+return (s is string && s != '') ? s : cbtAff0(me, 'schoolId');
+}
 function cbtAlive(me) {
 return me.get('locked', false) != true && me.get('suspended', false) != true;
 }
@@ -1739,11 +1766,92 @@ return (aff is list && aff.size() > i && aff[i] is map
 && aff[i].get('classId', '') is string && aff[i].classId != '')
 ? [aff[i].classId] : [];
 }
-function cbtMyClassIds(me) {
-return (me.get('classIds', null) is list && me.classIds.size() > 0)
+// v3.34: 担当クラス集合は classIds ∪ {classId} ∪
+// affiliations[0..9].classId の和集合。クライアント classIdsOf
+// (union) と本体 amMemberOfClass (classId + affiliations 全要素)
+// に一致させる。旧優先式 (classIds 非空ならそれだけ) は、
+// classIds が古い・空で他フィールドに担当クラスがある形状で
+// 正規作成・受験・閲覧を誤拒否していた。集合 union で組み立てる
+// 形は生徒一覧クエリで式数上限 (1000) を超えたため (2026-12-27
+// 実測)、hasAny / in / difference の安い判定の OR・連鎖で書く。
+function cbtAffClassId(me, i) {
+let aff = me.get('affiliations', []);
+return (aff is list && aff.size() > i && aff[i] is map
+&& aff[i].get('classId', '') is string && aff[i].classId != '')
+? aff[i].classId : null;
+}
+function cbtAffIdAt(aff, i) {
+return (aff is list && aff.size() > i && aff[i] is map
+&& aff[i].get('classId', '') is string && aff[i].classId != '')
+? aff[i].classId : null;
+}
+// 生徒一覧クエリ (classIds array-contains) の証明可能性のため、
+// 試験文書 read の所属判定は単一 hasAny + 三項選択で書く
+// (OR 連鎖・is list 前置・集合 union はいずれもクエリ証明が
+// 通らず一覧全体が拒否される。2026-12-27 実測)。選択規則:
+// affiliations[0] のクラスが classIds に無ければ classIds は
+// 古い/未同期とみなし主所属 [aff0] を使う。含まれていれば
+// 同期済みとみなし classIds 全体を使う。classIds 空なら
+// classId、無ければ aff0。affiliations[1..] のみのクラスは
+// 一覧に出ないが、content/published/受験開始は下の完全和集合
+// 判定 (cbtHasMyClassAny / cbtIsMyClass) で通る。
+function cbtHasMyClass(me, classIds) {
+return classIds.hasAny(
+(cbtAffClass(me.get('affiliations', []), 0).size() > 0
+&& !(cbtAffClass(me.get('affiliations', []), 0)[0]
+in (me.get('classIds', null) is list ? me.classIds : [])))
+? cbtAffClass(me.get('affiliations', []), 0)
+: (me.get('classIds', null) is list && me.classIds.size() > 0)
 ? me.classIds
 : (me.get('classId', null) is string && me.classId != '')
-? [me.classId] : cbtAffClass(me.get('affiliations', []), 0);
+? [me.classId] : cbtAffClass(me.get('affiliations', []), 0));
+}
+// get 系 (content/published) 用の完全和集合判定。クエリ証明は
+// 不要なため OR 連鎖で全所属を見る。
+function cbtHasMyClassAny(me, classIds) {
+let aff = me.get('affiliations', []);
+return classIds is list && (
+classIds.hasAny(me.get('classIds', null) is list ? me.classIds : [])
+|| classIds.hasAny(cbtAffClass(aff, 0))
+|| classIds.hasAny(cbtAffClass(aff, 1))
+|| classIds.hasAny(cbtAffClass(aff, 2))
+|| classIds.hasAny(cbtAffClass(aff, 3))
+|| classIds.hasAny(cbtAffClass(aff, 4))
+|| classIds.hasAny(cbtAffClass(aff, 5))
+|| classIds.hasAny(cbtAffClass(aff, 6))
+|| classIds.hasAny(cbtAffClass(aff, 7))
+|| classIds.hasAny(cbtAffClass(aff, 8))
+|| classIds.hasAny(cbtAffClass(aff, 9))
+|| classIds.hasAny((me.get('classId', null) is string && me.classId != '')
+? [me.classId] : []));
+}
+function cbtClassSubset(me, classIds) {
+return classIds.toSet()
+.difference((me.get('classIds', null) is list ? me.classIds : []).toSet())
+.difference(cbtAffClass(me.get('affiliations', []), 0).toSet())
+.difference(cbtAffClass(me.get('affiliations', []), 1).toSet())
+.difference(cbtAffClass(me.get('affiliations', []), 2).toSet())
+.difference(cbtAffClass(me.get('affiliations', []), 3).toSet())
+.difference(cbtAffClass(me.get('affiliations', []), 4).toSet())
+.difference(cbtAffClass(me.get('affiliations', []), 5).toSet())
+.difference(cbtAffClass(me.get('affiliations', []), 6).toSet())
+.difference(cbtAffClass(me.get('affiliations', []), 7).toSet())
+.difference(cbtAffClass(me.get('affiliations', []), 8).toSet())
+.difference(cbtAffClass(me.get('affiliations', []), 9).toSet())
+.difference(((me.get('classId', null) is string && me.classId != '')
+? [me.classId] : []).toSet()).size() == 0;
+}
+function cbtIsMyClass(me, classId) {
+let aff = me.get('affiliations', []);
+return classId is string && (
+classId in (me.get('classIds', null) is list ? me.classIds : [])
+|| classId == cbtAffIdAt(aff, 0) || classId == cbtAffIdAt(aff, 1)
+|| classId == cbtAffIdAt(aff, 2) || classId == cbtAffIdAt(aff, 3)
+|| classId == cbtAffIdAt(aff, 4) || classId == cbtAffIdAt(aff, 5)
+|| classId == cbtAffIdAt(aff, 6) || classId == cbtAffIdAt(aff, 7)
+|| classId == cbtAffIdAt(aff, 8) || classId == cbtAffIdAt(aff, 9)
+|| (me.get('classId', null) is string && me.classId != ''
+&& classId == me.classId));
 }
 function cbtContractOn(tenantId) {
 return get(/databases/$(database)/documents/tenants/$(tenantId)).data
@@ -1913,7 +2021,7 @@ let d = resource.data;
 return me.get('role', '') == 'student' ? (cbtAlive(me)
 && d.status in ['open', 'closed', 'published']
 && d.tenantId == cbtMyTenant(me)
-&& d.classIds.hasAny(cbtMyClassIds(me))
+&& cbtHasMyClass(me, d.classIds)
 && d.questions == null
 && d.publishedAnswers == null
 && d.publishedExplanations == null
@@ -1925,7 +2033,7 @@ let d = resource.data;
 return me.get('role', '') == 'student' ? (cbtAlive(me)
 && d.status in ['open', 'closed', 'published']
 && d.tenantId == cbtMyTenant(me)
-&& d.classIds.hasAny(cbtMyClassIds(me))
+&& cbtHasMyClass(me, d.classIds)
 && d.startsAt <= request.time
 && d.publishedAnswers == null
 && d.publishedExplanations == null
@@ -2014,7 +2122,7 @@ role == 'teacher' ? 40 : 100)) && (
 role == 'teacher' ? (cbtAlive(me)
 && cbtMyTenant(me) == d.tenantId && cbtMySchool(me) == d.schoolId
 && d.get('scopeType', 'classes') != 'tenant'
-&& d.classIds.toSet().difference(cbtMyClassIds(me).toSet()).size() == 0
+&& cbtClassSubset(me, d.classIds)
 && cbtToggleOn(d.tenantId, d.schoolId))
 : role == 'school_admin' ? (cbtAlive(me)
 && cbtMyTenant(me) == d.tenantId && cbtMySchool(me) == d.schoolId
@@ -2064,7 +2172,7 @@ return cbtExamUpdateCommon(examId) && (
 role == 'teacher' ? (cbtAlive(me) && cbtStaff(me, resource.data)
 && d.get('scopeType', 'classes') != 'tenant'
 && (!cbtNeedsVerify()
-|| d.classIds.toSet().difference(cbtMyClassIds(me).toSet()).size() == 0)
+|| cbtClassSubset(me, d.classIds))
 && cbtToggleOn(d.tenantId, d.schoolId))
 : role == 'school_admin' ? (cbtAlive(me) && cbtStaff(me, resource.data)
 && d.get('scopeType', 'classes') != 'tenant'
@@ -2107,7 +2215,7 @@ return me.get('role', '') == 'super_admin'
 && exam.startsAt <= request.time
 && cbtMyTenant(me) == exam.get('tenantId', null)
 && exam.get('classIds', []) is list
-&& exam.classIds.hasAny(cbtMyClassIds(me))
+&& cbtHasMyClassAny(me, exam.classIds)
 && cbtToggleOn(exam.tenantId, cbtMySchool(me)))));
 }
 function cbtContentWrite(examId) {
@@ -2150,7 +2258,7 @@ return me.get('role', '') == 'super_admin'
 && cbtAnswersVisible(exam)
 && cbtMyTenant(me) == exam.get('tenantId', null)
 && exam.get('classIds', []) is list
-&& exam.classIds.hasAny(cbtMyClassIds(me))
+&& cbtHasMyClassAny(me, exam.classIds)
 && cbtToggleOn(exam.tenantId, cbtMySchool(me)))));
 }
 function cbtPublishedWrite(examId) {
@@ -2216,10 +2324,10 @@ return d.keys().hasOnly(['studentId', 'attemptNo', 'gradedAt', 'gradedBy',
 && cbtEncOpt(d, 'comment', 8256)
 && cbtEncOpt(d, 'feedback', 8256)
 && cbtEncOpt(d, 'answers', 200000)
-&& ('tenantId' in stu ? stu.tenantId : cbtAff0(stu, 'tenantId'))
+&& cbtMyTenant(stu)
 == exam.get('tenantId', null)
 && (exam.get('scopeType', '') == 'tenant'
-|| ('schoolId' in stu ? stu.schoolId : cbtAff0(stu, 'schoolId'))
+|| cbtMySchool(stu)
 == exam.get('schoolId', null))
 && exam.get('status', '') != 'draft'
 && (me.get('role', '') == 'super_admin'
@@ -2274,7 +2382,7 @@ return me.get('role', '') == 'student' && cbtAlive(me)
 && request.time <= exam.endsAt
 && exam.get('classIds', []) is list
 && d.classId in exam.classIds
-&& d.classId in cbtMyClassIds(me)
+&& cbtIsMyClass(me, d.classId)
 && d.tenantId == exam.get('tenantId', null)
 && cbtMyTenant(me) == d.tenantId
 && cbtMySchool(me) == d.schoolId

@@ -894,7 +894,7 @@ function qzLoadCbtApi() {
     if (typeof CbtApi !== 'undefined' && CbtApi) return Promise.resolve(CbtApi);
     return new Promise(resolve => {
         const script = document.createElement('script');
-        script.src = 'js/cbt-api.js?v=20261226';
+        script.src = 'js/cbt-api.js?v=20261227b';
         script.onload = () => resolve((typeof CbtApi !== 'undefined' && CbtApi) ? CbtApi : null);
         script.onerror = () => resolve(null);
         document.head.appendChild(script);

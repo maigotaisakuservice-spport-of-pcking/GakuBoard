@@ -1437,8 +1437,20 @@
         var errors = structuralErrors(norm);
         if (errors.length) return Promise.reject(new Error(errors.join('\n')));
         var aff = affiliationOf(profile);
-        var tenantId = (data && data.tenantId) || aff.tenantId;
-        var schoolId = (data && data.schoolId) || aff.schoolId;
+        // 先生・学校管理者は自分の所属校でしか作れない (ルールが
+        // cbtMyTenant/cbtMySchool との一致を要求する)。編集画面は
+        // 対象クラス文書の schoolId/tenantId を渡すため、クラス
+        // 文書側の所属がプロフィールと食い違う形状 (移行・再作成
+        // 後の旧ID等) では画面に出るのに権限エラーになっていた。
+        // 所属で固定し、クラス文書由来の値は使わない。
+        // tenant_admin はテナント全体配信用に学校だけ指定可、
+        // super_admin は対象校指定を尊重する。
+        var tenantId = profile.role === 'super_admin'
+            ? ((data && data.tenantId) || aff.tenantId) : aff.tenantId;
+        var schoolId = (profile.role === 'teacher'
+            || profile.role === 'school_admin')
+            ? aff.schoolId
+            : ((data && data.schoolId) || aff.schoolId);
         if (!tenantId || !schoolId) {
             return Promise.reject(new Error('所属（学校）が分からないため作成できません。'));
         }
