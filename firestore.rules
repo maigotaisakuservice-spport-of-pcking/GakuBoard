@@ -2555,7 +2555,7 @@ allow delete: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quizId)
 && (staffClassScope(quizData(quizId))
 || quizCreatorInScope(quizData(quizId)))
 && (hasRole('school_admin') || !('createdBy' in quizData(quizId))
-|| quizData(quizId).createdBy == myUid()))) || (myUid() == studentUid && transferImportExists()));
+|| quizData(quizId).createdBy == myUid()))) || (myUid() == keyId && transferImportExists()));
 }
 match /scores/{studentUid} {
 allow read: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quizId)
