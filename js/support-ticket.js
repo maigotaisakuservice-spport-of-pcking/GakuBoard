@@ -101,7 +101,7 @@ if (text!= null) node.textContent = text;
 return node;
 }
 
-var SUPPORT_CONTACT_EMAIL = 'pcdaimaou[ @ ]gmail.com（[ ]を消して送信してください）';
+var SUPPORT_CONTACT_EMAIL = 'pcdaimaou+gakuboard[ @ ]gmail.com（[ ]を消して送信してください）';
 
 function limitMessage(detail) {
 return '送信の上限に達しています。' + (detail? '（' + detail + '）': '') +
