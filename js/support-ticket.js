@@ -101,9 +101,11 @@ if (text!= null) node.textContent = text;
 return node;
 }
 
+var SUPPORT_CONTACT_EMAIL = 'pcdaimaou+gakuboard@gmail.com';
+
 function limitMessage(detail) {
 return '送信の上限に達しています。' + (detail? '（' + detail + '）': '') +
-'';
+'\nお急ぎの場合は、直接メールでお問い合わせください: ' + SUPPORT_CONTACT_EMAIL;
 }
 
 async function loadMyProfile() {
@@ -328,7 +330,7 @@ showError(result.message);
 console.error('support ticket submit error:', e);
 showError((e && e.code && String(e.code).indexOf('field-crypto/') === 0)
 ? '暗号化キーを取得できないため送信できません。再ログインしてからお試しください。'
-: '送信に失敗しました。通信環境を確認してお試しください。');
+: '送信に失敗しました。通信環境を確認してお試しください。\nお急ぎの場合は、直接メールでお問い合わせください: ' + SUPPORT_CONTACT_EMAIL);
 } finally {
 if (!settled) {
 submitBtn.disabled = false;
