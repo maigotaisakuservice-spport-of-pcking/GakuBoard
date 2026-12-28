@@ -10,7 +10,7 @@
 body{font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif;margin:0;min-height:100vh;color:#1f2937;overflow:hidden;
 background:linear-gradient(90deg,transparent 0 72px,rgba(239,68,68,.35) 72px 74px,transparent 74px),repeating-linear-gradient(#fff 0 47px,#dbeafe 47px 48px);
 display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px 24px 24px 96px}
-.code{font-size:min(28vw,220px);font-weight:800;line-height:1;color:#2563eb;letter-spacing:6px;cursor:pointer;user-select:none;display:flex}
+.code{font-size:min(28vw,220px);font-weight:800;line-height:1;color:#2563eb;letter-spacing:6px;user-select:none;display:flex}
 .code span{display:inline-block;animation:drop .7s cubic-bezier(.2,1.6,.4,1) both}
 .code span:nth-child(2){animation-delay:.15s}.code span:nth-child(3){animation-delay:.3s}
 @keyframes drop{from{transform:translateY(-60vh) rotate(-14deg);opacity:0}to{transform:rotate(-2deg);opacity:1}}
@@ -25,43 +25,18 @@ a.btn:hover{background:#1d4ed8;transform:translateY(-2px)}
 a.sub{background:#fff;color:#2563eb;border:2px solid #2563eb;text-decoration:none;padding:12px 30px;border-radius:12px;font-weight:700;font-size:16px;transition:transform .15s}
 a.sub:hover{transform:translateY(-2px)}
 .foot{margin-top:40px;color:#9ca3af;font-size:12px}
-.hint{margin-top:14px;color:#93c5fd;font-size:12px;animation:fade 1s 1.2s both}
-.pencil{position:fixed;font-size:44px;pointer-events:none;animation:fall linear forwards}
-@keyframes fall{to{transform:translateY(110vh) rotate(340deg)}}
-#score{position:fixed;top:16px;right:20px;background:#fff;border:2px solid #bfdbfe;color:#2563eb;font-weight:800;border-radius:999px;padding:6px 16px;font-size:14px;display:none}
 @media(max-width:600px){body{padding-left:88px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
 </head>
 <body>
-<div id="score"></div>
-<div class="code" id="code" title="クリックしてみて"><span>4</span><span>0</span><span>4</span></div>
+<div class="code"><span>4</span><span>0</span><span>4</span></div>
 <h1>ページが見つかりません</h1>
 <p>お探しのページは、移動または削除された可能性があります。<br>ノートのこのページには、何も書かれていませんでした。</p>
 <div class="btns">
 <a class="btn" href="/">トップページへ戻る</a>
 <a class="sub" href="/login.html">ログインはこちら</a>
 </div>
-<div class="hint">404をクリックすると…？</div>
 <div class="foot">GakuBoard Development Team</div>
-<script>
-var score=0,scoreEl=document.getElementById('score');
-document.querySelectorAll('#code span').forEach(function(s){
-  s.addEventListener('click',function(){
-    s.classList.remove('bounce');void s.offsetWidth;s.classList.add('bounce');
-    score++;scoreEl.style.display='block';scoreEl.textContent='スコア '+score;
-    for(var i=0;i<6;i++){
-      var p=document.createElement('div');p.className='pencil';
-      p.textContent=['✏️','📐','📏','✂️','🖍️'][Math.floor(Math.random()*5)];
-      p.style.left=(Math.random()*92)+'vw';p.style.top='-60px';
-      p.style.animationDuration=(1.4+Math.random()*1.4)+'s';
-      document.body.appendChild(p);
-      setTimeout(function(el){el.remove()},3000,p);
-    }
-    if(score===10)scoreEl.textContent='10点！よく見つけました 🎉';
-    if(score===50)scoreEl.textContent='50点！もう授業が始まりますよ？';
-  });
-});
-</script>
 </body>
 </html>
