@@ -49,6 +49,7 @@ const AUDIT_ACTION_LABELS = {
     student_dm_setting_change: '生徒同士のDM設定の変更',
     attendance_calendar_change: '出欠カレンダーの変更',
     cbt_settings_change: 'GakuCabinet設定の変更',
+    gakucode_settings_change: 'GakuCode設定の変更',
     cbt_exam_publish: 'GakuCabinet試験の公開',
     cbt_exam_close: 'GakuCabinet試験の締切',
     cbt_results_publish: 'GakuCabinet結果の公開',

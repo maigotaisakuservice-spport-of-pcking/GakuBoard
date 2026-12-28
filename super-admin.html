@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-7bs5YLPZ0bi4iZ/jV6W6Nw6TywYL+IlgQXXbcecLuKE=' 'sha256-E6D4k8eEy5v07/x/X6CQAzz70UvqRVlyde9dchaZJmU=' 'sha256-dGfnw5yfg1uw8Y+o8A68qvM+CS5aSmT+ItITJneIFZQ=' 'sha256-rtiRNSK8o9Irc9jpZ5RakAJIgrcbdBZxhC77WLa6yYU='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-nEz9VR864A+//xIE99ExDbK+47RgfohXkdnhH5aseJU='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-+VBs30+DV8w/3rvi1B4s4/yD0hrP4LhECoedTmNs0Nw=' 'sha256-7bs5YLPZ0bi4iZ/jV6W6Nw6TywYL+IlgQXXbcecLuKE=' 'sha256-n8XVYBiZHvGWJEYBIpEE4K5Xw6O1CZvfuAnnoUCfRp0=' 'sha256-rtiRNSK8o9Irc9jpZ5RakAJIgrcbdBZxhC77WLa6yYU='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-nEz9VR864A+//xIE99ExDbK+47RgfohXkdnhH5aseJU='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>スーパー管理 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
@@ -257,6 +257,30 @@
         </div>
     </div>
 
+    <!-- GakuCode Contract Modal -->
+    <div id="gakucode-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden flex items-center justify-center z-50">
+        <div class="bg-white w-full max-w-2xl rounded-lg shadow-xl p-6 relative" style="max-height: 90vh; overflow-y: auto;">
+            <button onclick="closeGakuCodeConfig()" title="閉じる" aria-label="GakuCode契約設定を閉じる" class="absolute top-4 right-4 text-gray-500 hover:text-black text-xl">&times;</button>
+            <h3 class="text-xl font-bold mb-4" id="gakucode-modal-title">GakuCode 契約設定</h3>
+            <div class="mb-4">
+                <label class="flex items-center space-x-2 cursor-pointer">
+                    <input type="checkbox" id="gakucode-contract-enabled" class="form-checkbox h-5 w-5 text-indigo-600">
+                    <span class="text-gray-900 font-bold">GakuCode を利用可能にする (契約有効)</span>
+                </label>
+                <p class="text-sm text-gray-500 ml-7 mt-1">ここを有効にすると、下の学校ごとに GakuCode の利用 ON/OFF を選択できるようになります。無効にすると、このテナントの全学校で GakuCode を利用できなくなります（学習データは消えません）。</p>
+                <p id="gakucode-config-status" class="text-xs text-gray-600 ml-7 mt-1"></p>
+            </div>
+            <div class="mb-4">
+                <p class="font-bold text-gray-900 mb-2">学校ごとの利用設定</p>
+                <div id="gakucode-school-list" class="space-y-2 ml-1"></div>
+            </div>
+            <div class="flex justify-end gap-2">
+                <button onclick="closeGakuCodeConfig()" class="bg-gray-300 px-4 py-2 rounded">キャンセル</button>
+                <button onclick="saveGakuCodeConfig()" id="btn-save-gakucode-config" class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700">保存する</button>
+            </div>
+        </div>
+    </div>
+
     <script>
         // 緊急ロックアウト用 GAS の Web アプリ URL。未設定 (空文字) の間は
         // 判断ボタンと「緊急停止」ボタンを無効化し、注記を表示する。
@@ -482,6 +506,7 @@
                         <a href="tenant-admin.html?tenantId=${encodeURIComponent(doc.id)}" class="text-indigo-600 border border-indigo-600 px-3 py-1 rounded text-sm hover:bg-indigo-50">テナント管理画面</a>
                         <button data-gb-action="openAIConfig" data-gb-arg="${escapeHtml(doc.id)}" class="text-blue-600 border border-blue-600 px-3 py-1 rounded text-sm hover:bg-blue-50">AI設定（停止中）</button>
                         <button data-cbt-tenant-id="${escapeHtml(doc.id)}" class="cbt-contract-btn text-indigo-600 border border-indigo-600 px-3 py-1 rounded text-sm hover:bg-indigo-50">GakuCabinet契約</button>
+                        <button data-gakucode-tenant-id="${escapeHtml(doc.id)}" class="gakucode-contract-btn text-indigo-600 border border-indigo-600 px-3 py-1 rounded text-sm hover:bg-indigo-50">GakuCode契約</button>
                         <button data-gb-action="renameTenant" data-gb-arg="${escapeHtml(doc.id)}" class="text-gray-600 border border-gray-400 px-3 py-1 rounded text-sm hover:bg-gray-50">名前変更</button>
                         <button data-lockout-tenant-id="${escapeHtml(doc.id)}" ${LOCKOUT_GAS_URL ? '' : 'disabled title="緊急ロックアウト用 GAS が未設定です"'} class="lockout-direct-btn text-yellow-800 bg-yellow-50 border border-yellow-500 px-3 py-1 rounded text-sm hover:bg-yellow-100 ${LOCKOUT_GAS_URL ? '' : 'opacity-40 cursor-not-allowed'}">緊急停止（復旧可能）</button>
                         <button data-gb-action="deleteTenantFull" data-gb-arg="${escapeHtml(doc.id)}" class="text-white bg-red-600 border border-red-700 px-3 py-1 rounded text-sm font-bold hover:bg-red-700">完全削除（全データ）</button>
@@ -502,6 +527,9 @@
             });
             list.querySelectorAll('.cbt-contract-btn').forEach(btn => {
                 btn.addEventListener('click', () => openCbtConfig(btn.getAttribute('data-cbt-tenant-id')));
+            });
+            list.querySelectorAll('.gakucode-contract-btn').forEach(btn => {
+                btn.addEventListener('click', () => openGakuCodeConfig(btn.getAttribute('data-gakucode-tenant-id')));
             });
             applyTenantFilter();
         }
@@ -859,6 +887,121 @@
             } catch (e) {
                 console.error(e);
                 await showDialog('GakuCabinet契約設定を保存できませんでした。入力内容はそのまま残してあります。もう一度「保存する」を押してください。', { detail: e });
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = '保存する'; }
+            }
+        }
+
+
+        // --- GakuCode 契約設定 ---
+        // tenants/{tenantId}.gakucodeContract と schools/{schoolId}.gakucodeEnabled
+        // を切り替える (GakuCabinet契約と同じ形)。契約が無効な間は学校ごとの
+        // 利用設定を変更できず、学校側の値は保持される (再有効化で復帰)。
+        let currentGakuCodeTenantId = null;
+        let gakuCodeSchoolsCache = []; // [{id, name, enabled}]
+
+        function applyGakuCodeSchoolGate() {
+            const contractOn = document.getElementById('gakucode-contract-enabled').checked;
+            document.querySelectorAll('.gakucode-school-checkbox').forEach(cb => {
+                cb.disabled = !contractOn;
+            });
+        }
+
+        async function openGakuCodeConfig(tenantId) {
+            currentGakuCodeTenantId = tenantId;
+            gakuCodeSchoolsCache = [];
+            document.getElementById('gakucode-modal').classList.remove('hidden');
+            document.getElementById('gakucode-modal-title').textContent =
+                'GakuCode 契約設定' + (tenantsCache[tenantId] ? ': ' + tenantsCache[tenantId] : '');
+            const checkbox = document.getElementById('gakucode-contract-enabled');
+            const status = document.getElementById('gakucode-config-status');
+            const schoolList = document.getElementById('gakucode-school-list');
+            checkbox.checked = false;
+            checkbox.disabled = true;
+            checkbox.onchange = applyGakuCodeSchoolGate;
+            schoolList.innerHTML = '<p class="text-sm text-gray-500">学校一覧を読み込んでいます...</p>';
+            status.textContent = '現在の契約状態を読み込んでいます...';
+            try {
+                const doc = await db.collection('tenants').doc(tenantId).get();
+                if (currentGakuCodeTenantId !== tenantId) return;
+                if (!doc.exists) {
+                    status.textContent = 'このテナントが見つかりませんでした。閉じて一覧を再読み込みしてください。';
+                    schoolList.innerHTML = '';
+                    return;
+                }
+                checkbox.checked = doc.data().gakucodeContract === true;
+                checkbox.disabled = false;
+                status.textContent = checkbox.checked
+                    ? '現在の状態: 契約有効（学校ごとの利用 ON/OFF を設定できます）'
+                    : '現在の状態: 契約無効（このテナントでは GakuCode を利用できません）';
+                const snap = await db.collection('schools').where('tenantId', '==', tenantId).get();
+                if (currentGakuCodeTenantId !== tenantId) return;
+                gakuCodeSchoolsCache = [];
+                snap.forEach(schoolDoc => {
+                    const d = schoolDoc.data();
+                    gakuCodeSchoolsCache.push({ id: schoolDoc.id, name: d.name || schoolDoc.id, enabled: d.gakucodeEnabled === true });
+                });
+                gakuCodeSchoolsCache.sort((a, b) => String(a.name).localeCompare(String(b.name), 'ja'));
+                if (!gakuCodeSchoolsCache.length) {
+                    schoolList.innerHTML = '<p class="text-sm text-gray-500">このテナントには学校がまだありません。</p>';
+                } else {
+                    schoolList.innerHTML = gakuCodeSchoolsCache.map(school =>
+                        '<label class="flex items-center space-x-2 cursor-pointer">' +
+                        '<input type="checkbox" class="gakucode-school-checkbox form-checkbox h-5 w-5 text-indigo-600" data-school-id="' + escapeHtml(school.id) + '"' + (school.enabled ? ' checked' : '') + '>' +
+                        '<span class="text-gray-900">' + escapeHtml(school.name) + '</span></label>'
+                    ).join('');
+                }
+                applyGakuCodeSchoolGate();
+            } catch (e) {
+                console.error('Error loading GakuCode config:', e);
+                if (currentGakuCodeTenantId !== tenantId) return;
+                status.textContent = '契約状態を読み込めませんでした。閉じてからもう一度開いてください。';
+                schoolList.innerHTML = '';
+                await showDialog('GakuCode契約設定の読み込みに失敗しました。通信環境を確認してください。', { detail: e });
+            }
+        }
+
+        function closeGakuCodeConfig() {
+            document.getElementById('gakucode-modal').classList.add('hidden');
+            currentGakuCodeTenantId = null;
+            gakuCodeSchoolsCache = [];
+        }
+
+        async function saveGakuCodeConfig() {
+            if (!currentGakuCodeTenantId) return;
+            const tenantId = currentGakuCodeTenantId;
+            const enabled = document.getElementById('gakucode-contract-enabled').checked;
+            const tenantName = tenantsCache[tenantId] || 'このテナント';
+            const schoolStates = gakuCodeSchoolsCache.map(school => {
+                const cb = document.querySelector('.gakucode-school-checkbox[data-school-id="' + school.id + '"]');
+                return { id: school.id, name: school.name, before: school.enabled, after: cb ? cb.checked : school.enabled };
+            });
+            const changedSchools = enabled ? schoolStates.filter(x => x.before !== x.after) : [];
+            if (!await showConfirm(enabled
+                ? `「${tenantName}」の GakuCode 契約を有効にしますか？\n学校ごとの利用設定もあわせて保存します（変更 ${changedSchools.length} 校）。`
+                : `「${tenantName}」の GakuCode 契約を無効にしますか？\nこのテナントの全学校で GakuCode を利用できなくなります（学習データは消えません。学校ごとの設定は保持されます）。`,
+                { title: 'GakuCode 契約設定の確認', danger: !enabled,
+                  okText: enabled ? `「${tenantName}」の契約を有効にする` : `「${tenantName}」の契約を無効にする` })) return;
+            const btn = document.getElementById('btn-save-gakucode-config');
+            if (btn) { btn.disabled = true; btn.textContent = '保存中...'; }
+            try {
+                const batch = db.batch();
+                batch.update(db.collection('tenants').doc(tenantId), { gakucodeContract: enabled });
+                changedSchools.forEach(x => {
+                    batch.update(db.collection('schools').doc(x.id), { gakucodeEnabled: x.after });
+                });
+                await batch.commit();
+                await gbAudit('gakucode_settings_change', 'tenant', tenantId, tenantsCache[tenantId] || '',
+                    `GakuCode契約: ${enabled ? '有効' : '無効'}` +
+                    (changedSchools.length ? ` / 学校設定: ${changedSchools.map(x => x.name + '=' + (x.after ? '有効' : '無効')).join('、')}` : ''),
+                    { tenantId: tenantId });
+                await showDialog(enabled
+                    ? 'GakuCode契約を有効にしました。学校ごとの利用設定も保存しました。'
+                    : 'GakuCode契約を無効にしました。このテナントの全学校で GakuCode を利用できなくなります（学習データは消えません）。');
+                closeGakuCodeConfig();
+            } catch (e) {
+                console.error(e);
+                await showDialog('GakuCode契約設定を保存できませんでした。入力内容はそのまま残してあります。もう一度「保存する」を押してください。', { detail: e });
             } finally {
                 if (btn) { btn.disabled = false; btn.textContent = '保存する'; }
             }
@@ -1591,7 +1734,7 @@ document.body.appendChild(modal);
 function openModal(card,title){modal.querySelector('#gb-super-modal-title').textContent=title;var body=modal.querySelector('#gb-super-modal-body');Array.prototype.slice.call(body.children).forEach(function(ch){stash.appendChild(ch);});if(card)body.appendChild(card);modal.classList.remove('hidden');}
 b1.onclick=function(){openModal(createTenant,'テナントを追加（管理者も同時作成）');};
 b2.onclick=function(){openModal(addAdmin,'既存テナントへ管理者を追加');};
-U.menuify('tenant-list',['AI設定（停止中）','GakuCabinet契約']);
+U.menuify('tenant-list',['AI設定（停止中）','GakuCabinet契約','GakuCode契約']);
 U.menuify('admin-list',[]);
 // 未対応バッジ
 function num(id){var e=document.getElementById(id);if(!e)return 0;var m=e.textContent.match(/\d+/);return m?parseInt(m[0],10):0;}
