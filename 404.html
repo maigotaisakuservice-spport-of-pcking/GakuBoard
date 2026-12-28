@@ -7,31 +7,30 @@
 <meta name="robots" content="noindex">
 <style>
 *{box-sizing:border-box}
-body{font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif;background:linear-gradient(160deg,#eef4ff 0%,#f6f8fb 55%,#eef7f1 100%);color:#1f2937;margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:16px}
-.card{background:rgba(255,255,255,.92);border:1px solid #e5e7eb;border-radius:24px;padding:48px 36px 40px;max-width:480px;width:100%;text-align:center;box-shadow:0 12px 40px rgba(37,99,235,.10)}
-.board{background:#23403a;border:6px solid #8a6d4b;border-radius:10px;padding:22px 10px 18px;margin:0 auto 26px;max-width:340px;box-shadow:inset 0 0 30px rgba(0,0,0,.35)}
-.code{font-size:64px;font-weight:800;color:#fff;line-height:1;letter-spacing:4px;text-shadow:0 0 2px rgba(255,255,255,.6)}
-.board small{display:block;margin-top:8px;color:#cfe3dc;font-size:12px;letter-spacing:2px}
-h1{font-size:21px;margin:0 0 10px}
-p{color:#6b7280;font-size:14px;line-height:1.8;margin:0}
-.btns{margin-top:26px;display:flex;flex-direction:column;gap:10px}
-a.btn{background:#2563eb;color:#fff;text-decoration:none;padding:13px;border-radius:12px;font-weight:700}
+body{font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif;margin:0;min-height:100vh;color:#1f2937;
+background:
+linear-gradient(90deg,transparent 0 72px,rgba(239,68,68,.35) 72px 74px,transparent 74px),
+repeating-linear-gradient(#fff 0 47px,#dbeafe 47px 48px);
+display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px 24px 24px 96px}
+.code{font-size:min(28vw,220px);font-weight:800;line-height:1;color:#2563eb;transform:rotate(-2deg);letter-spacing:6px}
+h1{font-size:clamp(22px,4vw,34px);margin:12px 0 10px;transform:rotate(-1deg)}
+p{color:#4b5563;font-size:clamp(14px,2vw,17px);line-height:2;margin:0}
+.btns{margin-top:32px;display:flex;gap:14px;flex-wrap:wrap;justify-content:center}
+a.btn{background:#2563eb;color:#fff;text-decoration:none;padding:14px 34px;border-radius:12px;font-weight:700;font-size:16px}
 a.btn:hover{background:#1d4ed8}
-a.sub{color:#2563eb;font-size:14px;text-decoration:none;padding:6px}
-a.sub:hover{text-decoration:underline}
-.foot{margin-top:26px;color:#9ca3af;font-size:12px}
+a.sub{background:#fff;color:#2563eb;border:2px solid #2563eb;text-decoration:none;padding:12px 30px;border-radius:12px;font-weight:700;font-size:16px}
+.foot{margin-top:40px;color:#9ca3af;font-size:12px}
+@media(max-width:600px){body{padding-left:88px}}
 </style>
 </head>
 <body>
-<div class="card">
-<div class="board"><div class="code">404</div><small>GAKUBOARD</small></div>
+<div class="code">404</div>
 <h1>ページが見つかりません</h1>
-<p>お探しのページは、移動または削除された可能性があります。<br>黒板の文字も消えてしまったようです。</p>
+<p>お探しのページは、移動または削除された可能性があります。<br>ノートのこのページには、何も書かれていませんでした。</p>
 <div class="btns">
 <a class="btn" href="/">トップページへ戻る</a>
 <a class="sub" href="/login.html">ログインはこちら</a>
 </div>
 <div class="foot">GakuBoard Development Team</div>
-</div>
 </body>
 </html>
