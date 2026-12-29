@@ -1,32 +1,18 @@
-// cbt/js/cbt-app.js — GakuCabinet 独立アプリ (A案, 2026-12-26)
-//
-// データアクセスはすべて ../js/cbt-api.js (CbtApi) 経由。Firestore へ直接は
-// 触らない (認証・プロフィール取得だけは本体と同じ作法でここで行う)。
-// 表示は textContent 中心で組み立て、ユーザー由来文字列を innerHTML に入れない。
-// リアルタイムリスナーは使わない (表示・操作のタイミングだけ取得する)。
-
+// GakuCabinet application.
 'use strict';
 
-// クリックジャッキング対策: GitHub Pages では frame-ancestors /
-// X-Frame-Options ヘッダーを付けられず、meta CSP の frame-ancestors は
-// 無効なため、フレーム内表示を検知したら最上位へ遷移させる。
-// 遷移できない環境 (sandbox 等) では画面を出さない。
-// GakuCabinet は本体から別タブで開く設計で、正規の埋め込み経路は無い。
 (function () {
     if (window.top === window.self) return;
     var framed = true;
     try {
         window.top.location.replace(window.self.location.href);
-    } catch (e) { /* 下で画面を隠す */ }
+    } catch (e) {  }
     if (framed) {
         document.documentElement.style.display = 'none';
         throw new Error('GakuCabinet cannot be displayed in a frame.');
     }
 })();
 
-// ---------------------------------------------------------------
-// 共通ヘルパー
-// ---------------------------------------------------------------
 function el(tag, className, text) {
     var node = document.createElement(tag);
     if (className) node.className = className;
@@ -54,9 +40,6 @@ function endBusy(key, button) {
     if (button) { button.disabled = !!button._prevDisabled; button.style.opacity = ''; }
 }
 
-// 生のエラーメッセージ (英語の内部エラー・エラーコード等) を画面に出さない。
-// 自前で投げた日本語の案内文だけそのまま使い、それ以外は汎用文に置き換える。
-// 詳細は console にだけ残す。
 function genericErrorText(action, error) {
     var raw = String((error && (error.code || error.message)) || error || '');
     var msg = error && error.message ? String(error.message) : '';
@@ -91,7 +74,6 @@ function showError(action, error) {
     return showDialog(genericErrorText(action, error));
 }
 
-// 一覧・画面内のエラー表示用 (ダイアログを出さない場所)
 function loadErrorText(action, error) {
     console.error(action, error);
     return genericErrorText(action, error);
@@ -117,7 +99,6 @@ function fmtDateTimeFull(ms) {
     });
 }
 
-// datetime-local 入力値 <-> ms
 function toLocalInputValue(ms) {
     if (!ms) return '';
     var d = new Date(ms);
@@ -136,8 +117,6 @@ var TYPE_LABELS = { single: '単一選択', multi: '複数選択', short: '短�
 var STATUS_LABELS = { draft: '下書き', open: '受付中', closed: '締切', published: '結果公開済み' };
 var PUBLISH_LABELS = { immediate: '採点完了次第（自動）', manual: '先生の操作後', scheduled: '日時指定' };
 
-// 保存値の表示は許可リストで正規化する (未知の status / mode 等を
-// className や表示文へそのまま連結しない)。
 function labelOf(labels, value) {
     return (value && Object.prototype.hasOwnProperty.call(labels, value)) ? labels[value] : '';
 }
@@ -153,9 +132,6 @@ function statusBadge(status) {
         known ? STATUS_LABELS[status] : '状態不明');
 }
 
-// 配信範囲ラベルの表示側検証。保存された scopeLabel をそのまま信じず、
-// scopeType / scopeGrade と一致する定型ラベルだけを採用し、一致しない
-// 場合は scopeType から組み立てた正規ラベルを表示する (表示偽装対策)。
 var SCOPE_TYPES = ['classes', 'grade', 'school', 'tenant'];
 function normalizedScopeType(value) {
     return SCOPE_TYPES.indexOf(value) !== -1 ? value : 'classes';
@@ -201,26 +177,23 @@ function showSection(id) {
     return node;
 }
 
-// ---------------------------------------------------------------
-// 状態
-// ---------------------------------------------------------------
 var cbtUser = null;
 var cbtProfile = null;
 var cbtClasses = [];
 var cbtExams = [];
-var cbtMyAttempts = [];   // 生徒: 自分の全受験記録
-var cbtEditor = null;     // 編集中の状態
-var cbtGrading = null;    // 採点画面の状態
-var cbtAnalysis = null;   // 分析画面の状態
-var cbtTaking = null;     // 受験中の状態
+var cbtMyAttempts = [];
+var cbtEditor = null;
+var cbtGrading = null;
+var cbtAnalysis = null;
+var cbtTaking = null;
 var cbtBootDone = false;
-var cbtBootUid = null;        // 起動したユーザーの uid (認証変化検知用)
+var cbtBootUid = null;
 var cbtAuthLossHandled = false;
 
 function isStaff() {
     return cbtProfile && ['teacher', 'school_admin', 'tenant_admin', 'super_admin'].indexOf(cbtProfile.role) !== -1;
 }
-var cbtScopeClasses = [];  // 配信範囲の展開候補 (先生は自校全クラス)
+var cbtScopeClasses = [];
 function className(classId) {
     var c = cbtClasses.find(function (x) { return x.id === classId; })
         || cbtScopeClasses.find(function (x) { return x.id === classId; });
@@ -229,17 +202,13 @@ function className(classId) {
 function examClassNames(exam) {
     return (exam.classIds || []).map(className).join('、') || '対象クラス未設定';
 }
-// 一覧・詳細用の配信範囲表示。範囲系は保存ラベル、クラス指定は現在の
-// クラス名から組み立てる (改名に追従させるため)。
+
 function examScopeText(exam) {
     var label = verifiedScopeLabel(exam);
     if (label) return label + '（' + (exam.classIds || []).length + 'クラス）';
     return examClassNames(exam);
 }
 
-// ---------------------------------------------------------------
-// 起動・認証
-// ---------------------------------------------------------------
 document.getElementById('cbt-logout-btn').addEventListener('click', async function () {
     try {
         await auth.signOut();
@@ -250,15 +219,10 @@ document.getElementById('cbt-logout-btn').addEventListener('click', async functi
     try {
         if (typeof clearLocalUserData === 'function') await clearLocalUserData();
         else if (window.FieldCrypto) window.FieldCrypto.clearKeys();
-    } catch (e) { /* 消去失敗でも遷移する */ }
+    } catch (e) {  }
     window.location.href = '../login.html';
 });
 
-// ---------------------------------------------------------------
-// 起動時読み込み画面 (API呼び出し中スプラッシュ)
-// ステップは実際の await の開始/完了でだけ進める (嘘の進捗にしない)。
-// 最低表示時間は約600ms (ちらつき防止のみ)。
-// ---------------------------------------------------------------
 var cbtBootStartedAt = Date.now();
 var CBT_BOOT_STEPS = ['api', 'auth', 'availability', 'list'];
 var CBT_BOOT_STATUS = {
@@ -292,7 +256,6 @@ function completeBootSteps() {
     if (status) status.textContent = '準備ができました';
 }
 
-// 最低表示時間 (約600ms) を満たしてから本画面へ切り替える
 async function finishBoot() {
     completeBootSteps();
     var wait = 600 - (Date.now() - cbtBootStartedAt);
@@ -308,7 +271,6 @@ async function finishBoot() {
     setTimeout(function () { splash.classList.add('hidden'); }, 220);
 }
 
-// 読み込み画面のまま止めず、エラー内容 + 再試行 + 戻る導線を出す
 function showBootError(title, message, opts) {
     opts = opts || {};
     var status = document.getElementById('cbt-splash-status');
@@ -327,14 +289,12 @@ function showBootError(title, message, opts) {
     box.classList.remove('hidden');
 }
 
-// 起動後の認証変化 (ログアウト・別ユーザーへの切替) で前ユーザーの
-// 表示・状態・鍵・端末下書きを残さない。
 function handleAuthChangeAfterBoot(user) {
     if (!cbtBootUid || cbtAuthLossHandled) return;
     if (user && user.uid === cbtBootUid) return;
     cbtAuthLossHandled = true;
     var prevUid = cbtBootUid;
-    try { stopTakeTimers(); } catch (e) { /* 受験中でなければ無視 */ }
+    try { stopTakeTimers(); } catch (e) {  }
     cbtUser = null;
     cbtProfile = null;
     cbtClasses = [];
@@ -398,7 +358,6 @@ window.__firebaseReady.then(function () {
             };
             document.getElementById('cbt-back-link').href = backMap[cbtProfile.role] || '../index.html';
 
-            // 管理者は MFA 通過後でないと鍵が渡らない (本体と同じ作法)
             if (['school_admin', 'tenant_admin', 'super_admin'].indexOf(cbtProfile.role) !== -1
                 && typeof ensureAdminMfa === 'function') {
                 var mfaOk = await ensureAdminMfa(user, cbtProfile);
@@ -414,7 +373,7 @@ window.__firebaseReady.then(function () {
             setBootStep('availability');
             var avail = await CbtApi.getAvailability(cbtProfile);
             if (!avail.enabled) {
-                // 機能OFF・契約なしも読み込み画面上でその旨を表示する
+
                 showBootError('GakuCabinetは利用できません',
                     avail.message + '\nCBTは学校ごとに有効化するオプション機能です。有効化の依頼は学校管理者・組織の管理者へお願いしてください。');
                 return;
@@ -451,9 +410,6 @@ window.__firebaseReady.then(function () {
         'GakuBoardとの接続に失敗しました。通信環境を確認して再試行してください。');
 });
 
-// 暗号化鍵の確保 (auth.js の共通ブロックの代わり。cbt/ 配下のため自前で行う)。
-// 全ロールで鍵必須: 取得できなければ起動エラーにする (fail-open にしない)。
-// 鍵なしで進むと暗号文表示・平文下書き・保存失敗の混在になるため。
 async function ensureCryptoKey(user) {
     if (!window.FieldCrypto) {
         throw new Error('データを安全に扱う仕組みを読み込めないため表示できません。ページを再読み込みしてください。');
@@ -469,8 +425,7 @@ async function ensureCryptoKey(user) {
         }
         if ((allRes.missing && allRes.missing.length)
             || (allRes.corrupt && allRes.corrupt.length)) {
-            // 一部テナントの鍵が無い場合、そのテナントの試験は表示できない。
-            // 全体を止めると他テナントの支援もできなくなるため警告に留める。
+
             console.warn('FieldCrypto: some tenant keys unavailable:',
                 allRes.missing, allRes.corrupt);
             toast('一部の組織のデータを表示できない場合があります');
@@ -485,7 +440,7 @@ async function ensureCryptoKey(user) {
             throw new Error('暗号化キーを取得できないため表示できません。時間をおいて再度ログインしてください。解決しない場合は学校の管理者に連絡してください。');
         }
         if (!hadKey && window.FieldCrypto.isEncryptedValue(cbtProfile.name)) {
-            // 鍵取得前に読んだプロフィールが暗号文のままなら読み直す
+
             var doc = await db.collection('users').doc(user.uid).get();
             if (doc.exists) {
                 var fresh = doc.data();
@@ -499,28 +454,21 @@ async function ensureCryptoKey(user) {
     }
 }
 
-// サーバー時刻の推定: IDトークンの発行時刻 (サーバー発行) を基準にする。
-// 残り時間表示を端末時計のずれに引きずられないようにするため。
 async function serverNowEstimate() {
     try {
         var result = await cbtUser.getIdTokenResult(true);
         var issued = Date.parse(result.issuedAtTime);
         if (!isNaN(issued)) return issued;
-    } catch (e) { /* 取得できなければ端末時刻で代用する */ }
+    } catch (e) {  }
     return Date.now();
 }
 
-// ---------------------------------------------------------------
-// 先生: 試験一覧
-// ---------------------------------------------------------------
 document.getElementById('cbt-reload-btn').addEventListener('click', function () { loadTeacherList(); });
 document.getElementById('cbt-new-btn').addEventListener('click', function () { openEditor(null); });
 document.getElementById('cbt-migrate-btn').addEventListener('click', function (event) {
     teacherMigrateLegacy(event.currentTarget);
 });
 
-// 旧形式 (問題文インライン) 試験の一括移行。対象は自分の一覧に出る分
-// (先生は自分の試験、学校管理者は自校、テナント管理者はテナント全体配信分)。
 async function teacherMigrateLegacy(button) {
     if (!beginBusy('migrate-legacy', button)) return;
     try {
@@ -723,12 +671,6 @@ async function teacherPublishResults(exam, button) {
     }
 }
 
-// 複製の監査記録。記録できない場合は成功として黙認せず、複製済みの
-// 試験IDとともに明示する (監査 fail-closed)。
-// v3.33: 本体 gbAudit と同じ仕組み (auditCounters 増分と同一
-// トランザクション、文書ID uid.seq.gen) に統一するため、
-// admin-utils.js の gbAuditStrict を使う (cbt/index.html で
-// 読込済み)。単独 add はルールで拒否される。
 async function auditExamDuplicate(sourceExam, copy) {
     if (typeof gbAuditStrict !== 'function') {
         throw new Error('監査ログを記録できませんでした（共通モジュール未読込）。');
@@ -749,7 +691,7 @@ async function auditExamDuplicate(sourceExam, copy) {
 async function teacherDuplicate(exam, button) {
     if (!beginBusy('dup:' + exam.id, button)) return;
     try {
-        // 100問超は複製時に切り捨てられてしまうため、無言で進めず止める
+
         if (typeof exam.questionCount === 'number' && exam.questionCount > 100) {
             await showDialog('この試験は' + exam.questionCount + '問あり、複製の上限（100問）を超えているため複製できません。問題数を100問以下にしてから複製してください。');
             return;
@@ -800,18 +742,10 @@ async function teacherDelete(exam, button) {
     }
 }
 
-// ---------------------------------------------------------------
-// 先生: 試験作成・編集
-// ---------------------------------------------------------------
 function editorDraftKey(examId) {
     return 'gtdraft:cbt-editor:' + cbtUser.uid + ':' + (examId || 'new');
 }
 
-// 端末内下書き (編集・回答・既読点数) はテナント鍵で暗号化して保存する。
-// 正解・記述回答が平文で共有端末に残らないようにするためで、鍵が無い
-// 場合は保存失敗として扱い、平文保存へは落とさない。封筒には所有者 uid
-// と保存時刻だけを平文で持ち、7日で失効する。受験中のリロード復旧は
-// 同じタブ・再ログイン後のどちらでも復号できるため維持される。
 var LOCAL_DRAFT_TTL_MS = 7 * 24 * 3600 * 1000;
 function readLocal(key) {
     try {
@@ -820,7 +754,7 @@ function readLocal(key) {
         var v = JSON.parse(raw);
         if (!v || typeof v !== 'object') { localStorage.removeItem(key); return null; }
         if (v.v !== 2 || typeof v.enc !== 'string') {
-            // 旧形式の平文下書きは読み取らずに消す
+
             localStorage.removeItem(key);
             return null;
         }
@@ -828,7 +762,7 @@ function readLocal(key) {
             localStorage.removeItem(key);
             return null;
         }
-        if (!cbtUser || v.uid !== cbtUser.uid) return null; // 別ユーザーの下書きは触らない
+        if (!cbtUser || v.uid !== cbtUser.uid) return null;
         if (!window.FieldCrypto) return null;
         var value = window.FieldCrypto.decryptLocalDraft(cbtUser.uid, key, v.enc);
         if (!value) return null;
@@ -851,25 +785,22 @@ function writeLocal(key, value) {
         }));
         return true;
     } catch (e) {
-        // 鍵キャッシュ期限切れ等で書けなかった場合は、鍵を取り直して
-        // 一度だけ書き直す (受験中の回答を端末に残せない状態を避ける)。
-        // 平文保存へは落とさない。
+
         var now = Date.now();
         if (cbtProfile && now - localDraftKeyRefreshAt > 60000) {
             localDraftKeyRefreshAt = now;
             var user = cbtUser;
             ensureCryptoKey(user).then(function () {
                 if (cbtUser && cbtUser.uid === user.uid) writeLocal(key, value);
-            }).catch(function () { /* 次の保存タイミングで再試行される */ });
+            }).catch(function () {  });
         }
         return false;
     }
 }
 function removeLocal(key) {
-    try { localStorage.removeItem(key); } catch (e) { /* 無視 */ }
+    try { localStorage.removeItem(key); } catch (e) {  }
 }
-// 旧形式の平文下書き (gtdraft:*) と期限切れ封筒を起動時に掃除する。
-// 別ユーザーの暗号化下書きは期限内なら残す (本人が戻れば復旧できる)。
+
 function sweepLegacyPlaintextDrafts() {
     try {
         var remove = [];
@@ -886,7 +817,7 @@ function sweepLegacyPlaintextDrafts() {
             }
         }
         remove.forEach(function (key) { localStorage.removeItem(key); });
-    } catch (e) { /* 使えない環境は無視 */ }
+    } catch (e) {  }
 }
 function removeLocalDraftsOf(uid) {
     if (!uid) return;
@@ -898,7 +829,7 @@ function removeLocalDraftsOf(uid) {
                 && key.indexOf(':' + uid + ':') !== -1) remove.push(key);
         }
         remove.forEach(function (key) { localStorage.removeItem(key); });
-    } catch (e) { /* 無視 */ }
+    } catch (e) {  }
 }
 
 function blankQuestion(type) {
@@ -1007,7 +938,7 @@ async function openEditor(exam) {
                 + '。サーバーへ保存するまで他の端末では開けません。';
         }
         cbtEditor = state;
-        // 新規作成で範囲系が初期選択 (テナント管理者) の場合は先に展開する
+
         if (!state.examId && !restoredNote && state.data.scopeType
             && state.data.scopeType !== 'classes') {
             applyScopeSelection();
@@ -1020,7 +951,6 @@ async function openEditor(exam) {
     }
 }
 
-// 公開後の試験: 内容は変更不可。実施終了日時の延長だけできる。
 function renderReadOnlyEditor(exam) {
     cbtEditor = null;
     var section = document.getElementById('cbt-editor');
@@ -1140,14 +1070,6 @@ function checkRow(labelText, checked, onChange, helpText) {
     return wrap;
 }
 
-// ---------------------------------------------------------------
-// 配信範囲 (クラス指定 / 学年 / 学校全体 / テナント全体)
-// 保存時は classIds へ展開する。権限設計:
-//   先生: クラス指定・学年 (担当クラス分だけ。ルールで担当外は不可)
-//   学校管理者: クラス指定・学年・学校全体 (自校)
-//   テナント管理者: テナント全体のみ
-//   super_admin: 全部 (展開候補は読み込めたクラス範囲内)
-// ---------------------------------------------------------------
 function scopeOptionsForRole() {
     var role = cbtProfile.role;
     var all = [
@@ -1184,7 +1106,6 @@ function gradesAvailable() {
     return Object.keys(seen).map(Number).sort(function (a, b) { return a - b; });
 }
 
-// 現在の scopeType / scopeGrade から classIds と表示ラベルを展開し直す。
 function applyScopeSelection() {
     var d = cbtEditor.data;
     if (d.scopeType === 'classes') {
@@ -1196,7 +1117,7 @@ function applyScopeSelection() {
         tenantId: editorAffiliationId('tenantId')
     };
     if (cbtProfile.role === 'teacher') {
-        // 先生は担当クラスしか対象にできない (ルールでも検証される)。
+
         opts.restrictToIds = cbtClasses.map(function (c) { return c.id; });
     }
     var expanded = CbtApi.expandScope(cbtScopeClasses, d.scopeType, d.scopeGrade, opts);
@@ -1260,16 +1181,14 @@ function renderEditor(restoredNote) {
     var section = document.getElementById('cbt-editor');
     section.innerHTML = '';
     var d = cbtEditor.data;
-    // 復元下書き等で範囲外の scopeType が入っていたら正規化する
-    // (現在のロールで選べない配信範囲もクラス指定に戻す)
+
     var allowedScopeTypes = scopeOptionsForRole().map(function (o) { return o.value; });
     if (allowedScopeTypes.indexOf(d.scopeType) === -1) {
         d.scopeType = allowedScopeTypes.indexOf('classes') !== -1 ? 'classes' : allowedScopeTypes[0];
         d.scopeGrade = null;
         d.scopeLabel = '';
         if (d.scopeType === 'classes') {
-            // 範囲系から格下げした場合は、展開済み classIds を自分の
-            // 担当・自校クラスだけに絞る (範囲外クラスを残さない)
+
             var ownIds = cbtClasses.map(function (c) { return c.id; });
             d.classIds = (d.classIds || []).filter(function (id) {
                 return ownIds.indexOf(id) !== -1;
@@ -1294,7 +1213,6 @@ function renderEditor(restoredNote) {
     errorBox.id = 'cbt-editor-errors';
     section.appendChild(errorBox);
 
-    // --- 1. 基本情報 ---
     var basic = editorSection(1, '基本情報', '生徒に見えるタイトルと試験の種類を決めます。');
     basic.appendChild(fieldWrap('タイトル（100字まで）',
         textInput(d.title, 100, function (v) { d.title = v; }, '例: 数学 確認テスト（第3章）'),
@@ -1317,7 +1235,6 @@ function renderEditor(restoredNote) {
     }), 'モードで制限時間・再受験・結果公開の既定値が変わります。'));
     section.appendChild(basic);
 
-    // --- 2. 配信範囲 ---
     var scope = editorSection(2, '配信範囲', 'この試験を受けられる生徒の範囲を決めます。範囲は保存時に対象クラスへ展開されます。');
     var scopeGrid = el('div', 'cbt-scope-grid');
     scopeOptionsForRole().forEach(function (opt) {
@@ -1431,7 +1348,6 @@ function renderEditor(restoredNote) {
     }
     section.appendChild(scope);
 
-    // --- 3. 実施・公開設定 ---
     var settings = editorSection(3, '実施・公開設定', '実施期間、制限時間、結果の見せ方を決めます。');
     var grid = el('div', 'cbt-grid-2');
     var startsInput = el('input', 'cbt-input');
@@ -1495,7 +1411,6 @@ function renderEditor(restoredNote) {
     }
     section.appendChild(settings);
 
-    // --- 4. 問題 ---
     var questionsSection = editorSection(4, '問題', '正解は生徒からは見えない場所に別々に保存されます。記述問題は自動採点されず、先生が採点画面で手採点します。');
     var qHead = el('div', 'flex flex-wrap items-center gap-2 mb-2');
     var totalNote = el('span', 'text-sm text-gray-500');
@@ -1524,7 +1439,6 @@ function renderEditor(restoredNote) {
     });
     questionsSection.appendChild(addRow);
 
-    // --- 5. 保存前サマリーと保存操作 ---
     var summary = editorSection(5, '保存前の確認', 'この内容で保存・公開されます。');
     var summaryBody = el('div', 'cbt-summary');
     summaryBody.id = 'cbt-editor-summary-body';
@@ -1767,8 +1681,7 @@ function editorPayload() {
         if (q.answer !== null && q.answer !== undefined && q.answer !== '') answers[q.qid] = q.answer;
         if (q.explanation) explanations[q.qid] = q.explanation;
     });
-    // 対象クラスの学校・テナントを特定する (super_admin・複数校所属対策)。
-    // テナント全体配信以外でクラスが複数校にまたがる場合は保存を止める。
+
     var schoolIds = {};
     var tenantIds = {};
     var firstSchoolId = null;
@@ -1789,8 +1702,7 @@ function editorPayload() {
             classIds: d.classIds.slice(),
             scopeType: scopeType,
             scopeGrade: scopeType === 'grade' ? d.scopeGrade : null,
-            // クラス指定のラベルは保存しない (表示時に現在のクラス名から
-            // 組み立てる。平文フィールドにクラス名を複製しないため)。
+
             scopeLabel: verifiedScopeLabel(d),
             startsAt: d.startsAt, endsAt: d.endsAt,
             durationMin: d.durationMin,
@@ -1911,9 +1823,6 @@ async function saveEditor(andPublish, button) {
     }
 }
 
-// ---------------------------------------------------------------
-// 問題バンク
-// ---------------------------------------------------------------
 async function saveQuestionToBank(q) {
     try {
         var tags = String(q.tagsText || '').split(/[、,]/).map(function (s) { return s.trim(); }).filter(Boolean);
@@ -2007,7 +1916,7 @@ async function openBankModal() {
                 renderEditorQuestions();
                 scheduleEditorDraftSave();
                 CbtApi.saveBankQuestion(cbtProfile, { id: item.id, incrementUse: true })
-                    .catch(function () { /* 使用回数の更新失敗は追加自体に影響させない */ });
+                    .catch(function () {  });
                 toast('問題を追加しました');
             }, 'この問題を編集中の試験に追加します'));
             head.appendChild(btn('削除', 'text-sm text-red-500 hover:text-red-700 px-1', async function () {
@@ -2030,9 +1939,6 @@ async function openBankModal() {
     renderBankList();
 }
 
-// ---------------------------------------------------------------
-// 回答・正解の表示整形 (先生・生徒共通)
-// ---------------------------------------------------------------
 function formatAnswerValue(q, value) {
     if (value === null || value === undefined || value === ''
         || (Array.isArray(value) && !value.length)) return '（未回答）';
@@ -2053,9 +1959,6 @@ function formatAnswerValue(q, value) {
     return String(value);
 }
 
-// ---------------------------------------------------------------
-// 先生: 採点・受験者一覧
-// ---------------------------------------------------------------
 async function openGrading(exam) {
     hideSections(['cbt-editor', 'cbt-analysis']);
     var section = document.getElementById('cbt-grading');
@@ -2075,7 +1978,7 @@ async function openGrading(exam) {
             scores: data.scores, roster: roster,
             manual: {}, comments: {}
         };
-        // 既存の手採点・コメントを引き継ぐ
+
         Object.keys(data.scores).forEach(function (uid) {
             var s = data.scores[uid];
             cbtGrading.comments[uid] = Object.assign({}, s.comments || {});
@@ -2205,7 +2108,6 @@ function renderGrading() {
     section.appendChild(el('p', 'text-xs text-gray-400 mb-4',
         '記述問題は各生徒の「回答・採点」を開いて得点とコメントを入力し、「採点結果を保存」で確定してください。未採点の記述がある生徒は「記述採点待ち」と表示されます。'));
 
-    // 受験者表
     var tableWrap = el('div', 'cbt-table-wrap');
     var table = el('table', 'cbt-table');
     var thead = el('thead', '');
@@ -2443,9 +2345,6 @@ async function saveGrading(regrade, button) {
     }
 }
 
-// ---------------------------------------------------------------
-// 先生: 分析・CSV
-// ---------------------------------------------------------------
 async function openAnalysis(exam) {
     hideSections(['cbt-editor', 'cbt-grading']);
     var section = document.getElementById('cbt-analysis');
@@ -2462,7 +2361,6 @@ async function openAnalysis(exam) {
     }
 }
 
-// 分析の集計 (表示とCSVで共用)
 function analysisStats() {
     var data = cbtAnalysis;
     var exam = data.exam;
@@ -2479,7 +2377,7 @@ function analysisStats() {
     var values = scoreList.map(function (s) { return s.score || 0; });
     var avg = values.length ? values.reduce(function (a, b) { return a + b; }, 0) / values.length : null;
     var maxScore = exam.totalPoints || 0;
-    // 得点分布: 満点の10%刻み
+
     var buckets = [];
     for (var i = 0; i < 10; i++) buckets.push(0);
     values.forEach(function (v) {
@@ -2574,7 +2472,6 @@ function renderAnalysis() {
     });
     section.appendChild(summaryGrid);
 
-    // 得点分布
     section.appendChild(el('h4', 'font-bold text-gray-700 mb-2', '得点分布（満点の10%刻み）'));
     var distWrap = el('div', 'space-y-1 mb-6');
     var maxBucket = Math.max.apply(null, stats.buckets.concat([1]));
@@ -2591,7 +2488,6 @@ function renderAnalysis() {
     });
     section.appendChild(distWrap);
 
-    // 設問別
     section.appendChild(el('h4', 'font-bold text-gray-700 mb-2', '設問別正答率・選択肢分布'));
     var tableWrap = el('div', 'cbt-table-wrap mb-6');
     var table = el('table', 'cbt-table');
@@ -2629,7 +2525,6 @@ function renderAnalysis() {
     tableWrap.appendChild(table);
     section.appendChild(tableWrap);
 
-    // 未受験者
     section.appendChild(el('h4', 'font-bold text-gray-700 mb-2',
         '未受験者（' + stats.unattempted.length + '人）'));
     if (!stats.unattempted.length) {
@@ -2648,14 +2543,12 @@ function renderAnalysis() {
 function csvCell(v) {
     if (typeof window.gbCsvCell === 'function') return window.gbCsvCell(v);
     var s = (v === null || v === undefined) ? '' : String(v);
-    // 数式インジェクション対策 (escape.js 未読込時のフォールバック)
+
     if (/^\s*[=+\-@|%\t\r]/.test(s)
         && !/^[+-]?(\d+\.?\d*|\.\d+)$/.test(s.trim())) s = "'" + s;
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 
-// ダウンロードファイル名のサニタイズ: パス区切り・制御文字・Windows 予約名
-// ・先頭ドットを除き、長さを制限する (タイトル由来の名前をそのまま使わない)。
 function sanitizeDownloadFilename(filename) {
     var name = String(filename || 'download.csv');
     var ext = '';
@@ -2671,7 +2564,7 @@ function sanitizeDownloadFilename(filename) {
         .trim();
     if (!name) name = 'download';
     if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name)) name = '_' + name;
-    // UTF-8で200バイト以内に収める (長い日本語タイトルでも255バイト制限に触れない)
+
     var maxBytes = Math.max(1, 200 - ext.length);
     while (new TextEncoder().encode(name).length > maxBytes) {
         name = name.slice(0, -1).replace(/[. ]+$/, '');
@@ -2757,9 +2650,6 @@ function downloadQuestionCsv(stats) {
     downloadCsv('cbt-questions-' + (exam.title || 'exam') + '.csv', rows);
 }
 
-// ---------------------------------------------------------------
-// 生徒: 試験一覧
-// ---------------------------------------------------------------
 document.getElementById('cbt-student-reload-btn').addEventListener('click', function () { loadStudentList(); });
 
 async function loadStudentList() {
@@ -2859,9 +2749,6 @@ function renderStudentList() {
     });
 }
 
-// ---------------------------------------------------------------
-// 生徒: 開始前確認
-// ---------------------------------------------------------------
 function openPrestart(exam) {
     hideSections(['cbt-take', 'cbt-result']);
     document.getElementById('cbt-student-list-section').classList.add('hidden');
@@ -2914,9 +2801,6 @@ function openPrestart(exam) {
     showSection('cbt-prestart');
 }
 
-// ---------------------------------------------------------------
-// 生徒: 受験
-// ---------------------------------------------------------------
 function answerDraftKey(attemptId) {
     return 'gtdraft:cbt-answer:' + cbtUser.uid + ':' + attemptId;
 }
@@ -2957,7 +2841,7 @@ async function startTaking(exam, button) {
         renderTake();
         showSection('cbt-take');
         startTakeTimers();
-        // すでに締切を過ぎていたら時間切れとして自動提出する
+
         if (remainingMs() !== null && remainingMs() <= 0) {
             await showDialog('制限時間が過ぎているため、保存されていた回答で自動提出します。');
             submitTaking(true);
@@ -3047,7 +2931,7 @@ function renderTakeQuestion() {
     var body = document.getElementById('cbt-take-body');
     var nav = document.getElementById('cbt-take-nav');
     if (!body || !q) return;
-    // ナビゲータ
+
     nav.innerHTML = '';
     questions.forEach(function (qq, i) {
         var label = String(i + 1) + (isAnswered(qq) ? ' ✓' : '');
@@ -3169,7 +3053,7 @@ function onAnswerChanged(rerender) {
     });
     if (rerender !== false) renderTakeQuestion();
     else {
-        // 入力中は再描画せず、ナビと進捗だけ更新する
+
         var questions = orderedQuestions();
         var answeredCount = questions.filter(isAnswered).length;
         var progress = document.getElementById('cbt-take-progress');
@@ -3226,7 +3110,7 @@ function startTakeTimers() {
             submitTaking(true);
         }
     }, 1000);
-    // 下書き保存は変更があった場合だけ120秒間隔 (Firestore負荷抑制)
+
     cbtTaking.saveTimerId = setInterval(function () {
         if (!cbtTaking || cbtTaking.submitting || !cbtTaking.dirty) return;
         saveDraftToServer();
@@ -3258,7 +3142,6 @@ async function saveDraftToServer() {
     }
 }
 
-// 画面離脱の記録 (タブ切替・最小化・フォーカス外れ)
 function recordLeave(type) {
     if (!cbtTaking || cbtTaking.submitting) return;
     var now = Date.now() + cbtTaking.serverOffset;
@@ -3337,9 +3220,6 @@ async function submitTaking(expired, button) {
     }
 }
 
-// ---------------------------------------------------------------
-// 生徒: 結果・振り返り
-// ---------------------------------------------------------------
 async function openResult(exam) {
     hideSections(['cbt-prestart', 'cbt-take']);
     document.getElementById('cbt-student-list-section').classList.add('hidden');
@@ -3382,7 +3262,7 @@ function renderResult(result) {
             '結果は公開されていますが、あなたの採点がまだ終わっていません。先生の採点後に点数が表示されます。'));
     } else {
         var score = result.score;
-        // 再採点で点数が更新された場合の表示
+
         var seenKey = 'gtdraft:cbt-seen-score:' + cbtUser.uid + ':' + exam.id;
         var seen = readLocal(seenKey);
         var gradedMs = tsMs(score.updatedAt) || tsMs(score.gradedAt);

@@ -1,50 +1,4 @@
-// js/cbt-api.js — GakuCabinet APIモジュール (A案: 独立アプリ+論理API, 2026-12-26)
-//
-// GakuBoard本体は getAvailability / getTodaySummary と導線リンクだけを使い、
-// CBTアプリ (cbt/) はこのモジュールの関数だけを通して Firestore に触る。
-// クラス一覧・名簿取得もこのモジュール内に閉じ、本体へ漏らさない。
-// 防御は Firestore ルール側 (別トラック)。暗号化は js/field-crypto.js の
-// ファサードが自動で行う前提で、このモジュールは平文のまま読み書きする。
-// そのため field-crypto の ENCRYPTED_FIELDS に次が登録されていることが必須:
-//   cbtExams: title, description, authorName (questions /
-//             publishedAnswers は v3.31 でサブ文書へ分離し空必須)
-//   content: questions / published: answers, explanations
-//   key: answers, explanations (既存 key に explanations 追加)
-//   cbtAttempts: answers, studentName
-//   scores: score, maxScore, perQuestion, comments, studentName
-//             (既存 scores に perQuestion, comments 追加)
-//   cbtQuestionBank: text, choices, answer, explanation, authorName
-// 配信範囲の所属検証 (ルール v3.32): 管理者系 (学校/テナント管理者・
-// super_admin) の試験は、ソート済み対象クラスを12件ずつ検証済み
-// チャンク文書 (cbtScopeChunks、10〜12件は6件サブチャンク参照)
-// に保存し、試験の scopeChunkIds が classIds の区間と完全一致
-// することをルールで証明する (最大60クラス)。先生は担当集合
-// との差分で全検証されるためチャンク不要。scopeChunkIds /
-// チャンク文書はIDのみで個人情報を含まないため暗号化対象外。
-// 作成回数は cbtCounters で制限する (v3.33 ロール別・24時間窓:
-// 試験 先生40/管理者100、バンク 先生200/学校管理者500、
-// チャンク 管理者300。文書IDは uid.seq.gen)。監査ログも
-// auditCounters 増分と同一トランザクションで書く (v3.33、
-// 6時間窓で先生600・学校管理者3000・テナント/スーパー6000)。
-//
-// profile の形: users/{uid} の data() に uid を付けたもの
-//   { uid, role, name, tenantId, schoolId, classId, classIds, affiliations }
-// uid が無い場合は auth.currentUser.uid で補う。
-//
-// 時刻フィールド (startsAt / endsAt / publishAt / deadlineAt) は Firestore
-// Timestamp で保存する。入力は ms数値 / Date / Timestamp / ISO文字列を受ける。
-// 読み取り側は CbtApi.tsMs(value) で ms に直せる。
-//
-// 結果公開の考え方:
-//   - publishMode=immediate: 採点保存で点数が生徒から読めるようになる
-//     (ルール側で publishMode=immediate の scores 読み取り許可が前提)。
-//     正解 (publishedAnswers) の写しと status=published 化は、受付中だと
-//     未受験者に正解が漏れるため締切後にだけ行う。締切操作時に採点済みが
-//     あれば自動で公開処理まで進める。
-//   - publishMode=scheduled: publishAt 経過で点数が読める (ルール前提)。
-//     正解の写しは publishAt 経過後の採点保存か publishResults 操作で行う
-//     (Firestore はフィールド単位で隠せないため、事前に写すと漏れる)。
-//   - publishMode=manual: publishResults 操作でのみ公開する。
+// GakuCabinet API module.
 (function () {
     'use strict';
 
@@ -55,19 +9,16 @@
         bank: 200,
         attemptsPerExam: 500,
         myAttempts: 100,
-        // 名簿は1クラス60人まで (分析の取得上限を抑える)。
+
         rosterPerClass: 60,
-        // v3.33 作成回数上限の代表値 (24時間窓・ロール別。実際の
-        // 上限は RATE_FIELDS の caps がルール側カウンタと一致する)。
+
         createExamsPerDay: 40,
         createBankPerDay: 200,
         createChunksPerDay: 300,
         questions: 100,
         choicesMin: 2,
         choicesMax: 8,
-        // 配信範囲 (学年/学校/テナント) は保存時に classIds へ展開するため
-        // 上限は学年・学校全体を収められる 60。管理者配信も
-        // 12クラス/チャンク x 5件で 60 まで対応 (ルール v3.32)。
+
         classIds: 60,
         classes: 300,
         leaveEvents: 50,
@@ -78,14 +29,9 @@
     var MODES = ['quiz', 'check', 'exam'];
     var QUESTION_TYPES = ['single', 'multi', 'short', 'number', 'essay'];
     var PUBLISH_MODES = ['immediate', 'manual', 'scheduled'];
-    // 配信範囲。保存時に classIds へ展開し、生徒側クエリ
-    // (classIds array-contains) とルールの所属判定は変えない。
-    // scopeType 無しの既存試験は 'classes' として扱う。
+
     var SCOPE_TYPES = ['classes', 'grade', 'school', 'tenant'];
 
-    // ---------------------------------------------------------------
-    // 小物 (純粋関数含む)
-    // ---------------------------------------------------------------
     function tsMs(v) {
         if (v === null || v === undefined) return null;
         if (typeof v === 'number') return isFinite(v) ? v : null;
@@ -145,10 +91,6 @@
         return !!profile && ['teacher', 'school_admin', 'tenant_admin', 'super_admin'].indexOf(profile.role) !== -1;
     }
 
-    // クラス名から学年を判定する。クラス文書に学年フィールドは無く、
-    // クラス名の正規形は「1年A組」(school-admin / rollover の例示)。
-    // 全角数字は NFKC で半角化し、先頭の「N年」(任意で高/中/小の前置)
-    // だけを学年とみなす。判定できない名前は null (学年候補に出さない)。
     function gradeOfClassName(name) {
         if (!name) return null;
         var t = String(name);
@@ -161,13 +103,6 @@
 
     function isClubClass(c) { return !!c && c.type === 'club'; }
 
-    // 配信範囲を classIds へ展開する純粋関数。
-    // classes: 展開候補のクラス一覧 ({id,name,type,schoolId,tenantId})
-    // opts: { schoolId, tenantId, restrictToIds }
-    //   restrictToIds がある場合 (先生の学年配信) はその集合内だけに絞る。
-    // 戻り値: { classIds, label, totalInScope, partial }
-    //   label は表示用 (例「1学年全体」「学校全体」「テナント全体」)。
-    //   partial=true は範囲内の一部しか対象にできていない場合。
     function expandScope(classes, scopeType, grade, opts) {
         opts = opts || {};
         var list = (Array.isArray(classes) ? classes : []).filter(function (c) {
@@ -210,8 +145,6 @@
         };
     }
 
-    // 試験の配信範囲表示ラベル。classes は保存ラベルが古くなりうるため
-    // 呼び出し側でクラス名から組み立てる想定で、ここでは範囲系だけ返す。
     function scopeLabelOf(exam) {
         if (!exam) return '';
         var type = SCOPE_TYPES.indexOf(exam.scopeType) !== -1 ? exam.scopeType : 'classes';
@@ -243,8 +176,6 @@
         return 'q' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     }
 
-    // 短答の正規化: 全角→半角 (NFKC)、前後空白除去、連続空白圧縮、
-    // 英字小文字化、末尾の句点除去。
     function normalizeShortAnswer(s) {
         if (s === null || s === undefined) return '';
         var t = String(s);
@@ -272,16 +203,6 @@
         return false;
     }
 
-    // 自動採点 (純粋関数)。
-    // exam: { questions: [{qid,type,choices,points}], partialCreditMulti }
-    // key:  { answers: {qid: 正解} } または answers マップそのもの
-    // answers: {qid: 回答}
-    // 戻り値: { score, maxScore, perQuestion: {qid: 得点},
-    //           details: {qid: {score,max,correct,pending}},
-    //           status: 'auto'|'manual_pending', pendingQids: [] }
-    // 記述 (essay) は回答がある場合だけ pending (得点0で保留)。
-    // 複数選択の部分点: (正解選択の割合 - 誤選択の割合) を 0..1 に丸める。
-    // 誤選択の割合の分母は「正解でない選択肢の数」。
     function gradeAttempt(exam, key, answers) {
         var questions = (exam && Array.isArray(exam.questions)) ? exam.questions : [];
         var keyAnswers = (key && key.answers && typeof key.answers === 'object') ? key.answers
@@ -362,7 +283,6 @@
         };
     }
 
-    // 結果が今の時点で生徒に見える状態か (点数の可視判定)。
     function isResultsVisible(exam, nowMs) {
         if (!exam) return false;
         var now = typeof nowMs === 'number' ? nowMs : Date.now();
@@ -376,16 +296,6 @@
         return false;
     }
 
-    // ---------------------------------------------------------------
-    // 監査ログ (H3): 先生の CBT 重要操作もルールで許可される。
-    // 記録失敗を握り潰さずエラーとして伝える (fail-closed)。
-    // v3.33: 本体 gbAudit と同じ仕組みに統一する。auditCounters
-    // を監査文書と同一トランザクションで増分し、文書IDを
-    // uid.seq.gen 形式にする。ルールが6時間窓・ロール別上限
-    // (先生600・学校管理者3000・テナント/スーパー管理者6000)
-    // を強制するため、単独 add やバッチでも迂回できない。
-    // super_admin も対象外にしない。
-    // ---------------------------------------------------------------
     var AUDIT_WINDOW_MS = 6 * 3600e3;
     var AUDIT_CAPS = { teacher: 600, school_admin: 3000, tenant_admin: 6000, super_admin: 6000 };
     var auditCounterEnsuredUid = null;
@@ -395,7 +305,7 @@
         if (auditCounterEnsuredUid === uid) return Promise.resolve();
         var ref = db.collection('auditCounters').doc(uid);
         return ref.get().then(function (snap) {
-            // v3.35: 必須フィールド欠落の旧形文書は初期形へ移行する。
+
             var d = snap.exists ? (snap.data() || {}) : null;
             if (d && d.count !== undefined && d.gen !== undefined
                 && d.windowStart !== undefined) {
@@ -404,8 +314,7 @@
             return ref.set({
                 count: 0, gen: 0, windowStart: serverTs(), updatedAt: serverTs()
             }).then(function () { auditCounterEnsuredUid = uid; }, function () {
-                // 同時作成の競合なら既に存在する。トランザクション
-                // 側で読めなければそちらで失敗として伝える。
+
                 auditCounterEnsuredUid = uid;
             });
         });
@@ -423,8 +332,7 @@
                     }
                     var counter = snap.data() || {};
                     var winMs = tsMs(counter.windowStart);
-                    // 端末時計が進んでいる場合に窓リセットを早取り
-                    // しないよう30秒の余裕を見る。
+
                     var expired = winMs === null
                         || winMs <= Date.now() - AUDIT_WINDOW_MS - 30000;
                     var seq = expired ? 1 : (counter.count || 0) + 1;
@@ -434,10 +342,7 @@
                             + '件）に達しています。時間をおいてから再試行してください。');
                     }
                     var ref = db.collection('auditLogs').doc(uid + '.' + seq + '.' + gen);
-                    // 存在確認の tx.get(ref) は、存在しない文書でも
-                    // ルール v3.36 が自 uid 接頭辞の get だけを許可する
-                    // (旧ルールでは read が resource.data の null 参照で
-                    // permission-denied になり作成全体が失敗していた)。
+
                     return tx.get(ref).then(function (existing) {
                         if (existing.exists) {
                             throw new Error('監査ログの記録が競合しました。再試行してください。');
@@ -472,8 +377,7 @@
             tenantId: (scope && scope.tenantId) || (profile && profile.tenantId) || null,
             createdAt: serverTs()
         };
-        // 同一ページ内の監査書込みは直列化し、カウンタ文書への
-        // トランザクション競合を避ける。
+
         var run = auditQueue.then(function () { return auditWrite(profile, data); },
             function () { return auditWrite(profile, data); });
         auditQueue = run.then(function () {}, function () {});
@@ -489,9 +393,6 @@
             { schoolId: exam && exam.schoolId, tenantId: exam && exam.tenantId });
     }
 
-    // ---------------------------------------------------------------
-    // 試験データの正規化・検証
-    // ---------------------------------------------------------------
     function modeDefaults(mode) {
         if (mode === 'quiz') {
             return { durationMin: 0, maxAttempts: 0, publishMode: 'immediate', showAnswers: true, shuffleQuestions: false, shuffleChoices: false };
@@ -527,8 +428,6 @@
         });
     }
 
-    // data (作成/編集入力) を保存形の試験フィールドへ正規化する。
-    // tenantId / schoolId / createdBy / status 等は呼び出し側で付ける。
     function normalizeExamData(data) {
         data = data || {};
         var mode = MODES.indexOf(data.mode) !== -1 ? data.mode : 'check';
@@ -544,14 +443,14 @@
             && typeof data.scopeGrade === 'number' && data.scopeGrade >= 1 && data.scopeGrade <= 12)
             ? Math.round(data.scopeGrade) : null;
         return {
-            // ルールのチャンク区間照合のため classIds はソート済みで保存する。
+
             classIds: Array.isArray(data.classIds)
                 ? data.classIds.filter(function (v, i, a) { return v && a.indexOf(v) === i; })
                     .sort().slice(0, LIMITS.classIds)
                 : [],
             scopeType: scopeType,
             scopeGrade: scopeGrade,
-            // 表示用ラベルは平文でよい (範囲の種別・学年だけで個人情報を含まない)。
+
             scopeLabel: String(data.scopeLabel || '').slice(0, 100),
             mode: mode,
             startsAt: toTimestamp(tsMs(data.startsAt)),
@@ -572,7 +471,6 @@
         };
     }
 
-    // 構造上の不備 (下書き保存でも止めるもの) を返す。
     function structuralErrors(norm) {
         var errors = [];
         if (norm.classIds.length > LIMITS.classIds) {
@@ -598,7 +496,6 @@
         return errors;
     }
 
-    // 公開できる状態かの不備を返す (keyAnswers が必要なもの含む)。
     function publishErrors(exam, keyAnswers) {
         var errors = structuralErrors(normalizeExamData(exam));
         if (!String(exam.title || '').trim()) errors.push('タイトルを入力してください');
@@ -636,7 +533,7 @@
                 var spec = (ans && typeof ans === 'object') ? ans : { value: ans };
                 if (parseNumberAnswer(spec.value) === null) errors.push(label + 'の正解（数値）が未設定です');
             }
-            // essay の模範解答は任意 (未設定は画面側の警告に留める)
+
         });
         return errors;
     }
@@ -658,12 +555,6 @@
         return { answers: answers, explanations: explanations };
     }
 
-    // ---------------------------------------------------------------
-    // 有効判定・サマリ
-    // ---------------------------------------------------------------
-    // 戻り値: { enabled, reason, message, role, tenantId, schoolId,
-    //           contractEnabled, featureEnabled }
-    // reason: 'available' | 'role' | 'no-affiliation' | 'contract-off' | 'feature-off'
     function getAvailability(profile) {
         var aff = affiliationOf(profile);
         var base = {
@@ -683,9 +574,7 @@
             base.featureEnabled = true;
             return Promise.resolve(base);
         }
-        // テナント管理者はテナント全体配信専用。所属校が無いことがあるため
-        // 学校単位の利用トグルは見ず、テナント契約だけで判定する。
-        // (配信先の各学校の利用トグルは生徒側の有効判定で効く)
+
         if (profile.role === 'tenant_admin') {
             if (!aff.tenantId) {
                 base.reason = 'no-affiliation';
@@ -733,8 +622,6 @@
         });
     }
 
-    // count 集計 (文書本体を取得しない)。ファサードが count() を
-    // 持たない旧キャッシュ環境では上限付き取得に落とす (件数は上限で頭打ち)。
     function countQuery(query) {
         if (query && typeof query.count === 'function') {
             return query.count().get().then(function (snap) {
@@ -747,9 +634,6 @@
         });
     }
 
-    // 複合インデックス構築中 (FAILED_PRECONDITION) かどうか。
-    // 新しい count クエリ用インデックスが構築中の間、件数が
-    // 静かに消えないよう下のフォールバックへ落とす判定に使う。
     function isIndexBuildingError(e) {
         if (!e) return false;
         var code = String(e.code || '');
@@ -758,15 +642,6 @@
             || /requires an index|index.*(building|not ready)|FAILED_PRECONDITION/i.test(msg);
     }
 
-    // v3.33 インデックス構築中の生徒件数フォールバック。
-    // count 集計クエリ (startsAt/endsAt 付き複合インデックスが
-    // 必要) が使えない間、既に構築済みの証明可能クエリ形
-    // (listExams と同形: classIds + status in + tenantId +
-    // publishedAnswers/Explanations/questions == null) で
-    // 最大100件/クラスだけ取得し、開始・終了・提出済みを
-    // クライアント側で除いて概数を返す。取得上限に達したら
-    // truncated=true で「少なくとも N 件」と表示できる形にする。
-    // 受験記録は studentUid 単独条件 (複合インデックス不要)。
     function studentCountFallback(profile, aff, classIds, maxItems, out) {
         var now = Date.now();
         var examPs = classIds.map(function (classId) {
@@ -825,8 +700,6 @@
         });
     }
 
-    // 先生・管理者側も count 用インデックス構築中は一覧取得
-    // (既存の証明可能クエリ形・最大100件) から概数を返す。
     function staffCountFallback(profile, maxItems, out) {
         return listExams(profile).then(function (exams) {
             var closed = exams.filter(function (e) { return e.status === 'closed'; });
@@ -845,16 +718,6 @@
         });
     }
 
-    // ダッシュボード件数用: 試験文書を最大100件取得せず、count 集計と
-    // 先頭 maxItems 件のタイトルだけを返す。
-    // 生徒: count = 今受験できる未受験の試験数 (開始済み・未終了・未提出)。
-    //   旧形式 (問題インライン) 試験は対象外 (移行後に数える。従来も
-    //   旧形式一覧クエリはルール証明不可で実質対象外だった)。
-    //   profile.classId がある場合はそのクラス分だけ数える
-    //   (ダッシュボードはクラス単位表示のため。複数クラス対象試験の
-    //   二重計上も避ける)。
-    // 先生・管理者: count = 締切済みで結果未公開 (採点・公開待ち) の試験数。
-    // 戻り値: getTodaySummary と同形 + items: [{id, title}] + kind。
     function getTodayCount(profile, opts) {
         var maxItems = (opts && typeof opts.maxItems === 'number' && opts.maxItems >= 0)
             ? Math.floor(opts.maxItems) : 2;
@@ -905,14 +768,13 @@
                     .then(function (res) {
                         var started = res[0].reduce(function (s, n) { return s + n; }, 0);
                         var ended = res[1].reduce(function (s, n) { return s + n; }, 0);
-                        // 終了済みは開始済みに含まれる (endsAt >= startsAt 前提)。
+
                         var gross = Math.max(0, started - ended);
                         out.openCount = started;
                         out.inProgressCount = res[3];
                         out.truncated = res[2].truncated;
                         var doneIds = Object.keys(res[2].ids);
-                        // 提出済み試験のうち今も受験可能枠にある分だけ差し引く。
-                        // 試験メタを個別に確認する (一覧クエリでは証明できないため)。
+
                         return Promise.all(doneIds.map(function (examId) {
                             return db.collection('cbtExams').doc(examId).get()
                                 .then(function (doc) {
@@ -935,7 +797,7 @@
                             out.availableCount = Math.max(0, gross - doneInWindow);
                             out.count = out.availableCount;
                             if (!maxItems || !out.count) return out;
-                            // 先頭タイトル: 開始済みを少し多めに取り、終了・提出済みを除く。
+
                             return Promise.all(bases.map(function (q) {
                                 return q.where('startsAt', '<=', toTimestamp(now))
                                     .limit(20).get();
@@ -960,16 +822,14 @@
                             });
                         });
                     }).catch(function (e) {
-                        // インデックス構築中は概数フォールバックへ。
-                        // それ以外の失敗はそのまま伝え、ダッシュ
-                        // ボード側で理由と再試行を明示させる。
+
                         if (isIndexBuildingError(e)) {
                             return studentCountFallback(profile, aff, classIds, maxItems, out);
                         }
                         throw e;
                     });
             }
-            // 先生・管理者: listExams と同じ証明可能なクエリ形に status を足す。
+
             var base = null;
             if (profile.role === 'teacher') {
                 if (!aff.tenantId || !aff.schoolId) return out;
@@ -1020,10 +880,6 @@
         });
     }
 
-    // 本体ダッシュボード「今日やること」用。件数だけ返す (タイトル等は含めない)。
-    // 生徒: count = 今受験できる未受験の試験数
-    // 先生・学校管理者: count = 締切済みで結果未公開 (採点・公開待ち) の試験数
-    // opts.countOnly=true の場合は getTodayCount (count集計+先頭タイトル) に委ねる。
     function getTodaySummary(profile, opts) {
         if (opts && opts.countOnly) return getTodayCount(profile, opts);
         return getAvailability(profile).then(function (avail) {
@@ -1067,14 +923,6 @@
         });
     }
 
-    // ---------------------------------------------------------------
-    // 試験一覧・詳細
-    // クエリはルールで証明できる形に寄せ、並び替えはクライアントで行う
-    // (orderBy を付けないことで複合インデックスを増やさない)。
-    // 生徒: classIds array-contains 自クラス + status in [open,closed,published]
-    //       → 複合インデックス (classIds ARRAY_CONTAINS, status ASC) が必要。
-    // 先生: createdBy == 自分 / 学校管理者: schoolId == 自校 (単一フィールド)。
-    // ---------------------------------------------------------------
     function listExams(profile) {
         if (!profile) return Promise.resolve([]);
         var aff = affiliationOf(profile);
@@ -1092,11 +940,7 @@
                     .where('publishedExplanations', '==', null);
                 queries.push(base.where('questions', '==', null)
                     .limit(LIMITS.examsStudentPerClass).get());
-                // 旧形式 (問題インライン) 試験は開始時刻後の分だけ
-                // 第2クエリで拾う。ルール証明が通らない環境では
-                // このクエリだけ失敗するので握って新形式一覧を守る
-                // (先生が migrateLegacyExams で移行すれば第1クエリに
-                // 出るようになる)。
+
                 queries.push(db.collection('cbtExams')
                     .where('classIds', 'array-contains', classId)
                     .where('status', 'in', ['open', 'closed', 'published'])
@@ -1179,8 +1023,6 @@
             });
     }
 
-    // 試験メタ + 問題文 (content サブ文書)。問題文が読めない場合
-    // (開始前の生徒・トグルOFF等) は questions を空にして返す。
     function getExam(examId) {
         return db.collection('cbtExams').doc(examId).get().then(function (doc) {
             if (!doc.exists) return null;
@@ -1212,18 +1054,6 @@
             });
     }
 
-    // ---------------------------------------------------------------
-    // 作成回数カウンタ (v3.32 M7 課金DoS対策、v3.33 ロール別)
-    // cbtCounters/{uid} を作成文書と同一トランザクションで増分し、
-    // 文書IDを uid.seq.gen 形式にする。ルールが seq/gen の一致と
-    // 24時間窓のロール別上限を強制するため、APIを迂回した直接
-    // 書込みでも上限を超えられない。正規の大量複製 (先生の試験
-    // 複製・バンク一括登録) と管理者の学年/学校/テナント全体
-    // 配信の連続作成が止まらないよう、旧一律上限 (試験20・
-    // バンク100・チャンク60) から引き上げた。1アカウント当たり
-    // の作成量は引き続き有界で、DoS 対策の実効性は維持する。
-    // super_admin は対象外 (ランダムIDで作成)。
-    // ---------------------------------------------------------------
     var RATE_FIELDS = {
         exam: { count: 'examCount', gen: 'examGen', win: 'examWindowStart', label: '試験',
             caps: { teacher: 40, school_admin: 100, tenant_admin: 100 } },
@@ -1252,10 +1082,7 @@
         if (!profile || profile.role === 'super_admin') return Promise.resolve(null);
         var ref = db.collection('cbtCounters').doc(uidOf(profile));
         return ref.get().then(function (snap) {
-            // v3.35: 旧スキーマ文書 (examCount 等を持たない) が残って
-            // いると増分がルールで拒否され作成全体が権限エラーに
-            // なる。必須フィールド欠落なら初期形へ移行してから進む
-            // (ルールも旧形→初期形の移行だけを許可する)。
+
             if (snap.exists && counterShapeOk(snap.data())) return snap.data();
             var initial = {
                 examCount: 0, examGen: 0, examWindowStart: serverTs(),
@@ -1289,8 +1116,6 @@
         return { seq: seq, gen: counter[f.gen] || 0, expired: false };
     }
 
-    // カウンタ増分と文書作成を同一トランザクションで行う。
-    // 戻り値: 作成した文書ID。
     function createWithRate(profile, kind, collectionName, doc) {
         if (!profile || profile.role === 'super_admin') {
             var ref0 = db.collection(collectionName).doc();
@@ -1307,11 +1132,7 @@
                     var next = nextRate(counter, kind, profile);
                     var id = uid + '.' + next.seq + '.' + next.gen;
                     var ref = db.collection(collectionName).doc(id);
-                    // 存在確認の tx.get(ref) は、存在しない文書でも
-                    // ルール v3.36 が自 uid 接頭辞の get だけを許可する
-                    // (旧ルールでは read が resource.data の null 参照で
-                    // permission-denied になり作成全体が失敗していた。
-                    // 2026-12-27 本番真因)。
+
                     return tx.get(ref).then(function (existing) {
                         if (existing.exists) {
                             throw new Error('作成が競合しました。再試行してください。');
@@ -1329,14 +1150,6 @@
         });
     }
 
-    // ---------------------------------------------------------------
-    // 配信範囲の検証済みチャンク (ルール v3.30)
-    // ---------------------------------------------------------------
-    // 管理者系の試験作成・対象変更・公開では、対象クラス全件の所属
-    // (自校/自テナント) をルールで検証するため、12クラスずつの
-    // チャンク文書を先に作る。チャンク作成時にルールが全要素を
-    // 検証し、チャンクは不変なので、試験側はソート済み classIds
-    // の区間とチャンクの完全一致だけで全要素の所属が証明できる。
     var SCOPE_CHUNK_SIZE = 12;
 
     function splitScopeChunks(classIds) {
@@ -1353,8 +1166,6 @@
             .indexOf(profile.role) !== -1;
     }
 
-    // 同じ範囲のチャンクを再利用できるよう決定的IDにする
-    // (FNV-1a 32bit x2。衝突時は中身を照合して別IDで作り直す)。
     function scopeChunkId(tenantId, schoolId, classIds) {
         var key = String(tenantId) + '|' + String(schoolId || '') + '|'
             + classIds.slice().sort().join(',');
@@ -1369,15 +1180,6 @@
         return 'cbtchunk_' + fnv(0x811c9dc5) + fnv(0x9e3779b1);
     }
 
-    // チャンク文書を用意してIDリストを返す。先生は不要なので null。
-    // classIds はソートして12件ずつ切り、ルールの区間照合
-    // (classIds[12i:12i+12] とチャンクの完全一致) に合わせる。
-    // 10〜12件のチャンクは検証済み6件サブチャンク2件を参照する
-    // (直接検証はルールの get/式数上限を超えるため)。既存の
-    // 同一チャンクはクエリで再利用し、新規作成だけカウンタ
-    // (60件/日、サブチャンク含む) を消費する。他校・他テナント
-    // のクラスが混ざっているとルールが作成を拒否するため、
-    // 分かりやすいエラーに変換する (fail-closed)。
     function ensureScopeChunks(profile, tenantId, schoolId, scopeType, classIds) {
         if (!needsScopeChunks(profile)) return Promise.resolve(null);
         var chunkSchoolId = scopeType === 'tenant' ? null : schoolId;
@@ -1457,25 +1259,12 @@
         });
     }
 
-    // ---------------------------------------------------------------
-    // 試験の作成・編集・状態遷移
-    // ---------------------------------------------------------------
-    // data: normalizeExamData の入力 + 任意で tenantId / schoolId
-    //       (super_admin や複数校所属の先生が対象校を指定する場合)。
-    // 作成直後は必ず draft。公開は publishExam で行う。
     function createExam(profile, data, keyData) {
         var norm = normalizeExamData(data);
         var errors = structuralErrors(norm);
         if (errors.length) return Promise.reject(new Error(errors.join('\n')));
         var aff = affiliationOf(profile);
-        // 先生・学校管理者は自分の所属校でしか作れない (ルールが
-        // cbtMyTenant/cbtMySchool との一致を要求する)。編集画面は
-        // 対象クラス文書の schoolId/tenantId を渡すため、クラス
-        // 文書側の所属がプロフィールと食い違う形状 (移行・再作成
-        // 後の旧ID等) では画面に出るのに権限エラーになっていた。
-        // 所属で固定し、クラス文書由来の値は使わない。
-        // tenant_admin はテナント全体配信用に学校だけ指定可、
-        // super_admin は対象校指定を尊重する。
+
         var tenantId = profile.role === 'super_admin'
             ? ((data && data.tenantId) || aff.tenantId) : aff.tenantId;
         var schoolId = (profile.role === 'teacher'
@@ -1528,16 +1317,11 @@
             publishedExplanations: null,
             authorName: (profile && (profile.name || profile.displayName)) || ''
         };
-        // 管理者系は検証済みチャンクを先に作り、scopeChunkIds で
-        // 対象クラス全件の所属をルールに証明する。
+
         return ensureScopeChunks(profile, tenantId, schoolId,
             norm.scopeType, norm.classIds).then(function (chunkIds) {
             if (chunkIds) doc.scopeChunkIds = chunkIds;
-            // 試験文書はカウンタ増分と同一トランザクションで作る
-            // (作成上限20件/日、IDは uid.seq.gen)。正解文書の
-            // ルールは親試験の存在を要求するため、content/key は
-            // その後に順番に書く。失敗したら試験文書も消して
-            // 中途半端な状態を残さない (カウンタは戻さない)。
+
             return createWithRate(profile, 'exam', 'cbtExams', doc)
                 .then(function (id) {
                     ref = db.collection('cbtExams').doc(id);
@@ -1564,8 +1348,6 @@
         });
     }
 
-    // draft 中は全面編集可。公開後 (open 以降) は実施終了日時の延長だけ許可
-    // (設計 §9.2)。keyData が null の場合は正解文書に触らない。
     function updateExam(profile, examId, data, keyData) {
         return getExam(examId).then(function (existing) {
             if (!existing) throw new Error('試験が見つかりませんでした。');
@@ -1611,9 +1393,7 @@
                 publishedAnswers: null,
                 publishedExplanations: null
             };
-            // 対象クラス (順序含む) が変わる場合だけチャンクを作り
-            // 直す。旧形式の未ソート classIds もここでソート済みに
-            // 揃い、チャンク区間照合が通るようになる。
+
             var chunksPromise = JSON.stringify(existing.classIds || [])
                     === JSON.stringify(norm.classIds)
                     && (!needsScopeChunks(profile)
@@ -1644,7 +1424,7 @@
 
     function publishExam(profile, exam) {
         var examId = examIdOf(exam);
-        // 旧形式 (問題インライン) の下書きは公開前に移行する。
+
         return migrateLegacyExam(profile, examId).then(function () {
             return Promise.all([getExam(examId), fetchKey(examId)]);
         }).then(function (res) {
@@ -1653,9 +1433,7 @@
             if (fresh.status !== 'draft') throw new Error('この試験はすでに公開されています。');
             var errors = publishErrors(fresh, res[1].answers);
             if (errors.length) throw new Error('公開できません:\n' + errors.join('\n'));
-            // 公開時は対象クラス全件を再検証する (旧ルールで作られた
-            // 下書きもここで全検証される)。管理者系はチャンクを用意し、
-            // 先生はルール側の担当集合差分で検証される。
+
             return ensureScopeChunks(profile, fresh.tenantId, fresh.schoolId,
                 fresh.scopeType || 'classes', fresh.classIds || [])
                 .then(function (chunkIds) {
@@ -1685,8 +1463,7 @@
             }).then(function () {
                 fresh.status = 'closed';
                 return auditExam(profile, 'cbt_exam_close', fresh, '受付を締切').then(function () {
-                    // immediate 方式で採点済みがある場合は、締切と同時に
-                    // 正解の写し・結果公開まで自動で進める。
+
                     if (fresh.publishMode !== 'immediate') return fresh;
                     return db.collection('cbtExams').doc(examId).collection('scores').limit(1).get()
                         .then(function (snap) {
@@ -1698,9 +1475,6 @@
         });
     }
 
-    // 結果公開: 正解・解説を published/answers へ写し (showAnswers の場合のみ)、
-    // status を published にする。受付中は未受験者への漏洩を防ぐため不可。
-    // 公開済みへの再実行は再採点後の正解写し直しとして許可する。
     function publishResults(profile, exam) {
         var examId = examIdOf(exam);
         return Promise.all([getExam(examId), fetchKey(examId)]).then(function (res) {
@@ -1736,15 +1510,6 @@
         });
     }
 
-    // ---------------------------------------------------------------
-    // 旧形式 (問題・公開正解インライン) 試験の移行 (v3.32)
-    // 旧形式は生徒一覧クエリ (questions == null) に出ないため、
-    // 先生・管理者が一括移行できるようにする。移行は問題を
-    // content/questions、正解を published/answers へ写してから
-    // 試験文書のインラインフィールドを null 化する。公開後の
-    // content 書込みはルールが「インライン問題が残る試験だけ」
-    // 許可するため、移行後は通常の改変禁止に戻る。
-    // ---------------------------------------------------------------
     function isLegacyExamData(d) {
         return !!d && ((Array.isArray(d.questions) && d.questions.length > 0)
             || d.publishedAnswers !== null && d.publishedAnswers !== undefined
@@ -1806,9 +1571,6 @@
         });
     }
 
-    // 自分の一覧に出る旧形式試験を一括移行する (先生は自分の試験、
-    // 学校管理者は自校、テナント管理者はテナント全体配信分)。
-    // 個別の失敗で全体を止めず、結果に失敗一覧を返す。
     function migrateLegacyExams(profile) {
         return listExams(profile).then(function (exams) {
             var targets = exams.filter(isLegacyExamData);
@@ -1844,13 +1606,6 @@
         });
     }
 
-    // 削除: 受験記録がある場合は学校管理者・super_admin のみ (設計 §9.2)。
-    // attempts / scores は500件を超えても取りこぼさないよう、空になるまで
-    // 分割して削除してから key / content / published / 本体を消す
-    // (サブ文書・受験記録の削除判定が試験本体を参照するため本体は最後)。
-    // 分割上限 (200件 x 50巡 = 各10000件) に達したら本体を残し、
-    // { deleted:false, incomplete:true, truncated:true, remaining } を返す
-    // (もう一度削除を実行すれば続きから消える)。
     function deleteExam(profile, exam) {
         var examId = examIdOf(exam);
         var PAGE = 200;
@@ -1939,11 +1694,6 @@
         });
     }
 
-    // ---------------------------------------------------------------
-    // 問題バンク (自校のみ)
-    // q: { id?, subject, unit, type, text, choices, answer, explanation }
-    // q.incrementUse === true かつ id ありの場合は useCount だけ増やす。
-    // ---------------------------------------------------------------
     function listBank(profile) {
         var query = db.collection('cbtQuestionBank');
         var aff = affiliationOf(profile);
@@ -2000,7 +1750,7 @@
             updatedAt: serverTs(),
             useCount: 0
         });
-        // 新規作成はカウンタ増分と同一トランザクション (100件/日)。
+
         return createWithRate(profile, 'bank', 'cbtQuestionBank', doc)
             .then(function (id) {
                 return Object.assign({ id: id }, doc);
@@ -2013,10 +1763,6 @@
         });
     }
 
-    // ---------------------------------------------------------------
-    // 受験 (生徒)
-    // ---------------------------------------------------------------
-    // 自分の受験記録。examId が null の場合は全試験分 (一覧・サマリ用)。
     function getMyAttempts(profile, examId) {
         var query = db.collection('cbtAttempts').where('studentUid', '==', uidOf(profile));
         if (examId) query = query.where('examId', '==', examId);
@@ -2027,9 +1773,6 @@
         });
     }
 
-    // 受験開始。受験中の記録があればそれを返す (再読み込み復帰)。
-    // 戻り値には serverNowMs (開始直後のサーバー時刻推定) を付ける。
-    // 残り時間は deadlineAt - (端末時刻 + serverOffset) で計算すること。
     function startAttempt(profile, exam) {
         var examId = examIdOf(exam);
         return getExam(examId).then(function (fresh) {
@@ -2079,8 +1822,7 @@
                 var doc = {
                     examId: examId,
                     tenantId: fresh.tenantId,
-                    // テナント全体配信では生徒の所属校を記録する
-                    // (通常配信では試験の学校と一致する)。
+
                     schoolId: affiliationOf(profile).schoolId || fresh.schoolId,
                     classId: classId,
                     studentUid: uidOf(profile),
@@ -2098,9 +1840,7 @@
                     studentName: (profile && (profile.name || profile.displayName)) || ''
                 };
                 var ref = db.collection('cbtAttempts').doc(attemptId);
-                // 決定的ID + トランザクションで二重開始を防ぐ。
-                // 存在確認の tx.get(ref) は、存在しない文書でも
-                // ルール v3.36 が自分の受験IDの get だけを許可する。
+
                 return db.runTransaction(function (tx) {
                     return tx.get(ref).then(function (existing) {
                         if (existing.exists) {
@@ -2111,8 +1851,7 @@
                         tx.set(ref, doc);
                     });
                 }).then(function () {
-                    // サーバー時刻の startedAt を読み戻し、deadlineAt を
-                    // min(endsAt, startedAt + durationMin) に確定させる。
+
                     return ref.get().then(function (snap) {
                         var saved = snap.exists ? snapToObj(snap) : Object.assign({ id: attemptId }, doc);
                         var startedMs = tsMs(saved.startedAt);
@@ -2138,7 +1877,7 @@
 
     function normalizeLeaveEvents(leaveEvents) {
         if (!Array.isArray(leaveEvents)) return [];
-        // 追記のみルールのため先頭50件を保持する (古い記録を落とさない)。
+
         return leaveEvents.slice(0, LIMITS.leaveEvents).map(function (e) {
             return {
                 type: String((e && e.type) || 'leave').slice(0, 20),
@@ -2147,10 +1886,6 @@
         });
     }
 
-    // 下書き保存。ルール側で前回保存から10秒未満の autosave を
-    // 拒否するため (M7)、API でも12秒間隔に集約する。間隔内の
-    // 呼び出しは最新内容で遅延保存し、Promise は保存完了後に
-    // 解決する。離脱記録が増えた場合は即時保存する。
     var draftSaveState = {};
     function writeAttemptDraft(attemptId, answers, leaveEvents) {
         return db.collection('cbtAttempts').doc(attemptId).update({
@@ -2195,7 +1930,6 @@
         });
     }
 
-    // 提出確定 (一方向)。expired=true は時間切れ自動提出。
     function submitAttempt(attemptId, answers, leaveEvents, expired) {
         var state = draftSaveState[attemptId];
         if (state) {
@@ -2217,8 +1951,6 @@
         }).then(function () { return { id: attemptId, status: status }; });
     }
 
-    // 結果・振り返り用。公開条件を満たさない場合は visible=false で
-    // 点数・正解を含めない。
     function getResult(profile, exam) {
         var examId = examIdOf(exam);
         return getExam(examId).then(function (fresh) {
@@ -2256,7 +1988,7 @@
                         base.score = doc.exists ? snapToObj(doc) : null;
                         return base;
                     }, function () {
-                        // ルール側でまだ読めない場合は未公開として扱う
+
                         base.visible = false;
                         base.publishedAnswers = null;
                         base.publishedExplanations = null;
@@ -2266,9 +1998,6 @@
         });
     }
 
-    // ---------------------------------------------------------------
-    // 採点・分析 (先生)
-    // ---------------------------------------------------------------
     function listAttempts(exam) {
         return db.collection('cbtAttempts')
             .where('examId', '==', examIdOf(exam))
@@ -2293,7 +2022,6 @@
             });
     }
 
-    // 採点画面用: 試験 + 正解 + 受験記録 + 既存点数。
     function getGradingData(exam) {
         var examId = examIdOf(exam);
         return Promise.all([getExam(examId), fetchKey(examId), listAttempts(examId), fetchScores(examId)])
@@ -2303,10 +2031,6 @@
             });
     }
 
-    // 点数の検証 (v3.32 M2): 範囲・合計一致・提出済み受験の
-    // 存在・件数上限を保存前に全件チェックする。ルール側でも
-    // 提出済み受験の実在と上書き間隔を強制するが、暗号化された
-    // 点数の中身 (範囲・合計) はルールで読めないため API が担う。
     function validateScores(exam, list, attempts) {
         var errors = [];
         var questions = Array.isArray(exam.questions) ? exam.questions : [];
@@ -2400,15 +2124,10 @@
         if (errors.length) throw new Error(errors.join('\n'));
     }
 
-    // 点数保存。scoresArray: [{ studentUid, attemptNo, score, maxScore,
-    //   perQuestion, comments, studentName, status }]
-    // options: { regrade: boolean } 再採点・公開後の点数変更は監査ログ必須。
-    // immediate 方式は採点保存で点数が読めるようになり、締切済みなら
-    // 正解の写し・status=published 化まで自動で行う。
     function saveScores(profile, exam, scoresArray, options) {
         var examId = examIdOf(exam);
         var opts = options || {};
-        // 旧形式は先に移行して問題一覧で検証できるようにする。
+
         return migrateLegacyExam(profile, examId).then(function () {
             return Promise.all([getExam(examId), listAttempts(examId)]);
         }).then(function (res) {
@@ -2416,8 +2135,7 @@
             if (!fresh) throw new Error('試験が見つかりませんでした。');
             var list = Array.isArray(scoresArray) ? scoresArray : [];
             validateScores(fresh, list, res[1]);
-            // 採点検証サーバー (gas/cbt-scoring) 切替: 未設定時は fallback で
-            // 従来どおり、required 時は検証失敗で保存を止める。
+
             var verifyPromise = (typeof CbtScoringVerify !== 'undefined'
                 && CbtScoringVerify.verifyScores)
                 ? CbtScoringVerify.verifyScores(fresh, list).then(function (v) {
@@ -2481,8 +2199,6 @@
         });
     }
 
-    // 受験無効化 (理由必須・監査ログ必須)。理由は受験記録に平文で残さず
-    // 監査ログの detail にだけ記録する。
     function voidAttempt(profile, attempt, reason) {
         var text = String(reason || '').trim();
         if (!text) return Promise.reject(new Error('無効化の理由を入力してください。'));
@@ -2509,7 +2225,6 @@
         });
     }
 
-    // 分析画面用: 試験 + 正解 + 受験記録 + 点数 + 名簿。
     function getAnalysisData(exam, profile) {
         var examId = examIdOf(exam);
         return getExam(examId).then(function (fresh) {
@@ -2525,9 +2240,6 @@
         });
     }
 
-    // ---------------------------------------------------------------
-    // クラス・名簿 (APIモジュール内に閉じる)
-    // ---------------------------------------------------------------
     function listClasses(profile) {
         if (!profile) return Promise.resolve([]);
         var promise;
@@ -2566,10 +2278,6 @@
         });
     }
 
-    // 配信範囲の展開候補クラス。先生は担当クラスしか listClasses に
-    // 出ないため、学年の全体像 (担当分が一部かどうか) を知るには
-    // 自校の全クラスが要る (classes の read は自校分が許可されている)。
-    // 学校管理者・テナント管理者・super_admin は listClasses と同じ範囲。
     function listScopeClasses(profile) {
         if (!profile) return Promise.resolve([]);
         var aff = affiliationOf(profile);
@@ -2627,7 +2335,7 @@
                 return subQuery.where('tenantId', '==', tenantId)
                     .where('role', '==', 'student').limit(limit).get()
                     .then(function (snap) { snap.forEach(addDoc); },
-                        function () { /* 主クエリ分で続行 */ });
+                        function () {  });
             });
         })).then(function () {
             var out = Object.keys(byId).map(function (id) { return byId[id]; });
@@ -2641,18 +2349,10 @@
         });
     }
 
-    // クラス名簿。quiz.js の qzLoadRoster と同じ取得方法:
-    // classId 主クエリ + classIds array-contains の併合 (証明失敗時は主のみ)。
-    // 戻り値の各生徒には rosterClassId (対象クラス) を付ける。
-    // scopeType='tenant' のときは学校をまたぐため schoolId 条件を外し、
-    // tenantId 条件だけで絞る (テナント管理者の users read 証明に合わせる)。
     function rosterForClasses(classIds, schoolId, tenantId, scopeType, profile) {
         var ids = (Array.isArray(classIds) ? classIds : []).slice(0, LIMITS.classIds);
         if (!ids.length) return Promise.resolve([]);
-        // 管理者は users read の証明が学校/テナント条件で通るため、
-        // 10クラスずつ in / array-contains-any でまとめて取得する
-        // (60クラスで最大12クエリ・7200件。従来は120クエリ・
-        // 24000件)。先生は担当クラス証明のため従来のクラス別取得。
+
         if (profile && ['school_admin', 'tenant_admin', 'super_admin']
                 .indexOf(profile.role) !== -1) {
             return rosterForClassesAdmin(ids, schoolId, tenantId, scopeType);
@@ -2685,7 +2385,7 @@
                     .where('tenantId', '==', tenantId)
                     .where('role', '==', 'student')
                     .limit(LIMITS.rosterPerClass).get()
-                    .then(function (snap) { snap.forEach(addDoc); }, function () { /* 主クエリ分で続行 */ });
+                    .then(function (snap) { snap.forEach(addDoc); }, function () {  });
             }).then(function () {
                 return Object.keys(byId).map(function (id) { return byId[id]; });
             });
@@ -2707,9 +2407,6 @@
         });
     }
 
-    // 名簿取得 (クラスIDだけから学校・テナントを引いて取得する)。
-    // exam を渡すとその schoolId / tenantId / scopeType を使う
-    // (テナント全体配信では先頭クラスの学校で絞らないため)。
     function listRoster(classIds, exam, profile) {
         var ids = (Array.isArray(classIds) ? classIds : []).slice(0, LIMITS.classIds);
         if (!ids.length) return Promise.resolve([]);

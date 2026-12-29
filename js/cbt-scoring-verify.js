@@ -1,51 +1,14 @@
-// js/cbt-scoring-verify.js — GakuCabinet 採点検証クライアント (2026-12-27)
-//
-// gas/cbt-scoring/ の GAS (採点検証のみサーバー、テナント鍵なし) を
-// 点数保存前に呼び、HMAC 署名トークンを点数文書へ添付するためのモジュール。
-// 設計判断・デプロイ手順は gas/cbt-scoring/README.md を参照。
-//
-// 切替フラグ (3状態):
-//   fallback : GAS_URL 未設定。現行どおりクライアント採点のみで保存する
-//              (未デプロイ時の既定。挙動は従来と同一)。
-//   optional : GAS_URL 設定済み・REQUIRE=false。検証を試み、成功すれば
-//              トークンを添付、失敗しても保存は止めない (移行・様子見用)。
-//   required : GAS_URL 設定済み・REQUIRE=true。検証成功時のみ保存可。
-//              GAS 障害・検証拒否では保存を止める (fail-closed)。
-// 設定は下の CONFIG を書き換えるか、読み込み前に
-// window.CBT_SCORING_VERIFY_CONFIG = { gasUrl: '...', requireServerVerify: true }
-// を置く (HTML 側の差し替えだけで切替できるようにするため)。
-//
-// 【cbt-api.js への組み込み方法 (親担当、未実施)】
-//   1. cbt/ の HTML で cbt-api.js より前に本ファイルを読み込む。
-//   2. saveScores 内、validateScores(fresh, list, res[1]) の直後に:
-//        return CbtScoringVerify.verifyScores(fresh, list).then(function (v) {
-//            var listWithTokens = CbtScoringVerify.attachTokens(list, v);
-//            ...以降の batch.set では list の代わりに listWithTokens を使い、
-//            各文書へ verifyToken / verifyExp を追加する:
-//              verifyToken: s.verifyToken || null,
-//              verifyExp:   s.verifyExp || null
-//        });
-//      verifyScores は required モードで失敗時に reject するので、
-//      そのまま saveScores のエラーとして画面へ出る。
-//   3. verifyToken / verifyExp は平文フィールド。field-crypto の
-//      ENCRYPTED_FIELDS には登録しないこと (監査で読める必要がある。
-//      HMAC 署名は秘密鍵なしでは点数を逆算できない)。
-//   4. firestore.rules の cbtScoreWrite のキー許可リストへ
-//      'verifyToken', 'verifyExp' を追加すること (追加前は書込みが
-//      ルールで拒否される)。形式検証の例は gas/cbt-scoring/README.md。
+// GakuCabinet scoring verification client.
 (function () {
     'use strict';
 
     var CONFIG = {
-        // デプロイ後に gas/cbt-scoring のウェブアプリ URL を設定する。
-        // 空の間は fallback (現行クライアント採点) で動作する。
+
         gasUrl: 'https://gakuboard-cbt-scoring.gakuboard.workers.dev/',
-        // true でサーバー検証必須 (required)。gasUrl 未設定のまま true に
-        // しても fallback にはならない: 設定ミスで無検証保存に落ちないよう
-        // required 扱いで保存を止める (resolveMode 参照)。
+
         requireServerVerify: true,
         timeoutMs: 20000,
-        chunkSize: 50 // GAS 側上限 100 件/リクエストに対する余裕
+        chunkSize: 50
     };
 
     function config() {
@@ -103,8 +66,7 @@
     }
 
     function postToGas(cfg, payload) {
-        // GAS ウェブアプリは CORS プリフライトを受け付けないため
-        // text/plain の単純リクエストで JSON 文字列を送る (support-ticket と同方式)。
+
         var controller = (typeof AbortController !== 'undefined')
             ? new AbortController() : null;
         var timer = controller
@@ -142,15 +104,6 @@
         bad_request: '採点検証: リクエスト形式が不正です。'
     };
 
-    /**
-     * 点数保存前のサーバー検証。
-     * exam: cbt-api の試験オブジェクト (id, questions を含む平文形)
-     * scoresArray: saveScores と同じ形
-     * 戻り値: Promise<{ mode, verified, tokensByUid, exp, warning? }>
-     *   fallback: verified=false, tokensByUid={} で即 resolve (現行動作)。
-     *   optional: 失敗しても warning 付きで resolve (保存は続行)。
-     *   required: 失敗で reject (保存を止める)。
-     */
     function verifyScores(exam, scoresArray) {
         var cfg = config();
         var mode = resolveMode(cfg);
@@ -234,10 +187,6 @@
         return run;
     }
 
-    /**
-     * verifyScores の結果を点数配列へ反映した新しい配列を返す (元は変えない)。
-     * 各要素に verifyToken / verifyExp が付く (未検証なら null)。
-     */
     function attachTokens(scoresArray, result) {
         var tokens = (result && result.tokensByUid) || {};
         return (Array.isArray(scoresArray) ? scoresArray : []).map(function (s) {
@@ -256,7 +205,7 @@
         resolveMode: resolveMode,
         verifyScores: verifyScores,
         attachTokens: attachTokens,
-        // テスト・確認用
+
         _pointsByQidOf: pointsByQidOf,
         _newNonce: newNonce
     };

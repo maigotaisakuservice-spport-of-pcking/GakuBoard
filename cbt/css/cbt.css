@@ -1,5 +1,4 @@
-/* cbt/css/cbt.css — GakuBoard CBT 専用スタイル (共通は ../css/common.css) */
-
+/* GakuCabinet styles. */
 .cbt-badge {
     display: inline-block;
     font-size: 12px;
@@ -103,7 +102,6 @@
     margin-bottom: 0.75rem;
 }
 
-/* 受験画面 */
 .cbt-timer {
     font-size: 1.25rem;
     font-weight: bold;
@@ -139,7 +137,6 @@
 .cbt-choice-correct { background: #d1fae5; }
 .cbt-choice-mine-wrong { background: #fee2e2; }
 
-/* 表 (採点・分析) */
 .cbt-table-wrap { overflow-x: auto; }
 .cbt-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .cbt-table th, .cbt-table td {
@@ -152,7 +149,6 @@
 .cbt-bar-track { height: 0.75rem; background: #f3f4f6; border-radius: 9999px; overflow: hidden; min-width: 6rem; }
 .cbt-bar-fill { height: 100%; background: #2563eb; border-radius: 9999px; }
 
-/* 問題バンク選択モーダル */
 .cbt-modal-overlay {
     position: fixed;
     inset: 0;
@@ -174,10 +170,6 @@
     padding: 1.5rem;
 }
 
-/* 起動時読み込み画面 (API呼び出し中スプラッシュ)。
-   文字サイズは rem で指定し、display-settings の html クラス
-   (gb-font-large / gb-font-xlarge) に追従する。
-   ダークは本体にテーマ切替が無いため prefers-color-scheme に追従する。 */
 .cbt-splash {
     display: flex;
     align-items: center;
@@ -315,7 +307,6 @@ li.cbt-step-done .cbt-step-mark::after { content: "✓"; }
     li.cbt-step-active .cbt-step-mark { animation: none; border-top-color: var(--gb-primary, #2563eb); }
 }
 
-/* 起動時読み込み画面: 学習eポータル風 (濃い青の全面背景 + 白カード) */
 .cbt-splash {
     position: fixed;
     inset: 0;
@@ -398,7 +389,6 @@ li.cbt-step-active .cbt-step-mark { border-color: #00519e; border-top-color: tra
     .cbt-splash-error-message { color: #4b5563; }
 }
 
-/* 読み込み画面 調整: 近未来感を消し、学校ポータルらしく平坦に */
 .cbt-splash { background: #00519e; }
 .cbt-splash-card { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); padding: 2.25rem 2rem 1.75rem; }
 .cbt-splash-mark { height: 2rem; }
@@ -408,7 +398,6 @@ li.cbt-step-active .cbt-step-mark { border-color: #00519e; border-top-color: tra
 .cbt-splash-bar { background: #e5e7eb; }
 .cbt-splash-bar-fill { background: #00519e; }
 
-/* 読み込み画面 独自案: 黒板 (GakuBoard) + マークシートの丸で進捗 */
 .cbt-splash { background: #2e4a3f; }
 .cbt-splash-card {
     background: transparent;
@@ -445,7 +434,6 @@ li.cbt-step-done .cbt-step-mark { border-color: #f8fafc; background: #f8fafc; co
     .cbt-splash-error-message { color: #f8fafc; }
 }
 
-/* 読み込み画面 調整: テストサービスらしく真面目に (黄チョーク廃止・濃い緑) */
 .cbt-splash { background: #22392f; }
 .cbt-splash-brand { color: rgba(248, 250, 252, 0.45); }
 .cbt-splash-title { font-size: 1.45rem; letter-spacing: 0.04em; }
@@ -457,7 +445,6 @@ li.cbt-step-done .cbt-step-mark { color: #22392f; }
     .cbt-splash-steps li.cbt-step-done { color: rgba(248, 250, 252, 0.85); }
 }
 
-/* 試験作成画面: セクション分け・配信範囲・保存前サマリー */
 .cbt-editor-section {
     border: 1px solid #e5e7eb;
     border-radius: 0.75rem;

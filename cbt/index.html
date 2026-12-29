@@ -1,27 +1,16 @@
 <!DOCTYPE html>
+<!-- GakuCabinet -->
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <!-- CSP (GitHub Pages はヘッダーを付けられないため meta で指定)。
-         接続先はコードから洗い出したものだけ:
-         - script: 自サイト + Firebase SDK (www.gstatic.com)。
-           インラインは __gbOwnAccessCheck 設定と firebase-init の
-           onerror ハンドラだけをハッシュで許可する。
-         - style/font: 自サイト + cdnjs (Tailwind / Font Awesome)。
-           style 属性は共通ダイアログ等が使うため attr のみ unsafe-inline。
-         - connect: Firestore / Firebase Auth / GAS (tenant-key・MFA。
-           script.google.com から script.googleusercontent.com へ
-           リダイレクトされるため両方)。
-         - frame: Firebase Auth の認証用 iframe のみ。
-         frame-ancestors は meta では無効なため、クリックジャッキング
-         対策は cbt-app.js のフレーム検知で行う。 -->
+
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com 'unsafe-hashes' 'sha256-p11RcNWcRFlUqmwt79xnDKB4UMQ1Y3iDVNcLLUh8Y2g=' 'sha256-xdUSlNIfAxtTaA0NjfT5k7EBqQB9D1hfpK3jHtsyQbc='; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://gakuboard-cbt-scoring.gakuboard.workers.dev; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="../js/frame-guard.js?v=20261227q"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>GakuCabinet | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
     <link rel="stylesheet" href="../css/common.css?v=20261226">
-    <link rel="stylesheet" href="css/cbt.css?v=20261226">
+    <link rel="stylesheet" href="css/cbt.css?v=20261229a">
     <script src="../js/display-settings.js?v=20261227q"></script>
     <script src="../js/dialog.js?v=20261227q"></script>
     <script src="../js/common-ui.js?v=20261227q"></script>
@@ -32,12 +21,11 @@
     <script type="module" src="../js/firebase-init.js?v=20261227q" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
     <script src="../js/admin-mfa.js?v=20261227q"></script>
     <script src="../js/admin-utils.js?v=20261227q"></script>
-    <!-- cbt/ 配下では auth.js の相対リダイレクト (login.html) が使えないため、
-         アクセス判定・鍵確保・ログアウトは cbt-app.js 側で行う -->
+
     <script>window.__gbOwnAccessCheck = true;</script>
     <script src="../js/auth.js?v=20261227q"></script>
-    <script src="../js/cbt-scoring-verify.js?v=20261229a"></script>
-    <script src="../js/cbt-api.js?v=20261227q"></script>
+    <script src="../js/cbt-scoring-verify.js?v=20261229b"></script>
+    <script src="../js/cbt-api.js?v=20261229a"></script>
 </head>
 <body class="bg-gray-50 min-h-screen text-gray-800">
 
@@ -50,7 +38,7 @@
     </header>
 
     <main class="max-w-6xl mx-auto p-4 md:p-8 w-full">
-        <!-- 起動時読み込み画面: 各ステップは実際の処理段階と連動する (cbt-app.js) -->
+
         <div id="cbt-loading" class="cbt-splash" role="status" aria-live="polite">
             <div class="cbt-splash-card">
                 <div class="cbt-splash-brand" aria-hidden="true">
@@ -77,7 +65,6 @@
             </div>
         </div>
 
-
         <div id="cbt-main" class="hidden space-y-6">
             <div class="flex flex-wrap items-center gap-3">
                 <h2 class="text-2xl font-bold text-gray-800 flex items-center gap-2">
@@ -86,7 +73,6 @@
                 <span id="cbt-role-label" class="text-sm text-gray-500"></span>
             </div>
 
-            <!-- 先生・学校管理者・super_admin -->
             <div id="cbt-teacher-area" class="hidden space-y-6">
                 <section id="cbt-teacher-list-section" class="bg-white p-4 md:p-6 rounded-xl shadow-sm">
                     <div class="flex flex-wrap items-center gap-2 mb-2">
@@ -105,7 +91,6 @@
                 <section id="cbt-analysis" class="hidden bg-white p-4 md:p-6 rounded-xl shadow-sm"></section>
             </div>
 
-            <!-- 生徒 -->
             <div id="cbt-student-area" class="hidden space-y-6">
                 <section id="cbt-student-list-section" class="bg-white p-4 md:p-6 rounded-xl shadow-sm">
                     <div class="flex flex-wrap items-center gap-2 mb-2">
@@ -124,6 +109,6 @@
         </div>
     </main>
 
-    <script src="js/cbt-app.js?v=20261229a"></script>
+    <script src="js/cbt-app.js?v=20261229b"></script>
 <script src="../js/key-issue.js?v=20261227q"></script></body>
 </html>
