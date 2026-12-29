@@ -1,7 +1,7 @@
 (function () {
 'use strict';
 
-var SUPPORT_TICKET_GAS_URL = 'https://script.google.com/macros/s/AKfycbxdvq08Eh83p9m3K2y5hHLzQ_AV2Df5b5J3bEGVy2n8PkqVSPoXP4QQG2s-n8stIo5l/exec';
+var SUPPORT_TICKET_GAS_URL = 'https://gakuboard-support-ticket.gakuboard.workers.dev/';
 
 
 var CATEGORIES = [

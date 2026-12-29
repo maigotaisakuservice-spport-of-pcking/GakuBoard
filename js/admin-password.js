@@ -1,7 +1,7 @@
 (function () {
     'use strict';
 
-    var GAS_URL = 'https://script.google.com/macros/s/AKfycbzE_Czs3j-A--bb2-EDONlve1yeajt0N4RRfUFwOyfuRH4elDtCS1FOZAcBMoLS1Cgt9Q/exec';
+    var GAS_URL = 'https://gakuboard-admin-password.gakuboard.workers.dev/';
 
     var PASSWORD_MIN_LENGTH = 8;
     var PASSWORD_MAX_LENGTH = 128;
