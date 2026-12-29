@@ -59,6 +59,9 @@
                     nav.classList.toggle('flex', shown);
                     var wrap = document.getElementById('gakucode-app-wrap');
                     if (wrap) { wrap.classList.toggle('hidden', !shown); wrap.classList.toggle('grid', shown); }
+                    document.querySelectorAll('#app-grid-school .gb-empty, #portal-list-shared .gb-empty').forEach(function (el) {
+                        el.style.display = shown ? 'none' : '';
+                    });
                     attempt = delays.length;
                 }
             } catch (e) {

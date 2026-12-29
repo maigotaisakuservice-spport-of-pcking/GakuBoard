@@ -175,9 +175,6 @@
                             <h3 class="font-bold text-indigo-600">学習ポータル (リンク集)</h3>
                             <button onclick="openClassStudentPreview()" class="text-xs text-indigo-500 hover:underline">生徒画面をプレビュー</button>
                         </div>
-                        <div id="gakucode-app-wrap" class="hidden grid-cols-2 md:grid-cols-3 gap-3 mb-3">
-                            <button id="nav-gakucode" class="hidden bg-white p-4 rounded-2xl shadow-sm border border-blue-50 flex-col items-center hover:shadow-md transition transform hover:-translate-y-1"><span class="w-12 h-12 mb-2 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center text-xl"><i class="fa-solid fa-code"></i></span><span class="text-[10px] font-bold text-center leading-tight text-gray-700">GakuCode</span><span class="text-[10px] text-gray-400 text-center">プログラミング学習（別タブで開きます）</span></button>
-                        </div>
                         <div id="portal-list-edit" class="grid grid-cols-2 md:grid-cols-3 gap-3">
                         </div>
                         <details class="gb-fold mt-4">
@@ -191,6 +188,9 @@
                         </details>
                         <details class="gb-fold mt-2">
                             <summary>テナント・学校共通のアプリ（閲覧のみ）</summary>
+                            <div id="gakucode-app-wrap" class="hidden grid-cols-2 md:grid-cols-3 gap-3 mt-2 mb-3">
+                            <button id="nav-gakucode" class="hidden bg-white p-4 rounded-2xl shadow-sm border border-blue-50 flex-col items-center hover:shadow-md transition transform hover:-translate-y-1"><span class="w-12 h-12 mb-2 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center text-xl"><i class="fa-solid fa-code"></i></span><span class="text-[10px] font-bold text-center leading-tight text-gray-700">GakuCode</span><span class="text-[10px] text-gray-400 text-center">プログラミング学習（別タブで開きます）</span></button>
+                            </div>
                             <div id="portal-list-shared" class="grid grid-cols-2 md:grid-cols-3 gap-3 mt-2">
                             </div>
                         </details>
@@ -433,7 +433,7 @@
     <script src="js/common-ui.js?v=20261227q"></script>
     <script src="js/cbt-api.js?v=20261227q"></script>
     <script src="js/teacher-dashboard.js?v=20261227q"></script>
-    <script src="js/gakucode-entry.js?v=20261230a"></script>
+    <script src="js/gakucode-entry.js?v=20261230b"></script>
     <script>
         async function openClassStudentPreview() {
             if(!currentClassId) return showDialog("クラスが選択されていません");
