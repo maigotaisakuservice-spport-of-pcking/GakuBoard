@@ -1,4 +1,3 @@
-/* GakuBoard 公式サイト */
 :root{
   --blue:#1d4ed8;--blue-d:#1e3a8a;--indigo:#312e81;--sky:#38bdf8;--teal:#2dd4bf;
   --ink:#111827;--body:#374151;--muted:#6b7280;--line:#e5e7eb;--bg:#f4f7fc;
@@ -19,12 +18,10 @@ a{color:var(--blue);text-underline-offset:3px}
 a:hover{color:#2563eb}
 :focus-visible{outline:3px solid rgba(56,189,248,.65);outline-offset:2px;border-radius:6px}
 
-/* メンテナンスバナー */
 .banner{position:relative;background:linear-gradient(90deg,#7f1d1d,#b91c1c 45%,#dc2626);color:#fff;text-align:center;padding:14px 16px;font-weight:800;letter-spacing:.02em;box-shadow:0 4px 18px rgba(185,28,28,.35)}
 .banner a{color:#fde68a;font-weight:800}
 .banner a:hover{color:#fff}
 
-/* ヘッダー */
 header.site{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.86);backdrop-filter:blur(14px) saturate(1.4);-webkit-backdrop-filter:blur(14px) saturate(1.4);border-bottom:1px solid rgba(219,234,254,.9);box-shadow:0 6px 24px rgba(30,58,138,.07);padding:12px 24px;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:space-between}
 .logo{display:inline-flex;align-items:center;gap:10px;font-size:1.45rem;font-weight:900;letter-spacing:-.02em;text-decoration:none;background:linear-gradient(90deg,var(--blue-d),var(--blue) 55%,#0ea5e9);-webkit-background-clip:text;background-clip:text;color:transparent}
 .logo::before{content:"";width:34px;height:34px;border-radius:10px;flex:none;background:
@@ -41,7 +38,6 @@ nav a[href$="login.html"]{background:linear-gradient(135deg,var(--blue),var(--in
 nav a[href$="login.html"]:hover{transform:translateY(-1px);color:#fff}
 nav a[href$="login.html"]::after{display:none}
 
-/* ヒーロー */
 .hero{position:relative;overflow:hidden;text-align:center;color:#fff;padding:96px 20px 104px;
   background:
    radial-gradient(700px 380px at 85% -10%,rgba(56,189,248,.55),transparent 60%),
@@ -56,14 +52,12 @@ nav a[href$="login.html"]::after{display:none}
 .hero p{position:relative;max-width:680px;margin:0 auto 36px;color:#dbeafe;font-size:1.06rem;animation:rise .45s ease both}
 @keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
 
-/* ボタン */
 .btn{position:relative;display:inline-block;background:linear-gradient(180deg,#fff,#eff6ff);color:#1e40af;font-weight:800;padding:15px 40px;border-radius:999px;text-decoration:none;margin:5px;box-shadow:0 12px 28px rgba(15,23,42,.28),inset 0 1px 0 #fff;transition:transform .2s,box-shadow .2s;animation:rise .45s ease both}
 .btn:hover{transform:translateY(-3px);box-shadow:0 18px 36px rgba(15,23,42,.32);color:#1d4ed8}
 .btn:active{transform:translateY(-1px)}
 .btn.sub{background:rgba(255,255,255,.10);color:#fff;border:1px solid rgba(255,255,255,.65);backdrop-filter:blur(6px);font-weight:700;padding:13px 30px;box-shadow:none}
 .btn.sub:hover{background:rgba(255,255,255,.22);color:#fff}
 
-/* 本文・カード */
 main{max-width:1020px;margin:0 auto;padding:52px 20px 76px}
 h2{font-size:clamp(1.5rem,3.4vw,1.95rem);color:var(--ink);letter-spacing:-.01em;margin:44px 0 20px;display:flex;align-items:center;gap:12px}
 h2::before{content:"";width:8px;height:1.15em;border-radius:99px;background:linear-gradient(180deg,var(--sky),var(--blue) 60%,var(--indigo));box-shadow:0 4px 12px rgba(29,78,216,.35);flex:none}
@@ -85,7 +79,6 @@ h3{margin-top:0;color:var(--ink);font-size:1.12rem}
 .apply{background:linear-gradient(160deg,#f8fafc,#eef2ff);text-align:center;border-style:dashed;border-color:#c7d2fe}
 .badge{display:inline-block;background:linear-gradient(135deg,#334155,#111827);color:#fff;font-weight:700;font-size:.86rem;padding:6px 18px;border-radius:999px;box-shadow:0 8px 18px rgba(17,24,39,.25);letter-spacing:.03em}
 
-/* 表・フォーム（料金シミュレーション） */
 table{width:100%;border-collapse:separate;border-spacing:0;overflow:hidden;border-radius:14px;box-shadow:var(--shadow-sm);background:#fff}
 th,td{padding:14px 16px;border-bottom:1px solid var(--line);text-align:left}
 th{background:linear-gradient(135deg,var(--blue-d),var(--indigo));color:#fff;font-weight:700}
@@ -100,7 +93,6 @@ button{font:inherit;font-weight:800;color:#fff;background:linear-gradient(135deg
 button:hover{transform:translateY(-2px);box-shadow:0 14px 30px rgba(29,78,216,.42)}
 button:active{transform:none}
 
-/* ダーク節・フッター */
 .dark{position:relative;overflow:hidden;background:radial-gradient(600px 320px at 90% -20%,rgba(56,189,248,.35),transparent 60%),linear-gradient(150deg,#111827,#1e1b4b);color:#e5e7eb;border-radius:24px;padding:36px;box-shadow:var(--shadow-lg)}
 .dark h2,.dark h3{color:#fff}
 .dark .card{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.14);color:#d1d5db;backdrop-filter:blur(6px)}
@@ -111,7 +103,6 @@ footer a:hover{color:#7dd3fc}
 small{color:var(--muted)}
 .dark small{color:#9ca3af}
 
-/* レスポンシブ */
 @media (max-width:720px){
   header.site{justify-content:center;text-align:center;padding:12px 14px}
   nav{justify-content:center}
@@ -131,7 +122,6 @@ small{color:var(--muted)}
 input,select{max-width:100%;box-sizing:border-box}
 @media (forced-colors:active){.logo{background:none;color:CanvasText;-webkit-text-fill-color:CanvasText}}
 
-/* 読みやすさ改善 2026-12-23: 文字を大きく濃く、行を短く、余白を整理 */
 body{font-size:17px;color:#1f2937;line-height:1.9;letter-spacing:.01em}
 p,h2,h3,li,td,th{line-break:strict;text-wrap:pretty}
 main{max-width:900px;padding:48px 22px 72px}
@@ -167,7 +157,6 @@ footer small{color:#b8c0cf}
   .btn{max-width:340px}
 }
 
-/* 費用試算計算機 2026-12-27 */
 .calc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:4px 20px}
 .calc-grid p{margin:6px 0}
 .calc-grid input{width:100%;margin-top:4px}

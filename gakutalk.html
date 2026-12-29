@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-nMbgrwN+SURpOi6zUkXZKUwkcocvbB2al0RlpwS2viE=' 'sha256-p11RcNWcRFlUqmwt79xnDKB4UMQ1Y3iDVNcLLUh8Y2g=' 'sha256-v0PgGkwakR/qHXAjTg00G9/F+OcnikaJ3dGLksn9xQ0='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-ImVJfVc3x2I/+CBDOgyKkeeto5ztl8gMx2QZmHAw9Nc='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-ROKd/ArkAF/5J0Car8WW9ar/k2rBFRsRwg5mA+RyGm8=' 'sha256-fIs8BOFStVjp9Txe7z/b3VFPvfR14ktmSz7+3Sa21Y8=' 'sha256-p11RcNWcRFlUqmwt79xnDKB4UMQ1Y3iDVNcLLUh8Y2g='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-YvLLI/PhFD5b8hsPokQ8+jBp191B8OVd3McfYrHEz1s='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
     <title>GAKU-Talk | GakuBoard</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
@@ -17,16 +17,13 @@
         .group-card:hover { transform: translateY(-2px); }
         .gt-badge { display:inline-flex; align-items:center; justify-content:center; min-width:1.25rem; height:1.25rem; padding:0 0.3rem; border-radius:9999px; background:#dc2626; color:#fff; font-size:0.65rem; font-weight:700; line-height:1; }
         .gt-badge-muted { background:#d1d5db; color:#6b7280; }
-        /* .gt-badge の display:inline-flex が Tailwind .hidden より後にあり勝つため、0件バッジが赤い「0」で残っていた */
         .gt-badge.hidden { display:none; }
         .gt-msg-actions { opacity:0; transition:opacity .15s; }
         .gt-msg:hover .gt-msg-actions, .gt-msg:focus-within .gt-msg-actions { opacity:1; }
-        /* タッチ端末には hover が無いため、編集・削除などは常時表示し押しやすくする */
         @media (hover: none) {
             .gt-msg-actions { opacity:1; }
             .gt-msg-actions button { font-size:0.75rem; padding:0.35rem 0.6rem; min-height:2rem; }
         }
-        /* モバイル: チャンネル一覧は画面を圧迫しないよう開閉式ドロワーにする */
         .gt-chan-toggle { display:none; }
         .gt-chan-backdrop { display:none; }
         @media (max-width: 767.98px) {
@@ -53,19 +50,11 @@
         .gt-reaction-chip.mine { background:#eef2ff; border-color:#a5b4fc; font-weight:700; }
         .gt-poll-bar { height:100%; background:#818cf8; border-radius:9999px; }
         .gt-side-panel { position:fixed; top:0; right:0; height:100%; width:22rem; max-width:90vw; background:#fff; box-shadow:-8px 0 24px rgba(0,0,0,.15); z-index:40; display:flex; flex-direction:column; }
-        /* Tailwind の .hidden (display:none) と .gt-side-panel (display:flex) は
-           特異度が同じで、後にあるこの <style> 側が勝ってしまい、hidden を付けても
-           パネルが常時表示されていた (本番で初期表示から開いたままになる原因)。
-           2クラス指定で特異度を上げ、hidden のときは確実に消えるようにする。 */
         .gt-side-panel.hidden { display:none; }
-        /* サイドパネル表示中は本体をパネル幅ぶん左へずらし、右端のボタン
-           (「DMを始める」等) がパネルに覆われて押せなくなるのを防ぐ。
-           狭い画面ではパネルがほぼ全幅になるためずらさない (×で閉じる)。 */
         main { transition: margin-right .2s ease; }
         body.gt-panel-open main { margin-right:22rem; }
         @media (max-width: 640px) { body.gt-panel-open main { margin-right:0; } }
         mark { background:#fde68a; border-radius:0.15rem; padding:0 0.1rem; }
-        /* UI整理: 「…」「＋」メニューと一覧タブ (既存ID・ハンドラはそのまま) */
         .gt-menu-wrap { position:relative; flex-shrink:0; }
         .gt-menu { position:absolute; right:0; top:calc(100% + 0.25rem); z-index:50; min-width:12rem; background:#fff; border:1px solid #e5e7eb; border-radius:0.75rem; box-shadow:0 10px 24px rgba(0,0,0,.14); padding:0.25rem; }
         .gt-menu-up { top:auto; bottom:calc(100% + 0.25rem); left:0; right:auto; }
@@ -73,9 +62,7 @@
         .gt-menu > button { display:flex; align-items:center; gap:0.5rem; width:100%; text-align:left; font-size:0.875rem; color:#374151; background:transparent; border:0; border-radius:0.5rem; padding:0.5rem 0.75rem; cursor:pointer; }
         .gt-menu > button:hover:not(:disabled) { background:#eef2ff; color:#4338ca; }
         .gt-menu > button:disabled { opacity:.45; cursor:not-allowed; }
-        /* JS側が hidden クラスで表示制御する項目 (既読状況/メンバー/会議開始) を確実に隠す */
         .gt-menu > button.hidden { display:none !important; }
-        /* お知らせのみ ON 表示 (js/gakutalk.js が付ける bg-amber-100) を残す */
         .gt-menu > button.bg-amber-100 { background:#fef3c7; }
         .gt-menu > button.gt-menu-danger { color:#dc2626; }
         .gt-menu > button.gt-menu-danger:hover { background:#fef2f2; color:#b91c1c; }
@@ -87,7 +74,6 @@
 </head>
 <body class="bg-gray-100 h-screen flex flex-col overflow-hidden">
 
-    <!-- Navbar -->
     <nav class="gb-header z-10">
         <div class="flex items-center gap-4">
             <button onclick="goBack()" class="hover:bg-indigo-600 p-2 rounded-full transition" aria-label="前の画面に戻る" title="前の画面に戻る">
@@ -105,7 +91,6 @@
     </nav>
 
     <main class="flex-grow flex overflow-hidden">
-        <!-- Group List (Main Screen) -->
         <div id="group-list-screen" class="w-full overflow-y-auto p-8">
             <div class="flex flex-wrap items-center gap-2 mb-6" role="tablist" aria-label="一覧の切り替え">
                 <button type="button" class="gt-tab" role="tab" id="gt-tab-class" data-gt-tab="class" aria-selected="true" aria-controls="gt-panel-class">クラス<span id="gt-tab-badge-class" class="gt-badge hidden"></span></button>
@@ -115,12 +100,10 @@
             <section id="gt-panel-class" role="tabpanel" aria-labelledby="gt-tab-class">
             <h2 class="text-2xl font-bold mb-6 text-gray-800">所属グループ一覧</h2>
             <div id="groups-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                <!-- Cards injected here -->
                 <p class="text-gray-500">読み込み中...</p>
             </div>
             </section>
 
-            <!-- DM Section -->
             <section id="gt-panel-dm" role="tabpanel" aria-labelledby="gt-tab-dm" class="hidden">
             <div class="flex items-center justify-between mb-4">
                 <h2 class="text-xl font-bold text-gray-800">ダイレクトメッセージ</h2>
@@ -141,7 +124,6 @@
 
             </section>
 
-            <!-- Invited Channels Section (v3.10: クラスをまたぐチャンネル招待) -->
             <section id="gt-panel-invited" role="tabpanel" aria-labelledby="gt-tab-invited" class="hidden">
             <p id="gt-invited-empty" class="text-gray-400 text-sm">招待されたチャンネルはありません。招待されるとここに表示されます。</p>
             <div id="invited-section" class="hidden">
@@ -155,9 +137,7 @@
             </section>
         </div>
 
-        <!-- Group Detailed View (Hidden initially) -->
         <div id="chat-screen" class="hidden w-full flex overflow-hidden">
-            <!-- Channel Sidebar -->
             <div id="channel-backdrop" class="gt-chan-backdrop" aria-hidden="true"></div>
             <aside id="channel-sidebar" class="w-64 bg-white border-r flex flex-col shadow-sm">
                 <div class="p-4 border-b bg-gray-50 flex justify-between items-center gap-2">
@@ -170,7 +150,6 @@
                         <button id="btn-add-channel" onclick="createNewChannel()" class="text-indigo-600 hover:text-indigo-800 text-xl font-bold hidden" aria-label="チャンネルを追加" title="チャンネルを追加">＋</button>
                     </div>
                     <div id="channel-list" class="space-y-1">
-                        <!-- Channels injected here -->
                     </div>
                 </div>
                 <div class="p-4 border-t">
@@ -183,7 +162,6 @@
                 </div>
             </aside>
 
-            <!-- Chat Area -->
             <div class="flex-grow flex flex-col bg-white min-w-0">
                 <header class="p-4 border-b shadow-sm">
                     <div class="flex justify-between items-start gap-2">
@@ -208,7 +186,6 @@
                             </div>
                         </div>
                     </div>
-                    <!-- Search bar -->
                     <div id="search-bar" class="hidden mt-3">
                         <div class="flex gap-2">
                             <input type="text" maxlength="100" id="search-input" data-gb-no-count placeholder="このチャンネルのメッセージを検索..." class="flex-grow border rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
@@ -219,26 +196,21 @@
                     </div>
                 </header>
 
-                <!-- お知らせのみフィルタ有効表示 (js/gakutalk.js が表示制御) -->
                 <div id="announce-filter-bar" class="hidden border-b bg-amber-50 px-4 py-2 flex items-center gap-3" role="status">
                     <span class="text-sm font-bold text-amber-800">📢 お知らせのみ表示中</span>
                     <span class="text-xs text-amber-700">通常のメッセージは表示されていません</span>
                     <button type="button" id="btn-announce-filter-clear" class="ml-auto text-xs font-bold border border-amber-300 bg-white text-amber-800 rounded-lg px-3 py-1.5 hover:bg-amber-100">解除してすべて表示</button>
                 </div>
 
-                <!-- Pinned bar -->
                 <div id="pinned-bar" class="hidden border-b bg-yellow-50 px-4 py-2 flex items-center gap-2 overflow-x-auto"></div>
 
                 <div id="chat-messages" class="flex-grow overflow-y-auto p-4 space-y-4 bg-gray-50">
-                    <!-- Messages -->
                     <div class="text-center text-gray-400 mt-10">チャンネルを選択してください</div>
                 </div>
 
-                <!-- Typing indicator -->
                 <div id="typing-bar" class="hidden px-4 py-1 text-xs text-gray-500 bg-gray-50 border-t"></div>
 
                 <div class="p-4 border-t bg-white relative">
-                    <!-- Reply banner -->
                     <div id="reply-banner" class="hidden mb-2 bg-indigo-50 border border-indigo-100 rounded-lg px-3 py-2 flex items-start gap-2">
                         <div class="flex-grow min-w-0">
                             <p class="text-xs font-bold text-indigo-600" id="reply-banner-name"></p>
@@ -249,7 +221,6 @@
 
                     <div id="dm-send-blocked-notice" class="hidden mb-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-sm text-amber-800" role="status">学校の設定で、この会話への送信は停止中です</div>
 
-                    <!-- Poll panel -->
                     <div id="poll-panel" class="hidden mb-3 border rounded-xl p-3 bg-gray-50">
                         <p class="text-sm font-bold text-gray-700 mb-2">投票を作成</p>
                         <input type="text" maxlength="200" id="poll-question" placeholder="質問を入力..." class="w-full border rounded-lg px-3 py-2 text-sm mb-2 focus:outline-none focus:ring-2 focus:ring-indigo-500">
@@ -261,20 +232,17 @@
                         </div>
                     </div>
 
-                    <!-- Recording bar -->
                     <div id="recording-bar" class="hidden mb-2 bg-red-50 border border-red-100 rounded-lg px-3 py-2 flex items-center gap-3">
                         <span class="text-red-600 text-sm font-bold">● 録音中 <span id="recording-time">0:00</span> / 0:30</span>
                         <button id="btn-recording-send" class="text-xs bg-red-600 text-white rounded-lg px-3 py-1.5 font-bold hover:bg-red-700">送信</button>
                         <button id="btn-recording-cancel" class="text-xs border rounded-lg px-3 py-1.5 text-gray-500 bg-white">キャンセル</button>
                     </div>
 
-                    <!-- Emoji panel -->
                     <div id="emoji-panel" class="hidden absolute bottom-full left-4 mb-1 bg-white border rounded-xl shadow-lg p-3 w-80 max-w-[90vw] z-30">
                         <div id="emoji-recents" class="flex flex-wrap gap-1 mb-2"></div>
                         <div id="emoji-grid" class="flex flex-wrap gap-1 max-h-48 overflow-y-auto"></div>
                     </div>
 
-                    <!-- Mention popup -->
                     <div id="mention-popup" class="hidden absolute bottom-full left-4 mb-1 bg-white border rounded-xl shadow-lg z-30 min-w-[12rem] max-h-56 overflow-y-auto"></div>
 
                     <p id="gt-send-target" class="text-xs font-bold text-indigo-700 mb-2 truncate">送信先：チャンネルを選択してください</p>
@@ -291,10 +259,6 @@
                         <button onclick="sendMessage()" id="btn-send-message" aria-label="メッセージを送信" class="bg-indigo-600 text-white px-6 py-2 rounded-xl font-bold hover:bg-indigo-700 shadow-md transition" style="min-height:2.75rem">送信</button>
                     </div>
                     <p class="text-xs text-gray-400 mt-1">Enterで送信 ／ Shift+Enterで改行（スマホでは改行キーで改行し、「送信」ボタンで送ります）</p>
-                    <!-- お知らせ送信は先生・管理者のみ: 初期非表示で、js/gakutalk.js の
-                         selectChannel が gtIsStaffRole(teacher/school_admin) または
-                         super_admin かつ DM でないときだけ表示し、送信時も再判定する。
-                         生徒には表示されない。 -->
                     <label id="announce-wrap" class="hidden mt-2 items-center gap-2 text-xs text-gray-600 cursor-pointer">
                         <input type="checkbox" id="announce-toggle" class="rounded">
                         お知らせとして送信する（目立つ表示になります）
@@ -304,7 +268,6 @@
         </div>
     </main>
 
-    <!-- Side panel (bookmarks / read receipts) -->
     <div id="side-panel" class="gt-side-panel hidden">
         <div class="p-4 border-b flex justify-between items-center bg-gray-50">
             <h3 id="side-panel-title" class="font-bold text-gray-800 truncate min-w-0">一覧</h3>
@@ -313,9 +276,6 @@
         <div id="side-panel-body" class="flex-grow overflow-y-auto p-4 space-y-3"></div>
     </div>
 
-    <!-- 共通チェック (auth.js の checkProfileAccess / forceSignOutWithCleanup) を使う。
-         描画前に gakutalk.js 側で同じチェックを行うため、auth.js の全画面
-         ブロックは二重実行を避けて止める -->
     <script>window.__gbOwnAccessCheck = true;</script>
     <script src="js/auth.js?v=20261227q"></script>
     <script src="js/dialog.js?v=20261227q"></script>
@@ -325,7 +285,6 @@
     <script src="js/gakutalk.js?v=20261227q"></script>
     <script>
         function goBack() {
-            // 読み込み済みの役割があれば再取得せずに戻る (読み込み中の誤遷移防止)
             var roleMap = { student: 'student-dashboard.html', teacher: 'teacher-dashboard.html',
                 school_admin: 'school-admin.html', tenant_admin: 'tenant-admin.html',
                 super_admin: 'super-admin.html' };
@@ -346,8 +305,6 @@
         }
     </script>
     <script>
-        // UI整理用 (gakutalk.html 内のみ)。既存要素のID・イベントハンドラは
-        // js/gakutalk.js 側のまま使い、ここでは開閉・タブ・行メニュー化だけ行う。
         (function () {
             function closeMenus(except) {
                 document.querySelectorAll('.gt-menu').forEach(function (m) {
@@ -358,7 +315,6 @@
                     if (!menu || menu !== except) b.setAttribute('aria-expanded', 'false');
                 });
             }
-            // 「…」(チャットヘッダー) と「＋」(入力欄) の開閉
             document.querySelectorAll('[data-gt-menu-btn]').forEach(function (btn) {
                 var menu = document.getElementById(btn.getAttribute('data-gt-menu-btn'));
                 if (!menu) return;
@@ -371,7 +327,6 @@
                         btn.setAttribute('aria-expanded', 'true');
                     }
                 });
-                // 項目を選んだら閉じる (元の onclick / addEventListener はそのまま動く)
                 menu.addEventListener('click', function () { closeMenus(null); });
             });
             document.addEventListener('click', function (e) {
@@ -381,7 +336,6 @@
                 if (e.key === 'Escape') closeMenus(null);
             });
 
-            // 一覧タブ (クラス / DM / 招待)。ブックマークは上部バーのボタンのまま。
             var tabs = Array.prototype.slice.call(document.querySelectorAll('[data-gt-tab]'));
             function selectTab(name) {
                 tabs.forEach(function (t) {
@@ -394,7 +348,6 @@
             tabs.forEach(function (t) {
                 t.addEventListener('click', function () { selectTab(t.getAttribute('data-gt-tab')); });
             });
-            // 招待が無いときの案内 (invited-section の表示制御は js/gakutalk.js のまま)
             var invitedSection = document.getElementById('invited-section');
             var invitedEmpty = document.getElementById('gt-invited-empty');
             function syncInvitedEmpty() {
@@ -406,8 +359,6 @@
                 new MutationObserver(syncInvitedEmpty).observe(invitedSection, { attributes: true, attributeFilter: ['class'] });
             }
             syncInvitedEmpty();
-            // タブを閉じている間の未読が見えるよう、各一覧の未読バッジ合計をタブに出す
-            // (バッジ要素自体は js/gakutalk.js が描くものを数えるだけで壊さない)
             [['class', 'groups-grid'], ['dm', 'dm-list'], ['invited', 'invited-list']].forEach(function (pair) {
                 var badge = document.getElementById('gt-tab-badge-' + pair[0]);
                 var list = document.getElementById(pair[1]);
@@ -427,10 +378,6 @@
                 sync();
             });
 
-            // チャンネル行の編集・削除・ミュートを「…」へ。
-            // 行は js/gakutalk.js が生成するため、生成された既存ボタン
-            // (onclick 付き) をそのままメニューへ移動する。削除の確認
-            // (deleteChannel 内の showConfirm) もそのまま残る。
             var chanList = document.getElementById('channel-list');
             function transformChannelRows() {
                 if (!chanList) return;
@@ -483,7 +430,6 @@
                         if (!willOpen) return;
                         menu.classList.remove('hidden');
                         btn.setAttribute('aria-expanded', 'true');
-                        // サイドバーのスクロール領域で切れないよう固定配置する
                         var r = btn.getBoundingClientRect();
                         menu.style.position = 'fixed';
                         menu.style.left = Math.max(8, r.right - menu.offsetWidth) + 'px';
@@ -502,15 +448,10 @@
             if (chanList && window.MutationObserver) {
                 new MutationObserver(transformChannelRows).observe(chanList, { childList: true, subtree: true });
             }
-            // 行メニューは fixed 配置のため、スクロールすると行からずれて
-            // 残留する。スクロールする要素は channel-list 自身ではなく
-            // 祖先のサイドバー等なので、capture で全スクロールを拾って閉じる。
-            // 画面サイズ変更でも位置がずれるため同様に閉じる。
             document.addEventListener('scroll', function () { closeMenus(null); }, true);
             window.addEventListener('resize', function () { closeMenus(null); });
             transformChannelRows();
 
-            // モバイル用チャンネル一覧ドロワー (デスクトップでは常時表示のまま)
             var chanSidebar = document.getElementById('channel-sidebar');
             var chanBackdrop = document.getElementById('channel-backdrop');
             var openChanBtn = document.getElementById('btn-open-channels');
@@ -526,7 +467,6 @@
             document.addEventListener('keydown', function (e) {
                 if (e.key === 'Escape') setChannelDrawer(false);
             });
-            // チャンネルを選んだらドロワーを閉じて本文を見せる (…メニュー操作では閉じない)
             if (chanList) chanList.addEventListener('click', function (e) {
                 if (e.target.closest && e.target.closest('.gt-chan-menu-btn, .gt-menu')) return;
                 if (e.target.closest && e.target.closest('[data-chan-id]')) setChannelDrawer(false);

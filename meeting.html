@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'sha256-qUT5msc8SRnTLtICI+Q6g2CZI2KUCrhHf4hQaltAFAo='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-3CYcoLmgbvG818x5cfD1FBmBYA3bEaNM5EU04WYmKyc='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://0.peerjs.com wss://0.peerjs.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'sha256-p3exdDX3kpZbEYIRuc/7ePsVdGMYladd20Pxdyq81ms='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-FGU+UwwosHAnTq76o1nM5vsRKZNGFAmHz6jsmnZEG/Q='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://0.peerjs.com wss://0.peerjs.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
     <title>会議 | GakuBoard</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
@@ -18,21 +18,17 @@
         video { width: 100%; height: 100%; object-fit: cover; }
         .name-tag { position: absolute; bottom: 8px; left: 8px; background: rgba(0,0,0,0.5); padding: 2px 8px; border-radius: 4px; font-size: 12px; }
         .speaking { border: 3px solid #10b981; }
-        /* 会議強化: タイル右上の状態バッジ (挙手・マイクOFF・画面共有) */
         .tile-badges { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; z-index: 5; }
         .tile-badge { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 9999px; font-size: 12px; color: #fff; background: rgba(0,0,0,0.55); }
         .tile-badge.hand { background: #f59e0b; color: #1f2937; }
         .tile-badge.micoff { background: #dc2626; }
         .tile-badge.share { background: #4f46e5; }
-        /* 挙手中のタイル強調 */
         .hand-raised { border: 3px solid #f59e0b !important; box-shadow: 0 0 0 2px rgba(245,158,11,.45); }
         .video-wrapper { cursor: pointer; }
-        /* ピン留め (ステージ) 表示 */
         #stage-area { height: 52vh; padding: 1rem 1rem 0 1rem; }
         #stage-area .video-wrapper { height: 100%; width: 100%; aspect-ratio: auto; }
         #video-grid.strip-mode { display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; align-content: flex-start; }
         #video-grid.strip-mode .video-wrapper { width: 200px; flex: 0 0 auto; }
-        /* 参加者パネルの行 */
         .participant-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; }
         .participant-row:hover { background: rgba(255,255,255,0.06); }
         .participant-row .p-state { margin-left: auto; display: flex; gap: 6px; font-size: 12px; color: #9ca3af; }
@@ -42,7 +38,6 @@
         .participant-row .p-controls button { font-size: 11px; background: #374151; border-radius: 4px; padding: 2px 6px; white-space: nowrap; }
         .participant-row .p-controls button:hover { background: #4b5563; }
         .participant-row .p-controls button.danger:hover { background: #991b1b; }
-        /* 会議強化 第2弾: 字幕・接続品質・リアクション・全画面 */
         .tile-caption { position: absolute; left: 50%; transform: translateX(-50%); bottom: 38px; max-width: 92%; background: rgba(0,0,0,0.75); color: #fff; font-size: 13px; line-height: 1.35; padding: 2px 10px; border-radius: 6px; text-align: center; z-index: 6; pointer-events: none; }
         .tile-quality { position: absolute; bottom: 8px; right: 8px; font-size: 10px; padding: 1px 6px; border-radius: 4px; background: rgba(0,0,0,0.55); color: #d1d5db; z-index: 5; pointer-events: none; }
         .tile-quality.good { color: #6ee7b7; }
@@ -54,11 +49,9 @@
         #stage-area { position: relative; }
         #stage-area:fullscreen { height: 100%; background: #111827; }
         .speaking { box-shadow: 0 0 0 2px rgba(16,185,129,.35); }
-        /* UI整理: 日常ボタンはアイコン+文字ラベル、「…」/退室メニューは上向きポップアップ */
         .ctl-btn { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 5rem; padding: 0.55rem 0.25rem; border-radius: 1rem; }
         .ctl-label { font-size: 11px; line-height: 1.1; font-weight: 600; white-space: nowrap; }
         .ctl-menu { position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); z-index: 60; width: 17rem; max-width: calc(100vw - 16px); max-height: calc(100vh - 120px); overflow-y: auto; box-sizing: border-box; background: #1f2937; border: 1px solid #4b5563; border-radius: 0.75rem; padding: 0.5rem; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
-        /* 自分のカメラOFF表示 (生徒はカメラOFFで参加するため初期表示する) */
         .local-cam-off { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #d1d5db; font-size: 13px; text-align: center; padding: 12px; pointer-events: none; }
         .local-cam-off.hidden { display: none; }
         .ctl-menu button { width: 100%; display: flex; align-items: center; gap: 0.75rem; text-align: left; padding: 0.6rem 0.75rem; border-radius: 0.5rem; }
@@ -73,14 +66,12 @@
             <span class="bg-green-600 px-2 py-1 rounded text-xs font-bold animate-pulse">LIVE</span>
             <h1 id="room-name" class="font-bold truncate">会議中...</h1>
         </div>
-        <!-- 状態表示 (操作ボタンとは分ける) -->
         <div class="flex items-center gap-4" aria-label="会議の状態">
             <span class="text-sm text-gray-300 font-medium" title="経過時間"><i class="fa-regular fa-clock"></i> <span id="elapsed-time">00:00</span></span>
             <span id="recording-indicator" class="hidden text-sm text-red-400 font-bold" title="録画中"><i class="fa-solid fa-circle animate-pulse"></i> 録画中 <span id="recording-time">00:00</span></span>
             <span class="text-sm text-gray-300 font-medium" title="手を挙げている人数"><i class="fa-solid fa-hand text-yellow-400"></i> 挙手 <span id="hand-count">0</span></span>
             <div id="participant-count" class="text-sm text-gray-300 font-medium">参加者: 取得中...</div>
         </div>
-        <!-- 操作は右端に固める -->
         <div class="flex items-center gap-2">
             <button onclick="copyMeetingLink()" class="text-sm bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded transition" title="会議リンクをコピー"><i class="fa-solid fa-link"></i> リンクをコピー</button>
             <button onclick="toggleChatPanel()" id="btn-chat" class="relative text-sm bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded transition" title="チャット"><i class="fa-solid fa-comments"></i> チャット <span id="chat-unread" class="hidden absolute -top-2 -right-2 bg-red-600 text-white text-xs font-bold rounded-full px-1.5 py-0.5">0</span></button>
@@ -93,7 +84,6 @@
         <div class="flex-grow flex flex-col min-w-0">
             <div id="stage-area" class="hidden"><button id="btn-stage-fullscreen" onclick="toggleStageFullscreen()" class="absolute bottom-3 right-3 z-10 bg-black bg-opacity-60 hover:bg-opacity-80 text-white text-xs px-3 py-2 rounded transition" title="全画面表示"><i class="fa-solid fa-expand"></i> 全画面</button></div>
             <main id="video-grid" class="flex-grow p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 overflow-y-auto content-start">
-                <!-- Local Video -->
                 <div class="video-wrapper border-2 border-indigo-500" id="local-video-container">
                     <video id="local-video" autoplay muted playsinline></video>
                     <div id="local-cam-off-note" class="local-cam-off">
@@ -116,7 +106,6 @@
                 <span class="font-bold text-sm">参加者</span>
                 <button onclick="togglePanel()" class="text-gray-400 hover:text-white" title="参加者一覧を閉じる" aria-label="参加者一覧を閉じる"><i class="fa-solid fa-xmark"></i></button>
             </div>
-            <!-- ホスト操作の集約 (表示制御は meeting.js: 先生かつ参加者2名以上で表示) -->
             <div id="panel-host-bar" class="hidden px-3 py-2 border-b border-gray-700">
                 <div class="text-xs font-bold text-gray-300 mb-2"><i class="fa-solid fa-crown text-yellow-400"></i> ホスト操作</div>
                 <div class="flex flex-wrap gap-2">
@@ -200,7 +189,6 @@
         </div>
     </div>
 
-    <!-- 日常操作は5つだけ前面に。その他は「…」メニュー、全員終了は退室メニュー内 -->
     <footer class="relative py-2 bg-gray-800 border-t border-gray-700 flex flex-wrap justify-center items-center gap-2 sm:gap-4 px-4">
         <button onclick="toggleMic()" id="btn-mic" class="ctl-btn bg-gray-700 hover:bg-gray-600 transition shadow-lg" title="マイクのオン／オフ">
             <span id="icon-mic" class="text-xl"><i class="fa-solid fa-microphone"></i></span>
@@ -225,7 +213,6 @@
                 <span class="ctl-label">その他</span>
             </button>
             <div id="more-menu" class="ctl-menu hidden" role="menu">
-                <!-- 字幕: meeting.js が対応ブラウザでのみ hidden を外す -->
                 <button onclick="toggleCaptions()" id="btn-caption" class="hidden bg-gray-700 hover:bg-gray-600 transition" title="ライブ字幕 (実験的)">
                     <span id="icon-caption" class="text-lg"><i class="fa-solid fa-closed-captioning"></i></span>
                     <span class="font-bold text-sm">字幕<span class="menu-sub">話した言葉を文字で表示（実験的）</span></span>
@@ -234,7 +221,6 @@
                     <span class="text-lg"><i class="fa-solid fa-face-smile"></i></span>
                     <span class="font-bold text-sm">リアクション<span class="menu-sub">絵文字で気持ちを伝える</span></span>
                 </button>
-                <!-- 録画: 初期非表示。下のインラインscriptが先生判定 (全員終了ボタンの表示) を見て表示する -->
                 <button onclick="toggleRecording()" id="btn-record" class="hidden bg-gray-700 hover:bg-gray-600 transition" title="録画 (この端末にのみ保存されます)">
                     <span id="icon-record" class="text-lg text-red-400"><i class="fa-solid fa-circle"></i></span>
                     <span class="font-bold text-sm">録画<span class="menu-sub">先生のみ・この端末にのみ保存</span></span>
@@ -251,7 +237,6 @@
                 <span class="text-xl"><i class="fa-solid fa-phone-slash"></i></span>
                 <span class="ctl-label">退室</span>
             </button>
-            <!-- 退室メニュー開閉 (先生のみ表示。下のインラインscriptが制御) -->
             <button onclick="toggleLeaveMenu(event)" id="btn-leave-menu" class="hidden bg-red-600 hover:bg-red-700 transition shadow-lg px-2 rounded-r-2xl border-l border-red-400" title="退室のその他の操作" aria-label="退室のその他の操作" aria-haspopup="true" aria-expanded="false">
                 <i class="fa-solid fa-chevron-up"></i>
             </button>
@@ -260,7 +245,6 @@
                     <span class="text-lg"><i class="fa-solid fa-right-from-bracket"></i></span>
                     <span class="font-bold text-sm">自分だけ退室<span class="menu-sub">会議はそのまま続きます</span></span>
                 </button>
-                <!-- 全員終了: meeting.js が先生・管理者のみ hidden を外す。確認ダイアログは endMeeting 内の既存処理 -->
                 <button onclick="endMeeting()" id="btn-end-meeting" class="hidden bg-red-900 hover:bg-red-800 transition" title="会議を全員終了する">
                     <span class="text-lg"><i class="fa-solid fa-ban"></i></span>
                     <span class="font-bold text-sm">全員終了<span class="menu-sub">全参加者の会議を終了します（確認あり）</span></span>
@@ -276,9 +260,6 @@
     <script src="js/key-guard.js?v=20261227q"></script>
     <script src="js/meeting.js?v=20261227q"></script>
     <script>
-        // UI整理用 (meeting.js は変更しない): 「…」/退室メニューの開閉と、
-        // 録画・退室メニューの先生のみ表示。先生判定は meeting.js が
-        // 先生・管理者のときだけ #btn-end-meeting の hidden を外す既存動作に連動する。
         function closeCtlMenus() {
             document.getElementById('more-menu').classList.add('hidden');
             document.getElementById('leave-menu').classList.add('hidden');
@@ -286,8 +267,6 @@
             var lm = document.getElementById('btn-leave-menu');
             if (lm) lm.setAttribute('aria-expanded', 'false');
         }
-        // 狭い画面ではボタン中心配置のメニューが画面外へはみ出すため、
-        // 開いた直後に実寸を測って左右へ寄せ、画面内 (余白8px) に収める。
         function clampCtlMenu(menu) {
             menu.style.transform = 'translateX(-50%)';
             var rect = menu.getBoundingClientRect();
@@ -321,7 +300,6 @@
                 document.getElementById('btn-leave-menu').setAttribute('aria-expanded', 'true');
             }
         }
-        // 開いたまま画面サイズが変わったら収め直す
         window.addEventListener('resize', function () {
             ['more-menu', 'leave-menu'].forEach(function (id) {
                 var menu = document.getElementById(id);
@@ -334,13 +312,11 @@
         document.addEventListener('keydown', function (e) {
             if (e.key === 'Escape') closeCtlMenus();
         });
-        // メニュー内の操作を選んだらメニューを閉じる (各ボタンの既存ハンドラはそのまま動く)
         ['more-menu', 'leave-menu'].forEach(function (id) {
             document.getElementById(id).addEventListener('click', function (e) {
                 if (e.target.closest('button')) closeCtlMenus();
             });
         });
-        // 録画と退室メニューは先生・管理者のみ表示 (生徒には出さない)
         (function watchTeacherControls() {
             var endBtn = document.getElementById('btn-end-meeting');
             if (endBtn && !endBtn.classList.contains('hidden')) {

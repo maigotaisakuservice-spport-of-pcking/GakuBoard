@@ -1,26 +1,7 @@
 <!DOCTYPE html>
-<!--
-  変更履歴 (バッチA3 / 2026-12-03):
-  - 「招待管理」タブ (content-invite) を追加した。
-    - 招待作成フォーム: whitelist コレクションに文書ID = メールアドレスで招待を作成する。
-      格納フィールドは email / role / tenantId / schoolId / classId (任意) / createdBy / createdAt のみで、氏名は格納しない。
-    - 招待一覧: 自校 (schoolId 一致) の招待を一覧表示し、未使用の招待を削除 (取り消し) できる。
-    - 作成・削除の結果は画面内に日本語で表示する (showInviteMessage)。
-  - switchTab の対象タブに 'invite' を追加し、タブ表示時に loadInviteClasses() / loadInvites() を呼ぶようにした。
-  - 既存機能 (クラス管理・ユーザー作成・部活動・ポータル・要確認・GAKU-Talk) への変更はない。
-  保護者アカウントの廃止 (2026-12-09、ユーザー決定):
-  - 第4波で追加した保護者 (role 'parent') の招待作成・紐づけ生徒の選択欄を撤去した。
-    保護者は生徒のアカウントから子どもの情報を見る運用に変更。
-  - 招待一覧では、廃止前に作られた保護者の招待が残っていれば「保護者」と表示する
-    (取り消しできるようにするための表示のみ。登録側では受け付けない)。
-  緊急連絡タブの追加 (2026-12-11、ユーザー決定「最新のに準拠」):
-  - 先生ダッシュボードにしか無かった緊急連絡 (announcements の urgent: true) を
-    学校管理者も自校宛てに送れるようにした。宛先は「学校全体」(classId: null) か
-    自校のクラス指定。送信済み一覧と確認状況 (確認済み/未確認) も表示する。
--->
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-/QMfA1jGpj1L8WJtC0XHJNGvvkfR830CGiSoLtDBQ9M=' 'sha256-7bs5YLPZ0bi4iZ/jV6W6Nw6TywYL+IlgQXXbcecLuKE=' 'sha256-8hyLRARlJDHwz91a5z1B+3m9G5VTGiTrXkllECGSMnw=' 'sha256-WW4YDxpJ7DQ7SHNwuVIFOpsIkWGoTSmf2BaZTlQHkqs=' 'sha256-v90jriXzRLCZ5MiAEy4tIX7kKrlH67dtHkmGUrBdHJs='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-nEz9VR864A+//xIE99ExDbK+47RgfohXkdnhH5aseJU='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-7bs5YLPZ0bi4iZ/jV6W6Nw6TywYL+IlgQXXbcecLuKE=' 'sha256-I5NDj+Q5A/quqFpYuwzo1wWq+G/OadDcKcVAa7gbQSk=' 'sha256-T0hU/XZAI3r4EQqutfbTzXjD7iZdlqf9Pv6Ukz2O7/o=' 'sha256-VDMq/E9ksP0HasktVmoOqO4vfrXT6zC9jxD88YA4Nn4=' 'sha256-cek/Ru09rK7UmGfXTzEiMXAHcnKuRPsdA3nbLaJRbJo='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-nEz9VR864A+//xIE99ExDbK+47RgfohXkdnhH5aseJU='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>学校管理 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
@@ -59,7 +40,6 @@
             <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
         </div>
     </nav>
-    <!-- 対象バー (UX第2波): 現在地・対象を常時表示し、対象変更と戻るを置く -->
     <div id="gb-target-bar" class="sticky top-0 z-40 bg-white border-b border-gray-300 shadow-sm">
         <div class="container mx-auto px-8 py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
             <span class="text-gray-500">現在地: <strong id="gb-target-location" class="text-gray-800">ホーム</strong></span>
@@ -73,7 +53,6 @@
 
     <div class="container mx-auto p-8">
 
-        <!-- Tabs -->
         <div class="gb-admin-tabs flex border-b border-gray-300 mb-6">
             <button onclick="switchTab('manage')" id="tab-manage" class="px-6 py-2 bg-white border-t border-l border-r rounded-t text-green-700 font-bold">クラス・ユーザー管理</button>
             <button onclick="switchTab('invite')" id="tab-invite" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white">招待管理</button>
@@ -124,9 +103,7 @@
             </details>
         </div>
 
-        <!-- TAB: MANAGE (Existing) -->
         <div id="content-manage">
-            <!-- Class Management -->
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h3 class="text-lg font-bold mb-4">クラス管理 (ホームルーム)</h3>
                 <div class="flex gap-2 mb-4">
@@ -138,11 +115,9 @@
                     <button onclick="createClass()" class="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700">作成</button>
                 </div>
                 <ul id="class-list" class="divide-y divide-gray-200 h-64 overflow-y-auto">
-                    <!-- Classes -->
                 </ul>
             </div>
 
-            <!-- Create User Direct Section -->
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h3 class="text-lg font-bold mb-4">ユーザー作成 (先生・生徒)</h3>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -190,7 +165,6 @@
                 </div>
             </div>
 
-            <!-- Users List (Filtered by Class) -->
             <div class="bg-white p-6 rounded shadow mt-8">
                 <div class="flex justify-between items-center mb-4">
                     <h3 class="text-lg font-bold">所属ユーザー一覧</h3>
@@ -239,9 +213,7 @@
             </div>
         </div>
 
-        <!-- TAB: INVITE (Batch A3) -->
         <div id="content-invite" class="hidden">
-            <!-- Create Invite Section -->
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h3 class="text-lg font-bold mb-4">招待作成 (先生・生徒)</h3>
                 <p class="text-sm text-gray-500 mb-2">招待したメールアドレスの本人だけが、初回ログイン時にその役割・所属でアカウントを有効化できます。招待には氏名などの個人情報は保存されません。</p>
@@ -273,7 +245,6 @@
                 <p id="invite-message" class="text-sm mt-4 hidden"></p>
             </div>
 
-            <!-- CSV Bulk Invite -->
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h3 class="text-lg font-bold mb-4">CSVでまとめて処理（招待・利用停止・削除）</h3>
                 <p class="text-sm text-gray-500 mb-2">たくさんの先生・生徒を一度に招待したり、利用停止にしたり、削除したりできます。招待メールは送られませんので、登録の案内は本人に別途伝えてください（招待の有効期限は作成から30日です）。手順は次のとおりです。</p>
@@ -327,7 +298,6 @@
                 <p id="csv-invite-message" class="text-sm mt-4 hidden"></p>
             </div>
 
-            <!-- Invite List -->
             <div class="bg-white p-6 rounded shadow mt-8">
                 <div class="flex justify-between items-center mb-4">
                     <h3 class="text-lg font-bold">招待一覧 (未使用)</h3>
@@ -352,7 +322,6 @@
             </div>
         </div>
 
-        <!-- TAB: CLUBS (New) -->
         <div id="content-clubs" class="hidden">
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h3 class="text-lg font-bold mb-4">部活動管理</h3>
@@ -362,13 +331,11 @@
                 </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
-                    <!-- Club List -->
                     <div>
                         <h4 class="font-bold text-gray-600 mb-2">部活一覧</h4>
                         <ul id="club-list" class="border rounded h-64 overflow-y-auto divide-y"></ul>
                     </div>
 
-                    <!-- Member Add -->
                     <div class="border p-4 rounded bg-gray-50">
                         <h4 class="font-bold text-gray-600 mb-2">部員追加 (一括)</h4>
                         <div class="mb-2">
@@ -407,7 +374,6 @@
             </div>
         </div>
 
-        <!-- TAB: ALERTS -->
         <div id="content-alerts" class="hidden">
             <div class="bg-white p-6 rounded shadow mb-8 border-l-4 border-red-500">
                 <div class="flex justify-between items-center mb-4">
@@ -435,14 +401,12 @@
                         </tr>
                     </thead>
                     <tbody id="alert-list">
-                        <!-- Filled by JS -->
                     </tbody>
                 </table>
                 </div>
             </div>
         </div>
 
-        <!-- 通常お知らせ・アンケート (UX第2波で入口追加。緊急連絡とは別) -->
         <div id="content-notice">
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h2 class="text-2xl font-bold text-gray-800 mb-2">通常お知らせ・アンケート</h2>
@@ -495,7 +459,6 @@
             </div>
         </div>
 
-        <!-- TAB: EMERGENCY (緊急連絡) -->
         <div id="content-emergency" class="hidden">
             <div class="bg-white p-6 rounded shadow mb-8 border-l-4 border-red-500">
                 <h2 class="text-2xl font-bold text-red-700 mb-2"><i class="fas fa-bullhorn"></i> 緊急連絡</h2>
@@ -521,24 +484,20 @@
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h3 class="text-lg font-bold mb-4">送信済みの緊急連絡</h3>
                 <div id="emergency-list" class="space-y-3">
-                    <!-- Filled by JS -->
                 </div>
             </div>
         </div>
 
-        <!-- TAB: GAKUTALK -->
         <div id="content-gakutalk" class="hidden">
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h2 class="text-2xl font-bold text-gray-800 mb-4">GAKU-Talk 管理</h2>
                 <p id="gakutalk-state-note" class="text-sm font-bold text-gray-500 mb-2">GAKU-Talkの状態を確認中...</p>
                 <p class="text-sm text-gray-500 mb-6">全クラス・部活動のチャットルームにアクセスできます。</p>
                 <div id="gakutalk-group-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    <!-- Groups -->
                 </div>
             </div>
         </div>
 
-        <!-- TAB: PORTAL & PREVIEW -->
         <div id="content-portal" class="hidden">
             <div class="bg-white p-6 rounded shadow mb-8">
                 <div class="flex justify-between items-center mb-4">
@@ -568,14 +527,12 @@
                 </div>
 
                 <div class="grid grid-cols-2 md:grid-cols-6 gap-4" id="portal-list">
-                    <!-- Icons -->
                 </div>
             </div>
         </div>
 
     </div>
 
-    <!-- Preview Modal -->
     <div id="preview-modal" class="fixed inset-0 bg-gray-900 bg-opacity-90 hidden flex items-center justify-center z-50">
         <div class="bg-white w-full h-full md:w-11/12 md:h-5/6 rounded shadow-lg flex flex-col relative">
             <div class="bg-gray-800 text-white p-3 flex justify-between items-center rounded-t">
@@ -586,7 +543,6 @@
         </div>
     </div>
 
-    <!-- Class Settings Modal -->
     <div id="class-settings-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden flex items-center justify-center z-50">
         <div class="bg-white rounded p-6 w-full max-w-2xl mx-4 shadow-lg max-h-[90vh] overflow-y-auto">
             <h3 class="font-bold text-lg mb-4">クラス設定</h3>
@@ -633,7 +589,6 @@
         </div>
     </div>
 
-    <!-- User Class Change Modal (項目7: 先生・生徒の所属クラス変更) -->
     <div id="user-class-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden flex items-center justify-center z-50">
         <div class="bg-white rounded p-6 w-full max-w-md mx-4 shadow-lg">
             <h3 class="font-bold text-lg mb-4">所属クラスの変更</h3>
@@ -654,7 +609,6 @@
         </div>
     </div>
 
-    <!-- Teacher Assigned Class Add Modal (UX第2波) -->
     <div id="teacher-class-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden flex items-center justify-center z-50">
         <div class="bg-white rounded p-6 w-full max-w-md mx-4 shadow-lg">
             <h3 class="font-bold text-lg mb-4">先生の担当クラスを追加</h3>
@@ -678,15 +632,14 @@
     <script>
         let currentSchoolId = null;
         let currentTenantId = null;
-        let currentAllowStudentDm = false; // schools.allowStudentDm。未設定・読込失敗時は禁止
+        let currentAllowStudentDm = false;
         let studentDmSettingLoaded = false;
-        let currentCbtEnabled = false; // schools.features.cbt。未設定・読込失敗時は無効
+        let currentCbtEnabled = false;
         let cbtSettingLoaded = false;
-        let cbtContractEnabled = null; // tenants.cbtSettings.contractEnabled。null=未確認/確認失敗
-        let currentAdminProfile = null; // 自分のプロフィール (要対応記録の対応フローの担当者名に使う)
-        const schoolUsersCache = {}; // uid → {name, email} (所属ユーザー一覧の削除確認の表示用)
+        let cbtContractEnabled = null;
+        let currentAdminProfile = null;
+        const schoolUsersCache = {};
 
-        // Tab Switching
         function switchTab(tabId) {
             ['manage', 'invite', 'clubs', 'portal', 'alerts', 'emergency', 'gakutalk'].forEach(t => {
                 const el = document.getElementById(`content-${t}`);
@@ -707,16 +660,11 @@
             if(tabId === 'gakutalk') loadGakuTalkGroups();
             if(tabId === 'clubs') {
                 loadClubs();
-                loadClassesForClub(); // Populate source dropdown
+                loadClassesForClub();
             }
         }
 
-        // --- 緊急連絡 (2026-12-11 追加) ---
-        // 先生ダッシュボードの緊急連絡と同じ仕組み: announcements に urgent: true で
-        // 書き、受け取った人は announcements/{id}/confirmations/{自分のuid} に確認を記録する。
-        // 宛先は学校全体 (classId: null) か自校のクラス指定。購読はせず、タブを開いた時と
-        // 送信後に一回だけ取得する。
-        let emergencyDataMap = {}; // 一覧で読み込んだ本文のキャッシュ (確認状況の対象判定に再利用)
+        let emergencyDataMap = {};
 
         async function loadEmergencyTab() {
             if (!window.classListCache) await loadClasses();
@@ -743,15 +691,12 @@
             const list = document.getElementById('emergency-list');
             list.innerHTML = '<p class="text-gray-500">読み込み中...</p>';
             try {
-                // 自校の緊急連絡だけ (先生が送った分も含む)。等値条件のみなので
-                // 複合インデックスは不要。schoolId の等値でルールの読み取り分岐も証明できる。
                 const snap = await db.collection('announcements')
                     .where('schoolId', '==', currentSchoolId)
                     .where('urgent', '==', true)
                     .get();
                 const docs = [];
                 snap.forEach(d => { docs.push(d); emergencyDataMap[d.id] = d.data(); });
-                // 新しい順。serverTimestamp 反映前 (null) の新規は最上位に置く
                 const tsMs = d => { const v = d.data().createdAt; if (v == null) return Number.MAX_SAFE_INTEGER; if (typeof v.toMillis === 'function') return v.toMillis(); if (typeof v.seconds === 'number') return v.seconds * 1000; const t = Date.parse(v); return isNaN(t) ? 0 : t; };
                 docs.sort((a, b) => tsMs(b) - tsMs(a));
                 list.innerHTML = '';
@@ -791,7 +736,7 @@
             btn.textContent = '送信中...';
             try {
                 const ref = await db.collection('announcements').add({
-                    classId: classId, // null = 学校全体宛て
+                    classId: classId,
                     schoolId: currentSchoolId,
                     tenantId: currentTenantId,
                     title: title,
@@ -814,9 +759,6 @@
             }
         }
 
-        // --- 通常お知らせ・アンケート (UX第2波: 学校管理にも入口) ---
-        // 通常お知らせ: announcements に urgent なしで書く (先生の通常お知らせと同じ形式)。
-        // アンケート: surveys に書く。生徒画面は所属クラスのアンケートだけを表示するため宛先クラス必須。
         async function loadNoticeTargets() {
             if (!window.classListCache) await loadClasses();
             const announceSelect = document.getElementById('normal-announce-target');
@@ -854,7 +796,7 @@
             btn.textContent = '送信中...';
             try {
                 const ref = await db.collection('announcements').add({
-                    classId: classId, // null = 学校全体宛て
+                    classId: classId,
                     schoolId: currentSchoolId,
                     tenantId: currentTenantId,
                     title: title,
@@ -916,9 +858,6 @@
             }
         }
 
-        // 確認状況: 対象はお知らせ自体の宛先で決める (先生側 showAnnouncementConfirmations と同じ判定)。
-        // クラス宛てならそのクラスの生徒+先生、学校全体宛てなら自校の生徒+先生全員。
-        // 名簿の読み取りはボタンを押した時だけ行う。
         async function showEmergencyConfirmations(announceId) {
             try {
                 let announce = emergencyDataMap[announceId] || null;
@@ -927,7 +866,7 @@
                     if (!adoc.exists) { await showDialog('お知らせが見つかりませんでした。'); return; }
                     announce = adoc.data();
                 }
-                const targetClassId = announce.classId || null; // null = 学校全体宛て
+                const targetClassId = announce.classId || null;
                 const [confSnap, usersSnap] = await Promise.all([
                     db.collection('announcements').doc(announceId).collection('confirmations').get(),
                     db.collection('users').where('schoolId', '==', currentSchoolId).where('tenantId', '==', currentTenantId).get()
@@ -956,7 +895,6 @@
                 await showDialog(msg, { title: '緊急連絡の確認状況' });
             } catch (e) {
                 console.error(e);
-                // 削除済みのお知らせはルール上「権限エラー」になるため、その可能性を伝える
                 await showDialog((e && e.code === 'permission-denied')
                     ? '確認状況を表示できませんでした。お知らせが削除されているか、見る権限がありません。一覧を再読み込みしてください。'
                     : '確認状況の読み込みに失敗しました。通信環境を確認して、もう一度お試しください。',
@@ -964,7 +902,6 @@
             }
         }
 
-        // 学校管理者は自校のお知らせ (先生が送った緊急連絡含む) を削除できる (ルール準拠)
         async function deleteEmergencyAnnouncement(announceId) {
             const d = emergencyDataMap[announceId] || {};
             if (!await showConfirm(`緊急連絡「${d.title || ''}」を削除しますか？\n確認記録も一緒に削除され、元に戻せません。`, { danger: true, okText: d.title ? `「${d.title}」を削除する` : '緊急連絡を削除する' })) return;
@@ -973,7 +910,6 @@
                 if (!confSnap.empty) { const batch = db.batch(); confSnap.forEach(c => batch.delete(c.ref)); await batch.commit(); }
                 await db.collection('announcements').doc(announceId).delete();
                 await gbAudit('emergency_announcement_delete', 'announcement', announceId, d.title || '', '', { schoolId: currentSchoolId, tenantId: currentTenantId });
-                // 再取得 (キャッシュが古い場合がある) を待たず、一覧から即時に消す
                 delete emergencyDataMap[announceId];
                 const cardEl = document.querySelector('#emergency-list [data-announce-id="' + CSS.escape(String(announceId)) + '"]');
                 if (cardEl) cardEl.remove();
@@ -990,8 +926,6 @@
         async function loadGakuTalkGroups() {
             const list = document.getElementById('gakutalk-group-list');
             list.innerHTML = '読み込み中...';
-            // Talk OFF状態表示 (UX第2波): テナント設定がOFFなら、その旨を明示する。
-            // ON/OFFの切替はテナント管理者のみ (この画面では変更できない)。
             const talkNote = document.getElementById('gakutalk-state-note');
             if (talkNote && currentTenantId) {
                 try {
@@ -1032,7 +966,6 @@
           }
         }
 
-        // 対象学校未確定・所属未設定のときに「読み込み中...」を残さないための表示。
         function showSchoolScopeMessage(heading, listText) {
             const h2 = document.querySelector('#school-info h2');
             if (h2) h2.textContent = heading;
@@ -1050,10 +983,6 @@
             if (usersList) usersList.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-gray-500">' + listText + '</td></tr>';
         }
 
-        // super_admin / tenant_admin は所属学校を持たないため、対象学校を選んでから開く。
-        // (従来は schoolId / tenantId が null/undefined のままクエリが走り、
-        //  読み込み失敗・「読み込み中...」のまま止まっていた。2026-12-19 確認)
-        // tenant_admin には自テナントの学校だけを出す。
         async function showSchoolPicker(profile) {
             showSchoolScopeMessage('表示する学校を選択してください', '学校が選択されていません');
             const info = document.getElementById('school-info');
@@ -1098,7 +1027,6 @@
             }
         }
 
-        // Phase C: Firebase 初期化 (モジュール) の完了後に登録する
         window.__firebaseReady.then(() => {
         auth.onAuthStateChanged(async user => {
             if (user) {
@@ -1122,12 +1050,8 @@
                      return;
                 }
                 currentAdminProfile = data;
-                // データ読み込みは MFA 通過後・鍵取得後に始める (従来は並行して走り、
-                // 暗号文表示や読み込み失敗が MFA 後も残ることがあった)。
-                // auth.js / admin-mfa.js のゲートと同じ Promise を共有するため
-                // オーバーレイやコード送信は二重にならない。
                 const mfaOk = await ensureAdminMfa(user, data);
-                if (!mfaOk) return; // ログアウト処理は auth.js 側のゲートが行う
+                if (!mfaOk) return;
                 const aff0 = (Array.isArray(data.affiliations) && data.affiliations[0]) || {};
                 if (data.role === 'school_admin') {
                     currentSchoolId = data.schoolId || aff0.schoolId || null;
@@ -1138,7 +1062,6 @@
                         return;
                     }
                 } else {
-                    // super_admin / tenant_admin: ?schoolId= で対象学校を指定する
                     const paramSchoolId = new URLSearchParams(window.location.search).get('schoolId');
                     if (!paramSchoolId || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(paramSchoolId)) {
                         if (data.role === 'tenant_admin' && !data.tenantId) {
@@ -1150,10 +1073,8 @@
                         return;
                     }
                     currentSchoolId = paramSchoolId;
-                    currentTenantId = data.tenantId || null; // super_admin は学校文書から補う
+                    currentTenantId = data.tenantId || null;
                 }
-                // テナント未確定 (super_admin / affiliations のみの school_admin) は
-                // 学校文書から補い、tenant_admin の他テナント学校指定は弾く。
                 if (!currentTenantId || data.role === 'tenant_admin') {
                     try {
                         const schoolDoc = await db.collection('schools').doc(currentSchoolId).get();
@@ -1170,7 +1091,6 @@
                         if (!currentTenantId) currentTenantId = schoolTenantId;
                     } catch (e) {
                         console.error('School tenant resolve error:', e);
-                        // 存在しない学校・他テナントの学校はルール上どちらも権限エラーになる
                         if (e && e.code === 'permission-denied') {
                             showSchoolScopeMessage('学校情報が見つかりませんでした', '指定された学校が見つからないか、表示する権限がありません');
                             await showDialog('指定された学校が見つからないか、表示する権限がありません。学校の選び直しから開き直してください。');
@@ -1193,14 +1113,8 @@
                     } catch (e) { console.warn('FieldCrypto key fetch failed:', e); }
                 }
 
-                // Check AI Config
-                // AI が使えない場合もボタンは隠さず、無効化して理由を表示する
-                // （隠すと「ボタンが無い」ように見えて原因が分からないため）。
-                // AI 設定確認は本体の読み込みを塞がないよう待たずに走らせる
-                // (応答が返らない場合にクラス・ユーザー一覧まで止まるのを防ぐ)。
                 (async () => {
                     try {
-                        // 有効判定だけなので平文キーを取得しない checkAvailability を使う (M-11)
                         const aiConfig = await AIService.checkAvailability(currentTenantId);
                         setAiAnalyzeAvailability(aiConfig);
                     } catch(e) {
@@ -1217,11 +1131,7 @@
         });
         });
 
-        // ... Existing functions (togglePasswordGen, loadSchoolInfo, loadClasses, createClass, etc.) ...
-        // Keeping them as is, just appending new logic below
 
-        // パスワード欄は type=password が既定。「表示」チェック時のみ一時的に平文表示する
-        // (自動生成したパスワードを本人へ伝える必要があるため)。
         function togglePasswordVisibility(inputId, checkbox) {
             const input = document.getElementById(inputId);
             if (input) input.type = checkbox.checked ? 'text' : 'password';
@@ -1262,8 +1172,6 @@
                 cbtSettingLoaded = false;
             }
             updateStudentDmToggleUI();
-            // CBT 契約状態 (テナント文書を1件だけ読む)。確認できない時は
-            // トグルを無効表示にし、理由を出す (誤って有効化できないように)。
             cbtContractEnabled = null;
             updateCbtToggleUI();
             if (currentTenantId) {
@@ -1325,7 +1233,6 @@
             if (!await showConfirm(msg, { title: 'GakuCabinet 設定の確認', okText: newState ? '「' + cbtSchoolName + '」で有効にする' : '「' + cbtSchoolName + '」で無効にする' })) return;
             if (btn) { btn.disabled = true; btn.textContent = '保存中...'; }
             try {
-                // ドットパスの部分更新にし、features.dailyRecord 等の兄弟キーを消さない
                 await db.collection('schools').doc(currentSchoolId).update({ 'features.cbt': newState });
                 currentCbtEnabled = newState;
                 const schoolName = (document.querySelector('#school-info h2').textContent || '').replace(/^学校:\s*/, '');
@@ -1365,7 +1272,6 @@
             if (!studentDmSettingLoaded) return await showDialog('学校設定を読み込めなかったため、変更できませんでした');
             const btn = document.getElementById('btn-student-dm-toggle');
             const newState = !currentAllowStudentDm;
-            // 影響範囲入りの確認 (UX第2波)。許可は特に明示する。
             const dmSchoolName = (document.querySelector('#school-info h2').textContent || '').replace(/^学校:\s*/, '') || 'この学校';
             const dmMsg = newState
                 ? '「' + dmSchoolName + '」で生徒同士のDMを許可しますか？\n\n影響範囲: この学校の生徒全員が、同じ学校の生徒と先生を介さずに1対1のDMを開始・送信できるようになります（他の学校の生徒とはDMできません）。\n禁止に戻すと、生徒同士の新規DMと送信は止まりますが、過去のDM履歴は消えません。'
@@ -1395,24 +1301,23 @@
             filterSelect.innerHTML = '<option value="">全クラス</option>';
 
           try {
-            // Load regular classes only
             const snap = await db.collection('classes')
                 .where('schoolId', '==', currentSchoolId)
-                .where('type', '==', 'class') // Filter by type if exists, or assume class if no type
+                .where('type', '==', 'class')
                 .get();
 
             const classes = [];
-            list.innerHTML = ''; // 「読み込み中...」を消してから追加する (以前は残り続けていた)
+            list.innerHTML = '';
 
             snap.forEach(doc => {
                 const data = doc.data();
-                if(data.type === 'club') return; // Should not happen if query is correct, but safe guard
+                if(data.type === 'club') return;
 
                 classes.push({ id: doc.id, name: data.name, termType: data.termType || 'school_year' });
 
                 const li = document.createElement('li');
                 li.className = 'py-2 flex justify-between items-center';
-                li.dataset.classId = doc.id; // ID は表示せず要素に保持する (名前と連結表示されていた)
+                li.dataset.classId = doc.id;
                 const termLabel = (data.termType || 'school_year') === 'indefinite' ? '無期限' : '年度制';
                 li.innerHTML = `
                     <div>
@@ -1457,8 +1362,8 @@
             try {
                 const classRef = await db.collection('classes').add({
                     name: name,
-                    type: 'class', // Explicit type
-                    termType: termType, // 'school_year' (年度制) or 'indefinite' (無期限)
+                    type: 'class',
+                    termType: termType,
                     schoolId: currentSchoolId,
                     tenantId: currentTenantId,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -1473,10 +1378,6 @@
         }
 
         async function deleteClassFull(id) {
-            // クラス・部活動の両方から呼ばれる。対象名と人数を明示してから確認する。
-            // deleteClassAndData が消すのは「主クラス (classId) がこの対象」の
-            // ユーザーとその記録データ。部員の多くは主クラスが別にあるため、
-            // 部活動ではその区別を文面でも分けて出す。
             const cachedClass = (window.classListCache || []).find(c => c.id === id);
             let className = cachedClass ? cachedClass.name : '';
             let classType = cachedClass ? 'class' : '';
@@ -1542,9 +1443,6 @@
             }
         }
 
-        // --- 標準の時間割エディタ (クラス設定モーダル内) ---
-        // 状態は曜日番号キー ('0'=日..'6'=土) → [{subject}] で保持する。
-        // 時限番号は行の並び順で決まり、保存時に 1 から振り直す。
         const SCHEDULE_DAY_LABELS = ['日', '月', '火', '水', '木', '金', '土'];
         let settingsSchedule = {};
         let settingsScheduleDay = 1;
@@ -1559,7 +1457,6 @@
             renderSettingsScheduleRows();
         }
 
-        // classes 文書の schedule (寛容な形式) を編集用 state に取り込む
         function loadSettingsSchedule(scheduleData) {
             settingsSchedule = {};
             if (scheduleData && typeof scheduleData === 'object') {
@@ -1568,7 +1465,6 @@
                     if (Array.isArray(scheduleData)) entries = scheduleData[d];
                     else if (Array.isArray(scheduleData[String(d)])) entries = scheduleData[String(d)];
                     if (Array.isArray(entries)) {
-                        // 空き時限 (period の飛び・空の科目) を保持して行に展開する
                         const byPeriod = {};
                         let max = 0;
                         entries.forEach((e, i) => {
@@ -1614,7 +1510,6 @@
             renderSettingsScheduleRows();
         }
 
-        // 表示中の曜日の入力欄を state に取り込む
         function flushSettingsScheduleDay() {
             const rows = document.querySelectorAll('#settings-schedule-rows .sched-subject');
             const arr = [];
@@ -1622,7 +1517,6 @@
             settingsSchedule[String(settingsScheduleDay)] = arr;
         }
 
-        // 科目候補: よく使う科目 + 設定済みの時間割で使われている科目
         function refreshSettingsSubjectList() {
             const list = document.getElementById('settings-subject-list');
             if (!list) return;
@@ -1638,7 +1532,6 @@
             });
         }
 
-        // 前日 (曜日タブの1つ前) の内容を今の曜日へコピーする。保存は通常の保存ボタンで。
         async function copyPrevSettingsScheduleDay() {
             flushSettingsScheduleDay();
             const prevDay = (settingsScheduleDay + 6) % 7;
@@ -1682,7 +1575,6 @@
             del.textContent = '削除';
             del.title = 'この時限を空欄にします（後ろの時限は繰り上がりません）';
             del.addEventListener('click', () => {
-                // 空欄にしても後ろの時限が繰り上がらないよう行は残し、末尾の空欄行だけ取り除く
                 input.value = '';
                 const rows = Array.from(document.querySelectorAll('#settings-schedule-rows > div'));
                 for (let i = rows.length - 1; i > 0; i--) {
@@ -1702,8 +1594,6 @@
             document.querySelectorAll('#settings-schedule-rows .sched-period').forEach((el, i) => { el.textContent = (i + 1) + '限'; });
         }
 
-        // 保存形式に変換する (空欄の時限は subject:'' で時限番号を保持し、後ろを繰り上げない。
-        // 末尾の空欄と、科目が1つも無い曜日は省く)
         function buildSettingsScheduleForSave() {
             flushSettingsScheduleDay();
             const result = {};
@@ -1721,11 +1611,9 @@
             document.getElementById('settings-class-id').value = classId;
             const ttLink = document.getElementById('settings-timetable-link');
             if (ttLink) ttLink.href = 'timetable.html?classId=' + encodeURIComponent(classId);
-            // クラス名は文字列引数で受け取らず、キャッシュ/Firestore から取得して入力欄に表示する (onclick 文字列埋め込み廃止)
             const cachedClass = (window.classListCache || []).find(c => c.id === classId);
             document.getElementById('settings-class-name').value = className || (cachedClass ? cachedClass.name : '');
             document.getElementById('settings-webhook').value = '読み込み中...';
-            // 既存クラス (termType 未設定) は年度制として扱う
             document.getElementById('settings-term').value = (cachedClass && cachedClass.termType) || 'school_year';
             document.getElementById('class-settings-modal').classList.remove('hidden');
             initSettingsScheduleEditor();
@@ -1735,11 +1623,6 @@
                 if(doc.exists) {
                     if (!className) document.getElementById('settings-class-name').value = doc.data().name || '';
                     document.getElementById('settings-term').value = doc.data().termType || 'school_year';
-                    // Webhook URL の新旧両読み取り互換 (M-8):
-                    // classes 文書は同校の生徒も読めるため、移設先は
-                    // classes/{classId}/private_config/webhook (先生・学校管理者のみ)。
-                    // 保存先は private_config/webhook (M-8)。旧 classes.webhookUrl は
-                    // 移行前の値の読み取り互換としてのみ参照する。
                     let webhookUrl = doc.data().webhookUrl || '';
                     try {
                         const privDoc = await db.collection('classes').doc(classId)
@@ -1748,12 +1631,10 @@
                             webhookUrl = privDoc.data().webhookUrl;
                         }
                     } catch (e) {
-                        // 移設先が読めない場合は旧フィールドへフォールバックする。
                     }
                     document.getElementById('settings-webhook').value = webhookUrl;
                     loadSettingsSchedule(doc.data().schedule);
                 } else {
-                    // 削除済みクラス: 「読み込み中...」のまま保存できてしまわないようにする
                     document.getElementById('settings-webhook').value = '';
                     document.getElementById('settings-schedule-note').textContent = 'このクラスが見つかりませんでした。閉じて一覧を再読み込みしてください（保存しても反映されません）';
                 }
@@ -1767,11 +1648,9 @@
         async function saveClassSettings() {
             const classId = document.getElementById('settings-class-id').value;
             const webhookUrl = (document.getElementById('settings-webhook').value || '').trim();
-            // Webhook URL は https のみ保存できる (M-8)。空欄は「通知なし」として許可する。
-            // 既存の http URL が残っている場合は、https に直すか空欄にするまで保存できない。
             if (webhookUrl) {
                 let parsedWebhook = null;
-                try { parsedWebhook = new URL(webhookUrl); } catch (e) { /* 下で案内する */ }
+                try { parsedWebhook = new URL(webhookUrl); } catch (e) { }
                 if (!parsedWebhook || parsedWebhook.protocol !== 'https:' || !parsedWebhook.hostname
                         || parsedWebhook.username || parsedWebhook.password) {
                     return await showDialog('Webhook URL は https:// で始まるURLのみ保存できます。URLを確認してください');
@@ -1784,11 +1663,6 @@
                 && !await showConfirm(`同じ名前のクラス「${className}」が既にあります。同名にすると、CSV一括処理や年度更新で見分けられなくなります。このまま保存しますか？`, { okText: '同名でも保存する' })) return;
 
             try {
-                // M-8: Webhook URL は生徒も読める classes 文書ではなく、
-                // 先生・学校管理者・テナント管理者のみ読める
-                // classes/{classId}/private_config/webhook に保存し、
-                // 旧 classes.webhookUrl フィールドは削除する
-                // (読み取り側の旧フィールド互換は移行完了まで維持)。
                 await db.collection('classes').doc(classId)
                     .collection('private_config').doc('webhook')
                     .set({ webhookUrl: webhookUrl, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
@@ -1797,7 +1671,6 @@
                     termType: termType,
                     webhookUrl: firebase.firestore.FieldValue.delete()
                 };
-                // 時間割が読み込めた場合のみ schedule も保存する (読み込み失敗時に既存の時間割を消さないため)
                 if (settingsScheduleLoaded) updateData.schedule = buildSettingsScheduleForSave();
                 await db.collection('classes').doc(classId).update(updateData);
                 const cachedForAudit = (window.classListCache || []).find(c => c.id === classId);
@@ -1827,7 +1700,6 @@
             }
         }
 
-        // 作成完了時のパスワード表示: この画面で一度だけ表示し、コピーできる。
         function showCreatedPasswordOnce(title, email, pass) {
             return new Promise(resolve => {
                 const overlay = document.createElement('div');
@@ -1880,7 +1752,6 @@
                 closeBtn.setAttribute('style', 'background:#15803d;color:#fff;border-radius:0.375rem;padding:0.5rem 1rem;font-weight:bold;width:100%;margin-top:0.5rem;');
                 const close = () => { overlay.remove(); resolve(); };
                 closeBtn.addEventListener('click', close);
-                // 一度だけ表示のため、背景クリックでは閉じない (閉じるボタンでのみ閉じる)
                 box.appendChild(h);
                 box.appendChild(note);
                 box.appendChild(mkRow('メールアドレス', email));
@@ -1907,8 +1778,6 @@
             return '入力内容はそのまま残してあります。通信環境を確認して、もう一度お試しください。';
         }
 
-        // ユーザー一覧の検索・状態絞り込み (取得済み最大500件だけ対象、追加読み取りなし。
-        // クラス・役割の絞り込みは loadUsers() で条件付きで読み直す)
         function applySchoolUserFilter() {
             const input = document.getElementById('school-user-search');
             const statusSel = document.getElementById('school-user-status-filter');
@@ -1928,7 +1797,6 @@
             if (count) count.textContent = (q || status) ? (shown + ' / ' + total + ' 件') : '';
         }
 
-        // 個別の利用停止・解除 (生徒・先生のみ。CSV一括処理の状態2/1と同じ意味)
         async function toggleSchoolUserSuspended(uid) {
             const target = schoolUsersCache[uid] || {};
             if (auth.currentUser && uid === auth.currentUser.uid) return await showDialog('自分自身は利用停止にできません');
@@ -1993,7 +1861,6 @@
             const filterClassId = document.getElementById('filter-class').value;
             tbody.innerHTML = '<tr><td colspan="8" class="gb-loading text-center py-4">読み込み中...</td></tr>';
             try {
-                // Ensure tenantId is included to satisfy security rules
                 let query = db.collection('users')
                     .where('schoolId', '==', currentSchoolId)
                     .where('tenantId', '==', currentTenantId);
@@ -2001,7 +1868,6 @@
                 if (filterClassId) {
                     query = query.where('classId', '==', filterClassId);
                 }
-                // 役割も条件付きで読み直す (上限500件の外にいる人も絞り込めば見つかる)
                 const roleFilterEl = document.getElementById('school-user-role-filter');
                 if (roleFilterEl && roleFilterEl.value) {
                     query = query.where('role', '==', roleFilterEl.value);
@@ -2024,17 +1890,13 @@
                         const cls = window.classListCache.find(c => c.id === data.classId);
                         if (cls) className = cls.name;
                     }
-                    // 同じ名前・同じメールアドレスのアカウントが複数ある場合 (作り直し等) に
-                    // 行を見分けられるよう、ユーザーIDと作成日時も表示する。
                     const createdAtText = data.createdAt ? data.createdAt.toDate().toLocaleString('ja-JP') : '-';
-                    // クラス変更は生徒・先生のみ (ルール上も school_admin が更新できるのはこの2ロール)
                     const classChangeBtn = (data.role === 'student' || data.role === 'teacher')
                         ? `<button data-gb-action="openUserClassChange" data-gb-arg="${escapeHtml(doc.id)}" class="text-blue-600 text-xs border border-blue-500 px-2 py-1 rounded hover:bg-blue-50 mr-1">クラス変更</button>`
                         : '';
                     const teacherClassAddBtn = (data.role === 'teacher')
                         ? `<button data-gb-action="openTeacherClassAdd" data-gb-arg="${escapeHtml(doc.id)}" class="text-green-700 text-xs border border-green-600 px-2 py-1 rounded hover:bg-green-50 mr-1">担当クラス追加</button>`
                         : '';
-                    // 利用停止・完全削除は生徒・先生のみ (ルール上も学校管理者が操作できるのはこの2役割)
                     const isSuspended = data.suspended === true;
                     const canManage = (data.role === 'student' || data.role === 'teacher') &&
                         !(auth.currentUser && doc.id === auth.currentUser.uid);
@@ -2043,7 +1905,6 @@
                             ? `<button data-gb-action="toggleSchoolUserSuspended" data-gb-arg="${escapeHtml(doc.id)}" class="text-green-700 text-xs border border-green-600 px-2 py-1 rounded hover:bg-green-50 mr-1">利用停止を解除</button>`
                             : `<button data-gb-action="toggleSchoolUserSuspended" data-gb-arg="${escapeHtml(doc.id)}" class="text-yellow-700 text-xs border border-yellow-600 px-2 py-1 rounded hover:bg-yellow-50 mr-1">利用停止</button>`)
                         : '';
-                    // パスワード直接設定は自校の生徒・先生のみ (GAS側でも配下確認)。
                     const setPasswordBtn = canManage && window.gbCanSetPasswordByProviders(data)
                         ? `<button data-gb-action="openSetPasswordForUser" data-gb-arg="${escapeHtml(doc.id)}" data-gb-arg2="${escapeHtml((data.name || data.displayName || '') + (data.email ? ' (' + data.email + ')' : ''))}" title="このユーザーのパスワードを直接設定します。本人はこのパスワードのままログインできます" class="text-indigo-700 text-xs border border-indigo-500 px-2 py-1 rounded hover:bg-indigo-50 mr-1">パスワードを設定</button>`
                         : '';
@@ -2069,7 +1930,6 @@
                     tbody.appendChild(tr);
                 });
                 if (snap.size >= USER_LIST_LIMIT) {
-                    // 上限に達した場合は無言で打ち切らず、その旨を表示する
                     const noteTr = document.createElement('tr');
                     noteTr.innerHTML = `<td colspan="8" class="text-center py-3 text-xs text-gray-500">表示上限 (${USER_LIST_LIMIT}件) に達しています。これより後のユーザーは表示されておらず、検索の対象にもなりません。クラス・役割で絞り込んでください。</td>`;
                     tbody.appendChild(noteTr);
@@ -2100,17 +1960,15 @@
             if (target.role !== 'student' && target.role !== 'teacher') {
                 return await showDialog('学校管理者が完全削除できるのは、生徒と先生だけです。管理者の削除はテナント管理者に依頼してください。');
             }
-            // 削除の確認には名前・メールアドレス・ユーザーIDをすべて出す。
             const detail = target.name && target.email ? `${target.name} (${target.email})` : (target.name || target.email || uid);
             if (!await showConfirm(`ユーザー「${detail}」を完全削除しますか？\nユーザーID: ${uid}\n\n消えるもの: プロフィールと、その人の記録・提出物・発言などの関連データすべて。元に戻せません。\nログイン用アカウントは自動巡回で削除される対象になります。\n止めるだけなら、削除せず「利用停止」を使ってください。`, { danger: true, okText: `「${target.name || target.email || uid}」を完全削除する` })) return;
             try {
-                // 個別削除もCSV一括削除（状態0）と同じ全データ削除に統一する
                 const report = await gbCsvDeleteAllUserData(db, uid, {
                     schoolId: currentSchoolId, tenantId: currentTenantId,
                     targetSchoolId: currentSchoolId, executorRole: 'school_admin'
                 });
                 if (target.email) {
-                    try { await db.collection('whitelist').doc(target.email).delete(); } catch (e) { /* 招待が無い場合も含め続行 */ }
+                    try { await db.collection('whitelist').doc(target.email).delete(); } catch (e) { }
                 }
                 await db.collection('users').doc(uid).delete();
                 await gbAudit('user_delete', 'user', uid, target.name || '', target.email || '');
@@ -2126,15 +1984,6 @@
             }
         }
 
-        // --- 所属クラスの変更 (項目7) ---
-        // ルール確認: users の update で school_admin は自校の student / teacher について
-        // role・schoolId・tenantId を変えない範囲で更新でき、classId / affiliations は
-        // 固定されていないため、クラス変更は現行ルールの範囲内で実装できる。
-        // 変更内容: トップレベル classId と、affiliations のうち yearType === 'current'
-        // (ホームルーム) のエントリを差し替える。部活 (yearType === 'club') 等は保持する。
-        // ルール v3.22: classIds (所属クラス ID 一覧) をトップ classId と
-        // affiliations から導出する。所属を書き換える箇所では必ず同期する
-        // (先生の users 読み取り判定・array-contains 名簿クエリ用)。
         function deriveClassIds(topClassId, affiliations) {
             const ids = [];
             if (typeof topClassId === 'string' && topClassId) ids.push(topClassId);
@@ -2170,7 +2019,6 @@
                 if (!doc.exists) { await showDialog('ユーザーが見つかりませんでした'); modal.classList.add('hidden'); return; }
                 const data = doc.data();
                 nameEl.textContent = data.name || data.displayName || data.email || uid;
-                // クラス候補は自校の通常クラス (キャッシュが無ければ取得する)
                 let classes = window.classListCache || [];
                 if (!classes.length) {
                     const snap = await db.collection('classes').where('schoolId', '==', currentSchoolId).where('type', '==', 'class').get();
@@ -2201,7 +2049,6 @@
             const btn = document.getElementById('btn-save-user-class');
             try {
                 if (btn) btn.disabled = true;
-                // 保存直前に最新の所属を取り直す (開いてから他で変更されていた場合の上書き防止)
                 const doc = await db.collection('users').doc(uid).get();
                 if (!doc.exists) { await showDialog('ユーザーが見つかりませんでした'); return; }
                 const data = doc.data();
@@ -2211,12 +2058,10 @@
                     document.getElementById('user-class-modal').classList.add('hidden');
                     return;
                 }
-                // affiliations が無いユーザーはトップレベル classId から現所属を復元してから差し替える
                 let affiliations = Array.isArray(data.affiliations) ? data.affiliations.slice() : [];
                 if (affiliations.length === 0 && data.classId) {
                     affiliations = [{ schoolId: data.schoolId || currentSchoolId, classId: data.classId, role: data.role || null, yearType: 'current', attendanceNumber: (data.attendanceNumber != null ? data.attendanceNumber : null) }];
                 }
-                // 旧ホームルームの出席番号は引き継ぐ
                 const oldCurrent = affiliations.find(a => a && a.yearType === 'current');
                 const carriedNumber = oldCurrent && oldCurrent.attendanceNumber != null ? oldCurrent.attendanceNumber
                     : (data.attendanceNumber != null ? data.attendanceNumber : null);
@@ -2244,10 +2089,6 @@
             }
         }
 
-        // --- 先生の担当クラス追加 (UX第2波) ---
-        // 担当クラス = トップ classId (主クラス) + affiliations の各クラス。
-        // 追加分は yearType を付けずに affiliations へ足す (主クラスの付け替えで消えないように)。
-        // classIds も必ず同期する (先生の読み取り判定・名簿クエリ用)。
         function teacherAssignedClassIds(data) {
             const ids = [];
             if (data.classId) ids.push(data.classId);
@@ -2307,7 +2148,6 @@
             const btn = document.getElementById('btn-save-teacher-class');
             try {
                 if (btn) btn.disabled = true;
-                // 保存直前に最新の所属を取り直す (開いてから他で変更されていた場合の上書き防止)
                 const doc = await db.collection('users').doc(uid).get();
                 if (!doc.exists) { await showDialog('ユーザーが見つかりませんでした'); return; }
                 const data = doc.data();
@@ -2323,7 +2163,6 @@
                 }
                 affiliations.push({ schoolId: currentSchoolId, classId: newClassId, role: 'teacher' });
                 const update = { affiliations: affiliations, classIds: deriveClassIds(data.classId, affiliations) };
-                // 主クラスが無い先生は、追加したクラスを主クラスにもする (表示の取り違え防止)
                 if (!data.classId) { update.classId = newClassId; update.classIds = deriveClassIds(newClassId, affiliations); }
                 await db.collection('users').doc(uid).update(update);
                 const target = schoolUsersCache[uid] || {};
@@ -2339,15 +2178,11 @@
             }
         }
 
-        // --- NEW: Portal Management ---
         async function loadSchoolPortalLinks() {
             const container = document.getElementById('portal-list');
             container.innerHTML = '読み込み中...';
 
           try {
-            // Query where schoolId == current, classId is null (or undefined)
-            // Ideally we store explicit null or flag 'isSchoolWide: true'
-            // Let's rely on schoolId being set and classId being null/missing.
             const snap = await db.collection('portal_links')
                 .where('schoolId', '==', currentSchoolId)
                 .where('isSchoolWide', '==', true)
@@ -2392,7 +2227,7 @@
                     schoolId: currentSchoolId,
                     tenantId: currentTenantId,
                     isSchoolWide: true,
-                    classId: null, // Distinct from class-specific
+                    classId: null,
                     title, url, iconUrl,
                     createdBy: auth.currentUser.uid,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -2409,7 +2244,6 @@
         }
 
         async function deletePortalLink(id) {
-            // 対象名を出してから確認する (取得できない場合はその旨を明示)
             let linkTitle = '';
             let linkUrl = '';
             try {
@@ -2428,11 +2262,9 @@
             loadSchoolPortalLinks();
         }
 
-        // --- NEW: Preview Mode ---
         function openStudentPreview() {
             const modal = document.getElementById('preview-modal');
             const frame = document.getElementById('preview-frame');
-            // Pass schoolId to mock the environment in preview
             frame.src = `student-dashboard.html?preview=true&schoolId=${encodeURIComponent(currentSchoolId)}`;
             modal.classList.remove('hidden');
         }
@@ -2446,13 +2278,9 @@
             const list = document.getElementById('alert-list');
             list.innerHTML = '<tr><td colspan="8" class="p-4 text-center">読み込み中...</td></tr>';
 
-            // Query: SchoolId == current, CreatedAt >= 24h ago
             const yesterday = new Date();
             yesterday.setDate(yesterday.getDate() - 1);
 
-            // Client-side filtering for OR condition (Temp > 37.5 OR Mood=Bad OR Notified=true)
-            // Firestore doesn't support complex OR easily in one query without multiple queries.
-            // We fetch all records for the school today/yesterday and filter.
 
             try {
                 const snap = await db.collection('daily_records')
@@ -2470,13 +2298,11 @@
                 list.innerHTML = '';
                 let count = 0;
 
-                // Pre-fetch classes for names
                 if (!window.classListCache) await loadClasses();
 
                 snap.forEach(doc => {
                     const d = doc.data();
 
-                    // Filter Logic
                     const isHighTemp = d.temperature > 37.5;
                     const isBadMood = d.mood === 'bad';
                     const isNotified = d.adminNotified === true;
@@ -2484,20 +2310,17 @@
                     if (isHighTemp || isBadMood || isNotified) {
                         count++;
 
-                        // Class Name
                         const cls = window.classListCache ? window.classListCache.find(c => c.id === d.classId) : null;
                         const clsName = cls ? cls.name : '不明';
 
                         const moodIcon = d.mood === 'good' ? '😊' : d.mood === 'bad' ? '😫' : '😐';
                         const time = d.createdAt ? d.createdAt.toDate().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : '--:--';
 
-                        // Highlight
                         const rowClass = isNotified ? "bg-red-100" : "bg-white";
                         const statusBadge = isNotified
                             ? '<span class="bg-red-600 text-white px-2 py-1 rounded text-xs">通知あり</span>'
                             : '<span class="bg-yellow-500 text-white px-2 py-1 rounded text-xs">要注意</span>';
 
-                        // 要対応記録の対応フロー (第3波-a): 対応状況バッジ+担当+メモ+操作ボタン
                         alertRecordMap[doc.id] = d;
                         const hInfo = alertStatusInfo(d);
                         const hBadge = `<span class="text-xs px-2 py-0.5 rounded-full font-bold ${hInfo.cls}">${hInfo.label}</span>`;
@@ -2539,7 +2362,6 @@
 
             } catch (e) {
                 console.error(e);
-                // D9: 複合インデックス未作成時は failed-precondition になる。その旨を明示する。
                 const idxMsg = (e && e.code === 'failed-precondition')
                     ? '要確認リストを読み込めませんでした。少し待ってから「更新」し直してください。直らない場合はテナント管理者に連絡してください。'
                     : '要確認リストを読み込めませんでした。通信環境を確認して、もう一度お試しください。';
@@ -2547,10 +2369,6 @@
             }
         }
 
-        // --- 要対応記録の対応フロー (第3波-a) ---
-        // 対応状況は daily_records 文書自身に持つ: status ('unhandled'|'in_progress'|'resolved'。
-        // 未設定 = 'unhandled') / handledBy / handledByName / handlingNote / handledAt。
-        // 先生側 (teacher-dashboard) と同じフィールド・同じ意味で更新する。
         const alertRecordMap = {};
 
         function alertStatusInfo(d) {
@@ -2588,7 +2406,6 @@
             catch (e) { console.error(e); await showDialog('メモを保存できませんでした。記録が削除されているか、通信環境の問題の可能性があります。入力内容を確認して、もう一度お試しください。', { detail: e }); }
         }
 
-        // AIリスク分析ボタンの有効・無効を切り替える（無効時は理由を表示する。隠さない）。
         function setAiAnalyzeAvailability(aiConfig) {
             const btn = document.getElementById('btn-ai-analyze');
             const note = document.getElementById('ai-analyze-note');
@@ -2656,22 +2473,19 @@
                 await showDialog(message);
 
             } catch(e) {
-                // D9: インデックス未作成時は failed-precondition になる。その旨を明示する。
                 const msg = (e && e.code === 'failed-precondition')
                     ? 'AI分析を実行できませんでした。少し待ってからもう一度お試しください。直らない場合はテナント管理者に連絡してください。'
                     : 'AI分析を実行できませんでした。通信環境を確認して、もう一度お試しください。';
                 await showDialog(msg);
             } finally {
-                // AI停止中 (MiikunAI移行中) のため、終了後もボタンは再有効化しない。
                 btn.disabled = true;
                 btn.classList.add('opacity-50', 'cursor-not-allowed');
                 btn.innerHTML = '<i class="fas fa-brain"></i> AIリスク分析（停止中）';
             }
         }
 
-        // --- Club Management Functions ---
-        const clubNameCache = {}; // clubId → 部活名 (部員一覧の表示用)
-        let currentClubMembersId = null; // 部員一覧を開いている部活
+        const clubNameCache = {};
+        let currentClubMembersId = null;
 
         async function loadClubs() {
             const list = document.getElementById('club-list');
@@ -2689,7 +2503,6 @@
             snap.forEach(doc => {
                 const data = doc.data();
                 clubNameCache[doc.id] = data.name || '';
-                // List
                 const li = document.createElement('li');
                 li.className = 'p-3 flex justify-between items-center';
                 li.innerHTML = `
@@ -2701,7 +2514,6 @@
                 `;
                 list.appendChild(li);
 
-                // Dropdown
                 const opt = document.createElement('option');
                 opt.value = doc.id;
                 opt.textContent = data.name;
@@ -2713,7 +2525,6 @@
           }
         }
 
-        // --- 部員一覧・除名 (UX第2波) ---
         function closeClubMembers() {
             currentClubMembersId = null;
             const panel = document.getElementById('club-members-panel');
@@ -2733,14 +2544,12 @@
             list.innerHTML = '<li class="p-3 text-sm text-gray-500">読み込み中...</li>';
             panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             try {
-                // ルールの読み取り判定に合わせ schoolId で絞り、所属はクライアント側で判定する
-                // (部員追加の候補取得と同じ方式)。上限に達したらその旨を表示する。
                 const MEMBER_SCAN_LIMIT = 1000;
                 const snap = await db.collection('users')
                     .where('schoolId', '==', currentSchoolId)
                     .limit(MEMBER_SCAN_LIMIT)
                     .get();
-                if (currentClubMembersId !== clubId) return; // 取得中に別の部活へ切り替わっていたら破棄
+                if (currentClubMembersId !== clubId) return;
                 const members = [];
                 snap.forEach(doc => {
                     const d = doc.data();
@@ -2790,7 +2599,6 @@
                     const data = doc.data();
                     const aff = (Array.isArray(data.affiliations) ? data.affiliations : []).filter(a => !(a && a.classId === clubId));
                     const update = { affiliations: aff, classIds: deriveClassIds(data.classId, aff) };
-                    // 主クラスがこの部活動になっている場合は主クラスも外す
                     if (data.classId === clubId) { update.classId = null; update.classIds = deriveClassIds(null, aff); }
                     t.update(ref, update);
                 });
@@ -2812,7 +2620,7 @@
                 const clubRef = await db.collection('classes').add({
                     name: name,
                     type: 'club',
-                    termType: 'indefinite', // 部活動は常に無期限扱い
+                    termType: 'indefinite',
                     schoolId: currentSchoolId,
                     tenantId: currentTenantId,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -2849,9 +2657,6 @@
                 return;
             }
 
-            // ルール v3 の読み取り判定は schoolId の一致が前提のため、クエリは schoolId + role で
-            // 絞り込み、クラス所属はクライアント側で判定する (classId は affiliations 内の場合もある)。
-            // classId / tenantId での絞り込みはルール側で証明できず全体が拒否されていた。
             try {
                 const snap = await db.collection('users')
                     .where('schoolId', '==', currentSchoolId)
@@ -2895,21 +2700,8 @@
                 ? clubSelect.selectedOptions[0].textContent : '選択した部活';
             if(!await showConfirm(`${checks.length}人を「${clubName}」に追加しますか？\n既に参加済みの人はスキップされます。`, { okText: `「${clubName}」に追加する` })) return;
 
-            // Check duplicates logic: fetch users first (inefficient but safe)
-            // Or rely on arrayUnion. The issue was duplicate entries if object differs.
-            // We standardize the object here.
-            // If user already has {classId: clubId, yearType: 'club'}, arrayUnion does nothing.
-            // If user has {classId: clubId, yearType: 'club', attendanceNumber: '1'}, arrayUnion adds new one.
-            // To fix, we should first REMOVE any existing entry with this classId, then add new one?
-            // Or just check client side.
 
-            // Let's implement client-side check since we have IDs.
-            // We need to fetch current affiliations for these users.
 
-            // For bulk op, fetching all is heavy.
-            // Let's try to be smart: Use arrayUnion but ensure we don't duplicate logic.
-            // Actually, the user report said "Add multiple times".
-            // We will fetch each user doc to verify. 500 limit is fine for this UI.
 
             const promises = Array.from(checks).map(async chk => {
                 const uid = chk.value;
@@ -2921,18 +2713,13 @@
                     const data = doc.data();
                     let aff = data.affiliations || [];
 
-                    // Check if already in club
                     if(aff.some(a => a.classId === clubId)) {
-                        // Already exists, skip or update?
-                        // User wants to prevent duplicate addition.
-                        // ただし classIds (ルール v3.22) が未同期の既存ユーザーは
-                        // この機会に同期だけしておく (部活担当の先生から見えるように)。
                         const derived = deriveClassIds(data.classId, aff);
                         const cur = Array.isArray(data.classIds) ? data.classIds : null;
                         if (!cur || cur.length !== derived.length || derived.some(id => !cur.includes(id))) {
                             t.update(ref, { classIds: derived });
                         }
-                        return; // Skip
+                        return;
                     }
 
                     aff.push({
@@ -2948,7 +2735,6 @@
                 await gbAudit('club_member_add', 'class', clubId, '', `${checks.length}人を追加`, { schoolId: currentSchoolId, tenantId: currentTenantId });
                 await showDialog("追加しました (既に参加済みのユーザーはスキップされました)");
                 if (currentClubMembersId === clubId) loadClubMembers(clubId);
-                // Clear checks
                 checks.forEach(c => c.checked = false);
             } catch(e) {
                 console.error(e);
@@ -2956,10 +2742,6 @@
             }
         }
 
-        // --- NEW: Invite Management (Batch A3) ---
-        // 招待は whitelist コレクションに「文書ID = メールアドレス」で保存する。
-        // ルール v3 前提: school_admin は自校 (schoolId 一致) の招待のみ作成・閲覧・削除できる。
-        // 招待文書には氏名などの個人情報を入れない (フィールドは下記のものだけ)。
 
         function showInviteMessage(text, isSuccess) {
             const msg = document.getElementById('invite-message');
@@ -2973,7 +2755,6 @@
             const select = document.getElementById('invite-class');
             select.innerHTML = '<option value="">所属なし</option>';
 
-            // loadClasses() が済んでいればキャッシュを使い、無ければ自校のクラスを取得する
             let classes = window.classListCache;
             if (!classes) {
                 classes = [];
@@ -3000,16 +2781,7 @@
             });
         }
 
-        // 招待上書き防止: whitelist doc(email).set() は既存文書があると無言で
-        // 上書き (役割・クラスの付け替え) になるため、作成前に既存招待を確認する。
-        // ルール上、招待文書の単独 get は招待先本人のメール一致のみ許可されるため
-        // 管理者は doc(email).get() では確認できない。自校分は list クエリ
-        // (schoolId + email) で確認する。他校・他テナントの既存招待はこのクエリでは
-        // 見えないが、その場合 set() は update としてルール (既存文書が自校である
-        // こと) で拒否されるため上書きは起きない。拒否時はその旨を表示する。
         async function hasOwnSchoolInvite(email) {
-            // email フィールドは暗号化され得るため where では照合できない。
-            // 自校分を list して文書ID (=メールアドレス) で照合する。
             const snap = await db.collection('whitelist')
                 .where('schoolId', '==', currentSchoolId)
                 .get();
@@ -3017,14 +2789,11 @@
         }
 
         async function createInvite() {
-            // 例外がどこで起きても無言失敗にしない: 全体を try/catch し、
-            // 失敗時はインライン表示＋ダイアログの両方で必ず知らせる。
             const btn = document.getElementById('btn-create-invite');
             const origText = btn ? btn.textContent : '';
             if (btn) { btn.disabled = true; btn.textContent = '作成中...'; }
             try {
                 const emailInput = document.getElementById('invite-email');
-                // メールアドレスは小文字に正規化する (Firebase Auth のメールアドレス照合に合わせる)
                 const email = emailInput.value.trim().toLowerCase();
                 const role = document.getElementById('invite-role').value;
                 const classId = document.getElementById('invite-class').value;
@@ -3041,21 +2810,18 @@
                     schoolId: currentSchoolId,
                     createdBy: auth.currentUser.uid,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-                    // v3.21: 招待期限30日 (ルールで expiresAt 必須・期限切れ登録拒否)
                     expiresAt: firebase.firestore.Timestamp.fromMillis(Date.now() + 30*24*60*60*1000)
                 };
                 if (classId) {
                     inviteData.classId = classId;
                 }
 
-                // 既存招待がある場合は上書きせずエラーにする (内容変更は削除→再作成)
                 if (await hasOwnSchoolInvite(email)) {
                     showInviteMessage(`既にこの学校への招待があります: ${email}（内容を変える場合は、一覧から削除してから作成し直してください）`, false);
                     loadInvites();
                     return;
                 }
                 await db.collection('whitelist').doc(email).set(inviteData);
-                // 作成できたことを一覧側でも確認する (書けたつもりの無言失敗防止)
                 if (!await hasOwnSchoolInvite(email)) {
                     throw new Error('招待を作成したはずが一覧で確認できませんでした。再読み込みして招待一覧を確認してください。');
                 }
@@ -3090,7 +2856,6 @@
 
                 const invites = [];
                 snap.forEach(doc => invites.push({ id: doc.id, data: doc.data() }));
-                // 新しい順に並べる
                 invites.sort((a, b) => {
                     const ta = a.data.createdAt ? a.data.createdAt.toMillis() : 0;
                     const tb = b.data.createdAt ? b.data.createdAt.toMillis() : 0;
@@ -3102,7 +2867,6 @@
                     const roleLabel = data.role === 'teacher' ? '先生' : data.role === 'student' ? '生徒' : data.role === 'parent' ? '保護者' : data.role;
                     let className = '-';
                     if (data.role === 'parent') {
-                        // 保護者の招待はクラスではなく紐づけ生徒数で表示する (氏名は招待に保存しない)
                         const n = Array.isArray(data.linkedStudentIds) ? data.linkedStudentIds.length : 0;
                         className = `お子さん ${n}人`;
                     } else if (data.classId && window.classListCache) {
@@ -3110,7 +2874,6 @@
                         if (cls) className = cls.name;
                     }
                     const createdAtText = data.createdAt && data.createdAt.toDate ? data.createdAt.toDate().toLocaleString('ja-JP') : '-';
-                    // 招待の状態・有効期限 (UX第2波)。expiresAt は作成から30日 (v3.21)。
                     let expiresText = '不明（旧形式の招待）';
                     let statusText = '状態不明';
                     let statusClass = 'text-gray-500';
@@ -3131,7 +2894,7 @@
 
                     const tdEmail = document.createElement('td');
                     tdEmail.className = 'p-2 font-mono text-xs';
-                    tdEmail.textContent = id; // 文書ID=メール (emailフィールドは暗号文の場合がある)
+                    tdEmail.textContent = id;
 
                     const tdRole = document.createElement('td');
                     tdRole.className = 'p-2 text-sm';
@@ -3158,7 +2921,6 @@
                     const deleteBtn = document.createElement('button');
                     deleteBtn.className = 'text-red-500 text-xs border border-red-500 px-2 py-1 rounded hover:bg-red-50';
                     deleteBtn.textContent = '削除 (取り消し)';
-                    // メールアドレスには引用符などが含まれ得るため、onclick 文字列ではなくイベントで渡す
                     deleteBtn.addEventListener('click', () => deleteInvite(id));
                     tdAction.appendChild(deleteBtn);
 
@@ -3191,28 +2953,11 @@
             }
         }
 
-        // --- CSV Bulk Processing (招待・利用停止・削除) ---
-        // CSV一括処理: ファイルを読み込み、内容を確認してからまとめて実行する。
-        // 列の順番は「メールアドレス, 役割, クラス名, 状態」。状態は任意列で、
-        // 1 = 追加・有効 (招待作成 / 利用停止の解除)、2 = 利用停止、0 = 削除 (全データ)。
-        // 状態列が無い CSV は全行 1 として従来どおり動作する。
-        // テンプレート内の説明行 (1列目が '#' または '説明' で始まる行) は読み飛ばす。
-        // ExcelのShift_JIS保存にも対応するため、UTF-8での読み込みに失敗したらShift_JISで読み直す。
         const CSV_INVITE_MAX_ROWS = 3000;
-        // ファイルサイズ上限 5MB は据え置き: 1行はメールアドレス (最大254字) +
-        // 役割・クラス名・状態で通常100字前後、長くても数百バイトのため、
-        // 3000行でも通常0.3〜1MB程度。5MBは1行あたり約1.6KBの余裕があり十分で、
-        // これ以上広げても巨大ファイルの解析負荷 (DoS) が増えるだけになる。
         const CSV_INVITE_MAX_FILE_BYTES = 5 * 1024 * 1024;
-        // Firestore のバッチ上限は500件。余裕を持って400件ずつ分割し、
-        // バッチ間隔を空けて書き込み負荷を分散する。
         const CSV_BATCH_SIZE = 400;
         const CSV_BATCH_INTERVAL_MS = 300;
         let csvInviteRows = [];
-        // row: {email, role, roleLabel, className, classId, state, stateLabel,
-        //       action: 'invite'|'activate'|'suspend'|'delete'|'invite_delete'|null,
-        //       targetUid, targetName, targetRole, targetSchoolId,
-        //       status: 'ok'|'skip'|'error'|'done', message}
         let csvExecuting = false;
 
         function showCsvInviteMessage(text, isSuccess) {
@@ -3223,7 +2968,6 @@
         }
 
         function parseCsvText(text) {
-            // BOM除去
             if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
             const rows = [];
             let row = [];
@@ -3239,11 +2983,10 @@
                 } else if (ch === '"') inQuotes = true;
                 else if (ch === ',') { row.push(field); field = ''; }
                 else if (ch === '\n') { row.push(field); rows.push(row); row = []; field = ''; }
-                else if (ch === '\r') { /* 改行の一部として無視 (\nで処理) */ }
+                else if (ch === '\r') { }
                 else field += ch;
             }
             if (field !== '' || row.length > 0) { row.push(field); rows.push(row); }
-            // 空行を除く
             return rows.filter(r => r.some(c => c.trim() !== ''));
         }
 
@@ -3266,7 +3009,6 @@
             return { student: '生徒', teacher: '先生', parent: '保護者', school_admin: '学校管理者', tenant_admin: 'テナント管理者', super_admin: 'スーパー管理者' }[role] || (role || '-');
         }
 
-        // 学校管理者が CSV で触れるのは自校の生徒・先生だけ (ルールの users update / delete 条件と揃える)
         function csvSchoolAdminCanTouch(role) {
             return role === 'student' || role === 'teacher';
         }
@@ -3278,7 +3020,6 @@
             return 'この役割のアカウントは処理できません';
         }
 
-        // 見出し行から列の対応を決める。見出しでなければ null。
         function csvDetectHeader(cols) {
             const norm = cols.map(c => (c || '').trim().toLowerCase());
             const email = norm.findIndex(c => c.includes('メール') || c.includes('email') || c.includes('mail'));
@@ -3292,7 +3033,6 @@
 
         async function handleCsvInviteFile(event) {
             const file = event.target.files && event.target.files[0];
-            // 同じファイルを選び直しても onchange が発火するよう、値をリセットしておく
             event.target.value = '';
             document.getElementById('csv-invite-preview-wrap').classList.add('hidden');
             document.getElementById('csv-invite-message').classList.add('hidden');
@@ -3314,7 +3054,6 @@
                 showCsvInviteMessage('学校情報の読み込みが終わっていません。少し待ってから再度お試しください', false);
                 return;
             }
-            // クラス一覧を確実に用意する (招待タブ表示時に読み込まれるが、念のため)
             if (!window.classListCache) await loadClasses();
             if (!window.classListCache) await loadInviteClasses();
 
@@ -3327,13 +3066,11 @@
                 showCsvInviteMessage('ファイルの読み込みに失敗しました', false);
                 return;
             }
-            // 説明行 (テンプレート内の '#' / '説明' 始まりの行) は読み飛ばす
             const rawRows = parseCsvText(text).filter(cols => !gbCsvIsNoteRow(cols));
             if (rawRows.length === 0) {
                 showCsvInviteMessage('ファイルにデータがありません（説明行だけのファイルです）', false);
                 return;
             }
-            // 1行目が見出しなら列の対応を取り、データから除く
             let colMap = { email: 0, role: 1, class: 2, state: 3 };
             let dataRows = rawRows;
             const header = csvDetectHeader(rawRows[0]);
@@ -3347,7 +3084,6 @@
                 return;
             }
 
-            // クラス名 → ID の対応表 (同名クラスがある場合は区別できないためエラーにする)
             const classNameToId = new Map();
             const duplicatedNames = new Set();
             (window.classListCache || []).forEach(c => {
@@ -3355,8 +3091,6 @@
                 else classNameToId.set(c.name, c.id);
             });
 
-            // 自校のユーザー一覧 (メールアドレス → アカウント)。
-            // 状態 0 / 2 の対象特定と、状態 1 の「登録済み・停止中」判定に使う。
             const usersByEmail = new Map();
             try {
                 const snap = await db.collection('users').where('schoolId', '==', currentSchoolId).get();
@@ -3373,7 +3107,6 @@
                 return;
             }
 
-            // すでに招待済みのメールアドレス一覧
             const existingEmails = new Set();
             try {
                 const snap = await db.collection('whitelist').where('schoolId', '==', currentSchoolId).get();
@@ -3452,7 +3185,6 @@
                     return row;
                 }
 
-                // state === '0' (削除)
                 if (!target) {
                     if (existingEmails.has(email)) {
                         row.action = 'invite_delete';
@@ -3523,7 +3255,6 @@
             wrap.classList.remove('hidden');
         }
 
-        // 状態 0 (アカウントあり) の削除本体: 関連データをすべて消し、結果文を返す。
         async function executeCsvDeleteUser(row) {
             const report = await gbCsvDeleteAllUserData(db, row.targetUid, {
                 schoolId: currentSchoolId,
@@ -3531,7 +3262,6 @@
                 targetSchoolId: row.targetSchoolId || null,
                 executorRole: 'school_admin'
             });
-            // 招待が残っていれば取り消す (招待が無い場合も delete はそのまま成功する)
             try { await db.collection('whitelist').doc(row.email).delete(); } catch (e) { console.warn('招待の取り消しに失敗しました:', e); }
             let profileDeleted = true;
             try {
@@ -3574,7 +3304,6 @@
                 confirmText += '\n\n完全削除の対象（元に戻せません）:\n' + names.join('\n') +
                     (deleteTargets.length > 30 ? `\nほか ${deleteTargets.length - 30}件` : '');
             }
-            // 削除を含む一括実行は破壊的操作として扱う
             if (!await showConfirm(confirmText, nDelete ? { danger: true, okText: `削除${nDelete}件を含む${targets.length}件を実行する` } : {})) return;
 
             csvExecuting = true;
@@ -3583,8 +3312,6 @@
             let doneCount = 0;
             const totalCount = targets.length;
             const progressEl = document.getElementById('csv-invite-progress');
-            // 進捗はこの1行だけを更新する。3000行のプレビュー表を
-            // 1件ごとに再描画すると画面が固まるため、表の再描画は最後に1回だけ。
             const showProgress = (finished) => {
                 progressEl.textContent = finished
                     ? `処理完了: ${doneCount}/${totalCount}件（エラー ${failed}件）`
@@ -3601,15 +3328,11 @@
                     schoolId: currentSchoolId,
                     createdBy: auth.currentUser.uid,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-                    // v3.21: 招待期限30日 (ルールで expiresAt 必須・期限切れ登録拒否)
                     expiresAt: firebase.firestore.Timestamp.fromMillis(Date.now() + 30*24*60*60*1000)
                 };
                 if (row.classId) inviteData.classId = row.classId;
                 return inviteData;
             };
-            // バッチに入れられる単一文書操作 (招待作成 / 有効化 / 停止 / 招待取消)。
-            // 状態0のアカウント削除は関連データが多コレクションに渡るため
-            // バッチ化せず、従来どおり1人ずつ処理する (下の deleteRows)。
             const queueBatchWrite = (batch, row) => {
                 if (row.action === 'invite') batch.set(db.collection('whitelist').doc(row.email), inviteDataOf(row));
                 else if (row.action === 'activate') batch.update(db.collection('users').doc(row.targetUid), { suspended: false });
@@ -3634,10 +3357,6 @@
                     await db.collection('whitelist').doc(row.email).delete();
                 }
             };
-            // 監査ログは従来どおり1件ずつ gbAudit で書く。監査文書IDと
-            // auditCounters の増分を同一トランザクションで照合するルール
-            // (v3.33) のため、複数監査を1バッチにまとめることはできない。
-            // 招待作成は従来どおり最後に件数サマリーを1件だけ記録する。
             const auditBatchableRow = async (row) => {
                 if (row.action === 'activate') {
                     await gbAudit('csv_user_activate', 'user', row.targetUid, row.targetName || row.email, `メール: ${row.email}`, { schoolId: currentSchoolId, tenantId: currentTenantId });
@@ -3665,9 +3384,6 @@
                 let batchableRows = targets.filter(r => r.action !== 'delete');
                 const deleteRows = targets.filter(r => r.action === 'delete');
 
-                // プレビュー後に招待が作られていた場合も上書きしないための確認。
-                // 以前は招待1件ごとに招待一覧を全件読み直していた (3000件では
-                // 最大900万件読み取り) ため、実行前に1回だけ読んで照合する。
                 if (batchableRows.some(r => r.action === 'invite')) {
                     let existingInviteEmails = null;
                     try {
@@ -3692,7 +3408,6 @@
                     showProgress(false);
                 }
 
-                // 400件ずつ分割バッチで書き込み、バッチ間に間隔を空ける。
                 for (let i = 0; i < batchableRows.length; i += CSV_BATCH_SIZE) {
                     const chunk = batchableRows.slice(i, i + CSV_BATCH_SIZE);
                     try {
@@ -3706,9 +3421,6 @@
                             showProgress(false);
                         }
                     } catch (batchError) {
-                        // バッチは原子的なので、1件の失敗で全体が失敗する。
-                        // 失敗した行だけを特定できるよう、この塊だけ1件ずつ
-                        // 再実行して行ごとの成否・エラー表示を従来どおりにする。
                         console.warn('バッチ書き込みに失敗したため1件ずつ再実行します:', batchError);
                         for (const row of chunk) {
                             try {
@@ -3727,8 +3439,6 @@
                     }
                 }
 
-                // アカウント削除 (状態0) は関連データをすべて消す重い処理のため
-                // 1人ずつ順に実行し、50件ごとに間隔を空けて負荷を分散する。
                 for (let i = 0; i < deleteRows.length; i++) {
                     const row = deleteRows[i];
                     try {
@@ -3796,7 +3506,6 @@ details.gb-collapse>summary{cursor:pointer;font-weight:700;color:#374151;padding
 </style>
 
 <script>
-// UI整理 (2026-12-13): 既存ID・関数を維持したままDOMを再配置する
 (function(){
 function el(tag,cls,html){var e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e;}
 function cardByHeading(text){var hs=document.querySelectorAll('h2,h3');for(var i=0;i<hs.length;i++){if(hs[i].textContent.indexOf(text)>=0){var c=hs[i].closest('div.bg-white');if(c)return c;}}return null;}
@@ -3810,22 +3519,16 @@ function collapseEl(node,label){if(!node||node.dataset.gbCollapsed)return null;n
  node.parentNode.insertBefore(d,node);d.appendChild(node);return d;}
 function menuify(containerId,keepTexts){
  var c=document.getElementById(containerId);if(!c)return;
- // 冪等化: 同じコンテナへの再呼び出しでは observer を増やさず、
- // keepTexts を更新して既存メニューへ再適用するだけにする。
  if(c.__gbMenuifyProcess){c.__gbKeepTexts=(keepTexts||[]).slice();c.__gbMenuifyProcess();return;}
  c.__gbKeepTexts=(keepTexts||[]).slice();
  var processing=false;
  function norm(s){return (s||'').replace(/\s+/g,' ').trim();}
- // keep判定は完全一致のみ。部分一致だと「確認」が「管理者確認済み」等、
- // 「設定」が「DM設定」等に誤一致して残すボタンを取り違える。
  function matchesKeep(b,k){k=norm(k);return !!k&&(norm(b.textContent)===k||norm(b.title)===k||norm(b.getAttribute&&b.getAttribute('aria-label'))===k);}
  function ownRow(node){return node.closest?node.closest('tr,li'):null;}
  function process(){
   if(processing)return;processing=true;
   try{
   c.querySelectorAll('tr,li').forEach(function(row){
-   // この行に属するボタンだけを対象にする（入れ子の行のボタンを二重に数えない。
-   // 折りたたみ details 内のボタンも引き抜かない）。
    var all=Array.prototype.slice.call(row.querySelectorAll('button')).filter(function(b){
     if(ownRow(b)!==row)return false;
     var det=b.closest('details');
@@ -3838,14 +3541,9 @@ function menuify(containerId,keepTexts){
    }
    var rest=all.filter(function(b){return b!==keep;});
    if(!rest.length)return;
-   // 既存メニューを再利用する。行の innerHTML 再描画でメニューが消えた場合は
-   // 新規作成し、後から追加されたボタンは既存メニューへ取り込む。
-   // （旧実装は row.dataset.gbMenu で打ち切っていたため、再描画後の行が
-   //   メニュー化されなかったり、追加ボタンがメニュー外に増殖したりした）
    var menus=Array.prototype.slice.call(row.querySelectorAll('details.gb-rowmenu')).filter(function(m){return ownRow(m)===row;});
    var d=menus[0]||null, body=d?d.querySelector('.gb-menu-body'):null;
    if(d&&!body){body=el('div','gb-menu-body');d.appendChild(body);}
-   // 二重化したメニューがあればボタンを先頭へ寄せて余分を取り除く
    menus.slice(1).forEach(function(extra){
     Array.prototype.slice.call(extra.querySelectorAll('button')).forEach(function(b){if(b!==keep)body.appendChild(b);});
     extra.remove();
@@ -3855,9 +3553,6 @@ function menuify(containerId,keepTexts){
     body=el('div','gb-menu-body');d.appendChild(body);
     d.addEventListener('click',function(e){if(e.target.tagName==='BUTTON')setTimeout(function(){d.open=false;},0);});
    }
-   // ボタンをメニューへ移す前に元の置き場所を覚える。移した後では
-   // rest[0].parentNode がメニュー本体になり、そこへメニュー自身を
-   // appendChild すると循環参照で例外になる（keep無し行の旧バグ）。
    var origParent=null;
    rest.forEach(function(b){if(!origParent&&b.parentNode&&b.parentNode!==body&&!b.closest('details.gb-rowmenu'))origParent=b.parentNode;});
    var danger=rest.filter(function(b){return /削除|緊急停止/.test(b.textContent);});
@@ -3867,14 +3562,11 @@ function menuify(containerId,keepTexts){
     if(normal.length&&!body.querySelector('.gb-menu-sep'))body.appendChild(el('div','gb-menu-sep'));
     danger.forEach(function(b){if(b.style.color!=='rgb(220, 38, 38)')b.style.color='#dc2626';if(b.parentNode!==body)body.appendChild(b);});
    }
-   // keep がメニュー内に入っていたら外へ戻す（keepTexts 変更時の再適用）
    if(keep&&keep.closest('details.gb-rowmenu')===d){
     if(d.parentNode)d.parentNode.insertBefore(keep,d);
    }
    var cells=row.querySelectorAll('td');
-   // メニューは行末の「操作」列に置く。keep ボタンの列に寄せると操作列が空になる。
    var anchor=cells.length?cells[cells.length-1]:((keep&&keep.parentNode)?keep.parentNode:(d.parentNode||origParent||row));
-   // 既に正しい場所にある場合は DOM を触らない（observer の無限発火防止）
    if(d.parentNode!==anchor)anchor.appendChild(d);
    row.dataset.gbMenu='1';
   });
@@ -3903,7 +3595,6 @@ mains.forEach(function(m){
 var panels={};
 mains.forEach(function(m){var p=el('div','hidden');p.id='content-'+m[0];container.appendChild(p);panels[m[0]]=p;});
 function move(id,panel){var n=document.getElementById(id);if(n)panel.appendChild(n);return n;}
-// ホーム: 概要 + 要確認
 var summary=el('div','bg-white p-6 rounded shadow mb-8',
  '<h2 class="text-xl font-bold mb-3">今日やること</h2>'+
  '<p class="text-sm text-gray-600 mb-4">要確認 <span id="gb-home-alert-count" class="font-bold text-red-600">-</span> 件。緊急連絡の送信・確認状況は「連絡・チャット」から行えます。</p>'+
@@ -3915,7 +3606,6 @@ var summary=el('div','bg-white p-6 rounded shadow mb-8',
  '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="events.html" target="_blank" rel="noopener">学校行事</a></div>');
 panels.home.appendChild(summary);
 move('content-alerts',panels.home);
-// クラス・ユーザー: サブタブ + ユーザー追加モーダル
 var subBar=el('div','flex flex-wrap gap-2 mb-4');
 [['manage','クラス・ユーザー一覧'],['invite','招待・CSV'],['clubs','部活動']].forEach(function(m){
  var b=el('button','px-4 py-2 rounded bg-gray-200 text-gray-700 font-bold',m[1]);
@@ -3942,9 +3632,7 @@ modal.addEventListener('click',function(e){
  if(kind==='direct'){switchTab('manage');var d=document.getElementById('gb-direct-details');if(d){d.open=true;d.scrollIntoView({behavior:'smooth'});}}
  else{switchTab('invite');var card=U.cardByHeading(kind==='csv'?'CSVでまとめて':'招待作成');if(card){var det=card.querySelector('details.gb-collapse');if(det)det.open=true;card.scrollIntoView({behavior:'smooth'});}}
 });
-// 連絡・チャット: 通常お知らせ・アンケート → 緊急連絡 → GAKU-Talk
 move('content-notice',panels.contact);move('content-emergency',panels.contact);move('content-gakutalk',panels.contact);
-// 設定: リンク + DM設定 + ポータル
 var links=el('div','bg-white p-6 rounded shadow mb-8',
  '<h2 class="text-xl font-bold mb-4">設定・その他</h2><div class="flex flex-wrap gap-2">'+
  '<a class="bg-gray-100 px-4 py-2 rounded font-bold" href="rollover.html" target="_blank" rel="noopener">年度更新</a>'+
@@ -3958,7 +3646,6 @@ if(dm){var dmCard=el('div','bg-white p-6 rounded shadow mb-8','<h3 class="text-l
 var cbtRow=document.getElementById('cbt-setting-row');
 if(cbtRow){var cbtCard=el('div','bg-white p-6 rounded shadow mb-8','<h3 class="text-lg font-bold mb-2">GakuCabinet 設定</h3>');cbtRow.classList.remove('mt-4','pt-4','border-t');cbtCard.appendChild(cbtRow);panels.settings.appendChild(cbtCard);}
 move('content-portal',panels.settings);
-// 作成フォーム折りたたみ（一覧先行）
 var classCard=U.cardByHeading('クラス管理');
 if(classCard){var row=classCard.querySelector('div.flex.gap-2');U.collapseEl(row,'＋ クラスを作成');}
 var direct=U.collapseCard(U.cardByHeading('ユーザー作成'),'＋ 直接作成フォームを開く（上級者向け）');
@@ -3969,17 +3656,12 @@ var clubCard=U.cardByHeading('部活動管理');
 if(clubCard)U.collapseEl(clubCard.querySelector('div.flex.gap-2'),'＋ 部活動を作成');
 var portalCard=U.cardByHeading('学習ポータル設定');
 if(portalCard)U.collapseEl(portalCard.querySelector('div.grid'),'＋ リンクを追加');
-// 行メニュー
 U.menuify('class-list',['設定・時間割']);
 U.menuify('users-list',['クラス変更']);
 U.menuify('invite-list',[]);
 U.menuify('club-list',['部員一覧']);
 U.menuify('alert-list',['対応済みにする','未対応に戻す']);
-// バッジ
 function updateBadge(){
- // 行の全文検索だと対応済み行の「未対応に戻す」ボタンやコメント内の語句まで
- // 数えてしまうため、loadAlerts が付けた data-alert-status で正確に数える。
- // 属性が無い行は対応状況バッジの完全一致テキストでのみ判定する。
  var rows=document.querySelectorAll('#alert-list tr');
  var n=0;rows.forEach(function(r){
   var st=r.dataset?r.dataset.alertStatus:null;
@@ -3993,7 +3675,6 @@ function updateBadge(){
 }
 new MutationObserver(updateBadge).observe(document.getElementById('alert-list'),{childList:true,subtree:true});
 updateBadge();
-// タブ切替（旧名も受ける）
 var subOf={manage:'members',invite:'members',clubs:'members',alerts:'home',notice:'contact',emergency:'contact',gakutalk:'contact',portal:'settings'};
 var subLabel={manage:'クラス・ユーザー一覧',invite:'招待・CSV',clubs:'部活動',alerts:'要確認',notice:'通常お知らせ・アンケート',emergency:'緊急連絡',gakutalk:'GAKU-Talk管理',portal:'学習ポータル'};
 var gbLoc=document.getElementById('gb-target-location');
@@ -4004,7 +3685,6 @@ if(gbH2)new MutationObserver(gbSyncTargetName).observe(gbH2,{childList:true,char
 gbSyncTargetName();
 var gbChange=document.getElementById('gb-target-change');
 if(gbChange)gbChange.onclick=function(){
- // 学校管理者本人の対象は自校固定。テナント/スーパー管理者は学校を選び直せる。
  var role=(typeof currentAdminProfile!=='undefined'&&currentAdminProfile)?currentAdminProfile.role:null;
  if(role==='tenant_admin'||role==='super_admin'||new URLSearchParams(window.location.search).get('schoolId')){window.location.href='school-admin.html';return;}
  if(typeof showDialog==='function')showDialog('対象の学校は所属校に固定されています。別の学校を開くにはテナント管理者またはスーパー管理者の権限が必要です。');
@@ -4043,7 +3723,6 @@ var tries=0;var iv=setInterval(function(){tries++;if(typeof currentSchoolId!=='u
 </script>
 
 <script>
-// 対象バー独立配線 (2026-12-25)
 (function(){
   function sync(){var n=document.getElementById('gb-target-name');var h=document.querySelector('#school-info h2');if(n&&h&&h.textContent&&h.textContent.indexOf('読み込み中')!==0)n.textContent=h.textContent.replace(/^学校:\s*/,'');}
   setInterval(sync,500);sync();

@@ -1,25 +1,17 @@
-// js/frame-guard.js — クリックジャッキング対策 (全ページ共通)
-//
-// GitHub Pages は HTTP ヘッダーを付けられず、CSP の frame-ancestors は
-// meta 要素では無効なため、フレーム内表示を JS で検知して遮断する。
-// GakuBoard の画面を iframe で埋め込む正規の用途は無い (GAKU-Talk 等も
-// 新規タブで開く) ので、トップウィンドウでない場合は無条件に遮断する。
-// 各ページの <head> 先頭 (CSP meta の直後) で読み込むこと。
+// 埋め込み表示では内容を出さない。
 (function () {
     'use strict';
     var framed = false;
     try {
         framed = window.top !== window.self;
     } catch (e) {
-        // top へのアクセス自体が例外になる環境もフレーム内として扱う
         framed = true;
     }
     if (!framed) return;
 
-    // まず描画を止める (遮断画面が出るまでの間も操作させない)。
     try {
         document.documentElement.style.visibility = 'hidden';
-    } catch (e) { /* ignore */ }
+    } catch (e) { }
 
     function showBlock() {
         try {
@@ -49,7 +41,7 @@
             overlay.appendChild(body);
             overlay.appendChild(link);
             (document.body || document.documentElement).appendChild(overlay);
-        } catch (e) { /* 遮断表示に失敗しても visibility:hidden は維持される */ }
+        } catch (e) { }
     }
 
     if (document.readyState === 'loading') {

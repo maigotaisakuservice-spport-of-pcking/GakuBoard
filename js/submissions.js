@@ -1,28 +1,19 @@
-// 提出状況一覧ページ (第2波-b)
-// 先生が課題を1つ選んだときだけ、その課題の提出分 (assignments/{id}/submissions) と
-// クラス名簿 (自校の生徒) を読み、名簿と突き合わせて提出済み／未提出を一覧表示する。
-// ページを開いただけでは課題一覧 (classId + schoolId で絞った分) しか読まない。
-// 購読・定期取得はしない。
-
 let subUser = null;
 let subProfile = null;
-let subClasses = [];        // { id, name, schoolId, tenantId, ... }
+let subClasses = [];
 let subClassId = null;
-let subAssignments = [];    // { id, title, dueDate, createdAt }
-let subRows = [];           // 表示用に組み立てた行 { number, name, submitted, submittedAt, late, extra }
+let subAssignments = [];
+let subRows = [];
 let subCurrentAssignment = null;
 
 
-// 最後に選択したクラス (先生ダッシュボードと共通キー。本人分のみ・
-// ログアウト時に js/auth.js が gb-last-class: を消去する)。
-// 採用時は必ず読み込み済みクラス一覧に含まれるか確認する。
 function subSavedClassId() {
     if (!subUser || !subUser.uid) return null;
     try { return localStorage.getItem('gb-last-class:' + subUser.uid); } catch (e) { return null; }
 }
 function subSaveClassId(classId) {
     if (!subUser || !subUser.uid || !classId) return;
-    try { localStorage.setItem('gb-last-class:' + subUser.uid, classId); } catch (e) { /* 保存できなくても表示は続ける */ }
+    try { localStorage.setItem('gb-last-class:' + subUser.uid, classId); } catch (e) { }
 }
 
 window.__firebaseReady.then(() => {
@@ -95,7 +86,6 @@ window.__firebaseReady.then(() => {
     });
 });
 
-// 先生の所属クラス (timetable.js と同じ取得方法: 本人の classId + affiliations)
 async function subLoadClasses() {
     subClasses = [];
     const ids = new Set();
@@ -128,7 +118,6 @@ async function subSelectClass(classId) {
     const cls = subCurrentClass();
     const schoolId = (cls && cls.schoolId) || subProfile.schoolId;
     try {
-        // ダッシュボードの課題一覧と同じ絞り込み (ルールの証明可能性のため schoolId も付ける)
         const snap = await db.collection('assignments').where('classId', '==', classId).where('schoolId', '==', schoolId).get();
         snap.forEach(d => subAssignments.push({ id: d.id, ...d.data() }));
         subAssignments.sort((a, b) => ((b.createdAt ? b.createdAt.toMillis() : 0) - (a.createdAt ? a.createdAt.toMillis() : 0)));
@@ -153,11 +142,6 @@ async function subSelectClass(classId) {
     });
 }
 
-// クラス名簿 (ダッシュボードの生徒一覧と同じ取得方法)
-// ルール v3.22: 先生は担当クラスの生徒しか読めないため、対象クラスが
-// トップ classId の生徒を主クエリにし、classIds array-contains 分を
-// try/catch で併合する (証明失敗でも主クエリ分で表示を続行)。
-// 先生以外 (将来の拡張用) は従来どおり自校の生徒全員から所属で絞る。
 async function subLoadRoster(classId) {
     const byId = new Map();
     const addDoc = doc => {
@@ -217,7 +201,6 @@ async function subSelectAssignment(assignId) {
 
     let roster, subSnap;
     try {
-        // 選んだ課題の提出分と名簿だけを読む (他の課題の提出分は読まない)
         [roster, subSnap] = await Promise.all([
             subLoadRoster(subClassId),
             db.collection('assignments').doc(assignId).collection('submissions').get()
@@ -235,7 +218,6 @@ async function subSelectAssignment(assignId) {
     subSnap.forEach(doc => {
         const d = doc.data();
         const key = d.studentId || ('name:' + (d.studentName || ''));
-        // 同じ生徒が複数回提出していたら最初の提出を採用する
         if (!byStudent.has(key)) byStudent.set(key, { id: doc.id, ...d });
     });
 
@@ -246,7 +228,6 @@ async function subSelectAssignment(assignId) {
         if (sub) usedKeys.add(key);
         return subRowFor(s.attendanceNumber, s.name || s.displayName || '', sub, dueValid ? due : null, false);
     });
-    // 名簿に無い提出 (転校・名簿外) も落とさず末尾に表示する
     byStudent.forEach((sub, key) => {
         if (usedKeys.has(key)) return;
         subRows.push(subRowFor(null, sub.studentName || '不明', sub, dueValid ? due : null, true));
@@ -323,10 +304,8 @@ function subRender() {
     });
 }
 
-// --- CSV 出力 (クライアント側生成。追加の読み取りはしない) ---
 
 function subCsvCell(v) {
-    // 数式インジェクション対策込みの共通実装 (js/escape.js)。未読込時は同じ判定で代替する。
     if (typeof window !== 'undefined' && typeof window.gbCsvCell === 'function') return window.gbCsvCell(v);
     let s = (v === null || v === undefined) ? '' : String(v);
     const dangerous = /^\s*[=+\-@|%]/.test(s);
@@ -337,7 +316,6 @@ function subCsvCell(v) {
 
 function subDownloadCsv() {
     if (!subCurrentAssignment) return;
-    // 画面の「未提出のみ表示」フィルターと出力範囲を一致させる
     const onlyUnsubmitted = document.getElementById('sub-filter-unsubmitted').checked;
     const exportRows = onlyUnsubmitted ? subRows.filter(r => !r.submitted) : subRows;
     const rows = [['番号', '氏名', '状態', '提出日時', '遅れ']];
@@ -350,7 +328,7 @@ function subDownloadCsv() {
             r.late === true ? '遅れ' : ''
         ]);
     });
-    const csv = '\uFEFF' + rows.map(r => r.map(subCsvCell).join(',')).join('\r\n'); // 先頭は UTF-8 BOM (Excel 文字化け防止)
+    const csv = '\uFEFF' + rows.map(r => r.map(subCsvCell).join(',')).join('\r\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

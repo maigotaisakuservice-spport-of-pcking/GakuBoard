@@ -1,4 +1,3 @@
-// GakuCabinet API module.
 (function () {
     'use strict';
 

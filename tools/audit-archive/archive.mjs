@@ -1,64 +1,10 @@
-// 監査ログ月次アーカイブ (2026-12-25 作成 / 2026-12-27 テナント・学校別フォルダ対応 /
-// 2026-12-28 GAS 中継方式へ変更 / 2026-12-28 自然言語版 txt 併記)
-// auditLogs 全件を Google Drive「GakuBoard(削除厳禁)」フォルダへ、
-// 生ログ JSON と自然言語版 txt の2形式で保存し、
-// 全ファイルの保存成功を確認してから Firestore 側を削除する。
-// 一部でも保存に失敗したら削除しない (次回実行で再試行する)。
-//
-// 保存は GAS「GakuBoard 監査ログ保存」への中継で行う。Actions の
-// サービスアカウントは Drive 容量ゼロでアップロードが 403 になるため、
-// ファイル内容を GAS Web アプリへ POST し、オーナー権限で保存してもらう。
-// 認証は共有シークレット (環境変数 AUDIT_ARCHIVE_GAS_URL /
-// AUDIT_ARCHIVE_SECRET。GitHub Secrets から渡す。未設定なら実行前に中止し、
-// Firestore 側は一切削除しない)。
-// Firestore の読み取り・削除は従来どおり WIF のサービスアカウントで行う。
-//
-// 保存先の構成:
-//   GakuBoard(削除厳禁)/
-//     auditLogs-YYYY-MM.json / .txt          … 全体ログ (全件)
-//     <テナント名>__<tenantId>/
-//       auditLogs-YYYY-MM.json / .txt        … そのテナントの全ログ (学校分を含む)
-//       <学校名>__<schoolId>/
-//         auditLogs-YYYY-MM.json / .txt      … その学校のログ
-// .json は生ログそのまま、.txt は監査ログ画面 (js/audit-log.js) と同じ
-// ラベル辞書で読みやすくした自然言語版。actorName / targetName /
-// targetId / detail はテナント鍵で暗号化されて保存されているため
-// (js/field-crypto.js)、アーカイブ側では復号できず txt では
-// 「（暗号化されています）」と表示する (平文の記録はそのまま表示)。
-// 振り分けは auditLogs 文書の tenantId / schoolId フィールドで行う
-// (記録側 js/admin-utils.js の gbAudit 等が対象側の所属、無ければ実行者の
-//  所属を入れる。どちらも無い文書は全体ログにのみ含める)。
-//   - tenantId のみ      → 全体 + テナント
-//   - tenantId + schoolId → 全体 + テナント + 学校
-//   - schoolId のみ      → schools 文書から tenantId を補って上と同様。
-//                          補えない場合は「所属不明」テナントフォルダ配下の学校へ
-//   - どちらも無い       → 全体のみ
-// テナント/学校フォルダは、その月にログがある分だけ作る (空フォルダは作らない)。
-// フォルダ名の名前部分は tenants / schools 文書の name (平文フィールド)。
-// 文書が削除済み等で名前が取れない場合は ID のみで作る。
-//
-// 重複防止・保存確認 (GAS 側と合わせて従来の保証を維持):
-//   - 各ファイルには内容ハッシュ (exportedAt を除く) を付け、GAS 側で
-//     appProperties.gbArchiveHash として記録する。同名・同ハッシュ・
-//     同サイズの既存ファイルがあれば保存済みとして扱い、部分失敗後の
-//     再実行で二重保存しない。
-//   - 本文そのものの SHA-256 (bodySha256) も送り、GAS 側で照合して
-//     転送破損を検知する。
-//   - GAS は Drive 上のサイズ一致まで確認した場合のみ ok を返し、
-//     こちらも応答の size / hash が期待値と一致することまで確認する。
-//   - フォルダは GAS 側で appProperties の gbTenantId / gbSchoolId で
-//     同定するため、テナント名・学校名が変わっても同じフォルダを再利用する。
+// 保存の成功を確認してから元の記録を消す。失敗時は消さない。
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 const UNKNOWN_TENANT_KEY = '__unknown__';
 
-// ---------------------------------------------------------------
-// 純粋関数 (テスト可能な部分)
-// ---------------------------------------------------------------
 
-// Drive のフォルダ名に使える形へ整える。'/' 等は '_' に置き換え、
-// 制御文字を除き、長すぎる名前は切り詰める。空になったら fallback。
 export function sanitizeDriveName(raw, fallback) {
   const cleaned = String(raw ?? '')
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
@@ -71,28 +17,14 @@ export function sanitizeDriveName(raw, fallback) {
   return cleaned || fallback;
 }
 
-// tenantId / schoolId として有効な値か (空でない文字列のみ)。
 function validId(v) {
   return typeof v === 'string' && v.trim() !== '' ? v : null;
 }
 
-// Firestore 文書 ID として安全に参照できるか (名前引き当て用)。
-// スラッシュ等を含む値は doc() がパスとして解釈してしまうため引かない。
 export function isSafeDocId(id) {
   return typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id);
 }
 
-// auditLogs の行を全体 / テナント別 / 学校別へ振り分ける。
-// schoolTenant: Map<schoolId, tenantId|null> (schoolId のみ文書の補完用)
-// 戻り値: {
-//   all: rows,
-//   unscopedCount: tenantId も schoolId も無い件数 (全体のみ),
-//   tenants: Map<tenantKey, {
-//     tenantId: string|null (所属不明は null),
-//     rows: そのテナントの全ログ,
-//     schools: Map<schoolId, { schoolId, rows }>,
-//   }>,
-// }
 export function groupAuditLogs(rows, schoolTenant = new Map()) {
   const tenants = new Map();
   let unscopedCount = 0;
@@ -118,8 +50,6 @@ export function groupAuditLogs(rows, schoolTenant = new Map()) {
   return { all: rows, unscopedCount, tenants };
 }
 
-// フォルダ名: 「名前__ID」。名前が無い/暗号文らしい場合は ID のみ。
-// ID を必ず含めることで同名テナント・同名学校でも衝突しない。
 export function folderNameFor(name, id) {
   const safeId = sanitizeDriveName(id, 'unknown').slice(0, 100);
   const usable = typeof name === 'string' && name.trim() !== '' && !name.startsWith('enc:')
@@ -129,9 +59,6 @@ export function folderNameFor(name, id) {
 }
 
 
-// 監査ログ画面 (js/audit-log.js) のラベル辞書と同内容。
-// 画面側に action を追加したらこちらにも追加すること
-// (未登録 action は txt に生の action 名で出る)。
 export const AUDIT_ACTION_LABELS = {
   user_delete: 'ユーザー完全削除',
   transfer_code_issue: '転校移行コードの発行',
@@ -214,23 +141,18 @@ export const AUDIT_ROLE_LABELS = {
   system: 'システム',
 };
 
-// テナント鍵で暗号化された値か (js/field-crypto.js の接頭辞)。
-// アーカイブ側に鍵は無いため復号はできない。
 export function isEncryptedValue(v) {
   return typeof v === 'string'
     && (v.startsWith('enc:v2:') || v.startsWith('enc:v2j:')
       || v.startsWith('enc:v1:') || v.startsWith('enc:v1j:'));
 }
 
-// 表示用文字列。暗号文はその旨を、空は fallback を返す。
 function displayValue(v, fallback = '') {
   if (isEncryptedValue(v)) return '（暗号化されています）';
   if (v == null || v === '') return fallback;
   return String(v).replace(/[\r\n]+/g, ' ');
 }
 
-// createdAt (Firestore Timestamp / {_seconds} / Date / 文字列 / 数値) を
-// 日本時間の「YYYY年M月D日 HH:MM:SS」にする。不明なら「日時不明」。
 export function formatJstDateTime(v) {
   let ms = null;
   if (v instanceof Date) ms = v.getTime();
@@ -248,7 +170,6 @@ export function formatJstDateTime(v) {
     + `${pad(jst.getUTCHours())}:${pad(jst.getUTCMinutes())}:${pad(jst.getUTCSeconds())}`;
 }
 
-// 監査ログ1件を自然言語の1文にする (監査ログ画面の列構成に対応)。
 export function auditLogToText(row) {
   const when = formatJstDateTime(row.createdAt);
   const actorName = displayValue(row.actorName, '（実行者不明）');
@@ -263,7 +184,6 @@ export function auditLogToText(row) {
   return line;
 }
 
-// 自然言語版 txt の本文を作る。scopeLabel は「全体」等。
 export function buildTextArchive(logs, { stamp, exportedAt, scopeLabel }) {
   const lines = [
     `GakuBoard 監査ログ（自然言語版）${stamp}`,
@@ -279,21 +199,12 @@ export function buildTextArchive(logs, { stamp, exportedAt, scopeLabel }) {
   return lines.join('\n') + '\n';
 }
 
-// 保存するファイル一式の計画を作る。範囲ごとに生ログ JSON と
-// 自然言語版 txt の2ファイルを作り、両方の保存成功が削除の条件になる。
-// names: { tenantNames: Map<tenantId, name>, schoolNames: Map<schoolId, name> }
-// 戻り値: [{ kind: 'all'|'tenant'|'school', format: 'json'|'text',
-//            tenantId, schoolId, tenantFolderName, schoolFolderName,
-//            fileName, count, body, hash }]
-// 並び順は全体 → テナント → その学校… (全体を最初に保存する)。
 export function buildArchivePlan(rows, { stamp, exportedAt, schoolTenant, tenantNames, schoolNames }) {
   const grouped = groupAuditLogs(rows, schoolTenant);
   const plan = [];
   const addFiles = (kind, tenantId, schoolId, tenantFolderName, schoolFolderName, logs, scopeLabel) => {
     const scope = { type: kind, tenantId: tenantId ?? null, schoolId: schoolId ?? null };
     const jsonBody = JSON.stringify({ exportedAt, scope, count: logs.length, logs }, null, 2);
-    // exportedAt を除いた内容ハッシュ。再実行時の二重保存防止に使う。
-    // JSON 側は従来形式のまま (既保存分との重複判定を壊さない)。
     const jsonHash = createHash('sha256')
       .update(JSON.stringify({ scope, count: logs.length, logs }))
       .digest('hex');
@@ -317,7 +228,6 @@ export function buildArchivePlan(rows, { stamp, exportedAt, schoolTenant, tenant
 
   addFiles('all', null, null, null, null, grouped.all, '全体（全テナント）');
 
-  // 振り分けの整合性チェック (バグで取りこぼしたまま削除しないためのガード)
   let tenantRowTotal = 0;
   for (const group of grouped.tenants.values()) tenantRowTotal += group.rows.length;
   if (tenantRowTotal + grouped.unscopedCount !== rows.length) {
@@ -343,9 +253,6 @@ export function buildArchivePlan(rows, { stamp, exportedAt, schoolTenant, tenant
   return { plan, grouped };
 }
 
-// ---------------------------------------------------------------
-// GAS 中継 (fetch を差し替え可能にしてある)
-// ---------------------------------------------------------------
 
 export class ArchiveSaveError extends Error {
   constructor(message, status) {
@@ -354,11 +261,6 @@ export class ArchiveSaveError extends Error {
   }
 }
 
-// GAS へ1ファイル保存を依頼する。応答の ok / size / hash が期待値と
-// 一致することまで確認して初めて成功とする。
-// 通信失敗・5xx は、GAS 側の重複防止 (内容ハッシュ) により再送しても
-// 二重保存にならないため、間隔を空けて最大3回まで再試行する。
-// 認証失敗 (unauthorized) は再試行しても直らないので即座に失敗させる。
 export async function saveViaGas(config, file, stamp, fetchImpl = fetch) {
   const expectedSize = Buffer.byteLength(file.body, 'utf8');
   const payload = JSON.stringify({
@@ -389,7 +291,7 @@ export async function saveViaGas(config, file, stamp, fetchImpl = fetch) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: payload,
-        redirect: 'follow', // GAS は script.googleusercontent.com へリダイレクトする
+        redirect: 'follow',
       });
     } catch (e) {
       lastError = new ArchiveSaveError(`GAS への送信失敗 (${file.kind} ${file.fileName}): ${e.message}`);
@@ -397,7 +299,7 @@ export async function saveViaGas(config, file, stamp, fetchImpl = fetch) {
     }
     const text = await res.text();
     let data = null;
-    try { data = JSON.parse(text); } catch { /* JSON でなければ下で失敗扱い */ }
+    try { data = JSON.parse(text); } catch { }
     if (res.ok && data?.ok === true) {
       if (Number(data.size) !== expectedSize || data.hash !== file.hash) {
         throw new ArchiveSaveError(
@@ -419,13 +321,7 @@ export async function saveViaGas(config, file, stamp, fetchImpl = fetch) {
   throw lastError;
 }
 
-// ---------------------------------------------------------------
-// 本体
-// ---------------------------------------------------------------
 
-// tenants / schools 文書から名前 (と学校の所属テナント) を引く。
-// 文書が無い場合は名前なしとして扱うが、読み取り自体が失敗した場合は
-// ID のみの別フォルダを作って分割してしまわないよう全体を中止する。
 async function loadNames(db, rows) {
   const tenantIds = new Set();
   const schoolIds = new Set();
@@ -458,7 +354,6 @@ async function loadNames(db, rows) {
 }
 
 async function main() {
-  // 依存パッケージは実行時のみ読み込む (純粋関数のテストで不要なため)。
   const { initializeApp, applicationDefault } = await import('firebase-admin/app');
   const { getFirestore } = await import('firebase-admin/firestore');
 
@@ -472,7 +367,7 @@ async function main() {
   if (!rows.length) { console.log('対象なし。終了します。'); return; }
 
   const now = new Date();
-  const stamp = now.toISOString().slice(0, 7); // YYYY-MM
+  const stamp = now.toISOString().slice(0, 7);
   const { tenantNames, schoolNames, schoolTenant } = await loadNames(db, rows);
   const { plan, grouped } = buildArchivePlan(rows, {
     stamp,
@@ -488,7 +383,6 @@ async function main() {
     + ` / 所属なし (全体のみ) ${grouped.unscopedCount}件 / 保存ファイル ${plan.length}件 (生JSON+自然言語txt)`,
   );
 
-  // GAS 中継の設定が無ければ、保存も削除もせず中止する (fail-closed)。
   const gasConfig = {
     url: process.env.AUDIT_ARCHIVE_GAS_URL,
     secret: process.env.AUDIT_ARCHIVE_SECRET,
@@ -500,9 +394,6 @@ async function main() {
       + 'スクリプトプロパティを確認してください。');
   }
 
-  // 全ファイルを保存する。1件失敗しても残りは試み、失敗が1件でもあれば
-  // 最後にエラーとして終了し、Firestore 側は一切削除しない。
-  // 認証失敗のときだけ残りを打ち切る (全部同じ理由で失敗するため)。
   const errors = [];
   let saved = 0;
   for (const file of plan) {
@@ -527,8 +418,6 @@ async function main() {
     );
   }
 
-  // 全ファイルの保存成功を確認してから削除する (500件ずつ)。
-  // 削除対象は今回読み取った文書だけなので、実行中に増えたログは消えない。
   let deleted = 0;
   for (let i = 0; i < snap.docs.length; i += 500) {
     const batch = db.batch();

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'sha256-aCiR/I9WHYKMulrKEmvIzJPQK05jfz/45bt8gPJjOmQ='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-iutMrc1wAzgqjCTi1PFLC8pnrpagYI9wWK5xhY9DYjk='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://0.peerjs.com wss://0.peerjs.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'sha256-5LWef6WIVliH0JrejgGxkhVh7FjQgALONui3L/rCG28='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-iutMrc1wAzgqjCTi1PFLC8pnrpagYI9wWK5xhY9DYjk='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://0.peerjs.com wss://0.peerjs.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
     <title>画面共有 | GakuBoard</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
@@ -38,7 +38,6 @@
             <a href="qa.html?q=%E7%94%BB%E9%9D%A2%E5%85%B1%E6%9C%89" target="_blank" rel="noopener" class="text-sm underline hover:text-gray-200" title="ヘルプ (Q&A)">ヘルプ</a>
             <button onclick="exitScreenshare()" class="bg-gray-700 hover:bg-gray-600 text-white text-sm px-3 py-1.5 rounded" title="共有をやめてダッシュボードに戻る">戻る</button>
             <div id="controls" class="flex gap-2 items-start">
-                <!-- Buttons injected by JS -->
             </div>
         </div>
     </header>
@@ -47,12 +46,10 @@
         <div id="placeholder" class="text-gray-500 text-center">
             <p class="text-2xl mb-2">待機中</p>
             <p id="placeholder-note">共有が開始されるとここに表示されます</p>
-            <!-- 全画面/ビューアを閉じた後も、共有が続いていればここから再表示できる -->
             <button id="btn-rejoin-viewer" onclick="rejoinViewer()" class="hidden mt-4 bg-blue-600 hover:bg-blue-700 px-5 py-2 rounded font-bold text-white">共有画面を再表示</button>
         </div>
     </main>
 
-    <!-- Fullscreen Modal -->
     <div id="fullscreen-viewer">
         <div class="absolute top-4 right-4 z-50 flex gap-2">
             <button id="btn-viewer-fullscreen" onclick="toggleViewerFullscreen()" class="bg-gray-700 px-4 py-2 rounded text-white font-bold opacity-50 hover:opacity-100 transition" title="共有画面を全画面表示する">全画面</button>
@@ -65,9 +62,6 @@
     <script>
         const urlParams = new URLSearchParams(window.location.search);
         const classId = urlParams.get('classId');
-        // SECURITY (A5): ?mode=teacher is NOT trusted. Role is derived from the
-        // signed-in user's Firestore profile (users/{uid}.role) in
-        // onAuthStateChanged below; until then this page is a student.
         let mode = 'student';
         const activityId = `screenshare_${classId}`;
 
@@ -75,20 +69,17 @@
         let myStream = null;
         let currentCall = null;
         let isSharing = false;
-        let userProfile = null; // users/{uid} プロフィール (schoolId / tenantId の供給元)
+        let userProfile = null;
         let myUid = null;
         let profileRejected = false;
-        // activities 文書の最新状態 (発表者の確認・権限の再確認に使う)
         let activityState = { isPresenting: false, presenterPeerId: null, studentCanShare: false };
-        const outgoingCalls = new Map(); // 視聴者 peerId -> call (発表者側)
-        const usedJoinCodes = new Set(); // 使用済み使い捨てコード (uid:code)
+        const outgoingCalls = new Map();
+        const usedJoinCodes = new Set();
         const MAX_VIEWER_CALLS = 30;
-        let requestingPresenterId = null; // request_stream 送付済みの発表者 peerId
-        let peerReady = false; // PeerJS の ID 確定前は共有開始・配信要求をしない
+        let requestingPresenterId = null;
+        let peerReady = false;
         let iceRetryCount = 0;
 
-        // ルール v3 は activities 文書の schoolId が本人の所属と一致することを要求する。
-        // set() が文書作成になる場合に備え、書き込みには必ず所属フィールドを含める。
         function activityPayload(extra) {
             const base = { classId: classId };
             if (userProfile) {
@@ -98,7 +89,6 @@
             return Object.assign(base, extra || {});
         }
 
-        // Initialize
         if (!classId) {
             (async () => {
                 await showDialog('クラスが指定されていないため、画面共有を開けません。ダッシュボードから入り直してください。');
@@ -111,15 +101,12 @@
             window.location.href = map[userProfile && userProfile.role] || 'student-dashboard.html';
         }
 
-        // Phase C: Firebase 初期化 (モジュール) の完了後に登録する
         window.__firebaseReady.then(() => {
         auth.onAuthStateChanged(async user => {
             if (!classId) return;
             if (profileRejected) return;
             if (user) {
                 myUid = user.uid;
-                // M-2: プロフィール必須。無い/停止中/ロック中/保護者/不明ロールは
-                // 生徒扱いで入室させず、サインアウトしてログイン画面へ戻す。
                 let profile = null;
                 try {
                     const profileDoc = await db.collection('users').doc(user.uid).get();
@@ -164,7 +151,6 @@
                 }
                 userProfile = profile;
                 mode = (profile.role === 'teacher') ? 'teacher' : 'student';
-                // PeerJS 読み込み失敗時は案内して戻る (無言で止まらない)
                 if (typeof Peer === 'undefined') {
                     document.getElementById('status').textContent = '接続できません';
                     await showDialog('画面共有の接続プログラムを読み込めませんでした。通信環境を確認して、入り直してください。');
@@ -175,7 +161,6 @@
                 initPeer(user.uid);
                 setupFirestoreListener();
                 setupUI();
-                // 先生が開いたら activities 文書が無ければ作っておく (生徒側の購読エラー防止)
                 if (mode === 'teacher') ensureActivityDocExists();
             } else {
                 window.location.href = 'login.html';
@@ -183,7 +168,6 @@
         });
         });
 
-        // js/auth.js の clearLocalUserData と同じ利用者キーの消去 (auth.js 未読込画面用)
         function clearLocalUserKeys() {
             var prefixes = ['gakutalk:', 'gtdraft:', 'gb-sos-last-sent:'];
             var exact = ['gb-qa-role', 'gb-role', 'gb_role', 'gakuboard-role', 'userRole', 'role',
@@ -195,16 +179,15 @@
                     Object.keys(storage).forEach(function (k) {
                         if (exact.indexOf(k) !== -1 || prefixes.some(function (p) { return k.indexOf(p) === 0; })) storage.removeItem(k);
                     });
-                } catch (e) { /* 無視 */ }
+                } catch (e) { }
             });
         }
 
-        // M-2: プロフィール不備時の共通拒否処理
         async function rejectScreenshareProfile(message) {
             profileRejected = true;
             document.getElementById('status').textContent = '入室できません';
             await showDialog(message);
-            try { await auth.signOut(); } catch (e) { /* 遷移は続ける */ }
+            try { await auth.signOut(); } catch (e) { }
             clearLocalUserKeys();
             window.location.href = 'login.html';
         }
@@ -241,10 +224,6 @@
             return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
         }
 
-        // 先生が画面共有ページを開いたら、activities 文書が無ければ作っておく。
-        // 文書が存在しない間、生徒側の購読はルールにより拒否され「読み込みエラー」に
-        // なるため (resource.data 依存のルールは存在しない文書を読めない)。
-        // 既に共有中の場合は上書きしない (isPresenting を壊さない)。
         async function ensureActivityDocExists() {
             try {
                 const doc = await db.collection('activities').doc(activityId).get();
@@ -271,13 +250,11 @@
             peer.on('open', id => {
                 peerReady = true;
                 document.getElementById('status').textContent = '接続完了';
-                // ID 確定前に共有中だった場合は presenterPeerId を実 ID に直す
                 if (isSharing && myStream) {
                     db.collection('activities').doc(activityId).set(activityPayload({
                         presenterPeerId: id, presenterUid: myUid, isPresenting: true
                     }), { merge: true }).catch(() => {});
                 }
-                // ID 確定前に発表者がいた場合はここで配信要求を出す
                 if (activityState.isPresenting && activityState.presenterPeerId
                     && activityState.presenterPeerId !== id && !isSharing) {
                     requestingPresenterId = null;
@@ -287,12 +264,11 @@
             peer.on('disconnected', () => {
                 peerReady = false;
                 document.getElementById('status').textContent = '接続が切れました。再接続しています…';
-                try { peer.reconnect(); } catch (e) { /* error 側で案内 */ }
+                try { peer.reconnect(); } catch (e) { }
             });
             peer.on('error', err => {
                 console.error('Peer error:', err && err.type, err);
                 if (err && err.type === 'peer-unavailable') {
-                    // 発表者が既にいない。要求状態を戻して再表示ボタンを出す
                     requestingPresenterId = null;
                     updateRejoinButton();
                     return;
@@ -301,8 +277,6 @@
             });
 
             peer.on('call', call => {
-                // M-3: 現在の発表者 (activities 文書の presenterPeerId) からの
-                // 着信にのみ応答し、それ以外は切断する。
                 if (!activityState.isPresenting || !activityState.presenterPeerId
                     || call.peer !== activityState.presenterPeerId) {
                     try { call.close(); } catch (e) {}
@@ -327,7 +301,6 @@
                             try { call.close(); } catch (e) {}
                             requestingPresenterId = null;
                             closeViewer();
-                            // 共有が続いていれば自動で一度だけ再要求する
                             if (activityState.isPresenting && activityState.presenterPeerId && iceRetryCount < 2) {
                                 iceRetryCount++;
                                 document.getElementById('status').textContent = '映像が途切れました。再接続しています…';
@@ -339,9 +312,6 @@
                 }
             });
 
-            // 発表者側: request_stream の受付。
-            // M-3: 送付先は自己申告の peerId ではなく conn.peer に固定し、
-            // 要求者の資格を確認してから発信する。
             peer.on('connection', conn => {
                 let handled = false;
                 conn.on('data', async data => {
@@ -381,19 +351,6 @@
             });
         }
 
-        // M-3: request_stream 要求者の資格確認 (fail-closed)。
-        // 要求者は接続前に使い捨てコードを自分の users 文書 (ssJoinAuth) へ書き、
-        // uid+コードを送る。発表者の mode によらず、uid・コード形式・未使用を必須とし、
-        // 照合できない要求は受け付けない (旧: mode!=='teacher' は無条件に許可していた)。
-        // - users 文書を読める発表者 (先生・school_admin は同校、tenant_admin は
-        //   同テナント、super_admin は全件。管理者は mode='student' でもこちらで
-        //   完全照合される): コード一致・クラス/peerId 一致・期限内・未使用・
-        //   ロール/停止状態・所属を照合する。
-        // - users 文書を読めない発表者 (生徒発表時。ルール上、生徒は他人の users
-        //   文書を読めない): publicProfiles で「実在し、有効なロールで、発表者と
-        //   同校」であることを確認できた場合のみ受け付ける。コード本体は照合
-        //   できないため同校 uid の詐称までは防げないが、他校・不存在の uid や
-        //   コード無しの要求は拒否する。確認材料が無い場合は拒否する。
         async function verifyStreamRequest(conn, data) {
             const uid = data.uid;
             if (typeof uid !== 'string' || !uid || uid.length > 128) return false;
@@ -404,8 +361,6 @@
             try {
                 profileDoc = await db.collection('users').doc(uid).get();
             } catch (e) {
-                // 読取権限が無い場合のみ公開プロフィール照合へ落とす。それ以外の
-                // エラー (通信障害等) は照合不能として拒否する。
                 if (e && e.code === 'permission-denied') return verifyStreamRequestViaPublicProfile(uid, code);
                 console.warn('Stream request verification failed:', e);
                 return false;
@@ -421,9 +376,6 @@
                 if (join.code !== code || join.classId !== classId || join.peerId !== conn.peer) return false;
                 if (typeof join.expiresAt !== 'number' || join.expiresAt <= now || join.expiresAt > now + 10 * 60 * 1000) return false;
                 const mySchools = profileSchoolIds(userProfile);
-                // 発表者が管理者の場合も正規の視聴者を弾かない: super_admin 発表時は
-                // 所属を問わず、tenant_admin 発表時は同テナントの要求者を受け付ける
-                // (school_admin 発表時は同校判定でカバーされる)。
                 const affiliated = profileClassIds(profile).includes(classId)
                     || profileSchoolIds(profile).some(id => mySchools.includes(id))
                     || profile.role === 'super_admin'
@@ -439,11 +391,6 @@
             }
         }
 
-        // 生徒発表時の代替照合: users 文書は読めないため、公開プロフィール
-        // (publicProfiles/{uid}: name / role / schoolId のみ、本人書き込みで
-        // role・schoolId はルールにより users 文書と一致が強制される) で、
-        // 要求者 uid が実在し有効なロールで発表者と同校であることを確認する。
-        // 確認できない (文書なし・他校・読取拒否・通信障害) 場合は拒否する。
         async function verifyStreamRequestViaPublicProfile(uid, code) {
             try {
                 const pubDoc = await db.collection('publicProfiles').doc(uid).get();
@@ -460,9 +407,6 @@
             }
         }
 
-        // Firestore Signaling for "Who is presenting?"
-        // D7: 初回スナップショットで isPresenting=false でも「終了」とはみなさない。
-        // 共有開始を一度でも見てからの false 遷移だけを終了として扱う。
         var seenPresenting = false;
         function setupFirestoreListener() {
             db.collection('activities').doc(activityId).onSnapshot(async doc => {
@@ -475,7 +419,6 @@
                 };
                 if (data.isPresenting) seenPresenting = true;
 
-                // Permission Check for Student
                 if (mode === 'student') {
                     const btn = document.getElementById('btn-student-share');
                     if (btn) {
@@ -492,7 +435,6 @@
                         ? '先生が許可しています。自分の画面を映せます'
                         : '先生が許可すると、自分の画面を映せるようになります';
                 }
-                // 先生側トグルの表示も実際の許可状態に合わせる (開き直したときの食い違い防止)
                 if (mode === 'teacher') {
                     const permBtn = document.getElementById('btn-perm');
                     if (permBtn) {
@@ -501,12 +443,10 @@
                     }
                 }
 
-                // Connect to Presenter if it's not me
                 if (peer && data.presenterPeerId && data.presenterPeerId !== peer.id && data.isPresenting) {
                     requestStreamFromPresenter(data.presenterPeerId);
                 } else if (!data.isPresenting && seenPresenting) {
                     requestingPresenterId = null;
-                    // 開始を見てからの終了だけを終了として扱う (開始前の false では閉じない)
                     closeViewer();
                 }
             }, err => {
@@ -515,15 +455,9 @@
                 if (statusEl) statusEl.textContent = '共有状態の読み込みに失敗しました';
             });
 
-            // 発表者側の request_stream 受付は initPeer の peer.on('connection') で行う
         }
 
-        // Cleanup on teacher exit — registered only after the Firestore
-        // profile has confirmed the teacher role (see onAuthStateChanged).
         function setupTeacherSessionCleanup() {
-            // 自分が発表中のときだけ、離脱時に終了を書く。
-            // 旧実装はページを開くたび isPresenting=false に戻していたため、
-            // 生徒が発表中に先生が画面を開くと共有が強制終了していた。
             window.addEventListener('beforeunload', () => {
                 if (isSharing) {
                     db.collection('activities').doc(activityId).update({ isPresenting: false });
@@ -549,9 +483,6 @@
                     </div>
                 `;
 
-                // Student listener for session end
-                // D7: 開始前のスナップショット (isPresenting=false / 文書なし) では
-                // 終了扱いにせず待機表示にする。開始を見てからの false だけが終了。
                 var sessionStarted = false;
                 db.collection('activities').doc(activityId).onSnapshot(async doc => {
                     const data = doc.exists ? doc.data() : null;
@@ -561,8 +492,6 @@
                         if (statusEl) statusEl.textContent = '共有開始を待っています…';
                         return;
                     }
-                    // 共有終了で強制退室させない (生徒発表の終了でも全員が
-                    // 弾き出されていた)。待機表示に戻し、次の共有を待てるようにする。
                     sessionStarted = false;
                     const statusEl2 = document.getElementById('status');
                     if (statusEl2) statusEl2.textContent = '共有が終了しました。次の共有開始を待っています…';
@@ -578,12 +507,9 @@
 
         async function toggleShare() {
             if (isSharing) {
-                // Stop
                 stopSharing();
                 return;
             }
-            // M-3: 開始前に役割・studentCanShare 許可を activities 文書で再確認する
-            // (画面表示時のボタン状態だけに頼らない)。確認できない場合は開始しない。
             if (typeof Peer === 'undefined' || !peer || peer.destroyed) {
                 await showDialog('画面共有の接続プログラムを読み込めませんでした。通信環境を確認して、入り直してください。');
                 return;
@@ -611,7 +537,6 @@
                 await showDialog('先生が生徒の画面共有を許可していません。共有したい場合は先生に確認してください。');
                 return;
             }
-            // Singleton: 既に他の人が共有中なら、生徒は強制終了できない (先生のみ確認の上で切替)
             if (data.isPresenting && data.presenterPeerId && data.presenterPeerId !== peer.id) {
                 if (mode !== 'teacher') {
                     await showDialog('既に他の人が画面共有中です。共有が終わるまで待ってから、もう一度お試しください。');
@@ -628,8 +553,6 @@
                 try {
                     stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
                 } catch (e1) {
-                    // 音声付き共有に対応しない環境 (Safari 等) では映像のみで再試行。
-                    // ユーザーがキャンセルした場合は再試行しない。
                     if (e1 && e1.name === 'NotAllowedError') throw e1;
                     stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
                 }
@@ -643,7 +566,6 @@
                     btn.classList.replace('bg-green-600', 'bg-red-600');
                 }
 
-                // Update Firestore to notify others
                 await db.collection('activities').doc(activityId).set(activityPayload({
                     presenterPeerId: peer.id,
                     presenterUid: myUid,
@@ -660,7 +582,6 @@
 
             } catch (e) {
                 console.error(e);
-                // 開始に失敗したら掴んだ画面トラックを必ず止める
                 if (stream) stream.getTracks().forEach(t => { try { t.stop(); } catch (err) {} });
                 myStream = null;
                 isSharing = false;
@@ -727,13 +648,8 @@
             btn.className = newState ? "bg-green-600 px-4 py-2 rounded text-sm" : "bg-gray-600 px-4 py-2 rounded text-sm";
         }
 
-        // 発表者へ配信を要求する (初回参加と、ビューアを閉じた後の再表示で共用)。
-        // M-3: 使い捨てコードを自分の users 文書へ書いてから request_stream を
-        // 送る (発表者側の資格確認用)。再表示のたびに新しいコードを発行する。
-        // peerId は互換のため含めるが、発表者側は conn.peer を使う。
         function requestStreamFromPresenter(presenterPeerId) {
             if (!peer || peer.destroyed || !peerReady || !peer.id || !presenterPeerId || presenterPeerId === peer.id) return;
-            // Check if already connected or calling
             if (currentCall && currentCall.peer === presenterPeerId && currentCall.open) return;
             if (requestingPresenterId === presenterPeerId) return;
             requestingPresenterId = presenterPeerId;
@@ -752,8 +668,6 @@
                         }
                     });
                 } catch (e) {
-                    // コードを書けないと発表者側の照合で必ず拒否されるため、
-                    // 無言で送らず状態を戻して再表示導線を出す。
                     console.warn('Failed to register join code:', e);
                     if (requestingPresenterId === presenterPeerId) requestingPresenterId = null;
                     document.getElementById('status').textContent = '共有画面への接続準備に失敗しました。「共有画面を再表示」を押してください';
@@ -780,9 +694,6 @@
             }, 1000);
         }
 
-        // 共有が続いているのにビューアを閉じている状態では「再表示」を出す。
-        // Firestore の購読は状態が変わらない限り再発火しないため、これが無いと
-        // 閉じた後に二度と表示できなかった。
         function updateRejoinButton() {
             const btn = document.getElementById('btn-rejoin-viewer');
             const note = document.getElementById('placeholder-note');
@@ -795,7 +706,6 @@
             if (note && canRejoin) note.textContent = '画面共有中です。再び見るには「共有画面を再表示」を押してください';
         }
 
-        // ビューアを閉じた後の再参加: 状態をリセットして配信を要求し直す。
         function rejoinViewer() {
             if (!activityState.isPresenting || !activityState.presenterPeerId
                 || (peer && activityState.presenterPeerId === peer.id)) {
@@ -824,8 +734,6 @@
             if (playPromise && playPromise.catch) playPromise.catch(() => {});
         }
 
-        // 全画面の開始/終了。全画面を抜けても (Esc 等の fullscreenchange でも)
-        // 通話は切らずビューア表示に戻し、再度全画面にも閉じることもできる。
         function toggleViewerFullscreen() {
             const viewer = document.getElementById('fullscreen-viewer');
             if (document.fullscreenElement) {
@@ -841,9 +749,6 @@
             const btn = document.getElementById('btn-viewer-fullscreen');
             if (btn) btn.textContent = document.fullscreenElement ? '全画面を終了' : '全画面';
             if (!document.fullscreenElement) {
-                // 全画面終了で状態が残らないようリセットする: 映像が来ている
-                // 間はビューアを表示したままにし (再全画面・閉じるが可能)、
-                // 映像が無い場合は再表示ボタンの要否を再判定する。
                 const video = document.getElementById('remote-video');
                 if (video.srcObject && currentCall) {
                     document.getElementById('fullscreen-viewer').style.display = 'flex';
@@ -856,7 +761,6 @@
         });
 
         function closeViewer() {
-            // 全画面中なら先に抜ける (fullscreenchange 側でも状態を整える)
             if (document.fullscreenElement && document.exitFullscreen) {
                 const p = document.exitFullscreen();
                 if (p && p.catch) p.catch(() => {});
@@ -873,7 +777,6 @@
                 try { call.close(); } catch (e) {}
             }
             requestingPresenterId = null;
-            // 共有が続いていれば再表示できるようにする (終了時は出さない)
             updateRejoinButton();
         }
 

@@ -1,17 +1,12 @@
-/* css/common.css — GakuBoard 共通スタイル (Phase B Wave 2)
-   色は既存ページで実際に使われている Tailwind の blue/indigo 系から抽出:
-   blue-600 #2563eb / blue-700 #1d4ed8 / blue-800 #1e40af / blue-500 #3b82f6
-   blue-50 #eff6ff / indigo-600 #4f46e5 / gray-800 #1f2937 / gray-500 #6b7280
-   green-600 #059669 / red-600 #dc2626 / amber-500 #f59e0b */
 :root {
     --gb-primary: #2563eb;
     --gb-primary-dark: #1e40af;
-    --gb-success: #047857; /* 白文字とのコントラスト 5.48:1 (旧 #059669 は 3.77:1) */
+    --gb-success: #047857;
     --gb-danger: #dc2626;
-    --gb-accent: #b45309; /* 白地の文字/白文字の背景で 5.02:1 (旧 #f59e0b は 2.15:1) */
+    --gb-accent: #b45309;
     --gb-bg: #eff6ff;
     --gb-text: #1f2937;
-    --gb-muted: #4b5563; /* 白地で 7.56:1。小さい補助文字でも読める濃さ */
+    --gb-muted: #4b5563;
     --gb-border: #cbd5e1;
 }
 
@@ -20,7 +15,6 @@ body {
     color: var(--gb-text);
 }
 
-/* 共通ヘッダーバー */
 .gb-header {
     display: flex;
     align-items: center;
@@ -36,7 +30,6 @@ body {
 .gb-header .gb-logo { font-weight: bold; font-size: 1.125rem; letter-spacing: 0.02em; }
 .gb-header nav { display: flex; align-items: center; gap: 1rem; }
 
-/* ボタン */
 .gb-btn {
     display: inline-flex;
     align-items: center;
@@ -54,7 +47,6 @@ body {
 }
 .gb-btn:hover { background: var(--gb-bg); }
 .gb-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-/* 小さめのボタン (一覧内の「再試行」など、本文中の控えめな操作に使う) */
 .gb-btn-sm {
     padding: 0.25rem 0.75rem;
     font-size: 12px;
@@ -67,7 +59,6 @@ body {
 .gb-btn-ghost { background: transparent; border-color: transparent; color: #fff; }
 .gb-btn-ghost:hover { background: rgba(255, 255, 255, 0.15); }
 
-/* カード */
 .gb-card {
     background: #fff;
     border: 1px solid var(--gb-border);
@@ -76,7 +67,6 @@ body {
     padding: 1.5rem;
 }
 
-/* 入力欄 */
 .gb-input {
     width: 100%;
     border: 1px solid var(--gb-border);
@@ -88,7 +78,6 @@ body {
 }
 .gb-input:focus { outline: none; border-color: var(--gb-primary); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.35); }
 
-/* ダイアログ (js/dialog.js が使用) */
 .gb-dialog-overlay {
     position: fixed;
     inset: 0;
@@ -112,7 +101,6 @@ body {
 .gb-dialog-message { font-size: 14px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; color: var(--gb-text); }
 .gb-dialog-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem; }
 
-/* スピナー */
 .gb-spinner {
     display: inline-block;
     width: 1em;
@@ -125,7 +113,6 @@ body {
 }
 @keyframes gb-spin { to { transform: rotate(360deg); } }
 
-/* 空状態 / 読み込み状態 */
 .gb-empty {
     text-align: center;
     color: var(--gb-muted);
@@ -139,7 +126,6 @@ body {
     padding: 2rem 1rem;
 }
 
-/* 見出し脇のヘルプリンク (各画面から Q&A の該当トピックへ。目立たせない) */
 .gb-help-link {
     display: inline-flex;
     align-items: center;
@@ -157,15 +143,6 @@ body {
     text-decoration: underline;
 }
 
-/* ============================================================
-   表示設定: 文字の大きさ (js/display-settings.js が <html> に付け替える)
-   ------------------------------------------------------------
-   - 端末側 (localStorage) の設定。全主要ページに同じ倍率で効く。
-   - Tailwind のユーティリティは rem 基準なので、ルートの font-size を
-     上げると文字・余白・タップ領域がまとめて大きくなる。
-   - body / .gb-btn など px 固定のものは併せて引き上げる。
-   - 「大きめ」以上では .gb-btn の最小の高さも確保し、押しやすくする。
-   ============================================================ */
 html.gb-font-large { font-size: 18px; }
 html.gb-font-xlarge { font-size: 20px; }
 
@@ -178,10 +155,6 @@ html.gb-font-xlarge .gb-btn { font-size: 18px; min-height: 2.75rem; }
 html.gb-font-large .gb-dialog-message { font-size: 16px; }
 html.gb-font-xlarge .gb-dialog-message { font-size: 18px; }
 
-/* モバイル用サイドバー (先生・生徒ダッシュボード共通)
-   サイドバーは Tailwind の hidden md:flex でモバイル時に隠れるため、
-   ハンバーガーボタンで .gb-sidebar-open を付けた時だけ画面左に重ねて表示する。
-   デスクトップ (768px 以上) では一切影響しない。 */
 @media (max-width: 767.98px) {
     .gb-sidebar.gb-sidebar-open {
         display: flex !important;
@@ -194,14 +167,12 @@ html.gb-font-xlarge .gb-dialog-message { font-size: 18px; }
     }
 }
 
-/* 2026-12-19 UI総点検: 長い文字列 (暗号文が残った場合含む) で崩れないように */
 body { overflow-wrap: anywhere; }
 td, th { overflow-wrap: anywhere; }
 .gb-header { flex-wrap: wrap; }
 .gb-header nav { flex-wrap: wrap; }
 .gb-dialog { max-height: 90vh; overflow-y: auto; }
 
-/* Tailwind 2.2.19 には任意値クラスが無いため、使用箇所分をここで定義する */
 .min-w-\[900px\] { min-width: 900px; }
 .min-w-\[600px\] { min-width: 600px; }
 .min-w-\[560px\] { min-width: 560px; }
@@ -213,31 +184,17 @@ td, th { overflow-wrap: anywhere; }
 .text-\[11px\] { font-size: 11px; }
 .whitespace-no-wrap { white-space: nowrap; }
 
-/* 選択中サブタブのコントラスト確保 (先生ピル hover / 生徒タブ) */
 .gb-subtab.gb-subtab-active:hover, .gb-subtab.gb-subtab-active:focus { background:#4338ca; color:#fff; }
 .subtab-btn { background:#fff; color:#4b5563; }
 .subtab-btn.text-blue-600 { background:#eff6ff; color:#1d4ed8; }
 
-/* モバイルで固定幅パネル/モーダルが画面を潰さないように */
 .w-96 { max-width: calc(100vw - 2rem); }
 @media (max-width: 640px) {
     #chat-screen > aside { width: 10.5rem; flex: none; }
     #participant-panel, #chat-panel { max-width: 85vw; }
 }
 
-/* ============================================================
-   アクセシビリティ基盤 (2026-12-21 UX修正第2波 担当F)
-   - キーボード操作時のフォーカス表示 (focus-visible)
-   - 薄い小文字・色付きボタンのコントラスト改善
-   - 動きを減らす設定 (prefers-reduced-motion) への対応
-   Tailwind 2.2.19 のユーティリティを上書きするため、body を前置して
-   詳細度を上げる。暗い背景の画面 (会議・画面共有など) で使われている
-   薄グレーは暗地では十分読めるため、白地のカード内だけを濃くする。
-   ============================================================ */
 
-/* キーボードで移動したときだけ、はっきりした輪郭を出す。
-   白い内側の輪 + 濃い青の外側の輪で、明るい背景でも青いヘッダー上でも見える。
-   Tailwind の focus:outline-none に負けないよう !important を付ける。 */
 :focus-visible {
     outline: 3px solid #1e40af !important;
     outline-offset: 2px;
@@ -251,41 +208,31 @@ td, th { overflow-wrap: anywhere; }
     }
 }
 
-/* 入力欄のプレースホルダー (既定は薄くて読みにくい) */
 ::placeholder { color: #6b7280; opacity: 1; }
 
-/* 白地のカード内の薄グレー小文字を濃くする
-   (text-gray-400 #9ca3af は白地で 2.54:1、text-gray-500 #6b7280 は 4.83:1) */
 .bg-white .text-gray-400, .gb-card .text-gray-400, .gb-dialog .text-gray-400,
 .bg-gray-50 .text-gray-400, .bg-blue-50 .text-gray-400 {
-    color: #4b5563; /* 白地で 7.56:1 */
+    color: #4b5563;
 }
 .bg-white .text-gray-500, .gb-card .text-gray-500, .gb-dialog .text-gray-500,
 .bg-gray-50 .text-gray-500, .bg-blue-50 .text-gray-500 {
     color: #4b5563;
 }
-/* 白地の薄い色文字 (必須マークの赤・リンクの青・注意の黄・成功の緑) */
-body .text-red-400, body .text-red-500 { color: #b91c1c; }      /* 6.47:1 */
-body .text-blue-400, body .text-blue-500 { color: #1d4ed8; }    /* 6.70:1 */
+body .text-red-400, body .text-red-500 { color: #b91c1c; }
+body .text-blue-400, body .text-blue-500 { color: #1d4ed8; }
 .bg-white .text-green-500, .bg-white .text-green-600,
-.gb-card .text-green-500, .gb-card .text-green-600 { color: #047857; } /* 5.48:1 */
-.bg-white .text-yellow-600, .gb-card .text-yellow-600 { color: #92400e; } /* 7.09:1 */
+.gb-card .text-green-500, .gb-card .text-green-600 { color: #047857; }
+.bg-white .text-yellow-600, .gb-card .text-yellow-600 { color: #92400e; }
 
-/* 白文字を載せる色付きボタン/バッジの背景を濃くする
-   (緑 #059669 は 3.77:1、#10b981 は 2.54:1 で小さい白文字が読みにくい) */
-body .bg-green-500, body .bg-green-600 { background-color: #047857; }  /* 5.48:1 */
+body .bg-green-500, body .bg-green-600 { background-color: #047857; }
 body .hover\:bg-green-500:hover, body .hover\:bg-green-600:hover,
-body .hover\:bg-green-700:hover { background-color: #065f46; }         /* 7.68:1 */
-body .bg-blue-500 { background-color: #2563eb; }                       /* 5.17:1 */
-body .bg-red-500 { background-color: #dc2626; }                        /* 4.83:1 */
+body .hover\:bg-green-700:hover { background-color: #065f46; }
+body .bg-blue-500 { background-color: #2563eb; }
+body .bg-red-500 { background-color: #dc2626; }
 body .hover\:bg-red-500:hover, body .hover\:bg-red-600:hover { background-color: #b91c1c; }
-/* 黄色背景は暗い文字と組み合わせる箇所があるため、白文字のときだけ濃くする */
-body .bg-yellow-500.text-white { background-color: #b45309; }           /* 5.02:1 */
-/* 無効化ボタンの薄さは「押せない」ことが伝わる範囲に留める */
+body .bg-yellow-500.text-white { background-color: #b45309; }
 body button:disabled, body .gb-btn:disabled { opacity: 0.65 !important; }
 
-/* 動きを減らす設定: アニメーションと遷移をほぼ止める。
-   読み込み中スピナーだけは状態が分かるよう、ゆっくり回し続ける。 */
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
         animation-duration: 0.01ms !important;
@@ -299,13 +246,7 @@ body button:disabled, body .gb-btn:disabled { opacity: 0.65 !important; }
     }
 }
 
-/* ============================================================
-   フォーム共通・モバイル改善 (2026-12-21 UX修正第3波 担当I)
-   js/common-ui.js が付ける必須表示・文字数カウンタ・欄直下エラー、
-   管理タブの折り返し、表の操作列固定・横スクロール改善。
-   ============================================================ */
 
-/* 必須表示 (ラベル末尾) */
 .gb-required {
     color: #b91c1c;
     font-size: 0.85em;
@@ -314,7 +255,6 @@ body button:disabled, body .gb-btn:disabled { opacity: 0.65 !important; }
     white-space: nowrap;
 }
 
-/* 文字数カウンタ (欄の直下・右寄せで控えめに) */
 .gb-char-count {
     display: block;
     text-align: right;
@@ -324,7 +264,6 @@ body button:disabled, body .gb-btn:disabled { opacity: 0.65 !important; }
     margin-top: 0.125rem;
 }
 .gb-char-count-full { color: #b91c1c; font-weight: bold; }
-/* 横並びの行 (時間割の科目欄など) では行を潰さないよう小さく横に置く */
 .flex > .gb-char-count {
     display: inline-block;
     flex: none;
@@ -333,7 +272,6 @@ body button:disabled, body .gb-btn:disabled { opacity: 0.65 !important; }
     min-width: 3.2em;
 }
 
-/* 欄直下エラー */
 .gb-field-error {
     display: block;
     color: #b91c1c;
@@ -348,7 +286,6 @@ input[aria-invalid="true"], textarea[aria-invalid="true"], select[aria-invalid="
     box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.25);
 }
 
-/* 新しいタブで開くリンクの目印 */
 .gb-newtab {
     font-size: 0.75em;
     margin-left: 0.25em;
@@ -357,14 +294,11 @@ input[aria-invalid="true"], textarea[aria-invalid="true"], select[aria-invalid="
     line-height: 1;
 }
 
-/* 表の横スクロール: 慣性スクロールと、端で画面全体が引っ張られないように */
 .overflow-x-auto {
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-x: contain;
     scrollbar-width: thin;
 }
-/* 操作列 (最後の列) を右端に固定し、横スクロール中も押せるようにする。
-   対象は .gb-sticky-actions を付けた表だけ (最後の列が操作の表)。 */
 .overflow-x-auto table.gb-sticky-actions th:last-child,
 .overflow-x-auto table.gb-sticky-actions td:last-child {
     position: sticky;
@@ -380,7 +314,6 @@ input[aria-invalid="true"], textarea[aria-invalid="true"], select[aria-invalid="
 }
 
 @media (max-width: 767.98px) {
-    /* 管理画面のタブ: 横に溢れず折り返し、指で押せる高さにする */
     .gb-admin-tabs {
         flex-wrap: wrap;
         row-gap: 0.25rem;
@@ -393,10 +326,8 @@ input[aria-invalid="true"], textarea[aria-invalid="true"], select[aria-invalid="
         white-space: normal;
         word-break: keep-all;
     }
-    /* 管理画面の大きな余白をモバイルでは詰める */
     body .container.p-8 { padding: 1rem; }
     body .container.px-8 { padding-left: 1rem; padding-right: 1rem; }
-    /* 表はセルを少し詰めて、横スクロール量を減らす */
     .overflow-x-auto table th,
     .overflow-x-auto table td {
         padding-left: 0.5rem;
@@ -404,9 +335,6 @@ input[aria-invalid="true"], textarea[aria-invalid="true"], select[aria-invalid="
     }
 }
 
-/* 管理画面 (テナント/学校) の密度調整 (2026-12-26):
-   カード余白・見出し・表セルが大きく、一覧までが遠い/横スクロールが多い問題への対処。
-   対象は body.gb-admin-page の2画面のみ。他画面には影響しない。 */
 .gb-admin-page .container { max-width: 72rem; }
 body.gb-admin-page .container.p-8 { padding: 1.25rem; }
 .gb-admin-page .bg-white.p-6.rounded.shadow { padding: 1.25rem; }
@@ -422,7 +350,6 @@ body.gb-admin-page .container.p-8 { padding: 1.25rem; }
 @media (max-width: 767.98px) {
     body.gb-admin-page .container.p-8 { padding: 0.75rem; }
     .gb-admin-page .bg-white.p-6.rounded.shadow { padding: 1rem; }
-    /* 学校ID列はモバイルでは隠し、横スクロールを減らす (PCでは表示) */
     .gb-admin-page .gb-col-id { display: none; }
     .gb-admin-page .gb-header { padding: 0.75rem; row-gap: 0.5rem; }
     .gb-admin-page .gb-header h1 { font-size: 1rem; }

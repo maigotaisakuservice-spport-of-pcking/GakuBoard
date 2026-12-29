@@ -1,15 +1,3 @@
-// js/key-issue.js — テナント鍵 (利用開始手続き) の発行導線 (共通)
-//
-// 鍵未発行テナントでは CBT / クイズが起動エラーになるため、
-//  1. 管理画面 (super-admin / tenant-admin / school-admin) に
-//     「利用開始手続き（暗号化鍵）」パネルを出し、状態確認と
-//     ワンクリック発行 (super_admin は未発行テナント一括、
-//     tenant/school 管理者は自テナント分を試行し、権限が無ければ
-//     サポート申請への導線を表示) を行う。
-//  2. CBT / クイズ等の起動エラー画面に、発行手続きへの案内と
-//     管理画面リンクを追記する (quiz.js / cbt-app.js は変更しない)。
-// 鍵の発行可否の最終判定は GAS (tenant-key) 側が行う。ここでは
-// 自分の所属テナント以外への発行は決して試みない。
 (function () {
     'use strict';
 
@@ -30,9 +18,6 @@
     var ghostBtnStyle = 'display:inline-block;background:#fff;color:#1d4ed8;font-weight:bold;' +
         'padding:0.5rem 1rem;border:1px solid #2563eb;border-radius:0.5rem;cursor:pointer;font-size:0.875rem;';
 
-    // ---------------------------------------------------------------
-    // 2. 起動エラー画面への案内追記
-    // ---------------------------------------------------------------
     function guidanceNode() {
         var box = el('div',
             'margin-top:1rem;padding:0.75rem 1rem;background:#fffbeb;border:1px solid #f59e0b;' +
@@ -59,7 +44,6 @@
     function watchErrorScreens() {
         if (!document.body || typeof MutationObserver === 'undefined') return;
         var check = function () {
-            // CBT 起動エラー
             var splashMsg = document.getElementById('cbt-splash-error-message');
             var splashBox = document.getElementById('cbt-splash-error');
             if (splashMsg && splashBox
@@ -68,7 +52,6 @@
                 var actions = splashBox.querySelector('.cbt-splash-actions');
                 splashBox.insertBefore(guidanceNode(), actions || null);
             }
-            // 共通ダイアログ (クイズ等の起動エラー)
             var overlays = document.querySelectorAll('.gb-dialog-overlay');
             for (var i = 0; i < overlays.length; i++) {
                 var ov = overlays[i];
@@ -86,16 +69,13 @@
         check();
     }
 
-    // ---------------------------------------------------------------
-    // 1. 管理画面パネル
-    // ---------------------------------------------------------------
     function audit(action, tenantId, detail) {
         try {
             if (typeof window.gbAudit === 'function') {
                 return Promise.resolve(window.gbAudit(action, 'tenant', tenantId, '',
                     detail, { tenantId: tenantId })).catch(function () {});
             }
-        } catch (e) { /* 監査失敗で発行自体は止めない */ }
+        } catch (e) { }
         return Promise.resolve();
     }
 
@@ -138,7 +118,6 @@
         return btn;
     }
 
-    // super_admin: 未発行テナントを一括発行
     async function superFlow(panel, user) {
         var res = await window.FieldCrypto.ensureAllKeys(user);
         if (res && res.degraded) {
@@ -153,7 +132,6 @@
         var missing = res.missing || [];
         var corrupt = res.corrupt || [];
         if (!missing.length && !corrupt.length) {
-            // 全件発行済みならパネル自体を出さない (未発行時のみ表示)
             if (panel.details.parentNode) panel.details.parentNode.removeChild(panel.details);
             return;
         }
@@ -206,7 +184,6 @@
         });
     }
 
-    // tenant_admin / school_admin: 自テナントの状態確認と発行試行・申請導線
     async function tenantFlow(panel, user, profile) {
         var tid = profile.tenantId
             || ((Array.isArray(profile.affiliations) && profile.affiliations[0]) || {}).tenantId;
@@ -218,7 +195,6 @@
         if (got && window.FieldCrypto.hasKey(tid, user.uid)) {
             var st = window.FieldCrypto.cacheStatus
                 ? window.FieldCrypto.cacheStatus(user.uid) : null;
-            // 発行済みならパネル自体を出さない (未発行時のみ表示)
             if (panel.details.parentNode) panel.details.parentNode.removeChild(panel.details);
             return;
         }
@@ -250,7 +226,6 @@
                 });
                 return;
             }
-            // 発行権限が無い場合は申請導線へ (サポートチケット)
             setStatus(panel,
                 'このアカウントでは直接発行できませんでした。運用管理者へ発行を申請してください。' +
                 'サポート問い合わせの件名例:「暗号化鍵（利用開始手続き）の発行依頼」' +
@@ -265,8 +240,6 @@
     }
 
     function waitForMfaToken(user) {
-        // 管理者は MFA 通過後でないと GAS が鍵を渡さないため、通過を待つ。
-        // MFA モジュールが無い画面では待たずに進む (GAS 側で判定される)。
         if (!window.AdminMfa || typeof window.AdminMfa.token !== 'function') {
             return Promise.resolve();
         }
@@ -304,7 +277,6 @@
                         if (main.firstChild) main.insertBefore(panel.details, main.firstChild);
                         else main.appendChild(panel.details);
                     } else {
-                        // <main>が無い画面ではヘッダー(nav)の後ろに入れる (上にずれ防止)
                         var nav = document.querySelector('nav.gb-header, nav');
                         var bar = document.getElementById('gb-target-bar');
                         var anchor = bar || nav;
@@ -324,13 +296,12 @@
                     else await tenantFlow(panel, user, profile);
                 } catch (e) {
                     console.warn('key-issue panel failed:', e);
-                    // パネル表示後に失敗したら「確認しています…」のまま止めない
                     if (panelRef) {
                         setStatus(panelRef, '暗号化鍵の状態を確認できませんでした。通信環境を確認して、画面を再読み込みしてください。', true);
                     }
                 }
             });
-        }).catch(function () { /* 初期化失敗は firebase-ready 側の表示に任せる */ });
+        }).catch(function () { });
     }
 
     function init() {

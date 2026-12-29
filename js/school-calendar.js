@@ -1,14 +1,4 @@
-// 出欠カレンダー登録 (学校管理画面の「学校情報」内の折りたたみ欄)
-// 祝日・学校行事・土曜授業などの指定日を、授業日として「カウントする /
-// しない」で登録する。集計ページ (js/stats.js) の授業日数計算に反映される。
-//
-// 保存先: schools/{schoolId}/calendarDays/{YYYY-MM-DD}
-//   { date, countsAsSchoolDay: bool, title, schoolId, tenantId, updatedBy, updatedAt }
-// title は field-crypto の自動暗号化対象 (calendarDays)。登録・削除は
-// 学校管理者 (自校) とスーパー管理者のみ (firestore.rules で強制)。
-// 一覧は折りたたみを開いたときだけ、選んだ年度分 (4/1〜翌3/31) を読む。
-
-let calLoadedSchoolId = null; // 一覧を読み込み済みの学校ID (開き直しで再読込しない)
+let calLoadedSchoolId = null;
 let calBusy = false;
 
 function calSchoolId() {
@@ -33,7 +23,6 @@ function calLocalDateStr(d) {
     return `${x.getFullYear()}-${m}-${day}`;
 }
 
-// 日付文字列から年度 (4月始まり) を求める
 function calSchoolYearOf(dateStr) {
     const p = (dateStr || '').split('-').map(Number);
     if (p.length !== 3 || p.some(isNaN)) return null;
@@ -56,7 +45,6 @@ function calInitYearInput() {
     if (el && !el.value) el.value = calSchoolYearOf(calLocalDateStr());
 }
 
-// 折りたたみを開いたときに初めて一覧を読む (開かなければ読み取りなし)
 function calOnToggle(detailsEl) {
     if (!detailsEl.open) return;
     calInitYearInput();
@@ -65,7 +53,7 @@ function calOnToggle(detailsEl) {
         calSetFormEnabled(false);
         return;
     }
-    calSetFormEnabled(true); // 前回開いた時に無効化されていた場合に備えて戻す
+    calSetFormEnabled(true);
     if (!calSchoolId()) {
         calSetStatus('学校情報の読み込みが終わっていません。少し待ってから開き直してください。');
         return;
@@ -93,7 +81,6 @@ async function calLoadList() {
     calSetStatus('読み込み中...');
     calBusy = true;
     try {
-        // 日付が文書IDなので範囲指定でその年度分だけ読む (最大366件+超過検出1件)
         const snap = await db.collection('schools').doc(schoolId).collection('calendarDays')
             .where(firebase.firestore.FieldPath.documentId(), '>=', startStr)
             .where(firebase.firestore.FieldPath.documentId(), '<=', endStr)
@@ -200,7 +187,6 @@ async function calSave() {
         await gbAudit('attendance_calendar_change', 'school', schoolId, calSchoolName(),
             dateStr + ' を「' + label + '」で登録' + (title ? '（' + title + '）' : ''),
             { schoolId: schoolId, tenantId: calTenantId() });
-        // 登録した日の年度を表示し直す (別の年度に登録した場合も見えるように)
         const yearEl = document.getElementById('cal-year');
         if (yearEl) yearEl.value = calSchoolYearOf(dateStr);
         calLoadedSchoolId = null;

@@ -1,20 +1,13 @@
-// 学校行事カレンダー (第3波-a)
-// データ: schoolEvents/{eventId} { title, date: 'YYYY-MM-DD', schoolId, tenantId,
-//   classId (無い場合 = 学校全体), note, createdBy, createdAt }
-// 読み取りは表示時・月移動時の取得のみ (購読・定期取得はしない)。
-// 表示範囲: 学校全体の行事 + 自分のクラスの行事 (管理者は学校の全行事)。
-
 let evUser = null;
 let evProfile = null;
 let evSchoolId = null;
-let evClasses = [];        // 学校のクラス { id, name }
+let evClasses = [];
 let evMyClassIds = new Set();
-let evMonthDate = null;    // 表示中の月 (その月の1日)
-let evEvents = [];         // 表示中の月の行事 (全件。表示可否は描画時に絞る)
-let evSelectedDate = null; // 日パネルで選択中の日付 (YYYY-MM-DD)
-let evEditingId = null;    // 編集中の行事ID (新規時は null)
+let evMonthDate = null;
+let evEvents = [];
+let evSelectedDate = null;
+let evEditingId = null;
 
-// ローカル日付 (JST) の YYYY-MM-DD。toISOString() は UTC 基準でずれるため使わない。
 function evLocalDateStr(d) {
     const x = d || new Date();
     const m = String(x.getMonth() + 1).padStart(2, '0');
@@ -32,7 +25,6 @@ function evCanCreate() {
     return evProfile && (evProfile.role === 'teacher' || evProfile.role === 'school_admin');
 }
 
-// 編集・削除できる行事か (ルールの update / delete 分岐と揃える)
 function evCanEdit(ev) {
     if (!evProfile) return false;
     if (evProfile.role === 'school_admin') return true;
@@ -42,7 +34,6 @@ function evCanEdit(ev) {
     return false;
 }
 
-// その行事が自分に表示されるか (学校全体 or 自分のクラス。管理者は全件)
 function evVisible(ev) {
     if (!evProfile) return false;
     if (evProfile.role === 'school_admin' || evProfile.role === 'tenant_admin' || evProfile.role === 'super_admin') return true;
@@ -86,11 +77,9 @@ window.__firebaseReady.then(() => {
         };
         document.getElementById('ev-back-link').href = backMap[role] || 'index.html';
 
-        // 自分の所属クラス (表示範囲と対象選択に使う)
         if (evProfile.classId) evMyClassIds.add(evProfile.classId);
         if (Array.isArray(evProfile.affiliations)) evProfile.affiliations.forEach(a => { if (a && a.classId) evMyClassIds.add(a.classId); });
 
-        // 学校の解決: 通常はプロフィールの schoolId。テナント管理者・スーパー管理者は ?schoolId= 指定時だけ閲覧可。
         const paramSchoolId = new URLSearchParams(window.location.search).get('schoolId');
         evSchoolId = evProfile.schoolId || ((role === 'tenant_admin' || role === 'super_admin') ? paramSchoolId : null);
         document.getElementById('loading').classList.add('hidden');
@@ -108,13 +97,12 @@ window.__firebaseReady.then(() => {
             snap.forEach(d => evClasses.push({ id: d.id, name: d.data().name || '' }));
             evClasses.sort((a, b) => String(a.name).localeCompare(String(b.name), 'ja'));
         } catch (e) {
-            // クラス名が引けなくても行事自体は表示する (対象名は「クラス」と出す)
             console.warn('Classes load failed (event class names unavailable):', e);
         }
         try {
             const schoolDoc = await db.collection('schools').doc(evSchoolId).get();
             if (schoolDoc.exists) document.getElementById('ev-school-name').textContent = schoolDoc.data().name || '';
-        } catch (e) { /* 学校名は表示だけなので失敗しても続行 */ }
+        } catch (e) { }
 
         document.getElementById('main').classList.remove('hidden');
         document.getElementById('ev-add-btn').classList.toggle('hidden', !evCanCreate());
@@ -155,7 +143,6 @@ function evMoveMonth(delta) {
         evSelectedDate = evLocalDateStr();
     } else {
         evMonthDate = new Date(evMonthDate.getFullYear(), evMonthDate.getMonth() + delta, 1);
-        // 選択日も表示月に合わせる (前月の選択日のまま日パネルが空になる防止)
         const now = new Date();
         evSelectedDate = (evMonthDate.getFullYear() === now.getFullYear() &&
             evMonthDate.getMonth() === now.getMonth())
@@ -262,10 +249,8 @@ function evRenderDay() {
     });
 }
 
-// --- 追加・編集モーダル ---
 
 function evTargetOptions() {
-    // 対象の選択肢: 学校全体 + (学校管理者は学校の全クラス / 先生は自分の担当クラス)
     const opts = [{ value: '', label: '学校全体' }];
     const classes = evProfile.role === 'school_admin'
         ? evClasses
@@ -289,7 +274,6 @@ function evOpenModal(ev) {
         opt.textContent = o.label;
         sel.appendChild(opt);
     });
-    // 編集中の行事のクラスが選択肢に無い場合 (担当外クラスの行事を自分の作成分として編集等) は追加する
     if (ev && ev.classId && !Array.from(sel.options).some(o => o.value === ev.classId)) {
         const opt = document.createElement('option');
         opt.value = ev.classId;
@@ -335,7 +319,6 @@ async function evSaveEvent() {
             await db.collection('schoolEvents').add(data);
         }
         evCloseModal();
-        // 保存した行事の月へ移動して再表示する
         const saved = evParseDateStr(date);
         evMonthDate = new Date(saved.getFullYear(), saved.getMonth(), 1);
         evSelectedDate = date;

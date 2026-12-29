@@ -1,28 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
 match /databases/{database}/documents {
-// GakuBoard 修正版 Firestore ルール v3.43（要デプロイ）
-// v3.43 (2026-12-27, 転校移行の自動削除): 受け入れ済み転校生本人が
-// ログイン時に移行元データを自動削除できるよう、本人の所有文書
-// (studentId/senderId/userId/fromUid/toUid/uid 一致・移行先テナント
-// 以外) と移行元プロフィールの delete、transferImports の状態更新、
-// パッケージ完了更新、監査 transfer_source_delete (本人) を許可。
-// v3.42 (2026-12-27, ログイン方式表示): users.authProviders (password/
-// google.com/microsoft.com の一覧) は本人のログイン時記録のみ許可。
-// 本人以外 (super_admin 含む管理者) は作成時にも更新時にも設定・改変不可。
-// 本人の値も既知の3方式・最大5件に限定する。
-// v3.40 (2026-12-27, 年度更新の期間制限+所属確認): (1) users update で
-// graduated を false/欠落→true に変えるのは毎年3/20〜4/10 (JST) のみ
-// (super_admin 含む全管理者。卒業の取り消し true→false はいつでも可)。
-// 年度更新の実行期間制限をクライアントだけでなくルールでも強制し、
-// 期間外に卒業扱いにして4/11以降の自動削除対象化する経路を塞ぐ。
-// クラス付け替え自体は管理者の個別修正として従来どおりいつでも可。
-// (2) 生徒本人の所属確認: affiliationConfirmPendingYear が付き未確認の
-// 生徒だけが、保存と同時に affiliationConfirmedYear=同年 にする場合に限り
-// classId / affiliations / classIds を自校範囲内で変更できる
-// (current は最大1件でトップ classId と一致、他は club のみ、キー限定)。
-// pendingYear 自体と graduated 系は本人変更不可。保存後は同年内は
-// 本人変更不可に戻る。(3) 監査 action 'affiliation_confirm' を追加し、
+// 版: v3.43。許可条件を緩める変更は、拒否されるべき操作で確認してから反映する。
 function isAuthenticated() {
 return request.auth!= null;
 }

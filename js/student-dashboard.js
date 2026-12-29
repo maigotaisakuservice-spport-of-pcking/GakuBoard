@@ -1,9 +1,7 @@
-// escape.js 未読込ページでも安全側に倒すためのフォールバック (通常は js/escape.js が先に読まれる)
 if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
     window.escapeHtml = function (v) { if (v === null || v === undefined) return ''; return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\//g, '&#x2F;'); };
     window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).replace(/[\u0000-\u0020\u007f]/g, ''); if (/^[\/\\]{2}/.test(u)) return '#'; return /^(https?:\/\/|\/(?![\/\\])|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
 }
-// js/student-dashboard.js
 
 let currentUser = null;
 let userData = null;
@@ -11,8 +9,6 @@ let currentAffiliations = [];
 let primaryClassId = null;
 let selectedMood = null;
 
-// ボタンの二重送信防止: 処理中は無効化して表示を切り替える。
-// 失敗時はエラーを画面に表示し、false を返す (呼び出し側は成功表示を出さないこと)。
 async function withBusy(btn, busyText, fn) {
     const run = async () => {
         try { await fn(); return true; }
@@ -31,9 +27,6 @@ async function withBusy(btn, busyText, fn) {
     try { return await run(); } finally { btn.disabled = false; btn.innerHTML = orig; }
 }
 
-// 一覧ローダの失敗時に「読み込み中...」を残さず、エラーメッセージと
-// 「再試行」ボタンを出す (共通の形)。retryFn を渡すとボタンが付き、
-// 押すとまず「読み込み中...」に戻してから retryFn を呼ぶ。
 function showListError(list, msg, retryFn) {
     if (!list) return;
     list.innerHTML = '';
@@ -57,32 +50,20 @@ function showListError(list, msg, retryFn) {
     }
 }
 
-// --- 「今日やること」集約カード (ホーム上部) ---
-// 既に読み込んでいるデータ + 最小限のクエリだけで集約する。
-// 追加の購読・定期取得はしない。各項目は取得元ごとに状態を持ち
-// (null=未取得 / {skip:true}=表示なし / {error:true}=失敗 / それ以外=表示データ)、
-// 取得が終わるたびに renderTodayCard() で描き直す (段階的表示)。
-// 失敗した項目だけ「読み込めませんでした」+再試行を出し、カード全体は落とさない。
 const todayState = { schedule: null, health: null, assign: null, talk: null, announce: null, events: null, quiz: null, survey: null, cbt: null };
-let dailyRecordEnabled = null; // 学校の健康観察フラグ (null=未確定 / true=有効 / false=features.dailyRecord が明示的に false)
-let currentStudentSection = 'home'; // 表示中のトップセクション (クラス切替時の再読込先)
-let currentLearnTab = 'apps';       // 学習内の表示中サブタブ (apps / assignments)
-let currentAnnounceTab = 'announce'; // お知らせ内の表示中サブタブ (announce / surveys)
-let todayAssignClassId = null;   // 課題サマリを取得済みのクラス (二重取得防止)
-let todayQuizClassId = null;     // 小テスト未回答サマリを取得済みのクラス
-let todaySurveyClassId = null;   // アンケート未回答サマリを取得済みのクラス
-let todayCbtClassId = null;      // CBT未受験サマリを取得済みのクラス (二重取得防止)
-let cbtAvailabilityPromise = null; // CbtApi.getAvailability の結果キャッシュ (学校単位の判定なのでクラス切替では読み直さない)
-let cbtAvailabilityError = false;  // 有効判定自体の失敗 (契約OFFと区別して件数行に理由を出す)
-let classDataById = {};          // resolveAffiliations が既に読んだクラス文書 (追加読み取りなし)
-let gakuTalkEnabled = null;      // checkGakuTalkSettings の結果 (null=未確定)
+let dailyRecordEnabled = null;
+let currentStudentSection = 'home';
+let currentLearnTab = 'apps';
+let currentAnnounceTab = 'announce';
+let todayAssignClassId = null;
+let todayQuizClassId = null;
+let todaySurveyClassId = null;
+let todayCbtClassId = null;
+let cbtAvailabilityPromise = null;
+let cbtAvailabilityError = false;
+let classDataById = {};
+let gakuTalkEnabled = null;
 
-// classes 文書の schedule フィールドから「今日の時間割」を取り出す。
-// 形式は第2波で正式に決めるため、ここでは寛容に解釈する:
-//   - 配列 (添字 = 曜日番号 0=日..6=土)
-//   - オブジェクト (キー: '0'..'6' / 'sun'..'sat' / '日'..'土')
-//   - 各要素は文字列、または { period|nth, subject|name|title }
-// データが無い・今日の分が無い場合は null を返し、枠ごと出さない。
 function gbTodayScheduleEntries(classData) {
     const s = classData && classData.schedule;
     if (!s) return null;
@@ -100,8 +81,6 @@ function gbTodayScheduleEntries(classData) {
     return gbNormalizeDayEntries(entries);
 }
 
-// 1日分の時間割エントリを { period, subject } に正規化する (標準・その日だけ変更で共用)。
-// 文字列だけの配列や { subject|name|title } 形式も許容する。空なら null。
 function gbNormalizeDayEntries(entries) {
     if (!Array.isArray(entries)) return null;
     const norm = [];
@@ -116,7 +95,6 @@ function gbNormalizeDayEntries(entries) {
     return norm.length ? norm : null;
 }
 
-// ローカル日付 (JST) の YYYY-MM-DD。toISOString() は UTC 基準で日付がずれるため使わない。
 function gbLocalDateStr(d) {
     const x = d || new Date();
     const m = String(x.getMonth() + 1).padStart(2, '0');
@@ -124,7 +102,6 @@ function gbLocalDateStr(d) {
     return `${x.getFullYear()}-${m}-${day}`;
 }
 
-// 期限表示の統一 (生の ISO 文字列や Invalid Date を出さない)
 function gbFormatDueDate(dueDate) {
     if (!dueDate) return 'なし';
     const d = new Date(dueDate);
@@ -132,7 +109,6 @@ function gbFormatDueDate(dueDate) {
     return d.toLocaleString('ja-JP');
 }
 
-// カードの1行を DOM で組み立てる (タイトル等の利用者データは textContent で入れる)
 function buildTodayRow(iconClass, opts) {
     const row = document.createElement('div');
     row.className = 'flex items-start gap-3 py-1.5 px-2 -mx-2 rounded-lg' + (opts.onClick ? ' cursor-pointer hover:bg-indigo-50' : '');
@@ -181,7 +157,6 @@ function renderTodayCard() {
     let shown = 0;
     const st = todayState;
 
-    // 時間割 (データがある時だけ)
     if (st.schedule && !st.schedule.skip) {
         const text = st.schedule.entries.map(e => e.period + '限 ' + e.subject).join(' ・ ');
         rowsEl.appendChild(buildTodayRow('fa-clock', {
@@ -191,7 +166,6 @@ function renderTodayCard() {
         }));
         shown++;
     }
-    // 健康観察 (健康観察フラグが有効な学校だけ。未提出なら記録画面への導線、提出済みなら済み表示)
     if (dailyRecordEnabled === true && st.health && !st.health.skip) {
         if (st.health.error) {
             rowsEl.appendChild(buildTodayRow('fa-temperature-half', { text: '健康観察の提出状況を読み込めませんでした', error: true, onRetry: () => checkDailySubmission() }));
@@ -206,7 +180,6 @@ function renderTodayCard() {
         }
         shown++;
     }
-    // 未提出の課題
     if (st.assign && !st.assign.skip) {
         if (st.assign.error) {
             rowsEl.appendChild(buildTodayRow('fa-file-lines', { text: '課題の読み込みができませんでした', error: true, onRetry: () => loadTodayAssignments(true) }));
@@ -219,7 +192,6 @@ function renderTodayCard() {
                     : 'まだ出してない課題（未提出）が ' + st.assign.total + ' 件あります',
                 subText: sub, onClick: () => showStudentSection('assignments') }));
         } else if (st.assign.limited) {
-            // 上限までしか確認できていない時は「未提出なし」と断定しない
             rowsEl.appendChild(buildTodayRow('fa-file-lines', {
                 text: '新しい順に ' + st.assign.checked + ' 件の課題は、全部出せています',
                 subText: '課題は全 ' + st.assign.totalAssignments + ' 件あります。古い課題は課題画面で確認してください',
@@ -229,7 +201,6 @@ function renderTodayCard() {
         }
         shown++;
     }
-    // GAKU-Talk 未読 (キャッシュで分かる範囲のみ)
     if (st.talk && !st.talk.skip) {
         if (st.talk.count > 0) {
             rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk に未読が ' + st.talk.count + ' 件あります', onClick: () => window.open('gakutalk.html', '_blank', 'noopener') }));
@@ -238,12 +209,9 @@ function renderTodayCard() {
         }
         shown++;
     }
-    // 小テスト未回答 + CBT未受験 (既存のテスト行に統合し、行を増やさない。
-    // ある時・失敗時だけ。0件の行は増やして散らかさない)
     const quizCount = (st.quiz && !st.quiz.skip && !st.quiz.error) ? st.quiz.count : 0;
     const cbtCount = (st.cbt && !st.cbt.skip && !st.cbt.error) ? st.cbt.count : 0;
     const cbtError = !!(st.cbt && !st.cbt.skip && st.cbt.error);
-    // インデックス構築中の概数表示 (取得上限到達時は「少なくとも」)
     const cbtCountLabel = (st.cbt && st.cbt.truncated ? '少なくとも ' : '') + cbtCount;
     const cbtApproxNote = (st.cbt && st.cbt.approximate)
         ? 'インデックス作成中のため概数表示です。' : '';
@@ -255,8 +223,6 @@ function renderTodayCard() {
                     : cbtError ? 'GakuCabinetの未受験件数も読み込めませんでした' : '',
                 onRetry: () => { loadTodayQuiz(true); if (cbtError) loadTodayCbt(true); } }));
         } else if (cbtError && quizCount === 0) {
-            // 件数が静かに消えないよう、失敗理由と再試行・直接確認の
-            // 導線を明示する (インデックス構築中はその旨も出す)。
             rowsEl.appendChild(buildTodayRow('fa-list-check', {
                 text: 'GakuCabinetの未受験件数を読み込めませんでした', error: true,
                 subText: (st.cbt.indexBuilding
@@ -286,7 +252,6 @@ function renderTodayCard() {
         }
         shown++;
     }
-    // アンケート未回答 (ある時・失敗時だけ)
     if (st.survey && !st.survey.skip && (st.survey.error || st.survey.count > 0)) {
         if (st.survey.error) {
             rowsEl.appendChild(buildTodayRow('fa-square-poll-vertical', { text: 'アンケートの読み込みができませんでした', error: true, onRetry: () => loadTodaySurvey(true) }));
@@ -301,13 +266,11 @@ function renderTodayCard() {
         }
         shown++;
     }
-    // お知らせ (前回お知らせ一覧を開いた時刻以降の分だけ「新しい」と数える)
     if (st.announce && !st.announce.skip) {
         if (st.announce.error) {
             rowsEl.appendChild(buildTodayRow('fa-bullhorn', { text: 'お知らせの読み込みができませんでした', error: true, onRetry: () => loadHomeAnnouncements() }));
         } else if (st.announce.count > 0) {
             rowsEl.appendChild(buildTodayRow('fa-bullhorn', {
-                // 初回 (確認記録なし) は古い分も含むため「新しい」とは言わない
                 text: st.announce.firstTime
                     ? 'お知らせが ' + st.announce.count + ' 件あります'
                     : '新しいお知らせが ' + st.announce.count + ' 件あります',
@@ -317,7 +280,6 @@ function renderTodayCard() {
         }
         shown++;
     }
-    // 学校行事 (今日〜1週間以内に自分のクラス・学校全体の行事がある時だけ)
     if (st.events && !st.events.skip && st.events.items.length) {
         const text = st.events.items.map(it => (it.date === gbLocalDateStr() ? '今日' : it.date.slice(5).replace('-', '/')) + ' ' + it.title).join(' ・ ');
         rowsEl.appendChild(buildTodayRow('fa-calendar-check', {
@@ -330,10 +292,6 @@ function renderTodayCard() {
     card.classList.toggle('hidden', shown === 0);
 }
 
-// GAKU-Talk の未読は、gakutalk.js / 先読みが温めた sessionStorage キャッシュ
-// ('gakutalk:unread:<uid>', { savedAt, value }, TTL 1時間) を読むだけにする。
-// キャッシュが無い場合は行ごと出さない (重い全件計算はしない)。
-// ミュート中のチャンネル (プロフィールの gakutalkMuted) は数えない。
 function computeTodayTalk() {
     if (!currentUser || gakuTalkEnabled === false) { todayState.talk = { skip: true }; renderTodayCard(); return; }
     try {
@@ -356,12 +314,9 @@ function refreshTodaySchedule() {
     const entries = gbTodayScheduleEntries(classDataById[primaryClassId]);
     todayState.schedule = entries ? { entries: entries } : { skip: true };
     renderTodayCard();
-    // その日だけの変更 (scheduleOverrides/今日) があれば優先する。
-    // 表示時の取得のみ (1回だけ・購読なし)。失敗しても標準の表示のままにする。
     if (!isPreview && primaryClassId) loadTodayScheduleOverride(primaryClassId);
 }
 
-// クラス×日付ごとの取得結果キャッシュ (再描画のたびに読み直さない)
 const todayOverrideCache = {};
 async function loadTodayScheduleOverride(classId) {
     const key = classId + '|' + gbLocalDateStr();
@@ -372,14 +327,13 @@ async function loadTodayScheduleOverride(classId) {
             ? { entries: gbNormalizeDayEntries(doc.data().periods), note: doc.data().note || '' }
             : null;
     } catch (e) {
-        // ルール未公開・通信失敗など。標準の時間割表示のままにする
         todayOverrideCache[key] = null;
     }
     applyTodayScheduleOverride(classId);
 }
 
 function applyTodayScheduleOverride(classId) {
-    if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
+    if (classId !== primaryClassId) return;
     const ov = todayOverrideCache[classId + '|' + gbLocalDateStr()];
     if (ov && ov.entries) {
         todayState.schedule = { entries: ov.entries, overridden: true, note: ov.note };
@@ -387,9 +341,6 @@ function applyTodayScheduleOverride(classId) {
     }
 }
 
-// 未提出の課題サマリ: 課題画面と同じクエリ + 自分の提出有無を確認する。
-// 全件判定が原則だが、読み取り増を抑えるため確認は新しい順に最大30件までとし、
-// 上限を超えた場合は limited として「少なくとも N 件」と限定表記する (断定しない)。
 async function loadTodayAssignments(force) {
     if (isPreview || !currentUser || !primaryClassId || !userData) { todayState.assign = { skip: true }; renderTodayCard(); return; }
     if (!force && todayAssignClassId === primaryClassId && todayState.assign && !todayState.assign.error) return;
@@ -406,7 +357,7 @@ async function loadTodayAssignments(force) {
         checkedDocs.forEach((doc, i) => {
             if (subSnaps[i].empty) unsubmitted.push({ title: doc.data().title || '', dueDate: doc.data().dueDate || '' });
         });
-        if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
+        if (classId !== primaryClassId) return;
         todayState.assign = {
             total: unsubmitted.length, items: unsubmitted.slice(0, 2), more: unsubmitted.length > 2,
             checked: checkedDocs.length, totalAssignments: docs.length, limited: docs.length > checkedDocs.length
@@ -419,8 +370,6 @@ async function loadTodayAssignments(force) {
     renderTodayCard();
 }
 
-// 小テスト未回答サマリ: 受付中・結果未公開のテストのうち、自分の回答が無いもの。
-// 読み取りはクラス分の quizzes 一覧 + 自分の quizAnswers (classId 絞り込み) の2クエリだけ。
 async function loadTodayQuiz(force) {
     if (isPreview || !currentUser || !primaryClassId || !userData) { todayState.quiz = { skip: true }; renderTodayCard(); return; }
     if (!force && todayQuizClassId === primaryClassId && todayState.quiz && !todayState.quiz.error) return;
@@ -450,11 +399,6 @@ async function loadTodayQuiz(force) {
 }
 
 
-// --- GakuCabinet (別サービス。js/cbt-api.js の CbtApi 経由でのみ呼ぶ) ---
-// 本体は CBT コレクションへ直接アクセスしない。CbtApi 未読込・エラー・
-// 契約/利用 OFF の時は導線を出さず、既存機能には影響させない (fail-safe)。
-// availability は学校単位の判定なので1回だけ取得してキャッシュし、
-// OFF の時はサマリ取得自体を行わない。
 function cbtProfile() {
     if (!currentUser || !userData) return null;
     return Object.assign({}, userData, { uid: currentUser.uid, classId: primaryClassId || userData.classId || null });
@@ -478,7 +422,6 @@ async function checkCbtAvailability(force) {
         cbtAvailabilityPromise = (async () => {
             try {
                 const a = await CbtApi.getAvailability(profile);
-                // 契約上の available と実装上の enabled のどちらでも判定できるようにする
                 return !!(a && (a.available === true || a.enabled === true));
             } catch (e) {
                 console.warn('CBT availability check failed:', e);
@@ -492,10 +435,6 @@ async function checkCbtAvailability(force) {
     return available;
 }
 
-// CBT未受験サマリ: availability が ON の時だけ getTodaySummary を呼ぶ。
-// 契約/利用 OFF の時だけ行を出さない。取得失敗時は静かに消さず、
-// エラー行 (理由・再試行・GakuCabinetへの導線) を出す。インデックス
-// 構築中は CbtApi 側の概数フォールバック結果をそのまま表示する。
 async function loadTodayCbt(force) {
     if (isPreview || !currentUser || !primaryClassId || !userData) { todayState.cbt = { skip: true }; renderTodayCard(); return; }
     if (!force && todayCbtClassId === primaryClassId && todayState.cbt && !todayState.cbt.error) return;
@@ -509,14 +448,10 @@ async function loadTodayCbt(force) {
             renderTodayCard();
             return;
         }
-        // 件数表示だけが目的のため、問題文込みの試験文書を最大100件
-        // 取得させない。countOnly 対応APIがあればそれを使い、無ければ
-        // getTodaySummary に countOnly / maxItems を渡して件数と
-        // 先頭2件のタイトルだけに絞らせる (旧APIは引数を無視する)。
         const summary = (typeof CbtApi.getTodayCount === 'function')
             ? await CbtApi.getTodayCount(cbtProfile())
             : await CbtApi.getTodaySummary(cbtProfile(), { countOnly: true, maxItems: 2 });
-        if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
+        if (classId !== primaryClassId) return;
         const items = (summary && Array.isArray(summary.items)) ? summary.items : [];
         const count = (typeof summary === 'number' && isFinite(summary))
             ? Math.max(0, Math.floor(summary))
@@ -542,8 +477,6 @@ async function loadTodayCbt(force) {
     renderTodayCard();
 }
 
-// アンケート未回答サマリ: アンケート画面と同じクエリ + 自分の回答有無を
-// 新しい順に最大10件まで確認する (上限超過時は limited で限定表記)。
 async function loadTodaySurvey(force) {
     if (isPreview || !currentUser || !primaryClassId || !userData) { todayState.survey = { skip: true }; renderTodayCard(); return; }
     if (!force && todaySurveyClassId === primaryClassId && todayState.survey && !todayState.survey.error) return;
@@ -571,9 +504,6 @@ async function loadTodaySurvey(force) {
     renderTodayCard();
 }
 
-// お知らせの最終確認時刻 (端末内・本人×クラス単位)。お知らせ一覧を開いた時に記録し、
-// 「今日やること」ではそれ以降に作成された分だけを「新しい」と数える。
-// 記録が無い初回は全件を数えるが、表示文では「新しい」とは言わない (firstTime)。
 function gbAnnounceSeenKey(classId) {
     return (currentUser && currentUser.uid && classId) ? 'gb-announce-seen:' + currentUser.uid + ':' + classId : null;
 }
@@ -588,13 +518,12 @@ function gbAnnounceSeenAt(classId) {
 function gbMarkAnnouncementsSeen(classId) {
     const key = gbAnnounceSeenKey(classId);
     if (!key || isPreview) return;
-    try { localStorage.setItem(key, String(Date.now())); } catch (e) { /* 保存できなくても表示は続ける */ }
+    try { localStorage.setItem(key, String(Date.now())); } catch (e) { }
     if (classId === primaryClassId && todayState.announce && !todayState.announce.error) {
         todayState.announce = { count: 0, latestTitle: '', firstTime: false };
         renderTodayCard();
     }
 }
-// docs は新しい順。最終確認以降の件数と、その最新タイトルを返す。
 function gbCountNewAnnouncements(docs, classId) {
     const seenAt = gbAnnounceSeenAt(classId);
     if (seenAt === null) {
@@ -604,26 +533,7 @@ function gbCountNewAnnouncements(docs, classId) {
     return { count: fresh.length, latestTitle: fresh.length ? (fresh[0].data().title || '') : '', firstTime: false };
 }
 
-// --- GAKU-Talk 先読み (プリフェッチ) ---
-// ダッシュボード表示中に裏でプロフィールとグループ一覧を取得し、
-// js/gakutalk.js と同じキャッシュ形式で localStorage に温めておくことで、
-// GAKU-Talk を開いた直後の初回表示を速くする。GAKU-Talk は別タブで開くため
-// sessionStorage は引き継がれないので、先読みの保存先は localStorage を主とし、
-// 同一タブ遷移でも効くよう sessionStorage にも併記する。
-// キャッシュ形式 (gakutalk.js と一致させること):
-//   キー: 'gakutalk:profile:<uid>' / 'gakutalk:groups:<uid>'
-//   値:   JSON { savedAt: <ms>, value: <データ> }
-//   gakutalk.js 側は localStorage の保存から5分以内なら初期表示に採用し、
-//   裏で最新を取り直す (sessionStorage 側は TTL 1時間で読み側が判定)。
-// gakutalk.js 自体はダッシュボードでは読み込まれない (認証リスナーと
-// 全域変数 currentUser 等が衝突する) ため、取得ロジックは gakutalk.js の
-// fetchGroups() と同一に保つ。本体表示はブロックせず、失敗は静かに無視する
-// (GAKU-Talk 側が開かれた時点で再取得する)。ログアウト時は js/auth.js の
-// handleLogout() が 'gakutalk:' キーを全消去する。書き込み直前にログイン中の
-// 本人であることを確認し、ログアウト後の書き戻しで消去と競合しないようにする。
 const GT_PREFETCH_TTL_MS = 60 * 60 * 1000;
-// キャッシュは改変され得るため型・ID形式を検証し、書込は必要最小限に絞る
-// (js/gakutalk.js の gtSanitizeCacheValue と同じ規則。メール等は残さない)。
 const GT_PREFETCH_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
 const GT_PREFETCH_ROLES = { super_admin: true, tenant_admin: true, school_admin: true, teacher: true, student: true };
 function gtPrefetchSanitize(kind, value) {
@@ -665,8 +575,8 @@ function gtPrefetchSanitize(kind, value) {
 function gtPrefetchIsFresh(uid, kind) {
     const key = 'gakutalk:' + kind + ':' + uid;
     const raws = [];
-    try { raws.push(localStorage.getItem(key)); } catch (e) { /* 使えない環境は無視 */ }
-    try { raws.push(sessionStorage.getItem(key)); } catch (e) { /* 使えない環境は無視 */ }
+    try { raws.push(localStorage.getItem(key)); } catch (e) { }
+    try { raws.push(sessionStorage.getItem(key)); } catch (e) { }
     for (const raw of raws) {
         if (!raw) continue;
         try {
@@ -675,7 +585,7 @@ function gtPrefetchIsFresh(uid, kind) {
                 && (Date.now() - parsed.savedAt >= -60 * 1000)
                 && (Date.now() - parsed.savedAt <= GT_PREFETCH_TTL_MS)
                 && gtPrefetchSanitize(kind, parsed.value) !== null) return true;
-        } catch (e) { /* 壊れたエントリは鮮度なしとして扱う */ }
+        } catch (e) { }
     }
     return false;
 }
@@ -684,8 +594,8 @@ function gtPrefetchWrite(uid, kind, value) {
     const minimal = gtPrefetchSanitize(kind, value);
     if (minimal === null) return;
     const payload = JSON.stringify({ savedAt: Date.now(), value: minimal });
-    try { localStorage.setItem('gakutalk:' + kind + ':' + uid, payload); } catch (e) { /* 容量不足等は無視 */ }
-    try { sessionStorage.setItem('gakutalk:' + kind + ':' + uid, payload); } catch (e) { /* 容量不足等は無視 */ }
+    try { localStorage.setItem('gakutalk:' + kind + ':' + uid, payload); } catch (e) { }
+    try { sessionStorage.setItem('gakutalk:' + kind + ':' + uid, payload); } catch (e) { }
 }
 function prefetchGakuTalkGroups(profile) {
     const uid = currentUser && currentUser.uid;
@@ -693,21 +603,16 @@ function prefetchGakuTalkGroups(profile) {
     if (gtPrefetchIsFresh(uid, 'groups') && gtPrefetchIsFresh(uid, 'profile')) return;
     (async () => {
         try {
-            // GAKU-Talk が無効なテナントでは先読みしない
             if (profile.tenantId) {
                 const tenantDoc = await db.collection('tenants').doc(profile.tenantId).get();
                 if (!tenantDoc.exists || tenantDoc.data().gakutalkEnabled !== true) return;
             }
-            if (!auth.currentUser || auth.currentUser.uid !== uid) return; // ログアウト済みなら書かない
-            // プロフィールキャッシュは gakutalk.js 側の正規化に合わせる。
-            // 管理者作成アカウントは displayName のみで name が無い場合があり、
-            // そのまま書くと GAKU-Talk の初回表示で名前が undefined になる。
+            if (!auth.currentUser || auth.currentUser.uid !== uid) return;
             const normalizedProfile = { ...profile };
             if (!normalizedProfile.name && normalizedProfile.displayName) normalizedProfile.name = normalizedProfile.displayName;
             gtPrefetchWrite(uid, 'profile', normalizedProfile);
             if (gtPrefetchIsFresh(uid, 'groups')) return;
 
-            // 以下は gakutalk.js の fetchGroups() と同一ロジック (ロール別取得)
             const groups = [];
             if (profile.role === 'tenant_admin') {
                 if (profile.tenantId != null) {
@@ -725,7 +630,6 @@ function prefetchGakuTalkGroups(profile) {
             } else {
                 const ids = [];
                 if (profile.classId) ids.push(profile.classId);
-                // classId: null の所属エントリ (クラスなし招待) を documentId クエリに入れない
                 if (profile.affiliations) profile.affiliations.forEach(a => { if (a && typeof a.classId === 'string' && a.classId) ids.push(a.classId); });
                 if (ids.length > 0) {
                     const chunks = [];
@@ -736,22 +640,17 @@ function prefetchGakuTalkGroups(profile) {
                     snaps.forEach(snap => snap.forEach(d => groups.push({ id: d.id, ...d.data() })));
                 }
             }
-            if (!auth.currentUser || auth.currentUser.uid !== uid) return; // ログアウト済みなら書かない
+            if (!auth.currentUser || auth.currentUser.uid !== uid) return;
             gtPrefetchWrite(uid, 'groups', groups);
-        } catch (e) { /* 先読みの失敗は静かに無視する */ }
+        } catch (e) { }
     })();
 }
 
-// Preview Mode Detection
 const urlParams = new URLSearchParams(window.location.search);
 const isPreview = urlParams.get('preview') === 'true';
 const previewClassId = urlParams.get('classId');
 const previewSchoolId = urlParams.get('schoolId');
 
-// プレビュー中はログアウトできないようにする。ボタンは非表示+無効化し、
-// onclick 自体も外す (クリック横取りだけでは先に登録された inline onclick が
-// 先に実行されてしまうため)。このスクリプトは body 末尾で読まれるので、
-// ここで実行すれば認証確認・初期化を待たずに隠せる。
 function hidePreviewLogoutButtons() {
     document.querySelectorAll('.logout-btn, button[onclick*="handleLogout"]').forEach(btn => {
         btn.disabled = true;
@@ -761,17 +660,6 @@ function hidePreviewLogoutButtons() {
 }
 if (isPreview) hidePreviewLogoutButtons();
 
-// プレビューは先生・管理者が生徒画面の見え方を確認するためのもの。
-// URL パラメータだけでは開始せず、初期化前に必ず
-//   1. 認証済みであること
-//   2. プロフィールがあり、利用停止・緊急ロックアウト・保護者でないこと
-//      (auth.js の共通チェック)
-//   3. ロールが teacher / 管理者であること
-//   4. 対象クラス・学校が自分の管理範囲 (担当クラス／自校／自テナント) 内であること
-// を照合する。不適合ならプレビューを開始しない (fail-closed)。
-// 呼び出し元: teacher-dashboard (classId のみ)、school-admin / tenant-admin
-// (schoolId のみ)。mock の schoolId / tenantId は URL の申告値ではなく
-// 照合済みのクラス・学校・プロフィールから決める。
 async function verifyPreviewAccess() {
     const user = await new Promise(resolve => {
         const unsub = auth.onAuthStateChanged(u => { unsub(); resolve(u); });
@@ -795,7 +683,6 @@ async function verifyPreviewAccess() {
     const targetSchoolId = (classData && classData.schoolId) || previewSchoolId || null;
     if (!targetSchoolId) return null;
 
-    // テナント判定に必要な場合だけ学校文書を読む
     let schoolData = null;
     const targetTenantId = async () => {
         if (classData && classData.tenantId) return classData.tenantId;
@@ -826,20 +713,16 @@ async function verifyPreviewAccess() {
 
     return {
         schoolId: targetSchoolId,
-        // 学校文書はテナント判定で読んだ場合だけ使う (余分な読み取りをしない)
         tenantId: (classData && classData.tenantId) || (schoolData && schoolData.tenantId) || profile.tenantId || null
     };
 }
 
-// プレビュー中の書き込みを止める共通ガード (全書き込み関数の冒頭で呼ぶ)
 function previewWriteBlocked() {
     if (!isPreview) return false;
     showDialog("プレビューモードでは操作できません");
     return true;
 }
 
-// Phase C: Firebase 初期化 (モジュール) の完了後に初期化・登録する
-// (プレビュー初期化も db を使うため、両分岐とも完了を待つ)
 window.__firebaseReady.then(() => {
 if (isPreview) {
     verifyPreviewAccess().then(scope => {
@@ -880,16 +763,13 @@ if (isPreview) {
             }
             if (doc.exists) {
                 userData = doc.data();
-                if (!userData.name && userData.displayName) userData.name = userData.displayName; // 管理者作成アカウントは displayName のみの場合がある
+                if (!userData.name && userData.displayName) userData.name = userData.displayName;
                 if (userData.role !== 'student') {
                     const backMap = { teacher: 'teacher-dashboard.html', school_admin: 'school-admin.html', tenant_admin: 'tenant-admin.html', super_admin: 'super-admin.html' };
                     await showDialog('生徒用アカウントではありません。あなたの画面に戻ります。');
                     window.location.href = backMap[userData.role] || 'login.html';
                     return;
                 }
-                // 年度更新後の初回ログイン: 所属確認画面を先に出す (保存するまで
-                // 次回ログイン時にも表示される。「あとで確認する」で閉じた場合は
-                // そのままダッシュボードへ進む)。
                 if (affiliationConfirmPendingYearOf(userData) !== null) {
                     await showAffiliationConfirm(user, userData);
                 }
@@ -907,16 +787,6 @@ if (isPreview) {
 }
 });
 
-// --- 年度更新後の所属確認 (クラス・部活) ---
-// 年度更新 (js/rollover.js) で進級した生徒には
-// affiliationConfirmPendingYear (新年度の西暦) が付く。初回ログイン時に
-// 確認画面を表示し、本人がクラス・部活を修正して保存できる。
-// 保存すると affiliationConfirmedYear が同年になり、その年度内は本人では
-// 変更できない (ルール側でも同じ条件で強制する。管理者は管理画面から
-// いつでもクラス変更・部活メンバー追加/除名ができる)。
-// 読み取りは自校のクラス一覧1クエリだけ。保存は users 本人文書1件の更新と
-// 監査ログ1件 (gbAudit と同じ auditCounters 方式。生徒ページには
-// admin-utils.js が無いため、cbt-api.js / quiz.js と同じくここに最小実装を持つ)。
 function affiliationConfirmPendingYearOf(data) {
     if (!data || data.role !== 'student' || data.graduated === true) return null;
     const pending = data.affiliationConfirmPendingYear;
@@ -926,9 +796,6 @@ function affiliationConfirmPendingYearOf(data) {
 }
 
 async function gbStudentAuditAffiliationConfirm(detail) {
-    // 監査ログはベストエフォート (記録に失敗しても保存自体は完了扱い)。
-    // ルール: 生徒は action='affiliation_confirm'・対象は本人・自校/自テナント
-    // の場合のみ、auditCounters 増分と同一トランザクションで書ける。
     try {
         const uid = currentUser && currentUser.uid;
         if (!uid || !userData) return;
@@ -942,7 +809,7 @@ async function gbStudentAuditAffiliationConfirm(detail) {
                     windowStart: firebase.firestore.FieldValue.serverTimestamp(),
                     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
-            } catch (e) { /* 同時作成の競合はトランザクション側で判定する */ }
+            } catch (e) { }
         }
         const data = {
             actorUid: uid,
@@ -1066,7 +933,6 @@ function showAffiliationConfirm(user, data) {
                 const currentAff = affs.find(a => a.yearType === 'current');
                 const currentClassId = (currentAff && currentAff.classId) || data.classId || '';
                 const clubIds = new Set(affs.filter(a => a.yearType === 'club').map(a => a.classId));
-                // yearType が付いていない所属でも、実体が部活なら部活として扱う
                 affs.forEach(a => { if (clubs.some(c => c.id === a.classId)) clubIds.add(a.classId); });
 
                 body.innerHTML = '';
@@ -1160,7 +1026,6 @@ function showAffiliationConfirm(user, data) {
             saveBtn.disabled = true;
             laterBtn.disabled = true;
             try {
-                // 保存直前に再確認: 別タブで保存済み・管理者が付け替えた場合は上書きしない
                 const freshDoc = await db.collection('users').doc(user.uid).get();
                 if (!freshDoc.exists) throw new Error('プロフィールが見つかりませんでした');
                 const fresh = freshDoc.data();
@@ -1228,20 +1093,14 @@ async function initDashboard(data) {
         try {
             await resolveAffiliations(userData);
         } catch (e) {
-            // 所属クラスの取得に失敗しても初期化全体は止めない
-            // (失敗した所属は選択肢に出ないが、以降の表示・機能は継続する)
             console.error('Affiliation resolution failed:', e);
         }
     }
 
-    // Check GAKU-Talk visibility
     checkGakuTalkSettings();
 
-    // GAKU-Talk の先読み（裏でキャッシュを温める。本体表示はブロックしない。プレビューでは呼ばない）
     if (!isPreview) prefetchGakuTalkGroups(userData);
 
-    // 健康観察フラグを確認してから提出状況を読む (フラグOFFの学校では
-    // 「今日やること」に健康観察行を出さず、提出状況クエリも行わない)
     if(!isPreview) checkDailyRecordFeature().then(enabled => { if (enabled) checkDailySubmission(); });
     loadUnifiedPortal(userData.schoolId);
     loadHomeAnnouncements();
@@ -1256,7 +1115,6 @@ async function initDashboard(data) {
         hidePreviewLogoutButtons();
         document.querySelectorAll('button, input, select').forEach(el => {
             if(el.id === 'student-context-select' || el.classList.contains('nav-item') || el.classList.contains('subtab-btn')) return;
-            // 名前メニューの開閉自体は許可する (ログアウトは非表示・無効化済み)
             if ((el.getAttribute('onclick') || '').includes('toggleNameMenu')) return;
             el.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); showDialog("プレビューモードでは操作できません"); }, true);
         });
@@ -1280,8 +1138,6 @@ async function checkGakuTalkSettings() {
 }
 
 async function resolveAffiliations(userData) {
-    // classId を持たない所属エントリ (クラスなし招待では classId: null が入る) は除外する。
-    // doc(null) の取得や主クラス判定の誤動作で初期化全体が止まるのを防ぐ。
     currentAffiliations = (userData.affiliations || []).filter(a => a && typeof a.classId === 'string' && a.classId);
     if (currentAffiliations.length === 0 && userData.classId) {
         currentAffiliations.push({ classId: userData.classId, yearType: 'current' });
@@ -1301,15 +1157,13 @@ async function resolveAffiliations(userData) {
             try {
                 clsDoc = await db.collection('classes').doc(aff.classId).get();
             } catch (e) {
-                // 削除済みクラスは存在しない文書の取得が権限エラーになる。
-                // 1件の失敗で所属全体を落とさず、その所属だけ除外する。
                 console.warn('所属クラスの読み込みに失敗しました (除外して続行):', aff.classId, e);
                 continue;
             }
             if (clsDoc.exists) {
                 existingAffiliations.push(aff);
                 const d = clsDoc.data();
-                classDataById[aff.classId] = d; // 「今日やること」の時間割表示に再利用する (追加読み取りなし)
+                classDataById[aff.classId] = d;
                 const opt = document.createElement('option');
                 opt.value = aff.classId;
                 opt.textContent = d.name || '(名称未設定)';
@@ -1335,13 +1189,11 @@ async function resolveAffiliations(userData) {
     }
 }
 
-// モバイル表示でサイドバーを開閉する (ボタンは student-dashboard.html のモバイルヘッダー)
 function toggleSidebar() {
     const sb = document.getElementById('dashboard-sidebar');
     if (sb) sb.classList.toggle('gb-sidebar-open');
 }
 
-// サイドバーの「アカウント設定」: プロフィール設定モーダルを強制表示モードで開く
 window.editProfile = function() {
     if (isPreview) return showDialog("プレビューモードでは操作できません");
     if (!currentUser || typeof checkAndShowProfileSetup !== 'function') return;
@@ -1350,7 +1202,6 @@ window.editProfile = function() {
     checkAndShowProfileSetup(currentUser, db, true);
 };
 
-// 右上の名前メニュー (アカウント設定 / Q&A / ログアウト)
 window.toggleNameMenu = function(btn) {
     const menu = btn && btn.parentElement ? btn.parentElement.querySelector('.name-menu') : null;
     if (!menu) return;
@@ -1364,7 +1215,6 @@ document.addEventListener('click', (e) => {
     }
 });
 
-// 学習タブ内のサブ切替 (教材・アプリ / 課題・提出物)
 window.switchLearnTab = function(tab) {
     const appsEl = document.getElementById('sec-apps');
     const assignEl = document.getElementById('sec-assignments');
@@ -1379,7 +1229,6 @@ window.switchLearnTab = function(tab) {
     loadStudentSectionData(tab);
 };
 
-// お知らせタブ内のサブ切替 (お知らせ / アンケート)
 window.switchAnnounceTab = function(tab) {
     const announceEl = document.getElementById('panel-announce');
     const surveysEl = document.getElementById('sec-surveys');
@@ -1396,13 +1245,12 @@ window.switchAnnounceTab = function(tab) {
 
 window.showStudentSection = function(id) {
     const sb = document.getElementById('dashboard-sidebar');
-    if (sb) sb.classList.remove('gb-sidebar-open'); // モバイルでは遷移後に閉じる
+    if (sb) sb.classList.remove('gb-sidebar-open');
     document.querySelectorAll('.name-menu').forEach(m => m.classList.add('hidden'));
-    // 旧セクションIDは統合先へ振り替える
     const sub = { apps: 'apps', assignments: 'assignments', surveys: 'surveys' }[id];
     const top = (id === 'apps' || id === 'assignments') ? 'learn' : (id === 'surveys' ? 'announce' : id);
     const target = document.getElementById(`sec-${top}`);
-    if (!target) return; // 対象が無い場合は全セクションを隠す前に止める (真っ白にしない)
+    if (!target) return;
     currentStudentSection = top;
     document.querySelectorAll('main section').forEach(s => s.classList.add('hidden'));
     document.querySelectorAll('.nav-item').forEach(btn => btn.classList.remove('nav-active', 'bg-blue-50', 'text-blue-700', 'font-bold'));
@@ -1416,8 +1264,6 @@ window.showStudentSection = function(id) {
 }
 
 function loadStudentSectionData(id) {
-    // トップセクション名で呼ばれた場合は表示中サブタブのデータを読む
-    // (旧実装は 'learn' で何も読まず、クラス切替時に学習が旧クラスのまま残った)
     if (id === 'learn') id = currentLearnTab;
     if (id === 'announce' && currentAnnounceTab === 'surveys') id = 'surveys';
     if (id === 'apps') { loadUnifiedPortal(userData.schoolId); loadMaterials(); }
@@ -1427,7 +1273,6 @@ function loadStudentSectionData(id) {
     if (id === 'home') { loadHomeAnnouncements(); computeTodayTalk(); loadTodayAssignments(); loadTodayQuiz(); loadTodayCbt(); loadTodaySurvey(); refreshTodaySchedule(); loadTodayEvents(); }
 }
 
-// 本人の所属クラスID集合 (classId + affiliations)。表示モード切替・参加先の照合用。
 function ownClassIdSet() {
     const ids = new Set();
     (currentAffiliations || []).forEach(a => { if (a && typeof a.classId === 'string' && a.classId) ids.add(a.classId); });
@@ -1438,8 +1283,6 @@ function ownClassIdSet() {
 
 window.switchStudentContext = function(classId) {
     if (isPreview && classId !== previewClassId) return;
-    // 所属外クラスへの切替は拒否する (select の改変やコンソールからの呼び出し対策。
-    // 最終的な可否は Firestore ルール側でも担保される前提で、表示・送信先を所属内に限る)。
     if (!classId || !ownClassIdSet().has(classId)) {
         const sel = document.getElementById('student-context-select');
         if (sel && primaryClassId) sel.value = primaryClassId;
@@ -1449,9 +1292,6 @@ window.switchStudentContext = function(classId) {
     const prevClassId = primaryClassId;
     primaryClassId = classId;
     if (prevClassId && prevClassId !== classId) {
-        // 旧クラスの表示・キャッシュを残さない。表示中セクションは下で再読込し、
-        // それ以外は旧クラスの内容を消しておく (開いた時に再読込される)。
-        // 健康観察行は生徒本人・日付単位なのでクラス切替では消さない。
         todayState.assign = null;
         todayState.announce = null;
         todayState.events = null;
@@ -1479,8 +1319,6 @@ window.switchStudentContext = function(classId) {
     loadTodayEvents();
     loadUnifiedActivities();
     refreshTodaySchedule();
-    // 表示中セクション (学習・お知らせのサブタブ含む) を新クラスで再読込する。
-    // ホームは上の loadHomeAnnouncements / loadTodayAssignments 等で再読込済み。
     if (currentStudentSection === 'learn') loadStudentSectionData(currentLearnTab);
     else if (currentStudentSection === 'announce') loadStudentSectionData(currentAnnounceTab);
     else if (currentStudentSection !== 'home') loadStudentSectionData(currentStudentSection);
@@ -1493,7 +1331,7 @@ async function loadMaterials() {
     list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
     try {
     const snap = await db.collection('materials').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).limit(100).get();
-    if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
+    if (classId !== primaryClassId) return;
     list.innerHTML = '';
     if(snap.empty) {
         list.innerHTML = '<p class="text-gray-400 text-sm italic">教材はありません</p>';
@@ -1531,9 +1369,8 @@ async function loadAssignments() {
     if (!list) return;
     list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
     try {
-    // ルール v3 の証明可能性のため schoolId でも絞り込む。orderBy は複合インデックス要求を避けるため付けず、クライアント側で並べ替える。
     const snap = await db.collection('assignments').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).limit(100).get();
-    if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
+    if (classId !== primaryClassId) return;
     const assignDocs = []; snap.forEach(d => assignDocs.push(d));
     assignDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
     list.innerHTML = '';
@@ -1544,9 +1381,8 @@ async function loadAssignments() {
     for (const doc of assignDocs) {
         const d = doc.data();
         const subSnap = await db.collection('assignments').doc(doc.id).collection('submissions').where('studentId', '==', currentUser.uid).get();
-        if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら旧クラスのカードを足さない
+        if (classId !== primaryClassId) return;
         const isSubmitted = !subSnap.empty;
-        // 過去に複数文書が作られている場合は最新 (updatedAt / createdAt) を自分の提出として扱う
         const subDocs = subSnap.docs.slice().sort((a, b) => {
             const ta = a.data().updatedAt || a.data().createdAt;
             const tb = b.data().updatedAt || b.data().createdAt;
@@ -1598,14 +1434,12 @@ async function loadAssignments() {
 let activeAssignId = null;
 let activeAssignTitle = '';
 let activeAssignDueDate = '';
-let activeSubmissionId = null; // 既存の提出文書ID (再提出時は新規作成せずこの文書を更新する)
+let activeSubmissionId = null;
 
-// 提出URLの形式チェック。http / https のみ許可し、空白混じり・ホスト名なし等を弾く。
-// 戻り値: { ok: true, url: 正規化済みURL } / { ok: false, message }
 function validateAssignmentUrl(raw) {
     const value = (raw == null ? '' : String(raw)).trim();
     if (!value) return { ok: false, message: 'URLを入力してください' };
-    if (value.length > 2000) return { ok: false, message: 'URLが長すぎます（2000文字以内）' }; // Firestore ルールの上限に合わせる
+    if (value.length > 2000) return { ok: false, message: 'URLが長すぎます（2000文字以内）' };
     if (/\s/.test(value)) return { ok: false, message: 'URLに空白が含まれています。リンク全体をコピーし直してください' };
     let parsed;
     try { parsed = new URL(value); } catch (e) {
@@ -1620,7 +1454,6 @@ function validateAssignmentUrl(raw) {
     return { ok: true, url: parsed.href };
 }
 
-// 入力のたびに形式を判定し、ヒント表示と「リンクを開いて確かめる」の有効/無効を切り替える
 window.validateSubmitUrlInput = function() {
     const input = document.getElementById('submit-url');
     const hint = document.getElementById('submit-url-hint');
@@ -1635,7 +1468,6 @@ window.validateSubmitUrlInput = function() {
     hint.className = 'text-xs mt-2 ' + (result.ok ? 'text-green-600' : 'text-red-500');
 };
 
-// 提出前にリンク先を別タブで開いて確認できるようにする (形式が正しい時だけ)
 window.checkSubmitUrlLink = function() {
     const input = document.getElementById('submit-url');
     const result = validateAssignmentUrl(input ? input.value : '');
@@ -1649,7 +1481,6 @@ async function openSubmitModal(id) {
     activeAssignTitle = '';
     activeAssignDueDate = '';
     activeSubmissionId = null;
-    // タイトル/説明は文字列引数で受け取らず、Firestore から取得して textContent で表示する (onclick 文字列埋め込み廃止)
     let title = '', desc = '', existingUrl = '';
     try {
         const snap = await db.collection('assignments').doc(id).get();
@@ -1664,9 +1495,6 @@ async function openSubmitModal(id) {
         await showDialog('課題の読み込みに失敗しました。通信環境を確認して、もう一度お試しください。');
         return;
     }
-    // 再提出の場合は既存の提出文書を特定し、現在のURLを初期表示する
-    // (新規文書を増やすと先生側に重複して見えるため、同じ文書の url を更新する。
-    //  Firestore ルールでも生徒本人の url / updatedAt 更新は許可されている)
     try {
         const subSnap = await db.collection('assignments').doc(id).collection('submissions').where('studentId', '==', currentUser.uid).get();
         if (!subSnap.empty) {
@@ -1697,7 +1525,6 @@ async function performSubmitAssignment() {
     const url = result.url;
     const dueAt = activeAssignDueDate ? new Date(activeAssignDueDate) : null;
     const overdue = !!(dueAt && !isNaN(dueAt.getTime()) && Date.now() > dueAt.getTime());
-    // 再提出は期限内のみ (期限切れの変更は先生への相談に回す)
     if (activeSubmissionId && overdue) {
         return showDialog('期限を過ぎたため、再提出はできません。変更が必要な場合は先生に相談してください。');
     }
@@ -1730,8 +1557,6 @@ async function performSubmitAssignment() {
     });
     if (!ok) return;
     document.getElementById('submit-modal').classList.add('hidden');
-    // 再取得 (キャッシュが古く提出がまだ見えない場合がある) を待たず、
-    // カードのバッジと提出URLを即時に切り替える
     const cardEl = document.querySelector('#assignment-list [data-assignment-id="' + CSS.escape(String(assignId)) + '"]');
     if (cardEl) {
         cardEl.classList.remove('border-blue-100');
@@ -1749,14 +1574,9 @@ async function performSubmitAssignment() {
     }
     showToast(submissionId ? '再提出しました（もう一度出せたよ）' : '提出しました（出せたよ）');
     await loadAssignments();
-    // 「今日やること」の未提出集計は二重取得防止でキャッシュされるため、
-    // 提出直後だけは強制再計算する (これをしないとホームに戻っても「未提出」のまま残る)
     loadTodayAssignments(true);
 }
 
-// 画面復帰時 (別タブから戻った等) は、キャッシュ済みの状態だけで
-// 「今日やること」を描き直す。Firestore への追加読み取りはしない。
-// 未提出集計の再取得は提出直後 (performSubmitAssignment) とエラー時の再試行に限る。
 document.addEventListener('visibilitychange', () => {
     if (document.hidden || !currentUser || isPreview) return;
     computeTodayTalk();
@@ -1770,7 +1590,7 @@ async function loadSurveys() {
     list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
     try {
     const snap = await db.collection('surveys').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).limit(100).get();
-    if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
+    if (classId !== primaryClassId) return;
     const surveyDocs = []; snap.forEach(d => surveyDocs.push(d));
     surveyDocs.sort((a, b) => ((b.data().createdAt ? b.data().createdAt.toMillis() : 0) - (a.data().createdAt ? a.data().createdAt.toMillis() : 0)));
     list.innerHTML = '';
@@ -1781,7 +1601,7 @@ async function loadSurveys() {
     for (const doc of surveyDocs) {
         const d = doc.data();
         const respSnap = await db.collection('surveys').doc(doc.id).collection('responses').where('studentId', '==', currentUser.uid).get();
-        if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら旧クラスのカードを足さない
+        if (classId !== primaryClassId) return;
         const isAnswered = !respSnap.empty;
         const myAnswer = isAnswered ? respSnap.docs[0].data() : null;
         const myChoice = myAnswer ? (myAnswer.choice || '') : '';
@@ -1815,7 +1635,6 @@ async function openSurveyModal(id) {
     if (previewWriteBlocked()) return;
     activeSurveyId = id;
     activeSurveyTitle = '';
-    // タイトル/説明/選択肢は Firestore から取得する (onclick 文字列埋め込み廃止)
     let title = '', desc = '', options = [];
     try {
         const snap = await db.collection('surveys').doc(id).get();
@@ -1872,13 +1691,10 @@ async function performSubmitSurvey() {
     document.getElementById('survey-resp-modal').classList.add('hidden');
     showToast('回答を送信しました');
     loadSurveys();
-    loadTodaySurvey(true); // 「今日やること」の未回答件数も合わせる
+    loadTodaySurvey(true);
 }
 
 
-// お知らせの並び替え用時刻。serverTimestamp 反映前 (null) の新規文書は
-// 「今作成されたもの」として最上位に置く (0 扱いだと新規が一番下になる)。
-// Timestamp / Date / 数値 / 文字列 / {seconds} のどれでも読めるようにする。
 function studentAnnounceTsMs(doc) {
     const v = doc && doc.data ? doc.data().createdAt : null;
     if (v == null) return Number.MAX_SAFE_INTEGER;
@@ -1899,19 +1715,16 @@ async function loadHomeAnnouncements() {
     const list = document.getElementById('announce-list-home');
     if(!list) return;
     try {
-    // クラス宛て + 学校全体宛て (classId: null。学校管理者の緊急連絡など) を合わせて読む
     const [classSnap, schoolSnap] = await Promise.all([
         db.collection('announcements').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).limit(100).get(),
         db.collection('announcements').where('classId', '==', null).where('schoolId', '==', userData.schoolId).limit(100).get()
     ]);
-    if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
+    if (classId !== primaryClassId) return;
     const homeAnnounceDocs = []; const homeSeenIds = new Set();
     [classSnap, schoolSnap].forEach(s => s.forEach(d => { if (!homeSeenIds.has(d.id)) { homeSeenIds.add(d.id); homeAnnounceDocs.push(d); } }));
     sortStudentAnnouncementsNewestFirst(homeAnnounceDocs);
-    // 「今日やること」カードにも同じ取得結果を渡す (追加クエリなし)
     todayState.announce = gbCountNewAnnouncements(homeAnnounceDocs, classId);
     renderTodayCard();
-    // 緊急連絡バナー: 同じ取得結果に相乗りし、未確認の緊急お知らせだけを拾う
     checkUrgentConfirmations(homeAnnounceDocs.filter(doc => doc.data().urgent === true));
     list.innerHTML = '';
     if(homeAnnounceDocs.length === 0) { list.innerHTML = '<p class="text-gray-400 text-sm">お知らせはありません</p>'; return; }
@@ -1940,16 +1753,15 @@ async function loadAnnouncementsList() {
     if (!list) return;
     list.innerHTML = '<p class="text-gray-400 text-sm">読み込み中...</p>';
     try {
-    // クラス宛て + 学校全体宛て (classId: null。学校管理者の緊急連絡など) を合わせて読む
     const [classSnap, schoolSnap] = await Promise.all([
         db.collection('announcements').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).limit(100).get(),
         db.collection('announcements').where('classId', '==', null).where('schoolId', '==', userData.schoolId).limit(100).get()
     ]);
-    if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら破棄する
+    if (classId !== primaryClassId) return;
     const fullAnnounceDocs = []; const fullSeenIds = new Set();
     [classSnap, schoolSnap].forEach(s => s.forEach(d => { if (!fullSeenIds.has(d.id)) { fullSeenIds.add(d.id); fullAnnounceDocs.push(d); } }));
     sortStudentAnnouncementsNewestFirst(fullAnnounceDocs);
-    gbMarkAnnouncementsSeen(classId); // 一覧を開いた = 確認済み (次回から新しい分だけ数える)
+    gbMarkAnnouncementsSeen(classId);
     list.innerHTML = '';
     if(fullAnnounceDocs.length === 0) { list.innerHTML = '<p class="text-gray-400">お知らせはありません</p>'; return; }
     fullAnnounceDocs.forEach(doc => {
@@ -1963,11 +1775,6 @@ async function loadAnnouncementsList() {
     } catch (e) { console.error(e); if (classId === primaryClassId) showListError(list, undefined, loadAnnouncementsList); }
 }
 
-// --- 緊急連絡バナー (第3波-a) ---
-// 緊急のお知らせ (urgent: true) のうち、自分がまだ確認していないものを
-// ホーム上部に1件ずつ大きく表示する。「確認しました」を押すと
-// announcements/{id}/confirmations/{自分のuid} に記録され、次の未確認が出る。
-// 確認状態の取得は緊急お知らせの件数分だけ (通常は 0〜数件)。購読はしない。
 let urgentQueue = [];
 
 async function checkUrgentConfirmations(urgentDocs) {
@@ -1977,7 +1784,6 @@ async function checkUrgentConfirmations(urgentDocs) {
             const conf = await db.collection('announcements').doc(doc.id).collection('confirmations').doc(currentUser.uid).get();
             return conf.exists ? null : { id: doc.id, title: doc.data().title || '', body: doc.data().body || '', createdAt: doc.data().createdAt || null };
         } catch (e) {
-            // ルール未公開・通信失敗時はバナーを出さない (通常のお知らせ表示は別途ある)
             console.warn('Urgent confirmation check failed:', e);
             return null;
         }
@@ -2042,7 +1848,6 @@ async function confirmUrgent(announceId) {
     }
 }
 
-// --- 学校行事サマリ (第3波-a): 今日〜1週間以内の行事を最大2件 ---
 let todayEventsClassId = null;
 async function loadTodayEvents(force) {
     if (isPreview || !currentUser || !primaryClassId || !userData) { todayState.events = { skip: true }; renderTodayCard(); return; }
@@ -2066,7 +1871,6 @@ async function loadTodayEvents(force) {
         items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
         todayState.events = { items: items.slice(0, 2) };
     } catch (e) {
-        // ルール未公開の間は行ごと出さない (エラー行でカードを騒がせない)
         console.warn('Today events load failed:', e);
         if (classId !== primaryClassId) return;
         todayState.events = { skip: true };
@@ -2074,7 +1878,6 @@ async function loadTodayEvents(force) {
     renderTodayCard();
 }
 
-// Reuse logic from original
 async function loadUnifiedPortal(schoolId) {
     const classId = primaryClassId;
     const gridClass = document.getElementById('app-grid-class');
@@ -2082,13 +1885,11 @@ async function loadUnifiedPortal(schoolId) {
     if(!gridClass || !gridSchool) return;
     gridClass.innerHTML = ''; gridSchool.innerHTML = '';
 
-    // 各クエリは独立に失敗を許容する (1件の拒否で全体が止まらないようにする)。
-    // ルール v3.3 でテナント共通リンクも同一テナントの全員が読めるようになった。
     let portalLoadFailed = false;
     try {
         const snapTenant = await db.collection('portal_links').where('tenantId', '==', userData.tenantId).where('isTenantWide', '==', true).get();
-        if (classId !== primaryClassId) return; // 旧クラスの取得結果で二重に足さない
-        snapTenant.forEach(doc => renderPortalLink(doc.data(), gridSchool)); // Show tenant wide in school grid for students
+        if (classId !== primaryClassId) return;
+        snapTenant.forEach(doc => renderPortalLink(doc.data(), gridSchool));
     } catch (e) { console.warn('Tenant-wide portal links unavailable:', e); portalLoadFailed = true; }
 
     try {
@@ -2097,7 +1898,7 @@ async function loadUnifiedPortal(schoolId) {
         snapSchool.forEach(doc => renderPortalLink(doc.data(), gridSchool));
     } catch (e) { console.warn('School-wide portal links unavailable:', e); portalLoadFailed = true; }
 
-    if (classId !== primaryClassId) return; // 取得中にクラスが切り替わっていたら旧クラスのリンクを足さない
+    if (classId !== primaryClassId) return;
     try {
         const snapClass = await db.collection('portal_links').where('classId', '==', classId).where('schoolId', '==', userData.schoolId).get();
         if (classId !== primaryClassId) return;
@@ -2127,10 +1928,9 @@ function renderPortalLink(d, container) {
 
 let activitiesUnsubscribe = null;
 let boardsUnsubscribe = null;
-let boardsLoadTimer = null;       // ボード一覧のタイムアウト監視
-let boardsServerConfirmed = false; // サーバー確認済みスナップショットを受け取ったか
+let boardsLoadTimer = null;
+let boardsServerConfirmed = false;
 
-// ボード一覧の読み込み失敗表示 (購読エラー時とタイムアウト時で共用)
 function renderBoardsLoadError() {
     const list = document.getElementById('wb-list');
     if (!list) return;
@@ -2154,12 +1954,10 @@ function renderBoardsLoadError() {
 }
 
 function loadUnifiedActivities() {
-    // 表示切替のたびに購読が積み上がらないよう、前回の購読を必ず解除する (旧クラスの状態で上書きされるのを防ぐ)
     if (activitiesUnsubscribe) { activitiesUnsubscribe(); activitiesUnsubscribe = null; }
     if (boardsUnsubscribe) { boardsUnsubscribe(); boardsUnsubscribe = null; }
     if (boardsLoadTimer) { clearTimeout(boardsLoadTimer); boardsLoadTimer = null; }
     boardsServerConfirmed = false;
-    // クラス未確定の状態では購読しない (doc(null) で例外になるのを防ぐ)
     if (!primaryClassId) {
         const txt0 = document.getElementById('ss-status-text');
         if (txt0) txt0.textContent = '共有されていません';
@@ -2170,32 +1968,22 @@ function loadUnifiedActivities() {
     activitiesUnsubscribe = db.collection('activities').doc(`screenshare_${primaryClassId}`).onSnapshot(doc => {
         updateScreenShareUI(doc.exists && doc.data().isPresenting, primaryClassId);
     }, err => {
-        // 文書がまだ存在しない場合、ルール (resource.data 依存) により読み取りが
-        // 拒否されてここに来る。共有が始まっていないのと同じ状態なので、
-        // エラー表示ではなく「共有されていません」の正常表示にする。
-        // 共有が始まれば文書が作られ、以後は正常に購読できる。
         console.warn('Screen share status unavailable (treating as not sharing):', err);
         updateScreenShareUI(false, primaryClassId);
         const txt = document.getElementById('ss-status-text');
         if (txt) txt.textContent = '共有されていません';
     });
-    // サーバー確認済みの応答が一定時間来ない場合、「読み込み中...」のまま
-    // 残し続けず、失敗表示 + 再読み込み導線に切り替える (項目5)。
     boardsLoadTimer = setTimeout(() => {
         boardsLoadTimer = null;
         if (!boardsServerConfirmed) renderBoardsLoadError();
     }, 12000);
     boardsUnsubscribe = db.collection('classes').doc(primaryClassId).collection('active_boards').onSnapshot(snap => {
-        // 「読み込み中...」のまま止まるのは「空 + キャッシュ由来」の応答しか来ない場合だけ。
-        // ボードが1件でも表示できた、またはサーバー確認済みの応答が来たら確定とする。
         if (!snap.empty || (snap.metadata && !snap.metadata.fromCache)) {
             boardsServerConfirmed = true;
             if (boardsLoadTimer) { clearTimeout(boardsLoadTimer); boardsLoadTimer = null; }
         }
         const list = document.getElementById('wb-list');
         list.innerHTML = '';
-        // 永続キャッシュからの初回スナップショットが空でも、サーバー未確認の
-        // 段階で「ありません」と断定しない。サーバー確認済みの空だけ表示する。
         const wbCard = document.getElementById('wb-card');
         if (wbCard) wbCard.classList.toggle('hidden', snap.empty && !(snap.metadata && snap.metadata.fromCache));
         updateLiveToolsVisibility();
@@ -2219,7 +2007,7 @@ function loadUnifiedActivities() {
         });
     }, err => {
         console.error(err);
-        boardsServerConfirmed = true; // エラー確定時はタイムアウト表示と競合させない
+        boardsServerConfirmed = true;
         if (boardsLoadTimer) { clearTimeout(boardsLoadTimer); boardsLoadTimer = null; }
         renderBoardsLoadError();
     });
@@ -2261,10 +2049,6 @@ function joinActivity(type, boardId, cid) {
     else window.location.href=`whiteboard.html?classId=${encodeURIComponent(cid)}&boardId=${encodeURIComponent(boardId)}`;
 }
 
-// 学校の健康観察フラグ (schools/{schoolId}.features.dailyRecord) を確認する。
-// 先生ダッシュボードと同じ判定で、明示的に false の時だけ無効。確認に失敗した
-// 場合は有効として扱う (フラグ確認の失敗で健康観察行や提出確認を止めない)。
-// フラグOFFの時は「今日やること」の健康観察行だけを出さない (他の行はそのまま)。
 async function checkDailyRecordFeature() {
     if (!userData || !userData.schoolId) { dailyRecordEnabled = true; return true; }
     try {
@@ -2276,8 +2060,6 @@ async function checkDailyRecordFeature() {
     }
     if (!dailyRecordEnabled) {
         todayState.health = { skip: true };
-        // フラグOFFの学校では「今日やること」だけでなく記録フォーム自体も出さない
-        // (先生側が記録一覧を隠すのと判定を揃える。欠席・遅刻連絡はそのまま使える)。
         const tab = document.getElementById('tab-daily');
         const panel = document.getElementById('panel-daily');
         if (tab) tab.classList.add('hidden');
@@ -2288,11 +2070,9 @@ async function checkDailyRecordFeature() {
     return dailyRecordEnabled;
 }
 
-// 健康観察の気分ラベル (絵文字だけでは伝わらないため文字でも示す)
 const MOOD_LABELS = { good: '😊 げんき', normal: '😐 ふつう', bad: '😫 つらい' };
 function moodLabel(mood) { return MOOD_LABELS[mood] || String(mood || ''); }
 
-// 送信済み画面に、送った内容 (気分・体温・コメント) を表示する
 function renderDailyDoneDetail(record) {
     const el = document.getElementById('daily-done-detail');
     if (!el) return;
@@ -2317,9 +2097,6 @@ function renderDailyDoneDetail(record) {
 
 async function checkDailySubmission() {
     try {
-    // 旧SOS記録 (sos: true、機能廃止前の既存データ) は毎日の記録の提出では
-    // ないため、提出済み判定から外す。直近の数件を見て、旧SOSでない最新の
-    // 記録で判定する (クエリは1回だけ)。
     const snap = await db.collection('daily_records').where('studentId', '==', currentUser.uid).orderBy('createdAt', 'desc').limit(10).get();
     const dailyDoc = snap.docs.find(doc => !doc.data().sos);
     let submittedToday = false;
@@ -2336,16 +2113,12 @@ async function checkDailySubmission() {
             renderDailyDoneDetail(d);
         }
     }
-    // 「今日やること」の健康観察行にも同じ判定結果を渡す (追加クエリなし)
     todayState.health = { submitted: submittedToday };
     renderTodayCard();
     } catch (e) {
-        // D9: 複合インデックス未作成などで確認に失敗した場合、提出済みかどうかは不明。
-        // 「未提出」と断定して二重提出を招かないよう、フォームは残したまま注意を表示する。
         console.warn('checkDailySubmission failed:', e);
         const warn = document.getElementById('daily-check-warning');
         if (warn) warn.classList.remove('hidden');
-        // 未提出とは断定せず、今日やることには再試行できるエラー行を出す
         todayState.health = { error: true };
         renderTodayCard();
     }
@@ -2358,7 +2131,6 @@ async function submitDaily() {
     const tempRaw = document.getElementById('temp').value;
     if(!tempRaw) return showDialog("体温を入力してね");
     const temp = Number(tempRaw);
-    // 現実的な範囲外 (入力ミス・改変) は送信しない
     if (!Number.isFinite(temp) || temp < 30 || temp > 45) return showDialog("体温は30.0〜45.0℃の範囲で入力してね");
     if (Math.abs(temp * 10 - Math.round(temp * 10)) > 1e-9) return showDialog("体温は36.5のように、小数点以下1桁で入力してね");
     const comment = document.getElementById('daily-comment').value.trim();
@@ -2384,7 +2156,6 @@ async function submitDaily() {
     document.getElementById('daily-form').classList.add('hidden');
     document.getElementById('daily-done').classList.remove('hidden');
     renderDailyDoneDetail({ mood: mood, temperature: temp, comment: comment });
-    // 「今日やること」の健康観察行を提出済み表示に合わせる
     todayState.health = { submitted: true };
     renderTodayCard();
 }
@@ -2405,7 +2176,6 @@ window.switchAttendTab = function(tab) {
         absentTab.classList.toggle('border-blue-500', tab==='absent');
         absentTab.classList.toggle('text-blue-600', tab==='absent');
     }
-    // 欠席・遅刻連絡の日付は当日を初期表示する (空欄のまま送信エラーにしない)
     if (tab === 'absent') {
         const dateEl = document.getElementById('attend-date');
         if (dateEl && !dateEl.value) dateEl.value = gbLocalDateStr();
@@ -2413,7 +2183,6 @@ window.switchAttendTab = function(tab) {
     }
 }
 
-// 出席停止を選んだときだけ終了日入力 (#suspend-container) を表示する
 window.toggleSuspendDate = function(show) {
     const container = document.getElementById('suspend-container');
     if (container) container.classList.toggle('hidden', !show);
@@ -2422,7 +2191,6 @@ window.toggleSuspendDate = function(show) {
 const ATTEND_TYPE_LABELS = { absent: '欠席', late: '遅刻', suspend: '出席停止', early: '早退', present: '出席' };
 function attendTypeLabel(type) { return ATTEND_TYPE_LABELS[type] || String(type || ''); }
 
-// YYYY-MM-DD を「12月21日（月）」形式にする (不正な値はそのまま返す)
 function formatAttendDate(dateStr) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr || '');
     if (!m) return String(dateStr || '');
@@ -2431,9 +2199,6 @@ function formatAttendDate(dateStr) {
     return d.toLocaleDateString('ja-JP', { month: 'long', day: 'numeric', weekday: 'short' });
 }
 
-// 自分が送信した欠席・遅刻連絡の履歴を表示する。
-// 複合インデックスを要求しないよう studentId のみのクエリにし、並び替えは手元で行う
-// (連絡は頻繁ではないため件数は限られる。表示は直近10件)。
 async function loadAttendanceHistory() {
     const list = document.getElementById('attendance-history');
     if (!list) return;
@@ -2510,8 +2275,6 @@ async function loadAttendanceHistory() {
     }
 }
 
-// 送信した連絡の取消 (本人の文書削除。Firestore ルールで本人・当日以降のみ許可する想定。
-// ルール未デプロイの環境では削除が拒否されるため、その旨を案内する)
 async function cancelAttendance(attendId, record) {
     if (previewWriteBlocked()) return;
     const label = formatAttendDate(record.date) + 'の' + attendTypeLabel(record.type) + '連絡';
@@ -2565,7 +2328,6 @@ window.submitAttendance = async function() {
         '理由: ' + reason
     ].join('\n');
     if (!await showConfirm(confirmMsg, { title: '連絡の確認', okText: 'この内容で送信する' })) return;
-    // 同じ日の連絡が既にある場合は二重送信にならないよう確認する
     try {
         const existingSnap = await db.collection('attendance').where('studentId', '==', currentUser.uid).where('date', '==', date).get();
         if (!existingSnap.empty) {
@@ -2584,7 +2346,6 @@ window.submitAttendance = async function() {
         });
     });
     if (!ok) return;
-    // 二重送信を防ぐため理由・終了日は空に戻し、履歴に新しい連絡を表示する
     document.getElementById('attend-reason').value = '';
     document.getElementById('suspend-until').value = '';
     showToast('連絡を送信しました（' + formatAttendDate(date) + '・' + attendTypeLabel(type) + '）');
@@ -2596,7 +2357,6 @@ function selectMood(mood, btn) {
     document.querySelectorAll('.mood-btn').forEach(b => b.classList.remove('selected', 'bg-yellow-100', 'bg-gray-100', 'bg-red-100'));
     const color = mood==='good' ? 'bg-yellow-100' : mood==='normal' ? 'bg-gray-100' : 'bg-red-100';
     btn.classList.add('selected', color);
-    // 「つらい」を選んだ時は、先生に伝えたいことが書けるようコメント欄を自動で開く
     if (mood === 'bad') {
         const details = document.getElementById('daily-comment-details');
         if (details) details.open = true;

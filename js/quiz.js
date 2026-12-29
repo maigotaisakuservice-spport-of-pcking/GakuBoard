@@ -1,34 +1,21 @@
-// 小テストページ (第2波-c)
-// データ分離: 正解は quizzes/{quizId}/key/answerKey に置き、生徒からは読めない
-// (ルールで先生・学校管理者のみに制限)。生徒の回答は quizAnswers に本人の分だけ作成可で、
-// 回答文書には点数を持たせない (作成後不変)。
-// 点数は quizzes/{quizId}/scores/{studentUid} に分離する。生徒は結果公開
-// (resultsPublished=true) の後でなければ自分の scores 文書を読めない (ルールで制限) ため、
-// 公開前に点数を見る経路は無い。採点は先生の画面で key と回答を読んで一括実行し、
-// scores へ書き込む。
-// 結果公開の時に、正解を quizzes.publishedAnswers へ写す。
-// 読み取りは画面表示・操作のタイミングだけ (購読・定期取得はしない)。
-
 let qzUser = null;
 let qzProfile = null;
-let qzClasses = [];            // { id, name, schoolId, tenantId, ... }
-let qzClassId = null;          // 先生・学校管理者が選択中のクラス
-let qzQuizzes = [];            // 先生: 選択中クラスのテスト / 生徒: 自分の全クラスのテスト
-let qzMyAnswers = {};          // 生徒: quizId -> { id, ...data }
-let qzMyScores = {};           // 生徒: quizId -> scores 文書の data (結果公開済みのテストだけ読みに行く)
-let qzDetail = null;           // 先生の詳細表示キャッシュ { quiz, roster, answersByStudent, scoresByStudent, keyAnswers }
-let qzTaking = null;           // 生徒が回答中のテスト
-let qzQuestionSeq = 0;         // 作成フォームの問題ブロック採番
-let qzListLoadError = false;   // 一覧読み込み失敗時、空白でなくエラー表示にする
-let qzClassLoadError = false;  // クラス読み込み失敗時、「クラスがありません」と区別して表示する
-const qzBusy = new Set();      // 二重実行防止: 実行中の操作キー ('save' / 'publish:<quizId>' 等)
-let qzCbtAvailable = false;    // GakuCabinet 利用可否 (確認済みで利用可能な時だけ true)
-let qzCbtAvailabilityPromise = null; // availability 確認の二重実行防止
-let qzBootUid = null;          // 起動したユーザーの uid (認証変化検知用)
+let qzClasses = [];
+let qzClassId = null;
+let qzQuizzes = [];
+let qzMyAnswers = {};
+let qzMyScores = {};
+let qzDetail = null;
+let qzTaking = null;
+let qzQuestionSeq = 0;
+let qzListLoadError = false;
+let qzClassLoadError = false;
+const qzBusy = new Set();
+let qzCbtAvailable = false;
+let qzCbtAvailabilityPromise = null;
+let qzBootUid = null;
 let qzAuthLossHandled = false;
 
-// 操作を開始できたら true。実行中なら false を返して二重送信を止める。
-// ボタンが渡された場合は無効化し、qzEndBusy で元の状態に戻す。
 function qzBeginBusy(key, btn) {
     if (qzBusy.has(key)) return false;
     qzBusy.add(key);
@@ -50,8 +37,6 @@ function qzEndBusy(key, btn) {
     }
 }
 
-// 生のエラーメッセージを画面に出さない。自前の日本語案内だけそのまま使い、
-// それ以外は汎用文に置き換える (詳細は console のみ)。
 function qzGenericErrorText(action, error) {
     const raw = String((error && (error.code || error.message)) || error || '');
     const msg = error && error.message ? String(error.message) : '';
@@ -124,28 +109,21 @@ function qzStatusBadge(quiz) {
 }
 
 
-// 最後に選択したクラス (先生ダッシュボードと共通キー。本人分のみ・
-// ログアウト時に js/auth.js が gb-last-class: を消去する)。
-// 採用時は必ず読み込み済みクラス一覧に含まれるか確認する。
 function qzSavedClassId() {
     if (!qzUser || !qzUser.uid) return null;
     try { return localStorage.getItem('gb-last-class:' + qzUser.uid); } catch (e) { return null; }
 }
 function qzSaveClassId(classId) {
     if (!qzUser || !qzUser.uid || !classId) return;
-    try { localStorage.setItem('gb-last-class:' + qzUser.uid, classId); } catch (e) { /* 保存できなくても表示は続ける */ }
+    try { localStorage.setItem('gb-last-class:' + qzUser.uid, classId); } catch (e) { }
 }
 function qzShortName(name, fallback) {
     const s = String(name || '').trim() || fallback || '';
     return s.length > 30 ? s.slice(0, 30) + '…' : s;
 }
 
-// --- 端末内自動保存 (下書き・回答途中) ---
-// サーバー側の下書きはルール上作れない (作成時 status は 'open' のみ許可) ため、
-// 作成前の下書きと回答途中はこの端末にだけ自動保存する。キーはログアウト時に
-// js/auth.js が消去する 'gtdraft:' プレフィックスに揃え、共有端末に残さない。
-let qzEditorDirty = false;   // 作成フォームに未作成の入力があるか
-let qzEditorClassId = null;  // 編集中の下書きが属するクラス
+let qzEditorDirty = false;
+let qzEditorClassId = null;
 let qzDraftSaveTimer = null;
 function qzEditorDraftKey(classId) {
     return (qzUser && qzUser.uid && classId) ? 'gtdraft:quiz-editor:' + qzUser.uid + ':' + classId : null;
@@ -153,9 +131,6 @@ function qzEditorDraftKey(classId) {
 function qzAnswerDraftKey(quizId) {
     return (qzUser && qzUser.uid && quizId) ? 'gtdraft:quiz-answer:' + qzUser.uid + ':' + quizId : null;
 }
-// 端末内下書きはテナント鍵で暗号化して保存する (正解・回答を平文で
-// 共有端末に残さない)。鍵が無い場合は保存失敗として扱い、平文保存へは
-// 落とさない。封筒には所有者 uid と保存時刻だけを持ち、7日で失効する。
 const QZ_LOCAL_DRAFT_TTL_MS = 7 * 24 * 3600 * 1000;
 function qzReadLocalDraft(key) {
     if (!key) return null;
@@ -168,7 +143,7 @@ function qzReadLocalDraft(key) {
             return null;
         }
         if (v.v !== 2 || typeof v.enc !== 'string') {
-            localStorage.removeItem(key); // 旧形式の平文下書きは消す
+            localStorage.removeItem(key);
             return null;
         }
         if (typeof v.savedAt !== 'number' || Date.now() - v.savedAt > QZ_LOCAL_DRAFT_TTL_MS) {
@@ -198,24 +173,21 @@ function qzWriteLocalDraft(key, value) {
         }));
         return true;
     } catch (e) {
-        // 鍵キャッシュ期限切れ等なら鍵を取り直して一度だけ書き直す。
-        // 平文保存へは落とさない。
         const now = Date.now();
         if (qzProfile && now - qzLocalDraftKeyRefreshAt > 60000) {
             qzLocalDraftKeyRefreshAt = now;
             const user = qzUser;
             qzEnsureCryptoKey(user).then(() => {
                 if (qzUser && qzUser.uid === user.uid) qzWriteLocalDraft(key, value);
-            }).catch(() => { /* 次の保存タイミングで再試行される */ });
+            }).catch(() => { });
         }
         return false;
     }
 }
 function qzRemoveLocalDraft(key) {
     if (!key) return;
-    try { localStorage.removeItem(key); } catch (e) { /* 無視 */ }
+    try { localStorage.removeItem(key); } catch (e) { }
 }
-// 旧形式の平文下書きと期限切れ封筒を起動時に掃除する
 function qzSweepLegacyPlaintextDrafts() {
     try {
         const remove = [];
@@ -229,7 +201,7 @@ function qzSweepLegacyPlaintextDrafts() {
                 || Date.now() - v.savedAt > QZ_LOCAL_DRAFT_TTL_MS) remove.push(key);
         }
         remove.forEach(key => localStorage.removeItem(key));
-    } catch (e) { /* 使えない環境は無視 */ }
+    } catch (e) { }
 }
 function qzRemoveLocalDraftsOf(uid) {
     if (!uid) return;
@@ -241,12 +213,11 @@ function qzRemoveLocalDraftsOf(uid) {
                 && key.indexOf(':' + uid + ':') !== -1) remove.push(key);
         }
         remove.forEach(key => localStorage.removeItem(key));
-    } catch (e) { /* 無視 */ }
+    } catch (e) { }
 }
 function qzFmtTime(ms) {
     return ms ? new Date(ms).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '';
 }
-// 作成フォームの現在内容を読み取る (検証なし・下書き保存用)
 function qzCollectEditor() {
     const questions = [];
     document.querySelectorAll('#qz-questions .qz-q').forEach(block => {
@@ -293,7 +264,6 @@ function qzScheduleEditorDraftSave() {
     if (qzDraftSaveTimer) clearTimeout(qzDraftSaveTimer);
     qzDraftSaveTimer = setTimeout(qzSaveEditorDraft, 300);
 }
-// 離脱警告: 未作成の下書き / 未送信の回答があるまま画面を離れようとした時だけ
 window.addEventListener('beforeunload', e => {
     const editorEl = document.getElementById('qz-editor');
     const editorOpen = !!editorEl && !editorEl.classList.contains('hidden');
@@ -313,7 +283,6 @@ document.addEventListener('DOMContentLoaded', () => {
     if (take) take.addEventListener('change', () => { qzSaveTakeDraft(); qzRenderTakeProgress(); });
 });
 
-// 起動後の認証変化で前ユーザーの表示・状態・鍵・端末下書きを残さない
 function qzHandleAuthChangeAfterBoot(user) {
     if (!qzBootUid || qzAuthLossHandled) return;
     if (user && user.uid === qzBootUid) return;
@@ -336,7 +305,6 @@ function qzHandleAuthChangeAfterBoot(user) {
     else window.location.reload();
 }
 
-// 全ロールで暗号化鍵必須。取得できなければ起動エラー (fail-open にしない)。
 async function qzEnsureCryptoKey(user) {
     if (!window.FieldCrypto) {
         throw new Error('データを安全に扱う仕組みを読み込めないため表示できません。ページを再読み込みしてください。');
@@ -392,7 +360,6 @@ window.__firebaseReady.then(() => {
         qzProfile = doc.data();
         const role = qzProfile.role;
         if (!['student', 'teacher', 'school_admin'].includes(role)) {
-            // 役割ごとに案内と戻り先を分ける (ログイン画面へ放り出さない)
             if (role === 'parent') {
                 await showDialog('保護者用のアカウントは終了しました。お子さまのアカウントでログインしてご覧ください。');
                 window.location.href = 'login.html';
@@ -428,14 +395,12 @@ window.__firebaseReady.then(() => {
             await qzLoadClasses();
         } catch (e) {
             console.error(e);
-            // 失敗を「クラスがありません」と誤表示しないよう、失敗として覚えておく
             qzClassLoadError = true;
             await showDialog('クラスの読み込みに失敗しました。通信環境を確認して、ページを再読み込みしてください。');
         }
         document.getElementById('loading').classList.add('hidden');
         if (qzClassLoadError || !qzClasses.length) {
             if (qzClassLoadError) {
-                // 途中まで読めたクラスがあっても不完全なので、失敗表示に寄せる
                 document.getElementById('empty-message').textContent =
                     'クラスの読み込みに失敗しました。ページを再読み込みしてください。';
                 document.getElementById('empty-reload').classList.remove('hidden');
@@ -455,8 +420,6 @@ window.__firebaseReady.then(() => {
         });
 
         if (qzIsStaff()) {
-            // CBT「GakuCabinetとして複製」の表示可否を裏で確認する (本体表示はブロックしない。
-            // 利用可能な場合だけ行メニューに項目が出る)
             qzCheckCbtAvailability();
             document.getElementById('teacher-area').classList.remove('hidden');
             select.classList.toggle('hidden', qzClasses.length <= 1);
@@ -469,7 +432,6 @@ window.__firebaseReady.then(() => {
             select.value = initial;
             await qzSelectClass(initial);
         } else {
-            // 生徒は全クラス分をまとめて表示するのでクラス選択は出さない
             select.classList.add('hidden');
             document.getElementById('student-area').classList.remove('hidden');
             await qzLoadStudentData();
@@ -477,7 +439,6 @@ window.__firebaseReady.then(() => {
     });
 });
 
-// timetable.js と同じ取得方法 (先生・生徒は自分の所属クラス、管理者は自校のクラス)
 async function qzLoadClasses() {
     qzClasses = [];
     const role = qzProfile.role;
@@ -499,12 +460,9 @@ async function qzLoadClasses() {
     qzClasses.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
 }
 
-// ============================================================
-// 先生・学校管理者
-// ============================================================
 
 async function qzSelectClass(classId) {
-    qzSaveEditorDraft(); // クラス切替前に編集中の下書きを旧クラス分として保存する
+    qzSaveEditorDraft();
     qzClassId = classId;
     qzSaveClassId(classId);
     qzCloseEditor();
@@ -516,9 +474,6 @@ async function qzLoadQuizzes() {
     qzQuizzes = [];
     if (!qzClassId) { qzRenderList(); return; }
     try {
-        // ルールの先生・学校管理者の読み取り条件は schoolId 一致のため、
-        // classId だけのクエリでは証明できず一覧全体が permission-denied になる。
-        // 選択中クラスの schoolId を併せて絞り込む（取れない場合のみ従来形）。
         const cls = qzClasses.find(c => c.id === qzClassId);
         const schoolId = (cls && cls.schoolId) || (qzProfile && qzProfile.schoolId) || null;
         let query = db.collection('quizzes').where('classId', '==', qzClassId);
@@ -576,14 +531,12 @@ function qzRenderList() {
         detailBtn.addEventListener('click', () => qzOpenDetail(quiz.id));
         card.appendChild(detailBtn);
 
-        // 主操作（回答状況・結果）以外は「…」メニューへまとめる
         card.appendChild(qzRowMenu(quiz));
 
         wrap.appendChild(card);
     });
 }
 
-// 一覧行の「…」メニュー（結果公開・受付の締め切り/再開・削除）
 function qzCloseRowMenus(except) {
     document.querySelectorAll('.qz-row-menu-list').forEach(list => {
         if (list === except) return;
@@ -626,7 +579,6 @@ function qzRowMenu(quiz) {
         item.textContent = label;
         item.setAttribute('role', 'menuitem');
         item.disabled = !!disabled;
-        // 実行中は項目自体も無効化できるよう、ボタン要素を渡す
         item.addEventListener('click', () => { qzCloseRowMenus(null); handler(item); });
         list.appendChild(item);
         return item;
@@ -634,13 +586,10 @@ function qzRowMenu(quiz) {
 
     addItem(quiz.resultsPublished ? '結果公開済み' : '結果を公開する',
         item => qzPublishFromList(quiz, item), false, !!quiz.resultsPublished);
-    // 結果公開済みのテストは受付を再開できない (正解を見た後の回答を防ぐ)。
-    // 受付中のまま公開されてしまった旧データの「締め切る」だけは許可する。
     const reopenBlocked = quiz.status !== 'open' && !!quiz.resultsPublished;
     addItem(quiz.status === 'open' ? '締め切る' : reopenBlocked ? '受付を再開（結果公開済みのため不可）' : '受付を再開',
         item => qzToggleStatus(quiz, item), false, reopenBlocked);
     addItem('複製して新規作成', () => qzDuplicateQuiz(quiz), false, false);
-    // CBT が利用可能な学校でのみ出す (契約/利用 OFF・未読込・エラー時は出さない)
     if (qzCbtAvailable) {
         addItem('GakuCabinetとして複製', item => qzDuplicateAsCbt(quiz, item), false, false);
     }
@@ -655,14 +604,11 @@ function qzRowMenu(quiz) {
     return wrap;
 }
 
-// 一覧の「…」メニューから結果を公開する。詳細画面と同じ条件
-// （受付締め切り済み・正解データあり・採点済みが1件以上）を満たす場合だけ公開する。
 async function qzPublishFromList(quiz, btn) {
     if (quiz.resultsPublished) return;
     const busyKey = 'publish:' + quiz.id;
     if (!qzBeginBusy(busyKey, btn)) return;
     try {
-        // 受付中に公開すると、正解を見てから回答できてしまうため締め切りが必須
         if (quiz.status === 'open') {
             await showDialog('受付中のため結果を公開できません。先に「締め切る」で受付を終了してから公開してください。');
             return;
@@ -677,16 +623,12 @@ async function qzPublishFromList(quiz, btn) {
             await qzShowError('採点状況の確認', e);
             return;
         }
-        // 実行中フラグはこの関数が持っているので、qzDoPublish 側では取り直さない
         await qzDoPublish(quiz, keyAnswers, btn, true);
     } finally {
         qzEndBusy(busyKey, btn);
     }
 }
 
-// quizAnswers の読み取りルール (先生・学校管理者分岐) は schoolId 一致が条件のため、
-// quizId だけのクエリでは証明できず一覧全体が permission-denied になる
-// (テスト一覧で直したのと同じパターン)。対象テストの schoolId を併せて絞り込む。
 function qzAnswersQuery(quiz) {
     let schoolId = quiz && quiz.schoolId;
     if (!schoolId && quiz) {
@@ -704,14 +646,12 @@ async function qzToggleStatus(quiz, btn) {
     if (!qzBeginBusy(busyKey, btn)) return;
     try {
         const next = quiz.status === 'open' ? 'closed' : 'open';
-        // 結果公開済みのテストは受付を再開できない (正解を見た後の回答を防ぐ)
         if (next === 'open' && quiz.resultsPublished) {
             await showDialog('結果が公開済みのため、受付を再開できません。');
             return;
         }
         if (next === 'closed' && !await showConfirm('「' + (quiz.title || '') + '」を受付締め切りにしますか？生徒は回答できなくなります（あとから受付を再開できます）。', { okText: '締め切る' })) return;
         try {
-            // 再開時は、表示後に他の先生が公開していないか最新状態でも確認する
             if (next === 'open') {
                 const fresh = await db.collection('quizzes').doc(quiz.id).get();
                 if (!fresh.exists) { await showDialog('このテストは見つかりませんでした。'); return; }
@@ -772,9 +712,7 @@ async function qzDeleteQuiz(quiz, btn) {
     }
 }
 
-// --- テスト作成 ---
 
-// prefill を渡すとその内容で開く (複製)。渡さない場合は端末内の下書きを復元する。
 function qzOpenEditor(prefill) {
     const cls = qzCurrentClass();
     if (!cls) { showDialog('クラスが選択されていません'); return; }
@@ -803,13 +741,6 @@ function qzOpenEditor(prefill) {
     document.getElementById('qz-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-// 複製操作の監査記録 (正解データの読み取りを伴うため)。
-// 記録に失敗したら呼び出し側で明示し、黙って成功扱いにしない。
-// v3.33: 本体 gbAudit / CBT と同じ仕組みに統一する。
-// auditCounters を監査文書と同一トランザクションで増分し、
-// 文書IDを uid.seq.gen 形式にする (ルールが6時間窓・ロール別
-// 上限を強制。単独 add では作成できない)。quiz.html は
-// admin-utils.js / cbt-api.js を読まないためここに実装する。
 async function qzAuditDuplicate(action, targetId, targetName, detail, quiz) {
     const cls = quiz ? qzClasses.find(c => c.id === quiz.classId) : null;
     const data = {
@@ -829,7 +760,6 @@ async function qzAuditDuplicate(action, targetId, targetName, detail, quiz) {
     const cap = caps[qzProfile.role] || 600;
     const counterRef = db.collection('auditCounters').doc(qzUser.uid);
     const counterSnap = await counterRef.get();
-    // v3.35: 必須フィールド欠落の旧形文書は初期形へ移行する。
     const counterData = counterSnap.exists ? (counterSnap.data() || {}) : null;
     if (!counterData || counterData.count === undefined
         || counterData.gen === undefined
@@ -840,7 +770,7 @@ async function qzAuditDuplicate(action, targetId, targetName, detail, quiz) {
                 windowStart: firebase.firestore.FieldValue.serverTimestamp(),
                 updatedAt: firebase.firestore.FieldValue.serverTimestamp()
             });
-        } catch (e) { /* 同時作成の競合なら既に存在する */ }
+        } catch (e) { }
     }
     await db.runTransaction(async tx => {
         const snap = await tx.get(counterRef);
@@ -855,8 +785,6 @@ async function qzAuditDuplicate(action, targetId, targetName, detail, quiz) {
             throw new Error('監査ログの記録上限（6時間で' + cap + '件）に達しています。時間をおいてから再試行してください。');
         }
         const ref = db.collection('auditLogs').doc(qzUser.uid + '.' + seq + '.' + gen);
-        // 存在確認の tx.get(ref) は、存在しない文書でもルール
-        // v3.36 が自 uid 接頭辞の get だけを許可する。
         const existing = await tx.get(ref);
         if (existing.exists) throw new Error('監査ログの記録が競合しました。再試行してください。');
         tx.update(counterRef, {
@@ -871,16 +799,13 @@ async function qzAuditDuplicate(action, targetId, targetName, detail, quiz) {
     });
 }
 
-// 既存テストを複製して作成フォームを開く (正解も含めて引き継ぐ)。
-// 現在の下書きがある場合は上書き確認をしてから差し替える。
 async function qzDuplicateQuiz(quiz) {
     const cls = qzCurrentClass();
     if (!cls || quiz.classId !== cls.id) { await showDialog('複製先のクラスが選択されていません'); return; }
-    qzSaveEditorDraft(); // 編集中の最新入力も下書きに反映してから上書き判定する
+    qzSaveEditorDraft();
     const existing = qzReadLocalDraft(qzEditorDraftKey(cls.id));
     if (existing && qzEditorHasContent(existing)
         && !await showConfirm('このクラスには保存中の下書きがあります。複製した内容で下書きを上書きしますか？')) return;
-    // 編集フォームの上限 (20問・選択肢6つ) を超える分は無言で切り捨てず明示する
     const srcQuestions = Array.isArray(quiz.questions) ? quiz.questions : [];
     const overChoices = srcQuestions.filter(q => Array.isArray(q.choices) && q.choices.length > 6).length;
     if (srcQuestions.length > 20 || overChoices > 0) {
@@ -911,11 +836,6 @@ async function qzDuplicateQuiz(quiz) {
     if (!keyAnswers) await showDialog('正解データを読み込めなかったため、正解のチェックは引き継げていません。各問題で正解を選び直してください。');
 }
 
-// --- GakuCabinet への複製 (別サービス。js/cbt-api.js の CbtApi 経由でのみ呼ぶ) ---
-// quiz.html は本体側の所有ファイルではないため、CbtApi はここで動的に読み込む。
-// 未読込・読み込み失敗・契約/利用 OFF の時はメニュー項目自体を出さず、
-// 既存の小テスト機能には影響させない (fail-safe)。本体は CBT コレクションへ
-// 直接アクセスしない。
 function qzLoadCbtApi() {
     if (typeof CbtApi !== 'undefined' && CbtApi) return Promise.resolve(CbtApi);
     return new Promise(resolve => {
@@ -942,23 +862,17 @@ function qzCheckCbtAvailability() {
             const api = await qzLoadCbtApi();
             if (!api || typeof api.getAvailability !== 'function') return false;
             const a = await api.getAvailability(qzCbtProfile());
-            // 契約上の available と実装上の enabled のどちらでも判定できるようにする
             qzCbtAvailable = !!(a && (a.available === true || a.enabled === true));
         } catch (e) {
             console.warn('CBT availability check failed:', e);
             qzCbtAvailable = false;
         }
-        // 一覧が既に描かれていれば、メニュー項目を反映するために描き直す
         if (qzCbtAvailable && qzIsStaff() && qzQuizzes.length) qzRenderList();
         return qzCbtAvailable;
     })();
     return qzCbtAvailabilityPromise;
 }
 
-// 既存小テストを CBT の下書き試験として複製する。
-// 既定値: mode=quiz / 期間は今日から7日間 / 制限時間なし / 受験1回まで /
-// 結果公開は先生の操作後 (manual) / 正解・解説は結果公開後に表示 / 各問1点。
-// 公開はしない (draft) ので、内容と期間は CBT 画面で確認・変更してから公開する。
 async function qzDuplicateAsCbt(quiz, btn) {
     const busyKey = 'cbt-duplicate:' + quiz.id;
     if (!qzBeginBusy(busyKey, btn)) return;
@@ -970,7 +884,6 @@ async function qzDuplicateAsCbt(quiz, btn) {
             await showDialog('GakuCabinet を読み込めませんでした。通信環境を確認して、ページを再読み込みしてください。');
             return;
         }
-        // 実行時点でも利用可否を確認する (表示後に設定が変わっている場合に備える)
         let available = false;
         try {
             const a = await api.getAvailability(qzCbtProfile(quiz.classId));
@@ -984,7 +897,6 @@ async function qzDuplicateAsCbt(quiz, btn) {
         }
         const srcQuestions = Array.isArray(quiz.questions) ? quiz.questions : [];
         if (!srcQuestions.length) { await showDialog('問題が無いため、GakuCabinetとして複製できません'); return; }
-        // CBT の上限 (100問) 超過は複製時に切り捨てられてしまうため止める
         if (srcQuestions.length > 100) {
             await showDialog('この小テストは' + srcQuestions.length + '問あり、GakuCabinetの上限（100問）を超えているため複製できません。問題数を100問以下にしてから複製してください。');
             return;
@@ -1076,7 +988,6 @@ function qzCloseEditor() {
     if (ed) ed.classList.add('hidden');
 }
 
-// 一覧へ戻るボタン用: 下書きがある時は確認する (下書き自体は端末に残る)
 async function qzRequestCloseEditor() {
     qzSaveEditorDraft();
     if (qzEditorDirty && !await showConfirm('作成途中の下書きがあります。下書きはこの端末に保存され、次に「新しいテストを作る」を開いた時に続きから編集できます。一覧へ戻りますか？')) return;
@@ -1188,8 +1099,6 @@ function qzRenumberQuestions() {
     });
 }
 
-// 作成フォームの検証。最初の1件で止めず、全ての不備を集めて返す。
-// errors: [{ msg, el }] (el は該当箇所への移動・フォーカス先)
 function qzValidateEditor() {
     const errors = [];
     const titleEl = document.getElementById('qz-title');
@@ -1208,7 +1117,6 @@ function qzValidateEditor() {
         block.querySelectorAll('.qz-choices > div').forEach((row, ci) => {
             const input = row.querySelector('.qz-choice-text');
             const v = input.value.trim();
-            // 空の選択肢行を黙って落とさない (選択肢3・4が空のまま作成できてしまうため)
             if (!v) {
                 errors.push({ msg: '問題 ' + (i + 1) + ' の選択肢 ' + (ci + 1) + ' が空です。入力するか、使わない選択肢は「削除」で消してください', el: input });
                 return;
@@ -1230,7 +1138,6 @@ function qzHideEditorErrors() {
     if (box) { box.classList.add('hidden'); box.innerHTML = ''; }
 }
 
-// 不備を全件一覧表示し、各行を押すと該当箇所へ移動して強調する
 function qzShowEditorErrors(errors) {
     const box = document.getElementById('qz-editor-errors');
     if (!box) return;
@@ -1294,11 +1201,9 @@ async function qzSaveQuiz() {
             try {
                 await ref.collection('key').doc('answerKey').set({ answers: answers });
             } catch (e) {
-                // 正解の保存に失敗したら、テスト本体だけが残らないよう消してから失敗として扱う
-                try { await ref.delete(); } catch (_) { /* 掃除の失敗は無視 */ }
+                try { await ref.delete(); } catch (_) { }
                 throw e;
             }
-            // 作成できたら端末内の下書きは消す
             qzRemoveLocalDraft(qzEditorDraftKey(cls.id));
             qzEditorDirty = false;
             qzSetDraftStatus('');
@@ -1307,7 +1212,7 @@ async function qzSaveQuiz() {
             if (typeof showToast === 'function') showToast('テストを作成しました。受付中です。'); else await showDialog('テストを作成しました。受付中です。');
         } catch (e) {
             console.error(e);
-            qzSaveEditorDraft(); // 失敗時も入力を失わない
+            qzSaveEditorDraft();
             await qzShowError('作成', e);
         }
     } finally {
@@ -1315,13 +1220,7 @@ async function qzSaveQuiz() {
     }
 }
 
-// --- 回答状況・採点・公開 ---
 
-// stats.js と同じ取得方法
-// ルール v3.22: 先生は担当クラスの生徒しか読めないため、対象クラスが
-// トップ classId の生徒を主クエリにし、classIds array-contains 分を
-// try/catch で併合する (証明失敗でも主クエリ分で表示を続行)。
-// 学校管理者は従来どおり自校の生徒全員から所属で絞る。
 async function qzLoadRoster(quiz) {
     const cls = qzClasses.find(c => c.id === quiz.classId);
     const schoolId = (cls && cls.schoolId) || qzProfile.schoolId;
@@ -1411,7 +1310,6 @@ function qzCloseDetail() {
     qzDetail = null;
 }
 
-// 「締め切る → 採点 → 公開」の進行ステップ。次にやることを1行で示す。
 function qzBuildSteps(quiz, answeredCount, gradedCount) {
     const closed = quiz.status !== 'open';
     const graded = answeredCount > 0 && gradedCount >= answeredCount;
@@ -1510,7 +1408,6 @@ function qzRenderDetail() {
         pubBtn.id = 'qz-publish-btn';
         pubBtn.className = 'bg-indigo-600 text-white px-4 py-2 rounded text-sm hover:bg-indigo-700';
         pubBtn.textContent = '結果を公開する';
-        // 受付中・未採点でも押せるようにし、公開できない理由をダイアログで知らせる
         pubBtn.addEventListener('click', () => qzPublish(pubBtn));
         summary.appendChild(pubBtn);
     }
@@ -1528,7 +1425,6 @@ function qzRenderDetail() {
     list.className = 'space-y-2';
     const rosterIds = new Set(roster.map(s => s.id));
     roster.forEach(s => list.appendChild(qzDetailRow(quiz, s, answersByStudent[s.id], scoresByStudent[s.id], keyAnswers)));
-    // 名簿から外れた生徒 (転出等) の回答も落とさない
     Object.values(answersByStudent).forEach(a => {
         if (!rosterIds.has(a.studentId)) {
             list.appendChild(qzDetailRow(quiz, { id: a.studentId, name: a.studentName || '(名前なし)' }, a, scoresByStudent[a.studentId], keyAnswers));
@@ -1594,7 +1490,6 @@ function qzDetailRow(quiz, student, answer, scoreEntry, keyAnswers) {
     return row;
 }
 
-// 1問分の見直し表示 (先生用・生徒用で共用)。showCorrect=false の場合は正解を出さない。
 function qzReviewQuestion(q, qi, myAnswer, correctAnswer, showCorrect) {
     const block = document.createElement('div');
     block.className = 'border border-gray-100 rounded-lg p-3 bg-gray-50';
@@ -1647,8 +1542,6 @@ async function qzGrade() {
             });
             if (undecryptable) { await showDialog('回答データを読み取れない生徒がいるため採点を中止しました（点数は上書きしていません）。再ログインしてからお試しください。'); return; }
             if (!updates.length) { await showDialog('採点できる回答がありません。生徒が回答してから採点してください。'); return; }
-            // 点数は回答文書ではなく quizzes/{quizId}/scores/{studentUid} に書く
-            // (生徒は結果公開まで自分の scores 文書を読めない)
             const scoresRef = db.collection('quizzes').doc(quiz.id).collection('scores');
             for (let i = 0; i < updates.length; i += 400) {
                 const batch = db.batch();
@@ -1680,7 +1573,6 @@ async function qzPublish(btn) {
     const pubBtn = btn || document.getElementById('qz-publish-btn');
     if (!qzBeginBusy(busyKey, pubBtn)) return;
     try {
-        // 受付中に公開すると、正解を見てから回答できてしまうため締め切りが必須
         if (quiz.status === 'open') {
             await showDialog('受付中のため結果を公開できません。先に受付を締め切ってから公開してください。');
             return;
@@ -1690,28 +1582,23 @@ async function qzPublish(btn) {
             await showDialog('まだ採点されていません。先に「採点する」で採点してから公開してください。');
             return;
         }
-        // 実行中フラグはこの関数が持っているので、qzDoPublish 側では取り直さない
         await qzDoPublish(quiz, keyAnswers, pubBtn, true);
     } finally {
         qzEndBusy(busyKey, pubBtn);
     }
 }
 
-// 結果公開の本体。busyHeld=true の場合は呼び出し側が実行中フラグと
-// ボタン無効化を持っている (qzPublish / qzPublishFromList 経由)。
 async function qzDoPublish(quiz, keyAnswers, btn, busyHeld) {
     const busyKey = 'publish:' + quiz.id;
     if (!busyHeld && !qzBeginBusy(busyKey, btn)) return;
     try {
         if (quiz.resultsPublished) return;
-        // 受付中に公開すると、正解を見てから回答できてしまうため締め切りが必須
         if (quiz.status === 'open') {
             await showDialog('受付中のため結果を公開できません。先に受付を締め切ってから公開してください。');
             return;
         }
         if (!await showConfirm('結果を公開しますか？生徒が自分の点数と正解を見られるようになります。公開は取り消せません。', { danger: true, okText: '結果を公開する' })) return;
         try {
-            // 確認の間に受付が再開されていないか、最新状態でも確認する
             const fresh = await db.collection('quizzes').doc(quiz.id).get();
             if (!fresh.exists) { await showDialog('このテストは見つかりませんでした。'); return; }
             if (fresh.data().resultsPublished) {
@@ -1746,9 +1633,6 @@ async function qzDoPublish(quiz, keyAnswers, btn, busyHeld) {
     }
 }
 
-// ============================================================
-// 生徒
-// ============================================================
 
 async function qzLoadStudentData() {
     qzQuizzes = [];
@@ -1762,8 +1646,6 @@ async function qzLoadStudentData() {
         qzQuizzes.sort((a, b) => qzTsMs(b) - qzTsMs(a));
         const ansSnap = await db.collection('quizAnswers').where('studentId', '==', qzUser.uid).get();
         ansSnap.forEach(d => { qzMyAnswers[d.data().quizId] = { id: d.id, ...d.data() }; });
-        // 自分の点数は scores から読む。結果公開済みのテストだけが読み取り可
-        // (公開前はルールで拒否されるため、読みに行かない)
         const published = qzQuizzes.filter(q => q.resultsPublished && qzMyAnswers[q.id]);
         await Promise.all(published.map(async q => {
             try {
@@ -1838,7 +1720,6 @@ function qzRenderStudentList() {
                 reviewBtn.addEventListener('click', () => qzOpenReview(quiz.id));
                 card.appendChild(reviewBtn);
             } else if (quiz.resultsPublished) {
-                // 結果自体は公開済みで、この生徒の採点結果が無い (未採点) 状態
                 const wait = document.createElement('span');
                 wait.className = 'text-xs text-gray-400';
                 wait.textContent = '採点結果がまだありません';
@@ -1870,7 +1751,6 @@ function qzRenderStudentList() {
             btn.addEventListener('click', () => qzOpenTake(quiz.id));
             card.appendChild(btn);
         } else if (quiz.resultsPublished) {
-            // 結果公開済みのテストには回答できない (正解を見た後の回答を防ぐ)
             const closed = document.createElement('span');
             closed.className = 'text-xs text-gray-400';
             closed.textContent = '結果公開済みのため回答できません（未回答）';
@@ -1885,7 +1765,6 @@ function qzRenderStudentList() {
     });
 }
 
-// 回答画面の現在選択 (未回答は null)
 function qzCollectTakeAnswers() {
     if (!qzTaking) return [];
     const total = Array.isArray(qzTaking.questions) ? qzTaking.questions.length : 0;
@@ -1921,7 +1800,6 @@ function qzRenderTakeProgress() {
     if (label) label.textContent = '回答済み ' + done + ' / ' + total + ' 問' + (done < total ? '（残り ' + (total - done) + ' 問）' : '（全問回答済み）');
     const bar = document.getElementById('qz-take-progress-bar');
     if (bar) bar.style.width = (total ? Math.round(done / total * 100) : 0) + '%';
-    // 未回答の問題ブロックを薄く目立たせる
     document.querySelectorAll('#qz-take-body .qz-take-block').forEach((block, qi) => {
         block.style.borderColor = answers[qi] === null ? '#fcd34d' : '';
     });
@@ -1930,7 +1808,6 @@ function qzRenderTakeProgress() {
 async function qzOpenTake(quizId) {
     const quiz = qzQuizzes.find(q => q.id === quizId);
     if (!quiz || qzMyAnswers[quizId]) return;
-    // 一覧表示後に公開・締め切りされた場合に備え、ここでも確認する
     if (quiz.resultsPublished) {
         await showDialog('このテストは結果が公開済みのため、回答できません。');
         await qzLoadStudentData();
@@ -1967,7 +1844,6 @@ async function qzOpenTake(quizId) {
         });
         body.appendChild(block);
     });
-    // 端末内の自動保存があれば復元する
     const draft = qzReadLocalDraft(qzAnswerDraftKey(quiz.id));
     let restored = false;
     if (draft && Array.isArray(draft.answers)) {
@@ -1992,10 +1868,9 @@ function qzCloseTake() {
     qzTaking = null;
     document.getElementById('qz-take').classList.add('hidden');
     document.getElementById('qz-student-list-section').classList.remove('hidden');
-    qzRenderStudentList(); // 「回答途中」バッジを最新にする
+    qzRenderStudentList();
 }
 
-// 一覧へ戻るボタン用: 回答途中なら確認する (自動保存は端末に残る)
 async function qzRequestCloseTake() {
     qzSaveTakeDraft();
     const answered = qzCollectTakeAnswers().filter(a => a !== null).length;
@@ -2009,7 +1884,6 @@ async function qzSubmitAnswers() {
     try {
         const quiz = qzTaking;
         if (!quiz) return;
-        // 結果公開済みのテストには回答できない (正解を見た後の回答を防ぐ)
         if (quiz.resultsPublished) {
             await showDialog('このテストは結果が公開済みのため、回答できません。');
             qzCloseTake();
@@ -2032,7 +1906,6 @@ async function qzSubmitAnswers() {
         const answers = collected;
         if (!await showConfirm('回答を送信しますか？送信は1回だけで、あとから変更できません。', { danger: true, okText: '回答を送信する' })) return;
         try {
-            // 二重送信の最終確認 (受付状態・結果公開も合わせて再確認する)
             const quizDoc = await db.collection('quizzes').doc(quiz.id).get();
             if (!quizDoc.exists || quizDoc.data().status !== 'open' || quizDoc.data().resultsPublished) {
                 await showDialog(quizDoc.exists && quizDoc.data().resultsPublished
@@ -2065,7 +1938,7 @@ async function qzSubmitAnswers() {
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
             });
             qzMyAnswers[quiz.id] = { id: ref.id, quizId: quiz.id, answers: answers };
-            qzRemoveLocalDraft(qzAnswerDraftKey(quiz.id)); // 送信できたら自動保存は消す
+            qzRemoveLocalDraft(qzAnswerDraftKey(quiz.id));
             qzCloseTake();
             qzRenderStudentList();
             await showDialog('回答を送信しました');
@@ -2101,7 +1974,6 @@ function qzOpenReview(quizId) {
     } else {
         const note = document.createElement('p');
         note.className = 'text-sm text-gray-400';
-        // 結果自体は公開済みで、この生徒の採点結果が無い (未採点) 状態
         note.textContent = 'あなたの採点結果はまだありません。先生が採点すると点数が表示されます。';
         body.appendChild(note);
     }

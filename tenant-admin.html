@@ -1,25 +1,8 @@
 <!DOCTYPE html>
-<!--
-  変更履歴 (バッチA3 / 2026-12-03):
-  - 「テナント内ユーザー一覧」セクションを追加した (従来この画面にユーザー一覧は無かったため新設)。
-    - 自テナント (tenantId 一致) のユーザーを名前・メール・役割・学校で一覧表示する (loadTenantUsers)。
-    - 各ユーザーに「パスワードリセット」ボタンを追加した。押すと確認のうえ
-      auth.sendPasswordResetEmail(そのユーザーのメールアドレス) で再設定メールを送信する。
-      管理者が新しいパスワードを直接決める方式ではない (Firebase の仕様どおり、再設定は本人がメールから行う)。
-  - バッチA5/A6 (2026-12-04): 存在しなかった deleteUser(uid) を実装した。
-    ユーザー一覧と学校管理者モーダルの両方の「削除」ボタンから呼ばれる。
-    Firestore の users/{uid} 文書を削除する。毎日の記録 (daily_records) の
-    削除はベストエフォートで、権限が無い場合 (一覧・削除がルールで許可され
-    ていない。記録に tenantId が無い) は黙って飛ばし、エラーを表示しない。
-    ログイン用アカウントはプロフィール削除後、自動巡回で削除される対象になる旨を
-    結果メッセージと画面注記で明示する (UX第3波で個別削除も全データ削除に統一)。
-    あわせて js/escape.js を読み込み、一覧表示の innerHTML 埋め込みを escapeHtml でエスケープする。
-  - 既存機能 (学校作成・学校一覧・テナントアプリ管理・AI/GAKU-Talk トグル) への変更はない。
--->
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-7bs5YLPZ0bi4iZ/jV6W6Nw6TywYL+IlgQXXbcecLuKE=' 'sha256-8hyLRARlJDHwz91a5z1B+3m9G5VTGiTrXkllECGSMnw=' 'sha256-awLImNJ+Of75wyVSgJdboBIKyzFr2cNBdViRGDskFAM=' 'sha256-hcjhPAx9c1XuMTUby8rqaGwWgeLHDJ9XeuJGn91p7cM=' 'sha256-u0yvg3KDuSadvJMiT0IgJb3lGvKdWATlTONr2iaTyEY='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-nEz9VR864A+//xIE99ExDbK+47RgfohXkdnhH5aseJU='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+ <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-7bs5YLPZ0bi4iZ/jV6W6Nw6TywYL+IlgQXXbcecLuKE=' 'sha256-OvpQu3fnPn64bYIQuEWZfqrizt9FqswdTht670WYYm0=' 'sha256-T0hU/XZAI3r4EQqutfbTzXjD7iZdlqf9Pv6Ukz2O7/o=' 'sha256-dBt/grWwOXTRZuLygxAeo0NcajIvnHK2dHrUi2fjHk0=' 'sha256-jg8LvFff5Y0xY09waE4iSyHA36OCYKxJ98/4kZFi0i0='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-nEz9VR864A+//xIE99ExDbK+47RgfohXkdnhH5aseJU='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>テナント管理 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
@@ -55,7 +38,6 @@
             <button onclick="handleLogout()" class="bg-red-500 hover:bg-red-600 px-4 py-2 rounded">ログアウト</button>
         </div>
     </nav>
-    <!-- 対象バー (UX第2波): 現在地・対象を常時表示し、対象変更と戻るを置く -->
     <div id="gb-target-bar" class="sticky top-0 z-40 bg-white border-b border-gray-300 shadow-sm">
         <div class="container mx-auto px-8 py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
             <span class="text-gray-500">現在地: <strong id="gb-target-location" class="text-gray-800">学校</strong></span>
@@ -67,7 +49,6 @@
         </div>
     </div>
 
-    <!-- Preview Modal -->
     <div id="preview-modal" class="fixed inset-0 bg-gray-900 bg-opacity-90 hidden flex items-center justify-center z-50">
         <div class="bg-white w-full h-full md:w-11/12 md:h-5/6 rounded shadow-lg flex flex-col relative">
             <div class="bg-gray-800 text-white p-3 flex justify-between items-center rounded-t">
@@ -80,13 +61,11 @@
 
     <div class="container mx-auto p-8">
 
-        <!-- Tabs -->
         <div class="gb-admin-tabs flex border-b border-gray-300 mb-6">
             <button onclick="switchTab('school')" id="tab-school" class="px-6 py-2 bg-white border-t border-l border-r rounded-t text-indigo-700 font-bold">学校管理</button>
             <button onclick="switchTab('portal')" id="tab-portal" class="px-6 py-2 bg-gray-200 text-gray-600 hover:bg-white">テナントアプリ管理</button>
         </div>
 
-        <!-- TAB: SCHOOL MANAGEMENT -->
         <div id="content-school">
             <div id="tenant-info" class="mb-8 p-4 bg-white rounded shadow flex justify-between items-center">
                 <div>
@@ -95,14 +74,12 @@
                 </div>
 
                 <div class="flex gap-2">
-                    <!-- AI Toggle for Tenant Admin -->
                     <div id="ai-toggle-container" class="flex items-center bg-gray-50 px-4 py-2 rounded border">
                         <span class="font-bold text-gray-700 mr-3">AI機能:</span>
                         <button id="btn-ai-toggle" onclick="toggleTenantAI()" disabled title="現在利用できません（MiikunAI移行中）" class="bg-gray-400 text-white px-3 py-1 rounded text-sm font-bold opacity-50 cursor-not-allowed">停止中</button>
                         <span class="text-sm text-gray-500 ml-3">現在利用できません（MiikunAI移行中）</span>
                     </div>
 
-                    <!-- GAKU-Talk Toggle -->
                     <div id="gakutalk-toggle-container" class="flex items-center bg-gray-50 px-4 py-2 rounded border">
                         <span class="font-bold text-gray-700 mr-3">GAKU-Talk:</span>
                         <button id="btn-gakutalk-toggle" onclick="toggleGakuTalk()" class="bg-gray-400 text-white px-3 py-1 rounded text-sm font-bold">OFF</button>
@@ -111,7 +88,6 @@
                 </div>
             </div>
 
-            <!-- Create School Section -->
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h2 class="text-2xl font-bold mb-4">新規学校作成</h2>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -150,7 +126,6 @@
                 </div>
             </div>
 
-            <!-- Add School Admin to Existing School -->
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h2 class="text-2xl font-bold mb-4">既存の学校に管理者を追加</h2>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -186,7 +161,6 @@
                 </div>
             </div>
 
-            <!-- Schools List -->
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h3 class="text-lg font-bold mb-4">学校一覧 & 設定</h3>
                 <p id="cbt-contract-note" class="text-sm text-gray-500 mb-3">GakuCabinet の契約状態を確認しています...</p>
@@ -209,7 +183,6 @@
                 </div>
             </div>
 
-            <!-- Tenant Users List (Batch A3: password reset) -->
             <div class="bg-white p-6 rounded shadow mb-8">
                 <div class="flex justify-between items-center mb-4">
                     <h3 class="text-lg font-bold">テナント内ユーザー一覧</h3>
@@ -257,7 +230,6 @@
                 </div>
             </div>
 
-            <!-- CSV Bulk User Processing (招待・利用停止・削除) -->
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h3 class="text-lg font-bold mb-4">CSVでまとめて処理（招待・利用停止・削除）</h3>
                 <p class="text-sm text-gray-500 mb-2">テナント内の学校の先生・生徒を一度に招待したり、利用停止にしたり、削除したりできます。手順は次のとおりです。</p>
@@ -310,7 +282,6 @@
                 <p id="tcsv-message" class="text-sm mt-4 hidden"></p>
             </div>
 
-            <!-- Data Export (第3波-b) -->
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h3 class="text-lg font-bold mb-4">データエクスポート (CSV)</h3>
                 <p class="text-sm text-gray-500 mb-4">対象を選んで「CSVをダウンロード」を押したときだけ、その範囲のデータを読み込んで CSV を作ります (UTF-8 BOM付き、Excel で文字化けしません)。</p>
@@ -348,7 +319,6 @@
             </div>
         </div>
 
-        <!-- School Admin View Modal -->
         <div id="admin-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 hidden overflow-y-auto h-full w-full z-50">
             <div class="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
                 <div class="mt-3 text-center">
@@ -365,7 +335,6 @@
             </div>
         </div>
 
-        <!-- TAB: PORTAL (Tenant Wide) -->
         <div id="content-portal" class="hidden">
             <div class="bg-white p-6 rounded shadow mb-8">
                 <h3 class="text-lg font-bold mb-4">テナント共通アプリ (全学校へ配信)</h3>
@@ -389,7 +358,6 @@
                 </div>
 
                 <div class="grid grid-cols-2 md:grid-cols-6 gap-4" id="portal-list">
-                    <!-- Icons -->
                 </div>
             </div>
         </div>
@@ -400,7 +368,6 @@
         let currentTenantId = null;
         let currentTab = 'school';
 
-        // Tab Switching
         function switchTab(tabId) {
             currentTab = tabId;
             ['school', 'portal'].forEach(t => {
@@ -417,7 +384,6 @@
             if(tabId === 'portal') loadTenantPortalLinks();
         }
 
-        // 対象テナント未確定・所属未設定のときに「読み込み中...」を残さないための表示。
         function showTenantScopeMessage(heading, listText) {
             const h2 = document.querySelector('#tenant-info h2');
             if (h2) h2.textContent = heading;
@@ -429,9 +395,6 @@
             if (portalList) portalList.innerHTML = '<p class="text-sm text-gray-500 col-span-full">' + listText + '</p>';
         }
 
-        // super_admin は所属テナントを持たないため、対象テナントを選んでから開く。
-        // (従来は tenantId が null/undefined のままクエリが走り、読み込み失敗・
-        //  「読み込み中...」のまま止まっていた。2026-12-19 確認)
         async function showTenantPicker() {
             showTenantScopeMessage('表示するテナントを選択してください', 'テナントが選択されていません');
             const info = document.getElementById('tenant-info');
@@ -474,7 +437,6 @@
             }
         }
 
-        // Phase C: Firebase 初期化 (モジュール) の完了後に登録する
         window.__firebaseReady.then(() => {
         auth.onAuthStateChanged(async user => {
             if (user) {
@@ -497,12 +459,8 @@
                      window.location.href = 'login.html';
                      return;
                 }
-                // データ読み込みは MFA 通過後・鍵取得後に始める (従来は並行して走り、
-                // 暗号文表示や読み込み失敗が MFA 後も残ることがあった)。
-                // auth.js / admin-mfa.js のゲートと同じ Promise を共有するため
-                // オーバーレイやコード送信は二重にならない。
                 const mfaOk = await ensureAdminMfa(user, profile);
-                if (!mfaOk) return; // ログアウト処理は auth.js 側のゲートが行う
+                if (!mfaOk) return;
                 if (profile.role === 'super_admin') {
                     const paramTenantId = new URLSearchParams(window.location.search).get('tenantId');
                     if (!paramTenantId || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(paramTenantId)) {
@@ -526,7 +484,6 @@
                         else await window.FieldCrypto.ensureKey(user, currentTenantId);
                     } catch (e) { console.warn('FieldCrypto key fetch failed:', e); }
                 }
-                // 認証完了前にポータルタブを開いていた場合は、テナント確定後に読み直す
                 if (currentTab === 'portal') loadTenantPortalLinks();
                 loadTenantInfo();
                 loadSchools();
@@ -538,7 +495,6 @@
         });
         });
 
-        // 作成完了時のパスワード表示: この画面で一度だけ表示し、コピーできる。
         function showCreatedPasswordOnce(title, email, pass) {
             return new Promise(resolve => {
                 const overlay = document.createElement('div');
@@ -591,7 +547,6 @@
                 closeBtn.setAttribute('style', 'background:#4f46e5;color:#fff;border-radius:0.375rem;padding:0.5rem 1rem;font-weight:bold;width:100%;margin-top:0.5rem;');
                 const close = () => { overlay.remove(); resolve(); };
                 closeBtn.addEventListener('click', close);
-                // 一度だけ表示のため、背景クリックでは閉じない (閉じるボタンでのみ閉じる)
                 box.appendChild(h);
                 box.appendChild(note);
                 box.appendChild(mkRow('メールアドレス', email));
@@ -622,9 +577,6 @@
             return '入力内容はそのまま残してあります。通信環境を確認して、もう一度お試しください。';
         }
 
-        // テナント概況: 学校数・管理者未設定校・招待中件数を1行で示す。
-        // 読み取りは初期表示と作成・削除などの節目だけ (常時監視しない)。
-        // 招待件数は集計クエリが使えればそれを使い、無ければ上限付きで数える。
         let tenantOverviewLoadGen = 0;
         async function loadTenantOverview() {
             const el = document.getElementById('tenant-overview');
@@ -675,8 +627,6 @@
             }
         }
 
-        // パスワード欄は type=password が既定。「表示」チェック時のみ一時的に平文表示する
-        // (自動生成したパスワードを本人へ伝える必要があるため)。
         function togglePasswordVisibility(inputId, checkbox) {
             const input = document.getElementById(inputId);
             if (input) input.type = checkbox.checked ? 'text' : 'password';
@@ -702,7 +652,6 @@
             }
         }
 
-        // 既存校の一覧（「既存の学校に管理者を追加」の選択肢用）。loadSchools() で更新する。
         let schoolListCache = [];
 
         function renderExistingSchoolSelect() {
@@ -718,7 +667,6 @@
                 });
                 if (prev) select.value = prev;
             }
-            // ユーザー一覧の学校絞り込みも同じ一覧から作る
             const filter = document.getElementById('tenant-user-school-filter');
             if (filter) {
                 const prevFilter = filter.value;
@@ -747,7 +695,6 @@
             if (adminPass.length < 6) return await showDialog('パスワードは6文字以上で入力してください');
 
             try {
-                // 学校文書は作らない。既存校の schoolId で管理者ユーザーを作成する。
                 await createAccountDirectly(db, adminEmail, adminPass, adminName, 'school_admin', {
                     tenantId: currentTenantId, schoolId: schoolId
                 });
@@ -765,10 +712,6 @@
             }
         }
 
-        // GakuCabinet 契約状態 (tenants.cbtSettings.contractEnabled)。
-        // null=未確認 / true=契約有効 / false=契約無効。学校ごとの利用トグルは
-        // 契約が有効な時だけ操作できる (loadSchools と loadTenantInfo は並行に走るため、
-        // どちらが先に終わっても applyCbtContractGate で表示を揃える)。
         let cbtContractEnabled = null;
 
         function applyCbtContractGate() {
@@ -808,9 +751,6 @@
                 const data = doc.data();
                 document.querySelector('#tenant-info h2').textContent = `テナント: ${data.name}`;
 
-                // AI Settings check
-                // AI停止中 (MiikunAI移行中): 契約・付与状態にかかわらず
-                // トグルは「停止中」表示・操作不可にする (隠さない)。
                 const aiContainer = document.getElementById('ai-toggle-container');
                 const aiNote = document.getElementById('gb-ai-gate-note');
                 const aiState = document.getElementById('gb-ai-state');
@@ -822,11 +762,9 @@
                 updateAIToggleUI(false);
                 if (aiState) aiState.textContent = '停止中';
 
-                // GAKU-Talk Settings check
                 const isGakuTalkOn = data.gakutalkEnabled === true;
                 updateGakuTalkToggleUI(isGakuTalkOn);
 
-                // GakuCabinet 契約チェック (学校ごとの利用トグルの可否)
                 cbtContractEnabled = !!(data.cbtSettings && data.cbtSettings.contractEnabled === true);
                 applyCbtContractGate();
             } else {
@@ -858,7 +796,6 @@
             const btn = document.getElementById('btn-gakutalk-toggle');
             const currentState = btn.textContent === "ON";
             const newState = !currentState;
-            // 影響範囲入りの確認 (UX第2波)
             const talkMsg = newState
                 ? 'GAKU-TalkをONにしますか？\n\n影響範囲: このテナントの全学校の生徒・先生が、クラス・部活動のチャットとDMを使えるようになります。生徒同士のDMは、学校ごとの「生徒同士のDM」設定でも制御できます。'
                 : 'GAKU-TalkをOFFにしますか？\n\n影響範囲: このテナントの全学校の生徒・先生が、チャットを使えなくなります（画面に表示されなくなります）。過去のメッセージは消えず、ONに戻すと再び見られます。';
@@ -878,7 +815,6 @@
         }
 
         function updateAIToggleUI(isOn) {
-            // AI停止中 (MiikunAI移行中): 引数にかかわらず停止表示・操作不可。
             const btn = document.getElementById('btn-ai-toggle');
             if (!btn) return;
             btn.disabled = true;
@@ -887,7 +823,6 @@
         }
 
         async function toggleTenantAI() {
-            // AI停止中 (MiikunAI移行中): 設定は変更しない。
             await showDialog('現在利用できません（MiikunAI移行中）');
         }
 
@@ -899,8 +834,8 @@
 
           try {
             const snap = await db.collection('schools').where('tenantId', '==', currentTenantId).get();
-            if (gen !== schoolListLoadGen) return; // 古い読み込みの描画は捨てる
-            list.innerHTML = ''; // 「読み込み中...」行を消してから行を追加する
+            if (gen !== schoolListLoadGen) return;
+            list.innerHTML = '';
             schoolListCache = [];
             snap.forEach(doc => { schoolListCache.push({ id: doc.id, name: doc.data().name, allowStudentDm: doc.data().allowStudentDm === true }); });
             renderExistingSchoolSelect();
@@ -952,7 +887,6 @@
                 `;
                 list.appendChild(tr);
             });
-            // CBT 利用トグルは data-gb-action の許可リスト外のため直接リスナーで配線する
             list.querySelectorAll('.cbt-toggle-btn').forEach(btn => {
                 btn.addEventListener('click', () => toggleCbtFeature(
                     btn.getAttribute('data-cbt-school-id'),
@@ -968,9 +902,6 @@
           }
         }
 
-        // --- NEW: Tenant Users List & Password Reset (Batch A3) ---
-        // uid をキーにメールアドレス等を保持し、ボタン (data-gb-action) から参照する
-        // (メールアドレスを属性の文字列に埋め込むと引用符で壊れる場合があるため)。
         const tenantUsersCache = {};
 
         function roleLabelJa(role) {
@@ -984,12 +915,8 @@
             }
         }
 
-        // 一覧の二重描画防止: 同時実行された古い読み込みの描画は捨てる。
-        // (初期化と「更新」ボタンの同時実行などで、同一人物が2行に見えるのを防ぐ)
         let tenantUsersLoadGen = 0;
 
-        // ユーザー一覧の検索・状態絞り込み (取得済み最大200件だけ対象、追加読み取りなし。
-        // 学校・役割の絞り込みは loadTenantUsers() で条件付きで読み直す)
         function applyTenantUserFilter() {
             const input = document.getElementById('tenant-user-search');
             const statusSel = document.getElementById('tenant-user-status-filter');
@@ -1015,7 +942,6 @@
             const gen = ++tenantUsersLoadGen;
             tbody.innerHTML = '<tr><td colspan="7" class="gb-loading px-5 py-5 text-center text-gray-500">読み込み中...</td></tr>';
             try {
-                // 学校名の対応表を作る (失敗しても一覧自体は表示する)
                 const schoolNameMap = {};
                 try {
                     const schoolSnap = await db.collection('schools').where('tenantId', '==', currentTenantId).get();
@@ -1024,8 +950,6 @@
                     console.error('School name map load error:', e);
                 }
 
-                // 学校・役割は条件付きで読み直す (上限200件の外にいる人も絞り込めば見つかる)。
-                // 等値条件のみのため複合インデックスは不要。
                 const schoolFilter = document.getElementById('tenant-user-school-filter');
                 const roleFilter = document.getElementById('tenant-user-role-filter');
                 let userQuery = db.collection('users').where('tenantId', '==', currentTenantId);
@@ -1033,7 +957,6 @@
                 if (roleFilter && roleFilter.value) userQuery = userQuery.where('role', '==', roleFilter.value);
                 const snap = await userQuery.limit(200).get();
 
-                // 古い読み込みの結果は描画しない (二重描画防止)
                 if (gen !== tenantUsersLoadGen) return;
 
                 tbody.innerHTML = '';
@@ -1045,7 +968,6 @@
                 const users = [];
                 const seenIds = new Set();
                 snap.forEach(doc => { if (!seenIds.has(doc.id)) { seenIds.add(doc.id); users.push({ id: doc.id, data: doc.data() }); } });
-                // 役割 → 名前の順で並べる
                 users.sort((a, b) => {
                     const ra = a.data.role || '', rb = b.data.role || '';
                     if (ra !== rb) return ra < rb ? -1 : 1;
@@ -1060,8 +982,6 @@
                         suspended: data.suspended === true
                     };
                     const schoolName = data.schoolId ? (schoolNameMap[data.schoolId] || data.schoolId) : '-';
-                    // 同じ名前・同じメールアドレスのアカウントが複数ある場合 (作り直し等) に
-                    // 行を見分けられるよう、ユーザーIDと作成日時も表示する。
                     const createdAtText = data.createdAt ? data.createdAt.toDate().toLocaleString('ja-JP') : '-';
 
                     const isSuspended = data.suspended === true;
@@ -1072,8 +992,6 @@
                             ? `<button data-gb-action="toggleTenantUserSuspended" data-gb-arg="${escapeHtml(id)}" class="bg-green-600 text-white px-3 py-1 rounded text-xs hover:bg-green-700 ml-2">利用停止を解除</button>`
                             : `<button data-gb-action="toggleTenantUserSuspended" data-gb-arg="${escapeHtml(id)}" class="bg-yellow-500 text-white px-3 py-1 rounded text-xs hover:bg-yellow-600 ml-2">利用停止</button>`)
                         : '';
-                    // パスワード直接設定は配下 (学校管理者・先生・生徒) のみ。
-                    // 同格のテナント管理者・スーパー管理者・自分自身には出さない。
                     const setPasswordBtn = (!isSelf &&
                             ['school_admin', 'teacher', 'student'].indexOf(data.role) !== -1 &&
                             window.gbCanSetPasswordByProviders(data))
@@ -1117,7 +1035,6 @@
                     tbody.appendChild(tr);
                 });
                 if (snap.size >= 200) {
-                    // 上限に達した場合は無言で打ち切らず、その旨を表示する
                     const noteTr = document.createElement('tr');
                     noteTr.innerHTML = '<td colspan="8" class="px-5 py-5 text-center text-xs text-gray-500">表示上限 (200件) に達しています。これより後のユーザーは表示されておらず、検索の対象にもなりません。学校・役割で絞り込んでください。</td>';
                     tbody.appendChild(noteTr);
@@ -1129,7 +1046,6 @@
             }
         }
 
-        // 個別の利用停止・解除 (CSV一括処理の状態2/1と同じ意味。データは残る)
         async function toggleTenantUserSuspended(uid) {
             const target = tenantUsersCache[uid] || {};
             if (auth.currentUser && uid === auth.currentUser.uid) return await showDialog('自分自身は利用停止にできません');
@@ -1167,17 +1083,10 @@
             }
         }
 
-        // --- ユーザー完全削除 (UX第3波で意味を統一) ---
-        // 学校管理者モーダルとテナント内ユーザー一覧の「完全削除」ボタンから呼ばれる。
-        // 個別削除もCSV一括削除（状態0）と同じ全データ削除:
-        // プロフィール・記録・提出物・発言などの関連データをすべて消す。
-        // ログイン用アカウントは、プロフィールが無いアカウントとして
-        // 自動巡回で削除される対象になる。止めるだけなら「利用停止」を使う。
         async function deleteUser(uid) {
             if (!uid) return;
             if (auth.currentUser && uid === auth.currentUser.uid) return await showDialog('自分自身は完全削除できません');
             let target = tenantUsersCache[uid] || {};
-            // キャッシュに無い・所属が分からない場合は users 文書から引く
             if (!target.email || !target.role) {
                 try {
                     const doc = await db.collection('users').doc(uid).get();
@@ -1193,7 +1102,6 @@
                 } catch (e) { console.error('Delete target load error:', e); }
             }
             if (target.role === 'super_admin') return await showDialog('スーパー管理者は完全削除できません');
-            // 削除の確認には名前・メールアドレス・ユーザーIDをすべて出す。
             const label = target.name && target.email ? `${target.name} (${target.email})` : (target.name || target.email || uid);
             if (!await showConfirm(`ユーザー「${label}」を完全削除しますか？\nユーザーID: ${uid}\n\n消えるもの: プロフィールと、その人の記録・提出物・発言などの関連データすべて。元に戻せません。\nログイン用アカウントは自動巡回で削除される対象になります。\n止めるだけなら、削除せず「利用停止」を使ってください。`, { danger: true, okText: `「${target.name || label}」を完全削除する` })) return;
 
@@ -1205,7 +1113,7 @@
                     executorRole: 'tenant_admin'
                 });
                 if (target.email) {
-                    try { await db.collection('whitelist').doc(target.email).delete(); } catch (e) { /* 招待が無い場合も含め続行 */ }
+                    try { await db.collection('whitelist').doc(target.email).delete(); } catch (e) { }
                 }
                 await db.collection('users').doc(uid).delete();
                 await gbAudit('user_delete', 'user', uid, target.name || '', target.email || '',
@@ -1219,14 +1127,12 @@
                 await showDialog('完全削除に失敗しました。途中まで削除されている可能性があるため、一覧を再読み込みして残っているか確認してください。', { detail: e });
             }
 
-            // 一覧を更新 (管理者モーダルが開いていれば閉じて古い表示を残さない)
             document.getElementById('admin-modal').classList.add('hidden');
             loadTenantUsers();
             loadTenantOverview();
         }
 
         async function viewSchoolAdmins(schoolId) {
-            // 学校名は onclick の文字列引数で渡さず、Firestore から取得して textContent で表示する
             let schoolName = schoolId;
             try {
                 const schoolDoc = await db.collection('schools').doc(schoolId).get();
@@ -1241,7 +1147,7 @@
                 const snap = await db.collection('users')
                     .where('role', '==', 'school_admin')
                     .where('schoolId', '==', schoolId)
-                    .where('tenantId', '==', currentTenantId) // Required by security rules
+                    .where('tenantId', '==', currentTenantId)
                     .limit(100)
                     .get();
 
@@ -1298,7 +1204,6 @@
             if (adminPass.length < 6) return await showDialog('パスワードは6文字以上で入力してください');
             if (!currentTenantId) return await showDialog('テナント情報の読み込みが終わっていません。少し待ってから再度お試しください');
 
-            // 同名の学校の重複作成を防ぐ (一覧取得済みの名前で照合、追加読み取りなし)
             const dupSchool = schoolListCache.some(x => normalizeNameForDup(x.name) === normalizeNameForDup(schoolName));
             if (dupSchool && !await showConfirm(`同じ名前の学校「${schoolName}」が既にあります。\n別の学校として新たに作成しますか？\n（既存の学校に管理者を追加する場合はキャンセルし、「既存の学校に管理者を追加」を使ってください）`, { okText: '同名でも新規作成する' })) return;
 
@@ -1331,8 +1236,6 @@
             } catch (e) {
                 console.error(e);
                 if (createdSchoolId && !adminCreated) {
-                    // 途中失敗: 学校だけ残っている。復旧用に既存校への追加フォームへ
-                    // その学校を選んだ状態にして案内する (学校をもう1つ作らせない)。
                     await loadSchools();
                     const sel = document.getElementById('existing-school-select');
                     if (sel) sel.value = createdSchoolId;
@@ -1357,7 +1260,6 @@
                     if (d.exists) currentName = d.data().name || '';
                 } catch (e) { console.error('School load error:', e); }
                 if (!currentName) {
-                    // 削除済み・権限外の学校を空欄のまま改名させない
                     await showDialog('学校情報を取得できないため、名前の変更を中止しました。一覧を再読み込みして確認してください。');
                     loadSchools();
                     return;
@@ -1382,8 +1284,6 @@
         }
 
         async function deleteSchoolFull(id) {
-            // 破壊的操作の確認統一: 対象の学校名・人数・消える範囲を明示し、
-            // 学校名の入力一致を必須にする (テナント完全削除と同じ方式)。
             const cached = (typeof schoolListCache !== 'undefined' ? schoolListCache : []).find(s => s.id === id);
             let schoolName = (cached && cached.name) || '';
             if (!schoolName) {
@@ -1396,8 +1296,6 @@
                 await showDialog('学校名を取得できないため、削除を中止しました。一覧を再読み込みしてからやり直してください。');
                 return;
             }
-            // 人数・件数は確認表示用。取得に失敗した項目は「取得できませんでした」と
-            // 明示したうえで続行する (人数不明のまま黙って消さない)。
             const snapOrNull = p => p.catch(() => null);
             const [usersSnap, classesSnap, invitesSnap] = await Promise.all([
                 snapOrNull(db.collection('users').where('schoolId', '==', id).where('tenantId', '==', currentTenantId).get()),
@@ -1424,7 +1322,6 @@
                 `・学校自体のデータ\n\n` +
                 `元に戻せません。お知らせ・課題・GAKU-Talkの発言など一部のデータと、ログインアカウント自体は削除されずに残ります。`;
             if (!await showConfirm(confirmMessage, { danger: true, okText: `「${schoolName}」を削除する` })) return;
-            // 誤操作防止: 学校名の入力一致を必須にする
             const typed = await showInputDialog('完全削除を実行するには、学校名「' + schoolName + '」をそのまま入力し、赤いボタンを押してください（Enterでは実行されません）。', { title: '完全削除の最終確認', placeholder: schoolName, danger: true, okText: `「${schoolName}」を削除する` });
             if (typed === null) return;
             if ((typed || '').trim() !== schoolName) { await showDialog('学校名が一致しないため、削除を中止しました。'); return; }
@@ -1459,8 +1356,6 @@
             }
         }
 
-        // GakuCabinet 学校ごとの利用 ON/OFF (schools.features.cbt)。
-        // ドットパスの部分更新にし、features.dailyRecord 等の兄弟キーを消さない。
         async function toggleCbtFeature(schoolId, newState, btn) {
             if (cbtContractEnabled !== true) {
                 return await showDialog('GakuCabinet の契約が有効になっていないため、学校ごとの利用設定は変更できません。利用するにはスーパー管理者による契約の有効化が必要です。');
@@ -1489,7 +1384,6 @@
         async function toggleStudentDmSetting(schoolId, newState) {
             const cached = (typeof schoolListCache !== 'undefined' ? schoolListCache : []).find(s => s.id === schoolId);
             const schoolName = (cached && cached.name) || schoolId;
-            // 影響範囲入りの確認 (UX第2波)。許可は特に明示する。
             const dmMsg = newState
                 ? '「' + schoolName + '」で生徒同士のDMを許可しますか？\n\n影響範囲: この学校の生徒全員が、同じ学校の生徒と先生を介さずに1対1のDMを開始・送信できるようになります（他の学校の生徒とはDMできません）。\n禁止に戻すと、生徒同士の新規DMと送信は止まりますが、過去のDM履歴は消えません。'
                 : '「' + schoolName + '」で生徒同士のDMを禁止しますか？\n\n影響範囲: この学校の生徒は、生徒同士のDMを新規に開始できなくなり、既存の生徒同士DMへの送信も止まります。先生・学校管理者とのDMと、クラス・部活動のチャットはそのまま使えます。過去のDM履歴は消えません。';
@@ -1504,10 +1398,7 @@
             }
         }
 
-        // --- データエクスポート (第3波-b) ---
-        // 「CSVをダウンロード」を押したときだけ、選んだ対象・範囲を読む。購読・定期取得はしない。
-        // 集計の定義は集計ページ (stats.js) と同じ。
-        const EXPORT_STATS_MAX_DAYS = 366; // 1年度の上限 (stats と同じ、うるう年含む)
+        const EXPORT_STATS_MAX_DAYS = 366;
 
         function exportLocalDateStr(d) {
             const x = d || new Date();
@@ -1587,7 +1478,6 @@
                 else if (type === 'classes') note = await exportClassesCsv();
                 else note = await exportStatsCsv();
                 if (note === null) {
-                    // 入力不足・出力中止のときは「ダウンロードしました」と言わない (監査も残さない)
                     status.textContent = 'エクスポートしていません。入力内容を確認してください。';
                     return;
                 }
@@ -1691,7 +1581,6 @@
                 .where('schoolId', '==', schoolId)
                 .where('tenantId', '==', currentTenantId)
                 .where('role', '==', 'student').get();
-            // 最大1年度分を一度に読まないよう、月ごとに分けて順に取得する (stats と同じ)
             const attendDocs = [];
             const recordsDocs = [];
             for (let chunkStart = new Date(start); chunkStart.getTime() <= effEnd.getTime();) {
@@ -1762,20 +1651,14 @@
             return `${startStr} 〜 ${effEndStr} (授業日数 ${schoolDays} 日・生徒 ${roster.length} 人)`;
         }
 
-        // --- Tenant Portal ---
         async function loadTenantPortalLinks() {
             const container = document.getElementById('portal-list');
-            // 認証完了前 (currentTenantId 未確定) に呼ばれたら、空の一覧で
-            // 上書きせず読み込み中のままにする。認証完了時に読み直される。
             if (!currentTenantId) {
                 container.innerHTML = '<p class="text-sm text-gray-500 col-span-full">読み込み中...</p>';
                 return;
             }
             container.innerHTML = '読み込み中...';
 
-            // Scope: Tenant Wide
-            // Note: We don't have 'scope' field yet in old data, but we can assume tenantId match and isTenantWide=true
-            // Wait, previous design used 'isSchoolWide'. Let's use 'isTenantWide'.
 
           try {
             const snap = await db.collection('portal_links')
@@ -1821,7 +1704,6 @@
                 const portalRef = await db.collection('portal_links').add({
                     tenantId: currentTenantId,
                     isTenantWide: true,
-                    // No schoolId or classId
                     title, url, iconUrl,
                     createdBy: auth.currentUser.uid,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -1838,7 +1720,6 @@
         }
 
         async function deletePortalLink(id) {
-            // 対象名を出してから確認する (取得できない場合はその旨を明示)
             let linkTitle = '';
             let linkUrl = '';
             try {
@@ -1857,9 +1738,7 @@
             loadTenantPortalLinks();
         }
 
-        // Preview Logic
         async function openPreview() {
-            // Need a schoolId to simulate the environment. Pick the first school found.
             try {
                 const snap = await db.collection('schools').where('tenantId', '==', currentTenantId).limit(1).get();
                 if(snap.empty) return await showDialog("学校が作成されていないためプレビューできません");
@@ -1880,26 +1759,11 @@
             document.getElementById('preview-frame').src = '';
         }
 
-        // --- CSV 一括ユーザー処理 (招待・利用停止・削除) ---
-        // 列の順番は「メールアドレス, 役割, 学校名, クラス名, 状態」。状態は任意列で、
-        // 1 = 追加・有効 (招待作成 / 利用停止の解除)、2 = 利用停止、0 = 削除 (全データ)。
-        // 状態列が無い CSV は全行 1 として従来どおり動作する。
-        // テンプレート内の説明行 (1列目が '#' または '説明' で始まる行) は読み飛ばす。
         const TCSV_MAX_ROWS = 3000;
-        // ファイルサイズ上限 5MB は据え置き: 1行はメールアドレス (最大254字) +
-        // 役割・学校名・クラス名・状態で通常100字前後、長くても数百バイトのため、
-        // 3000行でも通常0.3〜1MB程度。5MBは1行あたり約1.6KBの余裕があり十分で、
-        // これ以上広げても巨大ファイルの解析負荷 (DoS) が増えるだけになる。
         const TCSV_MAX_FILE_BYTES = 5 * 1024 * 1024;
-        // Firestore のバッチ上限は500件。余裕を持って400件ずつ分割し、
-        // バッチ間隔を空けて書き込み負荷を分散する。
         const TCSV_BATCH_SIZE = 400;
         const TCSV_BATCH_INTERVAL_MS = 300;
         let tcsvRows = [];
-        // row: {email, role, roleLabel, schoolName, schoolId, className, classId, state, stateLabel,
-        //       action: 'invite'|'activate'|'suspend'|'delete'|'invite_delete'|null,
-        //       targetUid, targetName, targetRole, targetSchoolId, classIds,
-        //       status: 'ok'|'skip'|'error'|'done', message}
         let tcsvExecuting = false;
 
         function showTenantCsvMessage(text, isSuccess) {
@@ -1920,7 +1784,6 @@
             return null;
         }
 
-        // 見出し行から列の対応を決める。見出しでなければ null。
         function tcsvDetectHeader(cols) {
             const norm = cols.map(c => (c || '').trim().toLowerCase());
             const email = norm.findIndex(c => c.includes('メール') || c.includes('email') || c.includes('mail'));
@@ -1972,7 +1835,6 @@
                 showTenantCsvMessage('ファイルの読み込みに失敗しました', false);
                 return;
             }
-            // 説明行 (テンプレート内の '#' / '説明' 始まりの行) は読み飛ばす
             let rawRows;
             try {
                 rawRows = gbCsvParseText(text).filter(cols => !gbCsvIsNoteRow(cols));
@@ -1997,12 +1859,11 @@
                 return;
             }
 
-            // 学校名 → ID / 学校 ID → クラス (名前 → ID) の対応表
             const schoolNameToIds = new Map();
             const schoolNameById = new Map();
-            const classKeyToId = new Map(); // `${schoolId}|${className}` -> classId
+            const classKeyToId = new Map();
             const duplicatedClassKeys = new Set();
-            const classIdsBySchool = new Map(); // schoolId -> [classId]
+            const classIdsBySchool = new Map();
             try {
                 const schoolSnap = await db.collection('schools').where('tenantId', '==', currentTenantId).get();
                 schoolSnap.forEach(doc => {
@@ -2028,7 +1889,6 @@
                 return;
             }
 
-            // テナント内のユーザー一覧 (メールアドレス → アカウント)
             const usersByEmail = new Map();
             try {
                 const snap = await db.collection('users').where('tenantId', '==', currentTenantId).get();
@@ -2045,7 +1905,6 @@
                 return;
             }
 
-            // 招待済み一覧 (メールアドレス → 招待データ)
             const existingInvites = new Map();
             try {
                 const snap = await db.collection('whitelist').where('tenantId', '==', currentTenantId).get();
@@ -2132,7 +1991,6 @@
                     return row;
                 }
 
-                // state === '0' (削除)
                 if (!target) {
                     if (existingInvites.has(email)) {
                         row.action = 'invite_delete';
@@ -2208,7 +2066,6 @@
             wrap.classList.remove('hidden');
         }
 
-        // 状態 0 (アカウントあり) の削除本体: 関連データをすべて消し、結果文を返す。
         async function executeTenantCsvDeleteUser(row) {
             const report = await gbCsvDeleteAllUserData(db, row.targetUid, {
                 schoolId: row.targetSchoolId || null,
@@ -2237,14 +2094,6 @@
             };
         }
 
-        // 招待上書き防止: whitelist doc(email).set() は既存文書があると無言で
-        // 上書き (役割・学校・クラスの付け替え) になるため、作成前に既存招待を
-        // 確認する。ルール上、招待文書の単独 get は招待先本人のメール一致のみ
-        // 許可されるため管理者は doc(email).get() では確認できない。自テナント分は
-        // list クエリ (tenantId + email) で確認する。他テナントの既存招待はこの
-        // クエリでは見えないが、その場合 set() は update としてルール (既存文書が
-        // 自テナントであること) で拒否されるため上書きは起きない。拒否時は
-        // その旨を表示する。
         async function hasOwnTenantInvite(email) {
             const snap = await db.collection('whitelist')
                 .where('tenantId', '==', currentTenantId)
@@ -2273,7 +2122,6 @@
                 confirmText += '\n\n完全削除の対象（元に戻せません）:\n' + names.join('\n') +
                     (deleteTargets.length > 30 ? `\nほか ${deleteTargets.length - 30}件` : '');
             }
-            // 削除を含む一括実行は破壊的操作として扱う
             if (!await showConfirm(confirmText, nDelete ? { danger: true, okText: `削除${nDelete}件を含む${targets.length}件を実行する` } : {})) return;
 
             tcsvExecuting = true;
@@ -2282,8 +2130,6 @@
             let doneCount = 0;
             const totalCount = targets.length;
             const progressEl = document.getElementById('tcsv-progress');
-            // 進捗はこの1行だけを更新する。3000行のプレビュー表を
-            // 1件ごとに再描画すると画面が固まるため、表の再描画は最後に1回だけ。
             const showProgress = (finished) => {
                 progressEl.textContent = finished
                     ? `処理完了: ${doneCount}/${totalCount}件（エラー ${failed}件）`
@@ -2300,15 +2146,11 @@
                     schoolId: row.schoolId,
                     createdBy: auth.currentUser.uid,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-                    // v3.21: 招待期限30日 (ルールで expiresAt 必須・期限切れ登録拒否)
                     expiresAt: firebase.firestore.Timestamp.fromMillis(Date.now() + 30*24*60*60*1000)
                 };
                 if (row.classId) inviteData.classId = row.classId;
                 return inviteData;
             };
-            // バッチに入れられる単一文書操作 (招待作成 / 有効化 / 停止 / 招待取消)。
-            // 状態0のアカウント削除は関連データが多コレクションに渡るため
-            // バッチ化せず、従来どおり1人ずつ処理する (下の deleteRows)。
             const queueBatchWrite = (batch, row) => {
                 if (row.action === 'invite') batch.set(db.collection('whitelist').doc(row.email), inviteDataOf(row));
                 else if (row.action === 'activate') batch.update(db.collection('users').doc(row.targetUid), { suspended: false });
@@ -2333,10 +2175,6 @@
                     await db.collection('whitelist').doc(row.email).delete();
                 }
             };
-            // 監査ログは従来どおり1件ずつ gbAudit で書く。監査文書IDと
-            // auditCounters の増分を同一トランザクションで照合するルール
-            // (v3.33) のため、複数監査を1バッチにまとめることはできない。
-            // 招待作成は従来どおり最後に件数サマリーを1件だけ記録する。
             const auditBatchableRow = async (row) => {
                 if (row.action === 'activate') {
                     await gbAudit('csv_user_activate', 'user', row.targetUid, row.targetName || row.email, `メール: ${row.email}`, { schoolId: row.targetSchoolId || null, tenantId: currentTenantId });
@@ -2364,9 +2202,6 @@
                 let batchableRows = targets.filter(r => r.action !== 'delete');
                 const deleteRows = targets.filter(r => r.action === 'delete');
 
-                // プレビュー後に招待が作られていた場合も上書きしないための確認。
-                // 以前は招待1件ごとに招待一覧を全件読み直していた (3000件では
-                // 最大900万件読み取り) ため、実行前に1回だけ読んで照合する。
                 if (batchableRows.some(r => r.action === 'invite')) {
                     let existingInviteEmails = null;
                     try {
@@ -2391,7 +2226,6 @@
                     showProgress(false);
                 }
 
-                // 400件ずつ分割バッチで書き込み、バッチ間に間隔を空ける。
                 for (let i = 0; i < batchableRows.length; i += TCSV_BATCH_SIZE) {
                     const chunk = batchableRows.slice(i, i + TCSV_BATCH_SIZE);
                     try {
@@ -2405,9 +2239,6 @@
                             showProgress(false);
                         }
                     } catch (batchError) {
-                        // バッチは原子的なので、1件の失敗で全体が失敗する。
-                        // 失敗した行だけを特定できるよう、この塊だけ1件ずつ
-                        // 再実行して行ごとの成否・エラー表示を従来どおりにする。
                         console.warn('バッチ書き込みに失敗したため1件ずつ再実行します:', batchError);
                         for (const row of chunk) {
                             try {
@@ -2426,8 +2257,6 @@
                     }
                 }
 
-                // アカウント削除 (状態0) は関連データをすべて消す重い処理のため
-                // 1人ずつ順に実行し、50件ごとに間隔を空けて負荷を分散する。
                 for (let i = 0; i < deleteRows.length; i++) {
                     const row = deleteRows[i];
                     try {
@@ -2496,7 +2325,6 @@ details.gb-collapse>summary{cursor:pointer;font-weight:700;color:#374151;padding
 </style>
 
 <script>
-// UI整理 (2026-12-13): 既存ID・関数を維持したままDOMを再配置する
 (function(){
 function el(tag,cls,html){var e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e;}
 function cardByHeading(text){var hs=document.querySelectorAll('h2,h3');for(var i=0;i<hs.length;i++){if(hs[i].textContent.indexOf(text)>=0){var c=hs[i].closest('div.bg-white');if(c)return c;}}return null;}
@@ -2510,22 +2338,16 @@ function collapseEl(node,label){if(!node||node.dataset.gbCollapsed)return null;n
  node.parentNode.insertBefore(d,node);d.appendChild(node);return d;}
 function menuify(containerId,keepTexts){
  var c=document.getElementById(containerId);if(!c)return;
- // 冪等化: 同じコンテナへの再呼び出しでは observer を増やさず、
- // keepTexts を更新して既存メニューへ再適用するだけにする。
  if(c.__gbMenuifyProcess){c.__gbKeepTexts=(keepTexts||[]).slice();c.__gbMenuifyProcess();return;}
  c.__gbKeepTexts=(keepTexts||[]).slice();
  var processing=false;
  function norm(s){return (s||'').replace(/\s+/g,' ').trim();}
- // keep判定は完全一致のみ。部分一致だと「確認」が「管理者確認済み」等、
- // 「設定」が「DM設定」等に誤一致して残すボタンを取り違える。
  function matchesKeep(b,k){k=norm(k);return !!k&&(norm(b.textContent)===k||norm(b.title)===k||norm(b.getAttribute&&b.getAttribute('aria-label'))===k);}
  function ownRow(node){return node.closest?node.closest('tr,li'):null;}
  function process(){
   if(processing)return;processing=true;
   try{
   c.querySelectorAll('tr,li').forEach(function(row){
-   // この行に属するボタンだけを対象にする（入れ子の行のボタンを二重に数えない。
-   // 折りたたみ details 内のボタンも引き抜かない）。
    var all=Array.prototype.slice.call(row.querySelectorAll('button')).filter(function(b){
     if(ownRow(b)!==row)return false;
     var det=b.closest('details');
@@ -2538,14 +2360,9 @@ function menuify(containerId,keepTexts){
    }
    var rest=all.filter(function(b){return b!==keep;});
    if(!rest.length)return;
-   // 既存メニューを再利用する。行の innerHTML 再描画でメニューが消えた場合は
-   // 新規作成し、後から追加されたボタンは既存メニューへ取り込む。
-   // （旧実装は row.dataset.gbMenu で打ち切っていたため、再描画後の行が
-   //   メニュー化されなかったり、追加ボタンがメニュー外に増殖したりした）
    var menus=Array.prototype.slice.call(row.querySelectorAll('details.gb-rowmenu')).filter(function(m){return ownRow(m)===row;});
    var d=menus[0]||null, body=d?d.querySelector('.gb-menu-body'):null;
    if(d&&!body){body=el('div','gb-menu-body');d.appendChild(body);}
-   // 二重化したメニューがあればボタンを先頭へ寄せて余分を取り除く
    menus.slice(1).forEach(function(extra){
     Array.prototype.slice.call(extra.querySelectorAll('button')).forEach(function(b){if(b!==keep)body.appendChild(b);});
     extra.remove();
@@ -2555,9 +2372,6 @@ function menuify(containerId,keepTexts){
     body=el('div','gb-menu-body');d.appendChild(body);
     d.addEventListener('click',function(e){if(e.target.tagName==='BUTTON')setTimeout(function(){d.open=false;},0);});
    }
-   // ボタンをメニューへ移す前に元の置き場所を覚える。移した後では
-   // rest[0].parentNode がメニュー本体になり、そこへメニュー自身を
-   // appendChild すると循環参照で例外になる（keep無し行の旧バグ）。
    var origParent=null;
    rest.forEach(function(b){if(!origParent&&b.parentNode&&b.parentNode!==body&&!b.closest('details.gb-rowmenu'))origParent=b.parentNode;});
    var danger=rest.filter(function(b){return /削除|緊急停止/.test(b.textContent);});
@@ -2567,14 +2381,11 @@ function menuify(containerId,keepTexts){
     if(normal.length&&!body.querySelector('.gb-menu-sep'))body.appendChild(el('div','gb-menu-sep'));
     danger.forEach(function(b){if(b.style.color!=='rgb(220, 38, 38)')b.style.color='#dc2626';if(b.parentNode!==body)body.appendChild(b);});
    }
-   // keep がメニュー内に入っていたら外へ戻す（keepTexts 変更時の再適用）
    if(keep&&keep.closest('details.gb-rowmenu')===d){
     if(d.parentNode)d.parentNode.insertBefore(keep,d);
    }
    var cells=row.querySelectorAll('td');
-   // メニューは行末の「操作」列に置く。keep ボタンの列に寄せると操作列が空になる。
    var anchor=cells.length?cells[cells.length-1]:((keep&&keep.parentNode)?keep.parentNode:(d.parentNode||origParent||row));
-   // 既に正しい場所にある場合は DOM を触らない（observer の無限発火防止）
    if(d.parentNode!==anchor)anchor.appendChild(d);
    row.dataset.gbMenu='1';
   });
@@ -2606,10 +2417,7 @@ var userList=U.cardByHeading('テナント内ユーザー一覧');
 var csv=U.cardByHeading('CSVでまとめて');
 var exp=U.cardByHeading('データエクスポート');
 var portal=document.getElementById('content-portal');
-// 学校: テナント名の見出し（tenant-info）を復旧して最上部へ
-// （旧実装は content-school ごと hidden にしていたため見出しが消えていた）
 if(tenantInfo){tenantInfo.classList.remove('mb-8');tenantInfo.classList.add('mb-4');panels.schools.appendChild(tenantInfo);}
-// 学校: 一覧最上部 + 追加モーダル
 var schoolHead=el('div','flex flex-wrap gap-2 mb-4');
 var b1=el('button','px-4 py-2 rounded bg-indigo-600 text-white font-bold','＋ 学校を追加');
 var b2=el('button','px-4 py-2 rounded bg-white border border-indigo-600 text-indigo-700 font-bold','管理者を追加');
@@ -2622,13 +2430,10 @@ var modalBody=modal.querySelector('#gb-school-modal-body');
 function openModal(card,title){modal.querySelector('#gb-school-modal-title').textContent=title;modalBody.innerHTML='';if(card)modalBody.appendChild(card);modal.classList.remove('hidden');}
 b1.onclick=function(){openModal(createSchool,'学校を追加（管理者も同時作成）');};
 b2.onclick=function(){openModal(addAdmin,'既存の学校に管理者を追加');};
-// ユーザー
 if(userList)panels.users.appendChild(userList);
 if(csv){U.collapseCard(csv,'CSVでまとめて処理を開く');panels.users.appendChild(csv);}
-// アプリ配信
 if(portal){portal.classList.remove('hidden');panels.apps.appendChild(portal);
  var pc=U.cardByHeading('テナント共通アプリ');if(pc)U.collapseEl(pc.querySelector('div.grid'),'＋ アプリを追加');}
-// 設定・データ: トグル説明付き + エクスポート + 入口
 var setCard=el('div','bg-white p-6 rounded shadow mb-8','<h2 class="text-xl font-bold mb-4">機能の設定</h2>');
 [['ai-toggle-container','AI機能','現在利用できません（MiikunAI移行中）。AI下書きやリスク分析は停止中で、切り替えはできません。'],
  ['gakutalk-toggle-container','GAKU-Talk','有効にすると、このテナントでチャット機能を使えます。OFFの間は生徒・先生の画面にチャットが表示されません。ボタンと右の表示が現在の状態です。']].forEach(function(t){
@@ -2639,8 +2444,6 @@ var setCard=el('div','bg-white p-6 rounded shadow mb-8','<h2 class="text-xl font
   wrap.appendChild(el('h3','font-bold mb-1',t[1]+'（現在: <span data-gb-state'+stateId+'>確認中</span>）'));
   wrap.appendChild(el('p','text-sm text-gray-600 mb-3',t[2]));
   if(isAi){
-   // AI停止中 (MiikunAI移行中): トグルは停止表示・操作不可。
-   // 見出し・説明・理由は常に見えるようにし、カード自体は隠さない。
    var note=el('p','text-sm text-gray-500 mb-3','現在利用できません（MiikunAI移行中）');
    note.id='gb-ai-gate-note';wrap.appendChild(note);
   }else{
@@ -2649,7 +2452,6 @@ var setCard=el('div','bg-white p-6 rounded shadow mb-8','<h2 class="text-xl font
   wrap.appendChild(c);setCard.appendChild(wrap);
   var btn=c.querySelector('button');
   function sync(){
-   // AI停止中: ボタン表示（停止中）をそのまま状態として出す
    if(isAi&&c.classList.contains('hidden'))return;
    wrap.querySelector('[data-gb-state]').textContent=btn?btn.textContent.trim():'-';
   }
@@ -2671,8 +2473,6 @@ if(gbH2)new MutationObserver(gbSyncTargetName).observe(gbH2,{childList:true,char
 gbSyncTargetName();
 var gbChange=document.getElementById('gb-target-change');
 if(gbChange)gbChange.onclick=function(){
- // スーパー管理者として対象テナントを指定して開いている場合だけ選び直せる。
- // テナント管理者本人の対象は所属テナント固定なので、その旨を案内する。
  if(new URLSearchParams(window.location.search).get('tenantId')){window.location.href='tenant-admin.html';return;}
  if(typeof showDialog==='function')showDialog('対象テナントは所属テナントに固定されています。別のテナントを開くにはスーパー管理者の権限が必要です。学校を選び直す場合は「学校」タブの一覧から開いてください。');
 };
@@ -2694,7 +2494,6 @@ switchTab('schools');
 </script>
 
 <script>
-// 対象バー独立配線 (2026-12-25): 本体スクリプトの成否に依存せず、対象名同期と戻るを保証する
 (function(){
   function sync(){var n=document.getElementById('gb-target-name');var h=document.querySelector('#tenant-info h2');if(n&&h&&h.textContent&&h.textContent.indexOf('読み込み中')!==0)n.textContent=h.textContent.replace(/^テナント:\s*/,'');}
   setInterval(sync,500);sync();

@@ -1,17 +1,3 @@
-/* js/common-ui.js — フォーム・リンクの共通補助 (2026-12-21 UX修正第3波 担当I)
- *
- * 全主要ページで読み込む。やることは3つだけ (UIを散らかさない範囲):
- *  1. 必須表示: required / data-gb-required の欄のラベルに「（必須）」を付ける
- *  2. 文字数カウンタ: maxlength のある文字入力欄の直下に「現在 / 上限」を小さく出す
- *     (パスワード欄は長さが見えてしまうため出さない)
- *  3. 欄直下エラー: window.gbFieldError(欄, 文) で該当欄の直下に赤字を出し、
- *     入力を直し始めると自動で消える。必須欄を空のまま離れた場合も直下に出す。
- *  4. 新しいタブで開くリンク (target="_blank") に小さな ↗ と title を付ける
- *
- * 動的に追加される欄・リンク (モーダル・行追加など) にも効くよう
- * MutationObserver で監視する。個別に止めたい欄は data-gb-no-count /
- * data-gb-no-required を付ける。
- */
 (function () {
     'use strict';
 
@@ -28,7 +14,6 @@
         return el.hasAttribute('required') || el.hasAttribute('data-gb-required');
     }
 
-    // 欄に対応するラベルを探す (for= / 包んでいる label / 直前の label)
     function findLabel(el) {
         if (el.id) {
             var byFor = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
@@ -39,7 +24,6 @@
         var prev = el.previousElementSibling;
         while (prev) {
             if (prev.tagName === 'LABEL') return prev;
-            // ラベルと欄の間に注意書き等が挟まる場合は1つだけ遡る
             if (prev.querySelector && prev.querySelector('input,select,textarea')) break;
             prev = prev.previousElementSibling;
             break;
@@ -81,7 +65,6 @@
         updateCounter(el);
     }
 
-    // --- 欄直下エラー ---
     function resolveField(field) {
         if (typeof field === 'string') return document.getElementById(field);
         return field || null;
@@ -95,7 +78,6 @@
         err.className = 'gb-field-error';
         err.setAttribute('role', 'alert');
         err.textContent = message;
-        // カウンタがある場合はその後ろ (欄の直下の並びを崩さない)
         var anchor = el._gbCounter || el;
         anchor.parentNode.insertBefore(err, anchor.nextSibling);
         el._gbError = err;
@@ -117,14 +99,11 @@
         el.removeAttribute('aria-invalid');
     }
 
-    // 必須欄を空のまま離れたら直下に知らせる (最初から赤くはしない)
     function bindRequiredBlur(el) {
         if (!isRequiredField(el) || el._gbBlurBound) return;
         el._gbBlurBound = true;
         el.addEventListener('blur', function () {
             if (!(el.value || '').trim()) {
-                // blur 直後の focus 戻しはしない (移動を妨げない)。
-                // 何を入力するか分かるよう、ラベル名を添える
                 var label = findLabel(el);
                 var name = label ? label.textContent.replace(/（必須）/g, '').trim() : '';
                 gbFieldError(el, name ? '「' + name + '」を入力してください' : '入力してください', { focus: false });
@@ -138,7 +117,6 @@
         bindRequiredBlur(el);
     }
 
-    // --- 新しいタブ表示 ---
     function markNewTab(a) {
         if (!a || a._gbNewTabMarked) return;
         a._gbNewTabMarked = true;

@@ -1,27 +1,8 @@
-// js/support-ticket.js — サポートチケット (2026-12-10 新規作成)
-//
-// テナント管理者・学校管理者が運営へ問い合わせるための共通ダイアログ。
-// - 送信前に Q&A (js/qa-data.js) と文字 bigram で照合し、近い Q&A を提案する
-// (ブラウザ内処理のみ。Firebase への負荷はゼロ)。
-// - チケット本体は Firestore の supportTickets コレクションに保存する。
-// - GAS (Google Apps Script) は通知メール送信と上限カウントのみ担当する。
-// GAS のコードとデプロイ手順は ~/workspace/gakuboard-gas/support-ticket/ 参照。
-// - 上限: 1ユーザー1日3件 / 未対応 (open) は1人2件まで / 1テナント1日10件 /
-// 送信間隔10分 / 本文2000字まで / 添付なし。
-// 未対応件数はここで、件数・間隔の上限は GAS 側で数えて強制する。
-// - 返信はメールで行う (アプリ内返信は無い)。
-//
-// 前提: js/escape.js / js/dialog.js / js/qa-data.js が読み込まれていること。
-// Firebase は window.__firebaseReady 完了後に auth / db / firebase を使う。
 (function () {
 'use strict';
 
-// GAS Web アプリの URL。デプロイ後にここへ設定する。
-// 空文字の間は GAS 通知をスキップし、チケット作成のみで完了する
-// (上限カウントも効かないため、本番運用前に必ず設定すること)。
 var SUPPORT_TICKET_GAS_URL = 'https://script.google.com/macros/s/AKfycbxdvq08Eh83p9m3K2y5hHLzQ_AV2Df5b5J3bEGVy2n8PkqVSPoXP4QQG2s-n8stIo5l/exec';
 
-// 上限に当たったときに表示する直接の問い合わせ先 (差し替え可能)。
 
 var CATEGORIES = [
 { value: 'usage', label: '使い方'},
@@ -42,9 +23,7 @@ if (CATEGORIES[i].value === value) return CATEGORIES[i].label;
 return value || '';
 }
 
-// ---- Q&A 照合 (文字 bigram の重なり) ----
 
-// 照合用に正規化する: 小文字化し、空白・記号類を落とす。
 function normalizeForMatch(text) {
 return String(text || '')
 .toLowerCase()
@@ -60,7 +39,6 @@ set[t.substring(i, i + 2)] = true;
 return set;
 }
 
-// 質問文の一致を回答文より重く見る。スコアは問い合わせ側の bigram 数で割る。
 function scoreQa(queryBigrams, queryCount, item) {
 if (!queryCount) return 0;
 var qSet = bigrams(item.q);
@@ -90,7 +68,6 @@ scored.sort(function (x, y) { return y.score - x.score;});
 return scored.slice(0, QA_SUGGEST_MAX);
 }
 
-// ---- ダイアログ ----
 
 var dialogOpen = false;
 
@@ -168,7 +145,6 @@ var title = el('div', null, 'サポートへ問い合わせ');
 title.setAttribute('style', 'font-weight:bold;font-size:1.125rem;margin-bottom:0.5rem;');
 box.appendChild(title);
 var introText = '返信はメールでお送りします。送信前に、近いQ&Aがないか自動で確認します。';
-// サポート休業期間中は、対応時期を先に伝える (公式サイトのお知らせと同文面)
 if (new Date() < new Date(2027, 2, 1)) {
 introText += ' 現在サポートは休業中（2026年12月25日〜2027年3月1日）のため、期間中のお問い合わせは休業明けに順次対応いたします。緊急停止等の重大な事案への対応は、休業期間中も引き続き行います。';
 }
@@ -221,7 +197,6 @@ emailInput.value = profile.email || '';
 emailInput.setAttribute('style', inputStyle);
 field('連絡先メールアドレス（返信先）').appendChild(emailInput);
 
-// 近いQ&Aの提案エリア
 var suggestBox = el('div');
 suggestBox.setAttribute('style', 'display:none;background:#eff6ff;border:1px solid #bfdbfe;border-radius:0.5rem;padding:0.75rem 1rem;margin-bottom:0.75rem;');
 box.appendChild(suggestBox);
@@ -265,7 +240,6 @@ errorBox.textContent = message;
 errorBox.style.display = message? 'block': 'none';
 }
 
-// 入力のたびに（少し待って）Q&A照合を更新する
 var suggestTimer = null;
 function refreshSuggestions() {
 bodyCount.textContent = bodyInput.value.length + ' / ' + MAX_BODY_LENGTH + '字';
@@ -345,13 +319,11 @@ subjectInput.focus();
 });
 }
 
-// ---- 送信処理 ----
 
 async function submitTicket(profile, form) {
 await window.__firebaseReady;
 var db = window.db;
 
-// 未対応チケットが上限に達していたら作成しない
 var openSnap = await db.collection('supportTickets')
 .where('uid', '==', profile.uid)
 .where('status', '==', 'open')
@@ -377,7 +349,6 @@ var ref = await db.collection('supportTickets').add(ticket);
 if (typeof gbAudit === 'function') await gbAudit('support_ticket_create', 'support_ticket', ref.id, form.subject, 'カテゴリ: ' + form.category, { tenantId: profile.tenantId, schoolId: ticket.schoolId });
 
 if (!SUPPORT_TICKET_GAS_URL) {
-// GAS 未設定: チケット作成のみで完了 (上限カウント・通知は無し)
 console.warn('SUPPORT_TICKET_GAS_URL が未設定のため、通知メールは送信されていません。');
 return { ok: true, message: '問い合わせを受け付けました。返信はメールでお送りします。'};
 }
@@ -386,13 +357,11 @@ var gasResult;
 try {
 gasResult = await postToGas(profile, ref.id, form);
 } catch (e) {
-// 通信自体の失敗: チケットは残し、スーパー管理者画面の一覧で拾えるようにする
 console.error('support ticket GAS notify error:', e);
 return { ok: true, message: '問い合わせを受け付けました（通知に失敗した可能性があります）。返信はメールでお送りします。'};
 }
 
 if (gasResult && gasResult.ok === false && gasResult.reason === 'limit') {
-// 上限超過: 作成したチケットを取り消す
 try { await ref.delete();} catch (e) { console.error('support ticket rollback error:', e);}
 return { ok: false, message: limitMessage(gasResult.detail || '')};
 }
@@ -422,8 +391,6 @@ body: form.body
 var controller = (typeof AbortController!== 'undefined')? new AbortController(): null;
 var timer = controller? setTimeout(function () { controller.abort();}, 20000): null;
 try {
-// GAS Web アプリは CORS プリフライトを受け付けないため、
-// Content-Type: text/plain の単純リクエストで JSON 文字列を送る。
 var res = await fetch(SUPPORT_TICKET_GAS_URL, {
 method: 'POST',
 headers: { 'Content-Type': 'text/plain;charset=utf-8'},
@@ -437,7 +404,6 @@ if (timer) clearTimeout(timer);
 }
 }
 
-// 照合ロジックの再利用・確認用
 window.GB_SUPPORT_TICKET = {
 categories: CATEGORIES,
 categoryLabel: categoryLabel,

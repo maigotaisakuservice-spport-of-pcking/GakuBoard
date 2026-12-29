@@ -1,21 +1,3 @@
-// js/transfer.js — 生徒の別テナント移行（転校）
-//
-// 設計:
-// - 移行元管理者が移行コードを発行する。生徒データ（氏名・読み仮名・
-//   出欠・健康観察）はコード由来鍵で AES-256-GCM 暗号化した
-//   transferPackages/{sha256(code)} に置く。平文の個人情報は置かない。
-// - 移行先管理者がコードを入力して復号し、引継ぎ範囲を選ぶ。
-//   移行先では招待（whitelist）と引継ぎ予約 transferImports/{uid}
-//   （移行先テナント鍵で暗号化）を作成し、パッケージを使用済みにする。
-// - 生徒本人が次回ログインすると、auth.js が移行元プロフィール・
-//   関連データを自動削除し（管理者の手動確認は不要）、招待から
-//   移行先プロフィールが作られ、applyTransferImport が引継ぎ予約を
-//   取り込む。削除失敗時は次回ログインで再試行する。
-//   同じ Auth アカウント（同じ uid・メール）のまま移行する。
-// - テナント鍵は移行元・移行先で異なるため、暗号化データは
-//   移行元で復号（ファサード自動）→コード暗号化→移行先で復号→
-//   移行先鍵で再暗号化（ファサード自動）する。両テナントの鍵を
-//   1つの端末に揃える必要はない。
 (function () {
     'use strict';
 
@@ -70,8 +52,6 @@
         }).join('');
         return raw.replace(/(.{4})(?=.)/g, '$1-');
     }
-    // 生の英語エラー (permission-denied 等) をそのまま出さないための変換。
-    // 日本語の自前エラーはそのまま返す。
     function friendlyError(e, fallback) {
         var code = (e && e.code) || '';
         var msg = (e && e.message) || '';
@@ -106,9 +86,6 @@
         return Promise.resolve();
     }
 
-    // ---------------------------------------------------------------
-    // 移行元: コード発行
-    // ---------------------------------------------------------------
     async function issueTransferCode(uid) {
         var me = await myProfile();
         var doc = await db.collection('users').doc(uid).get();
@@ -142,7 +119,6 @@
             var r = d.data() || {};
             var date = null;
             if (r.createdAt && r.createdAt.toDate) {
-                // toISOString() は UTC 基準で朝の記録が前日になるため、ローカル日付で作る
                 var rd = r.createdAt.toDate();
                 date = rd.getFullYear() + '-' + String(rd.getMonth() + 1).padStart(2, '0') +
                     '-' + String(rd.getDate()).padStart(2, '0');
@@ -243,7 +219,6 @@
         ui.body.appendChild(el('p', '',
             '転校先の学校でもGakuBoardが使われていれば、移行コードで氏名・読み仮名や' +
             '今年度の出欠データを引き継げます。発行中です…'));
-        // 発行中に閉じるとコードを確認できないまま発行だけ済んでしまうため、完了まで閉じられない
         ui.closeBtn.disabled = true;
         ui.closeBtn.textContent = '発行中…';
         try {
@@ -274,9 +249,6 @@
         }
     };
 
-    // ---------------------------------------------------------------
-    // 移行先: コード入力・引継ぎ選択・取込
-    // ---------------------------------------------------------------
     async function fetchPackage(code) {
         var normalized = normalizeCode(code);
         if (normalized.length !== 16) {
@@ -522,7 +494,6 @@
         });
     }
 
-    // 移行元: 状態確認のみ (削除は本人ログイン時に自動実行)
     async function renderPanel(panel) {
         var me;
         try { me = await myProfile(); } catch (e) { return; }
@@ -600,7 +571,7 @@
                 }
                 renderPanel(panel);
             });
-        }).catch(function () { /* 初期化失敗は他画面の表示に任せる */ });
+        }).catch(function () { });
     }
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', initPanel);

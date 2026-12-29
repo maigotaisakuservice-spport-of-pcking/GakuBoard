@@ -1,4 +1,3 @@
-// GakuCabinet application.
 'use strict';
 
 (function () {

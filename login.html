@@ -1,40 +1,7 @@
 <!DOCTYPE html>
-<!--
-  login.html バッチA2（2026-12-03）での変更点
-  - 新規登録フォームを追加（名前・メール・パスワード）。登録は招待（whitelist）がある場合のみ可（処理は js/auth.js の handleRegister）。
-  - 「パスワードをお忘れですか」リンクと再設定メール送信フォームを追加（handlePasswordReset）。
-  - hCaptcha ウィジェットを設置。トークンが無い間はログイン/登録/Google/Microsoft の各ボタンを押せない。
-    ※ これはクライアント側の抑止であり、トークンのサーバ側検証は未実装（将来課題。本格検証にはサーバが必要）。
-  2026-12-10 の変更点:
-  - hCaptcha は Bot 対策のため最初は表示せず、メール/パスワード認証に3回連続で
-    失敗したら表示する方式に変更（失敗回数は localStorage に保持、成功でリセット。
-    制御は js/auth.js）。表示されるまでは各ボタンをそのまま押せる。
-  - 入力欄に required / placeholder / autocomplete / ラベル（for）を整備。
-  - エラー表示に加えて、完了メッセージ用の info-message 欄を追加。
-  2026-12-05 の変更点:
-  - カード下部に Q&A・ヘルプ（qa.html）へのリンクを追加。
-  - Microsoft ログインを提供開始（2026-12-06）: Firebase 側で Microsoft プロバイダー有効＋クライアント ID / シークレット設定済みを確認したため、ボタンに data-captcha-gate を付け直して押せる状態に戻した。
-  - hCaptcha 読み込み失敗時の案内表示を追加（計画 A-4）。判定は下部スクリプト、通知要素は #captcha-load-error。
-  2026-12-13 の変更点:
-  - 招待登録は確認メール方式（登録→確認メール送信→ログアウト→リンク確認後に
-    ログインでプロフィール作成）。未確認ログイン時は確認案内＋再送ボタンを表示。
-  - ログイン画面はメール/パスワード前面。Google / Microsoft は
-    「その他の方法でログイン」折りたたみ内（2026-12-21 に3方法並列へ変更）。
-  - ログイン / 登録 / 確認案内 / パスワード再設定は排他表示（showAuthSection）。
-  - 各セクションは form 化し、入力欄で Enter を押すと表示中セクションの
-    主ボタン（ログイン / 新規登録 / 再送 / 再設定送信）が実行される。
-    novalidate でブラウザ標準検証は使わず、従来の日本語チェックを維持する。
-  2026-12-21 の変更点 (UX修正第2波 担当F):
-  - Google / Microsoft / メールの3方法を最初から並べ、「学校から案内された
-    方法を選んでください」と案内する (折りたたみは廃止。ボタンは type="button"
-    のままなので Enter では発火しない)。
-  - パスワードの表示/隠す切替 (ログイン・新規登録)。
-  - パスワードを何回か間違えるとロボットでないことの確認が表示される旨を
-    事前に一文で予告する (突然出て驚かないように)。
--->
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com https://js.hcaptcha.com https://*.hcaptcha.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com https://js.hcaptcha.com https://*.hcaptcha.com 'sha256-TWojiL2JX26nHqzQvUXSTXXx1vDSLFgkVPX7RhAHRtQ='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com https://*.hcaptcha.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com https://*.hcaptcha.com; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://*.hcaptcha.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com https://*.hcaptcha.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com https://js.hcaptcha.com https://*.hcaptcha.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com https://js.hcaptcha.com https://*.hcaptcha.com 'sha256-jJBV8wzcCDGo71Y9TWx8tAV/JQrF1T7KI0VmgNdjcP0='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com https://*.hcaptcha.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com https://*.hcaptcha.com; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://*.hcaptcha.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com https://*.hcaptcha.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
     <title>ログイン | GakuBoard</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
@@ -44,11 +11,6 @@
     <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
     <script src="js/firebase-ready.js?v=20261227q"></script>
     <script src="js/firebase-config.js?v=20261227q"></script>
-    <!-- Phase C: modular SDK 10.12.2 + compat-shaped facade (js/firebase-init.js).
-         Module scripts run after HTML parsing; any code that needs auth/db
-         before that waits on window.__firebaseReady (js/firebase-ready.js).
-         login.html / js/auth.js use auth/db/firebase only inside functions
-         and event handlers, so no page code changes were needed here. -->
     <script src="js/field-crypto.js?v=20261227q"></script>
     <script type="module" src="js/firebase-init.js?v=20261227q" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
 </head>
@@ -67,10 +29,6 @@
         <p id="auth-loading" class="text-sm text-gray-600 text-center mb-4" role="status">読み込み中です。ボタンが押せるようになるまで少しお待ちください。</p>
         <noscript><p class="bg-yellow-100 text-yellow-800 text-sm p-3 rounded mb-4" role="alert">このページの利用にはJavaScriptが必要です。ブラウザの設定でJavaScriptを有効にして、ページを再読み込みしてください。</p></noscript>
 
-        <!-- ===== ログイン =====
-             Google / Microsoft / メールの3方法を最初から並べる (2026-12-21)。
-             Google / Microsoft は type="button" のため Enter では発火しない。
-             ボタンは常に DOM 上にあり、js/auth.js の data-captcha-gate 制御が効く。 -->
         <form id="login-section" class="space-y-4" novalidate onsubmit="event.preventDefault(); handleLogin();">
             <div class="space-y-2">
                 <button type="button" id="google-btn" data-captcha-gate disabled onclick="handleGoogleLogin(this)" class="w-full bg-white border border-gray-400 text-gray-800 font-bold py-3 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center">
@@ -115,7 +73,6 @@
             </div>
         </form>
 
-        <!-- ===== 新規登録（招待必須） ===== -->
         <form id="register-section" class="space-y-4 hidden" novalidate onsubmit="event.preventDefault(); handleRegister();">
             <h2 id="register-heading" tabindex="-1" class="text-xl font-bold text-gray-800 focus:outline-none">新規登録</h2>
             <p class="text-sm text-gray-600">招待されたメールアドレスでのみ登録できます。招待の有無は、確認メールのリンクを開いてログインしたときに確認します。</p>
@@ -169,7 +126,6 @@
             </div>
         </form>
 
-        <!-- ===== メール確認案内（未確認でログインした場合に js/auth.js が表示） ===== -->
         <form id="verify-section" class="hidden space-y-4" novalidate onsubmit="event.preventDefault(); handleResendVerification();">
             <h2 id="verify-heading" tabindex="-1" class="text-xl font-bold text-gray-800 focus:outline-none">メールアドレスの確認</h2>
             <p class="text-sm text-gray-600">確認メールのリンクを開いてから、もう一度ログインしてください。メールが届いていない場合は、迷惑メールフォルダも確認してください。再送は、ログインした状態（確認が済んでいないままログインした直後）でのみできます。登録直後で再送できない場合は、一度ログインしてから再送してください。</p>
@@ -182,19 +138,14 @@
             </div>
         </form>
 
-        <!-- ===== hCaptcha（ログイン/登録 共通） =====
-             Bot 対策のため最初は非表示。メール/パスワード認証に3回連続で失敗したら
-             js/auth.js が表示し、以降は完了が必須になる。 -->
         <div id="captcha-section" class="hidden flex-col items-center mt-6">
             <div class="h-captcha" data-sitekey="d34aa11a-565c-48f4-aa7e-98dc9720cf46" data-callback="onCaptchaVerified" data-expired-callback="onCaptchaExpired" data-error-callback="onCaptchaExpired"></div>
             <p class="text-xs text-gray-600 mt-2">ロボットでないことの確認を完了すると、ボタンが押せるようになります。</p>
-            <!-- hCaptcha 読み込み失敗時の案内（計画 A-4, 2026-12-05）。通常は hidden で、下部スクリプトが表示を切り替える -->
             <div id="captcha-load-error" class="hidden w-full mt-3 bg-yellow-100 text-yellow-800 text-sm p-3 rounded" role="alert">
                 ロボットでないことの確認を読み込めませんでした。通信環境を確認して、ページを再読み込みしてください。
             </div>
         </div>
 
-        <!-- ===== パスワード再設定 ===== -->
         <form id="reset-section" class="space-y-4 hidden" novalidate onsubmit="event.preventDefault(); handlePasswordReset();">
             <h2 id="reset-heading" tabindex="-1" class="text-xl font-bold text-gray-800 focus:outline-none">パスワードの再設定</h2>
             <p class="text-sm text-gray-600">登録したメールアドレスを入力すると、再設定用のリンクを送ります。Google／Microsoftでログインしている方は、パスワードの再設定は不要です。</p>
@@ -210,7 +161,6 @@
             </div>
         </form>
 
-        <!-- ===== Q&A・ヘルプへの導線 ===== -->
         <div class="text-center text-xs mt-6 border-t pt-4">
             <a href="qa.html" class="text-blue-700 hover:underline"><i class="fa-solid fa-circle-question mr-1"></i>困ったときは Q&amp;A・ヘルプ</a>
             <span class="text-gray-400 mx-2" aria-hidden="true">|</span>
@@ -220,9 +170,6 @@
     </div>
 
     <script>
-        // ログイン / 新規登録 / 確認案内 / パスワード再設定 の排他表示（UI のみ。
-        // 認証処理は js/auth.js）。常にどれか1つだけを表示し、複数同時表示や
-        // 切替漏れを防ぐ。js/auth.js の showVerificationNotice からも呼ばれる。
         var AUTH_SECTIONS = {
             login: 'login-section',
             register: 'register-section',
@@ -234,11 +181,7 @@
                 var section = document.getElementById(AUTH_SECTIONS[key]);
                 if (section) section.classList.toggle('hidden', key !== name);
             }
-            // ロボット認証欄はログイン/登録表示中だけ出す（判定は js/auth.js。
-            // 確認案内/再設定では refreshCaptchaGate 側でも非表示になる）
             if (typeof refreshCaptchaGate === 'function') refreshCaptchaGate();
-            // 切替先が見える位置へ寄せ、見出し（無ければ先頭の入力欄）へ
-            // フォーカスを移す。画面外のまま切り替わって迷わないようにする。
             var shown = document.getElementById(AUTH_SECTIONS[name]);
             if (shown) {
                 shown.scrollIntoView({ block: 'nearest' });
@@ -251,12 +194,10 @@
             }
         }
 
-        // 認証処理の実行中はセクションを切り替えない（js/auth.js の実行中フラグ）
         function authOperationRunning() {
             return typeof isAuthOperationInProgress === 'function' && isAuthOperationInProgress();
         }
 
-        // ログイン / 新規登録 の表示切り替え
         function toggleAuthMode(event, showRegister) {
             if (event) event.preventDefault();
             if (authOperationRunning()) return;
@@ -265,7 +206,6 @@
             if (typeof hideAuthInfo === 'function') hideAuthInfo();
         }
 
-        // パスワードの表示 / 隠す切替（UI のみ。値は変えない）
         function togglePasswordVisibility(button, inputId) {
             var input = document.getElementById(inputId);
             if (!input) return;
@@ -276,7 +216,6 @@
             input.focus();
         }
 
-        // パスワード再設定フォームの表示（排他表示。戻る場合は「ログインに戻る」）
         function toggleResetForm(event) {
             if (event) event.preventDefault();
             if (authOperationRunning()) return;
@@ -287,20 +226,12 @@
             if (typeof hideAuthInfo === 'function') hideAuthInfo();
         }
 
-        // 日本語入力の変換確定 Enter でフォーム送信（ログイン等）が誤発火しないようにする。
-        // 通常の Enter は form の暗黙送信で表示中セクションの主ボタンが実行される
-        // （Google / Microsoft は type="button" なので発火しない）。
         document.addEventListener('keydown', function (event) {
             if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229)) {
                 event.preventDefault();
             }
         }, true);
 
-        // hCaptcha 読み込み失敗時の案内（計画 A-4, 2026-12-05）
-        // ページ表示から5秒たっても hcaptcha が未定義なら、読み込み失敗の通知を出す。
-        // 遅れて読み込みが成功した場合は通知を消す。
-        // 2026-12-10: ロボット認証は失敗が続いたときだけ表示される方式になったため、
-        // 認証欄が表示されている場合にだけ案内を出す（非表示の間はログインできる）。
         setTimeout(function () {
             if (typeof hcaptcha !== 'undefined') return;
             var section = document.getElementById('captcha-section');

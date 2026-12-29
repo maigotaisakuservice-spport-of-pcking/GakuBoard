@@ -1,4 +1,3 @@
-// GakuCabinet scoring verification client.
 (function () {
     'use strict';
 

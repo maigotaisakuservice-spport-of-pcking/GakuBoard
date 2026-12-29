@@ -1,18 +1,3 @@
-/* js/display-settings.js — 表示設定 (文字の大きさ)
- *
- * 端末側 (localStorage) だけに保存する設定。サーバー/Firestore には一切触れない。
- * 値は 'standard' | 'large' | 'xlarge'。<html> に gb-font-large /
- * gb-font-xlarge クラスを付け、倍率は css/common.css 側で定義する。
- * (ページごとの場当たり的な上書きはしない)
- *
- * <head> で common.css の直後に読み込むことで、描画前にクラスが付き、
- * 文字サイズのちらつき (FOUC) を防ぐ。
- *
- * 公開 API:
- *   window.gbGetFontSize()      -> 現在の設定値
- *   window.gbSetFontSize(value) -> 保存して即時反映
- *   window.openDisplaySettings()-> 設定モーダルを開く
- */
 (function () {
     'use strict';
 
@@ -24,7 +9,7 @@
         try {
             var v = localStorage.getItem(STORAGE_KEY);
             if (v === 'large' || v === 'xlarge' || v === 'standard') return v;
-        } catch (e) { /* localStorage が使えない環境では標準 */ }
+        } catch (e) { }
         return 'standard';
     }
 
@@ -38,21 +23,18 @@
 
     function gbSetFontSize(value) {
         if (value !== 'large' && value !== 'xlarge') value = 'standard';
-        try { localStorage.setItem(STORAGE_KEY, value); } catch (e) { /* 保存できなくても今の表示には反映する */ }
+        try { localStorage.setItem(STORAGE_KEY, value); } catch (e) { }
         applyFontSize(value);
     }
 
-    // 読み込み直後に現在の設定を反映する
     applyFontSize(gbGetFontSize());
 
     function openDisplaySettings() {
-        // 既に開いていたら二重に開かない
         if (document.getElementById('gb-display-settings-overlay')) return;
 
         var overlay = document.createElement('div');
         overlay.id = 'gb-display-settings-overlay';
         overlay.className = 'gb-dialog-overlay';
-        // dialog.js の読み込み順に依存しないよう、最低限の見た目はインラインでも担保する
         overlay.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;');
 
         var box = document.createElement('div');
@@ -103,7 +85,6 @@
             btn.style.borderRadius = '0.5rem';
             btn.style.background = '#fff';
             btn.style.cursor = 'pointer';
-            // ボタン自体の文字も、その設定の大きさの目安になるようにする
             btn.style.fontSize = value === 'xlarge' ? '18px' : (value === 'large' ? '16px' : '14px');
             btn.addEventListener('click', function () {
                 gbSetFontSize(value);

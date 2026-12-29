@@ -1,14 +1,4 @@
-// js/admin-mfa.js — 管理者 MFA (メール確認コード、2026-12-18)
-//
-// tenant_admin / school_admin / super_admin のログイン時に、登録メールへ
-// 送る6桁コード (10分・試行5回) の入力を必須にする。コード発行・照合は
-// tenant-key GAS が行い、通過すると mfaToken (12時間) が発行される。
-// 管理者のテナント鍵配布は GAS 側で mfaToken が無いと拒否されるため、
-// 未確認セッションでは暗号化データを読めない。
-// ただし Firestore ルールは MFA を判定できないため、平文フィールドの
-// 読み取り自体はルールの範囲で可能 (画面はオーバーレイで塞ぐ)。
-// トークンは sessionStorage のみに保持し、ログアウトで消去する。
-
+// 管理者は追加認証を通過するまで鍵を受け取れない。
 (function () {
     'use strict';
 
@@ -20,7 +10,7 @@
         try {
             var rec = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null');
             if (rec && rec.uid === uid && rec.token && rec.exp > Date.now()) return rec;
-        } catch (e) { /* ignore */ }
+        } catch (e) { }
         return null;
     }
 
@@ -28,17 +18,16 @@
         try {
             sessionStorage.setItem(STORAGE_KEY,
                 JSON.stringify({ uid: uid, token: token, exp: exp }));
-        } catch (e) { /* ignore */ }
+        } catch (e) { }
     }
 
     function clear() {
         ensurePromise = null;
         ensureUid = null;
         ensureExp = 0;
-        try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
+        try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) { }
     }
 
-    // uid 指定時はそのユーザーのトークンのみ返す (前任者の流用防止)
     function token(uid) {
         try {
             var rec = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null');
@@ -51,8 +40,6 @@
     function callGas(user, payload) {
         return user.getIdToken().then(function (idToken) {
             payload.idToken = idToken;
-            // 応答が返らない場合にオーバーレイが「処理中…」のまま
-            // 永久に止まるのを防ぐため、20秒で打ち切って再送可能にする。
             var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
             var timer = controller ? setTimeout(function () { controller.abort(); }, 20000) : null;
             var opts = {
@@ -85,9 +72,6 @@
         auth: 'ログイン状態を確認できませんでした。再ログインしてください。'
     };
 
-    // コード送信 (モーダル表示直後の自動送信を含む) の失敗文言。
-    // 未入力の段階で「認証に失敗しました」と出すと入力ミスに見えるため、
-    // 送信できなかったことと、その理由・次の手順を明示する。
     var SEND_REASON_MESSAGES = {
         email_unverified: REASON_MESSAGES.email_unverified,
         auth: 'ログイン状態を確認できないため、確認コードを送信できません。' +
@@ -100,8 +84,6 @@
             '時間をおいて「コードを再送」をお試しください。'
     };
 
-    // 宛先メールを伏せ字にする (例: t***@example.jp)。
-    // 共有端末でも「どのアドレスに送られたか」は分かり、全文は出さない。
     function maskEmail(email) {
         var text = String(email || '').trim();
         var at = text.lastIndexOf('@');
@@ -109,7 +91,6 @@
         return text.charAt(0) + '***@' + text.slice(at + 1);
     }
 
-    // オーバーレイを表示し、通過で true、ログアウト選択で false を返す。
     function showOverlay(user) {
         var maskedEmail = maskEmail(user && user.email);
         var previouslyFocused = document.activeElement;
@@ -131,21 +112,19 @@
             title.id = 'gb-mfa-title';
             title.textContent = '管理者ログイン確認';
             title.setAttribute('style', 'font-size:20px;font-weight:700;margin:0 0 8px;');
-            // なぜ追加の確認が要るのかを一文で示す (突然出て驚かないように)
             var reason = document.createElement('p');
             reason.id = 'gb-mfa-reason';
             reason.textContent = '管理者アカウントを守るため、パスワードに加えてメールで本人確認をします。';
             reason.setAttribute('style', 'font-size:14px;color:#374151;margin:0 0 8px;');
             var desc = document.createElement('p');
             desc.id = 'gb-mfa-desc';
-            // 送信が成功するまでは「送りました」と断定しない。宛先は伏せ字で示す。
             desc.textContent = '確認コードを ' + maskedEmail + ' に送信しています。';
             desc.setAttribute('style', 'font-size:14px;color:#4b5563;margin:0 0 16px;');
             var input = document.createElement('input');
             input.type = 'text';
             input.inputMode = 'numeric';
             input.autocomplete = 'one-time-code';
-            input.maxLength = 12; // 全角・空白入りで貼っても受け付ける (送信時に正規化)
+            input.maxLength = 12;
             input.placeholder = '6桁コード';
             input.setAttribute('aria-label', 'メールで届いた6桁の確認コード');
             input.setAttribute('style',
@@ -198,7 +177,6 @@
             function requestCode() {
                 if (busy) return;
                 setBusy(true);
-                // 送信中はエラー色にせず、状態だけを中立に示す。
                 msg.style.color = '#4b5563';
                 msg.textContent = '確認コードを送信中…';
                 callGas(user, { action: 'mfaRequest', mfaToken: token(user.uid) || undefined })
@@ -211,7 +189,6 @@
                                 ? '確認済みです。' : 'コードを送信しました。';
                             if (data.alreadyVerified) finish(true);
                         } else if (data && data.reason === 'too_soon') {
-                            // 直前に送信済み。失敗ではなく案内として出す。
                             desc.textContent = '確認コードを ' + maskedEmail +
                                 ' に送りました。10分以内に入力してください。';
                             msg.style.color = '#4b5563';
@@ -244,12 +221,10 @@
                         document.contains(previouslyFocused) &&
                         typeof previouslyFocused.focus === 'function') {
                     try { previouslyFocused.focus({ preventScroll: true }); }
-                    catch (e) { try { previouslyFocused.focus(); } catch (e2) { /* 復帰は補助 */ } }
+                    catch (e) { try { previouslyFocused.focus(); } catch (e2) { } }
                 }
                 resolve(ok);
             }
-            // Tab でオーバーレイの外へ抜けないようにする。
-            // Esc では閉じない (確認を飛ばせないため。やめる場合は「ログアウト」)。
             function onOverlayKeydown(e) {
                 if (e.key !== 'Tab') return;
                 var list = [input, verifyBtn, resendBtn, logoutBtn].filter(function (el) {
@@ -269,7 +244,6 @@
             document.addEventListener('keydown', onOverlayKeydown, true);
             verifyBtn.addEventListener('click', function () {
                 if (busy) return;
-                // 全角数字・空白・ハイフン入りでも受け付ける
                 var code = input.value
                     .replace(/[０-９]/g, function (c) {
                         return String.fromCharCode(c.charCodeAt(0) - 0xFEE0);
@@ -314,8 +288,6 @@
         });
     }
 
-    // 管理者ロールなら MFA 通過を保証する。通過/対象外で true、
-    // ログアウト選択で false。GAS 未設定時は塞がず true (移行期間)。
     var ensurePromise = null;
     var ensureUid = null;
     var ensureExp = 0;
@@ -323,11 +295,7 @@
         if (!user || !profile || ADMIN_ROLES.indexOf(profile.role) === -1) {
             return Promise.resolve(true);
         }
-        if (!GAS_URL) return Promise.resolve(false); // 設定不在時は fail-closed
-        // auth.js 共通ブロックと本ファイルの直接アクセスゲートが同時に呼んでも
-        // オーバーレイとコード送信が二重にならないよう実行中Promiseを共有する。
-        // ただし同一 uid・期限内の通過状態だけを共有し、ユーザー切替・期限切れ
-        // では再確認する。
+        if (!GAS_URL) return Promise.resolve(false);
         var sess = loadSession(user.uid);
         var exp = sess ? sess.exp : 0;
         if (ensurePromise && ensureUid === user.uid && ensureExp > Date.now()) {
@@ -367,10 +335,7 @@
         isAdminRole: function (role) { return ADMIN_ROLES.indexOf(role) !== -1; }
     };
 
-    // 管理画面へ直接アクセスした場合のゲート (ログイン経由は auth.js 側)。
-    // 画面側のデータ読み込みと並行するため、オーバーレイで覆う形になる。
     var ADMIN_PAGES = /(tenant-admin|school-admin|super-admin)\.html$/;
-    // 全保護ページ: 未ログインならログイン画面へ (2026-12-26)
     var PROTECTED_PAGES = /(tenant-admin|school-admin|super-admin|teacher-dashboard|student-dashboard|gakutalk|meeting|screenshare|whiteboard|submissions|quiz|stats|events|timetable|audit-log|rollover)\.html$/;
     if (PROTECTED_PAGES.test(window.location.pathname) &&
         window.__firebaseReady && typeof window.__firebaseReady.then === 'function') {
@@ -388,8 +353,6 @@
             if (typeof auth === 'undefined' || typeof db === 'undefined') return;
             var unsub = auth.onAuthStateChanged(function (user) {
                 if (!user) {
-                    // 未ログインで管理画面を開いたら即ログイン画面へ (2026-12-26)。
-                    // MFA はログイン済みアカウント本人確認であり、ログインの代替ではない。
                     unsub();
                     window.location.replace('login.html');
                     return;
@@ -398,8 +361,6 @@
                 db.collection('users').doc(user.uid).get().then(function (doc) {
                     var profile = doc.exists ? doc.data() : null;
                     if (!profile) {
-                        // プロフィールが無いまま管理画面に置き去りにしない
-                        // (auth.js 共通ブロック側でも同じ判定で戻される)
                         if (typeof handleLogout === 'function') handleLogout();
                         else window.location.replace('login.html');
                         return false;
@@ -407,7 +368,6 @@
                     return ensure(user, profile);
                 }).then(function (ok) {
                     if (!ok && typeof handleLogout === 'function') handleLogout();
-                    // 通過後は鍵を取り直す (MFA 前は GAS が鍵を渡さないため)
                     if (ok && window.FieldCrypto) {
                         db.collection('users').doc(user.uid).get().then(function (doc) {
                             var p = doc.exists ? doc.data() : {};
@@ -421,19 +381,18 @@
                                     .then(function (r) { return r.ok && r.newly > 0; })
                                 : window.FieldCrypto.ensureKey(user, tid);
                             return keyPromise.then(function (got) {
-                                // 鍵取得前に描画された enc:v2 表示を直すため1回だけ再読み込み
                                 var flag = 'gb-key-reload:' + user.uid;
                                 if (got && wasEncrypted && !sessionStorage.getItem(flag)) {
                                     sessionStorage.setItem(flag, '1');
                                     window.location.reload();
                                 }
                             });
-                        }).catch(function () { /* 表示は平文両対応で続く */ });
+                        }).catch(function () { });
                     }
                 }).catch(function (e) {
                     console.warn('admin MFA check failed:', e);
                 });
             });
-        }).catch(function () { /* 初期化失敗時は firebase-ready 側に任せる */ });
+        }).catch(function () { });
     }
 })();

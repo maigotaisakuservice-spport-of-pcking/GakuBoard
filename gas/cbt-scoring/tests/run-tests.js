@@ -1,0 +1,263 @@
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const crypto = require('crypto');
+
+let pass = 0, fail = 0;
+function check(name, cond, extra) {
+  if (cond) { pass++; console.log('  ok   ' + name); }
+  else { fail++; console.log('  FAIL ' + name + (extra ? '  ' + JSON.stringify(extra) : '')); }
+}
+
+const propsStore = { FIREBASE_WEB_API_KEY: 'test-web-api-key' };
+const cacheStore = {};
+const USERS = {
+  teacher1: { role: 'teacher', tenantId: 't1', schoolId: 's1' },
+  teacher2: { role: 'teacher', tenantId: 't1', schoolId: 's1' },
+  schoolAdmin1: { role: 'school_admin', tenantId: 't1', schoolId: 's1' },
+  otherSchoolAdmin: { role: 'school_admin', tenantId: 't1', schoolId: 's2' },
+  student1: { role: 'student', tenantId: 't1', schoolId: 's1' }
+};
+const EXAM = {
+  tenantId: 't1', schoolId: 's1', createdBy: 'teacher1', status: 'closed',
+  scopeType: 'classes', totalPoints: 30, questionCount: 3
+};
+const ATTEMPTS = {
+  'exam1_studentA_1': { examId: 'exam1', studentUid: 'studentA', status: 'submitted' },
+  'exam1_studentB_1': { examId: 'exam1', studentUid: 'studentB', status: 'in_progress' }
+};
+function fsFields(obj) {
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (typeof v === 'string') out[k] = { stringValue: v };
+    else if (typeof v === 'boolean') out[k] = { booleanValue: v };
+    else if (Number.isInteger(v)) out[k] = { integerValue: String(v) };
+    else if (typeof v === 'number') out[k] = { doubleValue: v };
+  }
+  return out;
+}
+function httpRes(code, obj) {
+  return { getResponseCode: () => code, getContentText: () => JSON.stringify(obj) };
+}
+const sandbox = {
+  console,
+  PropertiesService: {
+    getScriptProperties: () => ({
+      getProperty: (k) => (k in propsStore ? propsStore[k] : null),
+      setProperty: (k, v) => { propsStore[k] = v; },
+      deleteProperty: (k) => { delete propsStore[k]; }
+    })
+  },
+  CacheService: {
+    getScriptCache: () => ({
+      get: (k) => (k in cacheStore ? cacheStore[k] : null),
+      put: (k, v) => { cacheStore[k] = v; }
+    })
+  },
+  LockService: {
+    getScriptLock: () => ({ waitLock: () => {}, releaseLock: () => {} })
+  },
+  ScriptApp: { getOAuthToken: () => 'mock-oauth' },
+  ContentService: {
+    createTextOutput: (text) => ({
+      text, setMimeType() { return this; }
+    }),
+    MimeType: { JSON: 'JSON' }
+  },
+  Utilities: {
+    DigestAlgorithm: { SHA_256: 'SHA_256' },
+    Charset: { UTF_8: 'UTF-8' },
+    computeDigest: (algo, text) =>
+      Array.from(crypto.createHash('sha256').update(String(text), 'utf8').digest()),
+    computeHmacSha256Signature: (value, key) =>
+      Array.from(crypto.createHmac('sha256', String(key)).update(String(value), 'utf8').digest()),
+    base64Encode: (bytes) => Buffer.from(bytes).toString('base64'),
+    getUuid: () => crypto.randomUUID()
+  },
+  UrlFetchApp: {
+    fetch: (url, opts) => {
+      opts = opts || {};
+      if (url.includes('identitytoolkit')) {
+        const { idToken } = JSON.parse(opts.payload);
+        const uid = idToken.replace(/^tok-/, '');
+        if (!USERS[uid]) return httpRes(400, { error: 'bad' });
+        return httpRes(200, { users: [{ localId: uid, emailVerified: true }] });
+      }
+      if (url.endsWith(':batchGet')) {
+        const { documents } = JSON.parse(opts.payload);
+        const entries = documents.map((name) => {
+          const id = name.split('/').pop();
+          return ATTEMPTS[id]
+            ? { found: { name, fields: fsFields(ATTEMPTS[id]) } }
+            : { missing: name };
+        });
+        return httpRes(200, entries);
+      }
+      const m = url.match(/\/documents\/(.+)$/);
+      const docPath = m ? decodeURIComponent(m[1]) : '';
+      if (docPath.startsWith('users/')) {
+        const uid = docPath.slice(6);
+        return USERS[uid]
+          ? httpRes(200, { fields: fsFields(USERS[uid]) })
+          : httpRes(404, {});
+      }
+      if (docPath === 'cbtExams/exam1') {
+        return httpRes(200, { fields: fsFields(EXAM) });
+      }
+      return httpRes(404, {});
+    }
+  }
+};
+vm.createContext(sandbox);
+const codeGs = fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8');
+vm.runInContext(codeGs, sandbox);
+
+let nonceSeq = 0;
+function post(payload) {
+  const res = sandbox.doPost({ postData: { contents: JSON.stringify(payload) } });
+  return JSON.parse(res.text);
+}
+function verifyReq(overrides) {
+  return Object.assign({
+    action: 'verifyScores',
+    idToken: 'tok-teacher1',
+    examId: 'exam1',
+    nonce: 'nonce-' + (++nonceSeq) + '-abcdefghij',
+    pointsByQid: { q1: 10, q2: 10, q3: 10 },
+    scores: [{
+      studentUid: 'studentA', attemptNo: 1, score: 25, maxScore: 30,
+      perQuestion: { q1: 10, q2: 10, q3: 5 }, status: 'final'
+    }]
+  }, overrides || {});
+}
+
+console.log('[GAS verifyScores]');
+const good = post(verifyReq());
+check('正規の採点を通しトークンを返す', good.ok === true && good.tokens.length === 1 &&
+  /^v1\.\d+\./.test(good.tokens[0].token), good);
+check('HMACシークレットが自動生成され応答に含まれない',
+  !!propsStore.SCORING_HMAC_SECRET && !JSON.stringify(good).includes(propsStore.SCORING_HMAC_SECRET));
+
+let r = post(verifyReq({ scores: [{ studentUid: 'studentA', attemptNo: 1, score: 31, maxScore: 30, perQuestion: { q1: 10, q2: 10, q3: 11 } }] }));
+check('点数が満点超過を拒否', r.ok === false && r.detail === 'score_out_of_range', r);
+
+r = post(verifyReq({ scores: [{ studentUid: 'studentA', attemptNo: 1, score: 20, maxScore: 30, perQuestion: { q1: 10, q2: 10, q3: 5 } }] }));
+check('設問別合計と点数の不一致を拒否', r.ok === false && r.detail === 'sum_mismatch', r);
+
+r = post(verifyReq({ scores: [{ studentUid: 'studentA', attemptNo: 1, score: 25, maxScore: 30, perQuestion: { q1: 15, q2: 10, q3: 0 } }] }));
+check('設問別得点が配点超過を拒否', r.ok === false && r.detail === 'per_question_out_of_range', r);
+
+r = post(verifyReq({ pointsByQid: { q1: 20, q2: 20, q3: 20 } }));
+check('配点合計が試験の満点と不一致を拒否', r.ok === false && r.detail === 'total_points_mismatch', r);
+
+r = post(verifyReq({ pointsByQid: { q1: 15, q2: 15 } }));
+check('設問数が試験と不一致を拒否', r.ok === false && r.detail === 'question_count_mismatch', r);
+
+r = post(verifyReq({ scores: [{ studentUid: 'studentC', attemptNo: 1, score: 10, maxScore: 30, perQuestion: { q1: 10, q2: 0, q3: 0 } }] }));
+check('受験記録が無い生徒を拒否', r.ok === false && r.reason === 'attempt_not_found', r);
+
+r = post(verifyReq({ scores: [{ studentUid: 'studentB', attemptNo: 1, score: 10, maxScore: 30, perQuestion: { q1: 10, q2: 0, q3: 0 } }] }));
+check('未提出の受験を拒否', r.ok === false && r.reason === 'attempt_not_submitted', r);
+
+r = post(verifyReq({ idToken: 'tok-teacher2' }));
+check('作成者でない先生を拒否', r.ok === false && r.reason === 'forbidden', r);
+
+r = post(verifyReq({ idToken: 'tok-otherSchoolAdmin' }));
+check('他校の学校管理者を拒否', r.ok === false && r.reason === 'forbidden', r);
+
+r = post(verifyReq({ idToken: 'tok-student1' }));
+check('生徒ロールを拒否', r.ok === false && r.reason === 'forbidden', r);
+
+r = post(verifyReq({ idToken: 'tok-schoolAdmin1' }));
+check('自校の学校管理者は通る', r.ok === true, r);
+
+r = post(verifyReq({ idToken: 'tok-nobody' }));
+check('不正なIDトークンを拒否', r.ok === false && r.reason === 'auth', r);
+
+const replayReq = verifyReq();
+post(replayReq);
+r = post(replayReq);
+check('同一nonceのリプレイを拒否', r.ok === false && r.reason === 'replay', r);
+
+console.log('[GAS verifyToken]');
+const token = good.tokens[0].token;
+function tokenReq(overrides) {
+  return Object.assign({
+    action: 'verifyToken', idToken: 'tok-teacher1', examId: 'exam1',
+    studentUid: 'studentA', attemptNo: 1, score: 25, maxScore: 30,
+    perQuestion: { q1: 10, q2: 10, q3: 5 }, gradedBy: 'teacher1', token
+  }, overrides || {});
+}
+r = post(tokenReq());
+check('正規トークンを受理', r.ok === true && r.signatureValid === true && r.expired === false, r);
+
+r = post(tokenReq({ score: 30, perQuestion: { q1: 10, q2: 10, q3: 10 } }));
+check('点数を改竄したトークンを拒否', r.ok === false && r.signatureValid === false, r);
+
+const tampered = token.slice(0, -2) + (token.endsWith('A') ? 'B' : 'A') + token.slice(-1);
+r = post(tokenReq({ token: tampered }));
+check('署名を改竄したトークンを拒否', r.ok === false && r.signatureValid === false, r);
+
+const expiredToken = sandbox.signScoreToken(propsStore.SCORING_HMAC_SECRET, {
+  examId: 'exam1', studentUid: 'studentA', attemptNo: 1, score: 25, maxScore: 30,
+  perQuestion: { q1: 10, q2: 10, q3: 5 }, gradedBy: 'teacher1',
+  exp: Date.now() - 1000, nonce: 'nonce-expired-abcdefghij'
+});
+r = post(tokenReq({ token: expiredToken }));
+check('期限切れトークンを拒否 (署名自体は正当と区別)',
+  r.ok === false && r.signatureValid === true && r.expired === true, r);
+
+sandbox.rotateScoringSecret();
+r = post(tokenReq());
+check('ローテーション後も旧トークンは監査検証可能', r.signatureValid === true, r);
+r = post(verifyReq());
+check('ローテーション後の新規発行も通る', r.ok === true, r);
+
+propsStore.SCORING_ENABLED = 'false';
+r = post(verifyReq());
+check('キルスイッチで全拒否', r.ok === false && r.reason === 'disabled', r);
+delete propsStore.SCORING_ENABLED;
+
+console.log('[client cbt-scoring-verify]');
+global.window = {};
+global.auth = { currentUser: { getIdToken: async () => 'tok-teacher1' } };
+let fetchImpl = async () => ({ ok: true, json: async () => ({ ok: true, exp: 123, tokens: [{ studentUid: 'studentA', token: 'v1.123.n.sig' }] }) });
+global.fetch = (...args) => fetchImpl(...args);
+const client = require(path.join(__dirname, '..', '..', '..', 'js', 'cbt-scoring-verify.js'));
+const exam = { id: 'exam1', questions: [{ qid: 'q1', points: 10 }, { qid: 'q2', points: 10 }, { qid: 'q3', points: 10 }] };
+const scores = [{ studentUid: 'studentA', attemptNo: 1, score: 25, maxScore: 30, perQuestion: { q1: 10, q2: 10, q3: 5 } }];
+
+(async () => {
+  check('未設定は fallback', client.resolveMode() === 'fallback');
+  let v = await client.verifyScores(exam, scores);
+  check('fallback は検証なしで即 resolve (現行動作)',
+    v.mode === 'fallback' && v.verified === false && Object.keys(v.tokensByUid).length === 0, v);
+
+  global.window.CBT_SCORING_VERIFY_CONFIG = { gasUrl: 'https://example.invalid/exec', requireServerVerify: false };
+  check('URL設定のみは optional', client.resolveMode() === 'optional');
+  v = await client.verifyScores(exam, scores);
+  check('optional 成功でトークン取得', v.verified === true && v.tokensByUid.studentA === 'v1.123.n.sig', v);
+  const attached = client.attachTokens(scores, v);
+  check('attachTokens が verifyToken/verifyExp を付ける',
+    attached[0].verifyToken === 'v1.123.n.sig' && attached[0].verifyExp === 123 &&
+    scores[0].verifyToken === undefined, attached);
+
+  fetchImpl = async () => ({ ok: true, json: async () => ({ ok: false, reason: 'invalid_scores' }) });
+  v = await client.verifyScores(exam, scores);
+  check('optional 失敗は warning 付きで保存続行', v.verified === false && !!v.warning, v);
+
+  global.window.CBT_SCORING_VERIFY_CONFIG = { gasUrl: 'https://example.invalid/exec', requireServerVerify: true };
+  check('必須設定は required', client.resolveMode() === 'required');
+  let rejected = false;
+  try { await client.verifyScores(exam, scores); } catch (e) { rejected = true; }
+  check('required 失敗は reject (保存を止める)', rejected);
+
+  global.window.CBT_SCORING_VERIFY_CONFIG = { gasUrl: '', requireServerVerify: true };
+  rejected = false;
+  try { await client.verifyScores(exam, scores); } catch (e) { rejected = true; }
+  check('required だが URL 未設定は無検証に落ちず reject', rejected);
+
+  console.log('\n結果: ' + pass + ' passed, ' + fail + ' failed');
+  process.exit(fail ? 1 : 0);
+})();

@@ -1,42 +1,17 @@
-// 年度更新ページ (第3波-b): 進級・クラス替え・卒業
-// クラスごとに進級先 (新しいクラス / 既存のクラス / 卒業 / 変更しない) を指定し、
-// プレビューで対象人数を確認してから実行する。
-// 対象は生徒のみ。先生の担当クラス付け替えと、部活動 (クラブ) の所属は扱わない。
-// 卒業はアカウントを消さず、classId を外して graduated / graduationYear /
-// graduatedAt を記録する。卒業済みアカウントは年度更新期間 (3/20〜4/10) と
-// その後1週間 (4/17まで) に自動巡回 (tools/patrol/patrol.mjs) が完全削除する。
-// 進級した生徒には affiliationConfirmPendingYear (実行した年の西暦) を付け、
-// 次回ログイン時に生徒ダッシュボードで所属 (クラス・部活) の確認画面を出す。
-// 本人が保存すると affiliationConfirmedYear が同年になり、その年度内は
-// 本人では変更できない (管理者は既存の管理画面でいつでも変更できる)。
-// 実行可能期間は毎年3/20〜4/10のみ。super_admin も同じ条件にする
-// (年度途中の誤操作で全生徒の所属・卒業状態が一括で変わるのを防ぐため。
-// 期間外の個別修正は学校管理画面のクラス変更・部活メンバー追加/除名で可能)。
-// 読み取りは画面表示時だけ。購読・定期取得はしない。
-// クラス内部データ (時間割・お知らせ・課題・教材・アンケート・リンク・小テスト) は
-// クラスごとに「初期化 (削除、既定) / そのまま残す / 時間割だけ進級先へ引き継ぐ」
-// を選べ、一括適用ボタンで全クラスに同じ設定を入れてからクラス別に上書きできる。
-// 「変更しない」クラスは内部データも変更しない (既定の初期化で誤って消さないため)。
-// 出欠・提出物などの記録は年度の記録として残すため初期化対象にしない。
-// 削除はプレビューで件数を確認し、最終確認を経てから実行し、監査ログに記録する。
-
 let roUser = null;
 let roProfile = null;
 let roSchoolName = '';
-let roClasses = [];   // { id, name, termType } 部活動 (type: 'club') は含めない
-let roStudents = [];  // { id, name, classId, affiliations, attendanceNumber }
-let roPlan = null;    // プレビュー済みの実行計画 (設定が変わったら破棄する)
+let roClasses = [];
+let roStudents = [];
+let roPlan = null;
 
 const RO_STUDENT_LIMIT = 2000;
 
-// 日本の学校年度 (4月始まり)。12月なら今年度、3月なら前年度が「現在の年度」。
 function rolloverDefaultFiscalYear() {
     const n = new Date();
     return (n.getMonth() + 1 >= 4) ? n.getFullYear() : n.getFullYear() - 1;
 }
 
-// 実行可能期間: 毎年3/20〜4/10 (端末のローカル日付。学校は日本国内前提)。
-// 戻り値: { open, message } 期間外は理由と次回期間を含む message を返す。
 function rolloverWindowState(now) {
     const n = now || new Date();
     const y = n.getFullYear();
@@ -46,7 +21,6 @@ function rolloverWindowState(now) {
     if (open) {
         return { open: true, message: `実行可能期間中です（${y}年3月20日〜4月10日）。期間を過ぎると実行できなくなります。` };
     }
-    // 次回期間: 3/20より前なら今年、それ以外は来年
     const nextYear = (m < 3 || (m === 3 && d < 20)) ? y : y + 1;
     return {
         open: false,
@@ -56,9 +30,6 @@ function rolloverWindowState(now) {
     };
 }
 
-// 期間外はプレビュー・実行ボタンと入力をすべて無効化し、理由を表示する。
-// 画面の見た目だけでなく rolloverPreview / rolloverExecute でも再判定する
-// (日付境界をまたいだ場合や DOM が書き換えられた場合に実行させない)。
 function rolloverApplyWindowState() {
     const state = rolloverWindowState();
     const banner = document.getElementById('ro-window-banner');
@@ -75,7 +46,6 @@ function rolloverApplyWindowState() {
     return state;
 }
 
-// 生徒がそのクラスの所属か (stats.js の名簿判定と同じ: classId 一致 or affiliations に含む)
 function rolloverStudentInClass(student, classId) {
     if (student.classId === classId) return true;
     if (Array.isArray(student.affiliations)) {
@@ -112,7 +82,6 @@ window.__firebaseReady.then(() => {
             return;
         }
         document.getElementById('ro-fiscal-year').value = rolloverDefaultFiscalYear();
-        // 対象年度を変えたらプレビューは古くなるため破棄する
         document.getElementById('ro-fiscal-year').addEventListener('input', rolloverInvalidatePlan);
         let loadFailed = false;
         try {
@@ -128,7 +97,6 @@ window.__firebaseReady.then(() => {
         document.getElementById('loading').classList.add('hidden');
         if (!roClasses.length) {
             if (loadFailed) {
-                // 読み込み失敗を「対象クラスがありません」と誤表示しない
                 document.getElementById('empty').textContent =
                     'クラスと生徒を読み込めなかったため、年度更新を表示できません。通信環境と所属学校を確認して、ページを再読み込みしてください。';
             }
@@ -145,7 +113,6 @@ window.__firebaseReady.then(() => {
 async function rolloverLoad() {
     const schoolDoc = await db.collection('schools').doc(roProfile.schoolId).get();
     if (!schoolDoc.exists) {
-        // 存在しない学校はルールで権限エラーになる場合もあるが、ここまで来たら不存在として伝える
         throw new Error('所属学校の情報が見つかりませんでした。テナント管理者に連絡してください。');
     }
     roSchoolName = schoolDoc.data().name || '';
@@ -155,7 +122,7 @@ async function rolloverLoad() {
     roClasses = [];
     classSnap.forEach(d => {
         const data = d.data();
-        if (data.type === 'club') return; // 部活動は対象外
+        if (data.type === 'club') return;
         roClasses.push({ id: d.id, name: data.name || '(名称未設定)', termType: data.termType || 'school_year', schedule: data.schedule || null });
     });
     roClasses.sort((a, b) => String(a.name).localeCompare(String(b.name), 'ja'));
@@ -169,7 +136,7 @@ async function rolloverLoad() {
     roStudents = [];
     userSnap.forEach(d => {
         const data = d.data();
-        if (data.graduated) return; // 卒業済みの生徒は対象にしない
+        if (data.graduated) return;
         roStudents.push({
             id: d.id,
             name: data.name || data.displayName || '',
@@ -271,7 +238,7 @@ function rolloverRenderClassList() {
             opt.textContent = label;
             dataSel.appendChild(opt);
         });
-        dataSel.value = 'reset'; // 既定は初期化
+        dataSel.value = 'reset';
         dataSel.addEventListener('change', rolloverInvalidatePlan);
         const dataNote = document.createElement('span');
         dataNote.className = 'text-xs text-gray-500';
@@ -284,9 +251,6 @@ function rolloverRenderClassList() {
     });
 }
 
-// 内部データの扱いを全クラスに一括適用する。適用後にクラス別の
-// セレクトで上書きできる。ここでは設定を入れるだけで、削除自体は
-// プレビュー確認後の実行時に行う。
 function rolloverApplyBulkDataMode() {
     const bulk = document.getElementById('ro-bulk-data-mode');
     if (!bulk) return;
@@ -310,7 +274,6 @@ function rolloverInvalidatePlan() {
     document.getElementById('ro-preview-section').classList.add('hidden');
 }
 
-// 画面の設定から実行計画を作る。不正な設定があればメッセージを返す。
 function rolloverBuildPlan() {
     const plan = [];
     const newNames = new Set();
@@ -320,8 +283,6 @@ function rolloverBuildPlan() {
         const cls = roClasses.find(c => c.id === classId);
         const type = row.querySelector('.ro-dest-type').value;
         const dataMode = row.querySelector('.ro-data-mode').value;
-        // 「変更しない」クラスは内部データも変更しない。既定が初期化のため、
-        // ここで計画に入れると進級先を指定していないクラスまで消えてしまう。
         if (type === 'skip') continue;
         if (type === 'graduate' && dataMode === 'carry') return { error: `「${cls.name}」は卒業のため引き継ぎ先がありません。内部データは「そのまま残す」か「初期化する」を選んでください` };
         const students = rolloverStudentsOf(classId);
@@ -358,7 +319,6 @@ function rolloverPlanLine(item) {
     return `${item.fromName}（${item.students.length}人）→ 卒業${suffix}`;
 }
 
-// 初期化/引き継ぎ対象のクラス紐付きデータ (出欠・提出物等の記録は対象外)
 const RO_DATA_COLLECTIONS = [
     ['announcements', 'お知らせ'], ['assignments', '課題'], ['materials', '教材'],
     ['surveys', 'アンケート'], ['portal_links', 'リンク'], ['quizzes', '小テスト']
@@ -376,12 +336,9 @@ async function rolloverCountClassData(classId) {
     return parts.length ? parts.join('・') : '対象データなし';
 }
 
-// 内部データ処理。戻り値は監査ログ用の要約文字列。
 async function rolloverProcessClassData(item, progress) {
     if (item.dataMode === 'keep') return '';
     if (item.dataMode === 'carry') {
-        // 時間割 (標準 schedule + その日だけ変更) を進級先へコピーする。
-        // お知らせ等は所属変更がルールで禁止のため旧クラスに残す。
         let copied = 0;
         if (item.schedule) {
             await db.collection('classes').doc(item.destId).update({ schedule: item.schedule });
@@ -399,7 +356,6 @@ async function rolloverProcessClassData(item, progress) {
             { schoolId: roProfile.schoolId, tenantId: roProfile.tenantId });
         return `時間割引き継ぎ ${copied} 件`;
     }
-    // reset: 対象コレクションと時間割を削除する
     let deleted = 0;
     for (const [col] of RO_DATA_COLLECTIONS) {
         for (;;) {
@@ -440,7 +396,6 @@ async function rolloverPreview() {
     const previewBtn = document.getElementById('ro-preview-btn');
     if (previewBtn) { previewBtn.disabled = true; previewBtn.textContent = '件数を確認しています...'; }
     roPlan = built.plan;
-    // 初期化/引き継ぎ対象の件数を数えてプレビューに出す (誤削除防止)
     for (const item of roPlan) {
         if (item.dataMode !== 'keep') {
             try { item.dataCounts = await rolloverCountClassData(item.fromId); item.dataCountFailed = false; }
@@ -466,7 +421,6 @@ async function rolloverPreview() {
     yearLine.className = 'text-gray-500';
     yearLine.textContent = `対象年度: ${isNaN(fiscalYear) ? '（未入力）' : fiscalYear + '年度'}（卒業年度の記録に使います）`;
     wrap.appendChild(yearLine);
-    // 同名の既存クラス・進級先自体も移動対象、といった見落としやすい組み合わせを注意表示する
     const plannedFromIds = new Set(roPlan.map(i => i.fromId));
     roPlan.forEach(item => {
         const warns = [];
@@ -520,7 +474,6 @@ async function rolloverExecute() {
     const progress = document.getElementById('ro-progress');
     execBtn.disabled = true;
     try {
-        // 1. 新しいクラスを先に作る
         progress.textContent = '新しいクラスを作成しています...';
         for (const item of roPlan) {
             if (item.action !== 'new') continue;
@@ -536,7 +489,6 @@ async function rolloverExecute() {
             item.destName = item.newName;
         }
 
-        // 2. 生徒の所属を付け替える (バッチ 400 件ずつ)
         progress.textContent = '生徒の所属を付け替えています...';
         let batch = db.batch();
         let inBatch = 0;
@@ -560,7 +512,6 @@ async function rolloverExecute() {
         }
         await flush();
 
-        // 2.5 クラス内部データの引き継ぎ/初期化
         const dataSummaries = [];
         for (const item of roPlan) {
             if (item.dataMode === 'keep') continue;
@@ -574,7 +525,6 @@ async function rolloverExecute() {
             }
         }
 
-        // 3. 監査ログに残す
         const detail = roPlan.map(i => `${i.fromName}→${i.action === 'graduate' ? '卒業' : (i.destName || '')} (${i.students.length}人)`).join('、');
         await gbAudit('year_rollover', 'school', roProfile.schoolId, roSchoolName,
             `${fiscalYear}年度: ${detail} / 更新 ${updated} 人` + (failed ? ` / 失敗 ${failed} 人` : '') + (dataSummaries.length ? ` / ${dataSummaries.join('、')}` : ''),
@@ -586,7 +536,6 @@ async function rolloverExecute() {
             await showDialog(`年度更新が完了しました。\n更新した生徒: ${updated} 人`);
         }
 
-        // 最新の状態を読み直す
         roPlan = null;
         document.getElementById('ro-preview-section').classList.add('hidden');
         await rolloverLoad();
@@ -597,13 +546,10 @@ async function rolloverExecute() {
     } finally {
         execBtn.disabled = false;
         progress.textContent = '';
-        // 実行中に期間を過ぎていたら再び無効化する
         rolloverApplyWindowState();
     }
 }
 
-// ルール v3.22: classIds (所属クラス ID 一覧) をトップ classId と
-// affiliations から導出する。年度更新のたびに affiliations と同期する。
 function rolloverClassIdsOf(affiliations, topClassId) {
     const ids = [];
     if (typeof topClassId === 'string' && topClassId) ids.push(topClassId);
@@ -613,13 +559,9 @@ function rolloverClassIdsOf(affiliations, topClassId) {
     return ids;
 }
 
-// 1人分の更新内容を作る。対象でない場合は null。
 function rolloverBuildStudentUpdate(student, item, fiscalYear) {
     const fromId = item.fromId;
     const isPrimary = student.classId === fromId;
-    // 部活追加で schoolId 無しの所属エントリが残っている場合がある。
-    // ルールの affiliationsWithinSchool は全エントリに schoolId を要求するため、
-    // この機会に自校で補完する (補完しないとその生徒の更新だけ失敗する)。
     const aff = (Array.isArray(student.affiliations) ? student.affiliations : [])
         .filter(a => a && typeof a === 'object')
         .map(a => ({ ...a, schoolId: a.schoolId || roProfile.schoolId }));
@@ -628,14 +570,10 @@ function rolloverBuildStudentUpdate(student, item, fiscalYear) {
         const kept = aff.filter(a => !(a.classId === fromId && a.yearType !== 'club'));
         const update = {
             affiliations: kept,
-            // 部活等の残る所属分だけを classIds に残す (卒業クラスの先生からは見えなくなる)。
-            // 部活所属自体は自動削除のときにアカウントごと除去される。
             classIds: rolloverClassIdsOf(kept, isPrimary ? null : student.classId),
             graduated: true,
             graduationYear: fiscalYear,
-            // 自動削除の判定用 (卒業処理が期間内に行われたことの記録)
             graduatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-            // 卒業生に所属確認画面は出さない
             affiliationConfirmPendingYear: firebase.firestore.FieldValue.delete(),
             affiliationConfirmedYear: firebase.firestore.FieldValue.delete()
         };
@@ -643,7 +581,6 @@ function rolloverBuildStudentUpdate(student, item, fiscalYear) {
         return update;
     }
 
-    // 進級 (new / existing)
     const destId = item.destId;
     if (!destId) return null;
     let replaced = false;
@@ -670,9 +607,6 @@ function rolloverBuildStudentUpdate(student, item, fiscalYear) {
         graduated: firebase.firestore.FieldValue.delete(),
         graduationYear: firebase.firestore.FieldValue.delete(),
         graduatedAt: firebase.firestore.FieldValue.delete(),
-        // 次回ログイン時に所属確認画面を出す。実行は3/20〜4/10なので、
-        // 実行した年の西暦がそのまま新年度の西暦になる (3月実行でも新年度は同年)。
-        // 同じ期間内に再実行した場合も確認し直せるよう、確認済み記録は消す。
         affiliationConfirmPendingYear: new Date().getFullYear(),
         affiliationConfirmedYear: firebase.firestore.FieldValue.delete()
     };

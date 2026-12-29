@@ -1,40 +1,14 @@
-// 出欠・健康の集計ページ (第2波-b)
-// クラスと期間 (最大1年度=366日) を選んで「集計する」を押したときだけ、その範囲の
-// attendance と daily_records と名簿と出欠カレンダーを読む。ページを開いただけでは
-// 集計用データを読まない。購読・定期取得はしない。
-// 取得は月ごとに分割して順に行い (1回の取得範囲は最大31日)、各取得に件数上限を
-// 付ける。上限を超えたら途中までの数字で集計せず、エラーにして期間を短く
-// するよう案内する (黙って欠けた集計を出さない)。
-// 「年度一括ダウンロード」は 4/1〜翌3/31 を対象にし、内部で月ごとに
-// 分割取得して合算し、CSV は1ファイルで出す。
-//
-// 集計の定義:
-// - 授業日数 = 期間内の平日 (月〜金) の日数。ただし学校管理者が登録した
-//   出欠カレンダー (schools/{schoolId}/calendarDays/{YYYY-MM-DD}) で
-//   「カウントしない」日は除外し、「カウントする」指定日 (土日等) は加算する。
-//   終了日が未来の場合は今日までで数える。
-// - 欠席・遅刻・出席停止・健康提出は、授業日として数える日の記録だけを数える
-//   (祝日に付けられた欠席などで二重に引かないため)。注意フラグは健康上の
-//   気づきのため、授業日かどうかによらず数える。
-// - 出席 = 授業日数 − 欠席 − 出席停止 (遅刻は出席に含む)
-// - 健康提出日数 = 期間内に daily_records を提出した授業日の日数 (1日1件まで)
-// - 健康未提出日数 = 授業日数 − 健康提出日数 (マイナスにはしない)
-// - 注意フラグ = 体温 37.5℃ 超 または気分 'bad' の記録の回数 (ダッシュボードの要対応判定と同じ)
-
 let statsUser = null;
 let statsProfile = null;
-let statsClasses = [];      // { id, name, schoolId, tenantId, ... }
+let statsClasses = [];
 let statsClassId = null;
-let statsRows = [];         // 集計結果 { number, name, present, absent, late, suspend, healthDays, healthMissing, flags }
-let statsMeta = null;       // { startStr, endStr, schoolDays, className }
+let statsRows = [];
+let statsMeta = null;
 
-const STATS_MAX_DAYS = 366;  // 1年度の上限 (手動で選べる期間の上限、うるう年含む)
-// 月ごとの分割取得1回あたりの記録件数上限 (attendance / daily_records 共通)。
-// 通常のクラス (40人×31日=1,240件程度) には十分で、上限超過時は集計を止める。
+const STATS_MAX_DAYS = 366;
 const STATS_CHUNK_RECORD_LIMIT = 10000;
 let statsBusy = false;
 
-// ローカル日付 (JST) の YYYY-MM-DD。toISOString() は UTC 基準でずれるため使わない。
 function statsLocalDateStr(d) {
     const x = d || new Date();
     const m = String(x.getMonth() + 1).padStart(2, '0');
@@ -46,7 +20,6 @@ function statsParseDateStr(str) {
     const p = (str || '').split('-').map(Number);
     if (p.length !== 3 || p.some(isNaN)) return null;
     const d = new Date(p[0], p[1] - 1, p[2]);
-    // 2026-02-31 のような存在しない日付の繰り上がりを弾く
     if (d.getFullYear() !== p[0] || d.getMonth() !== p[1] - 1 || d.getDate() !== p[2]) return null;
     return d;
 }
@@ -58,7 +31,6 @@ function statsSpanDays(startStr, endStr) {
     return Math.round((e.getTime() - s.getTime()) / 86400000) + 1;
 }
 
-// 期間を月境界で分割する (取得を月ごとに分け、1回の読み取り範囲を小さく保つ)
 function statsMonthChunks(startStr, endStr) {
     const chunks = [];
     let cur = statsParseDateStr(startStr);
@@ -73,16 +45,13 @@ function statsMonthChunks(startStr, endStr) {
 }
 
 
-// 最後に選択したクラス (先生ダッシュボードと共通キー。本人分のみ・
-// ログアウト時に js/auth.js が gb-last-class: を消去する)。
-// 採用時は必ず読み込み済みクラス一覧に含まれるか確認する。
 function statsSavedClassId() {
     if (!statsUser || !statsUser.uid) return null;
     try { return localStorage.getItem('gb-last-class:' + statsUser.uid); } catch (e) { return null; }
 }
 function statsSaveClassId(classId) {
     if (!statsUser || !statsUser.uid || !classId) return;
-    try { localStorage.setItem('gb-last-class:' + statsUser.uid, classId); } catch (e) { /* 保存できなくても表示は続ける */ }
+    try { localStorage.setItem('gb-last-class:' + statsUser.uid, classId); } catch (e) { }
 }
 
 window.__firebaseReady.then(() => {
@@ -111,8 +80,6 @@ window.__firebaseReady.then(() => {
             window.location.href = backMap[role] || 'login.html';
             return;
         }
-        // 先生は記録セクション (#daily) に戻す。teacher-dashboard.js の初期
-        // セクション解釈は #daily を記録として開く (stats.html の初期値と一致)。
         const backLink = document.getElementById('stats-back-link');
         if (backLink) backLink.href =
             role === 'school_admin' ? 'school-admin.html' : 'teacher-dashboard.html#daily';
@@ -141,7 +108,6 @@ window.__firebaseReady.then(() => {
             opt.textContent = c.name || '(名称未設定)';
             select.appendChild(opt);
         });
-        // クラスが1つだけの先生は選択欄を出さず、対象クラス名を表示する
         select.classList.toggle('hidden', statsClasses.length <= 1);
         const classNameEl = document.getElementById('stats-class-name');
         if (classNameEl) {
@@ -173,7 +139,6 @@ window.__firebaseReady.then(() => {
     });
 });
 
-// 先生は担当クラス、学校管理者は自校のクラス (timetable.js と同じ取得方法)
 async function statsLoadClasses() {
     statsClasses = [];
     const role = statsProfile.role;
@@ -191,7 +156,6 @@ async function statsLoadClasses() {
         const snap = await db.collection('classes').where('schoolId', '==', statsProfile.schoolId).get();
         snap.forEach(d => statsClasses.push({ id: d.id, ...d.data() }));
     }
-    // 部活などのクラスも含まれるため、通常クラスを前にして名前順にする
     statsClasses.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
 }
 
@@ -211,11 +175,6 @@ function statsSetPreset(kind) {
     document.getElementById('stats-end').value = statsLocalDateStr(today);
 }
 
-// クラス名簿 (ダッシュボードの生徒一覧と同じ取得方法)
-// ルール v3.22: 先生は担当クラスの生徒しか読めないため、対象クラスが
-// トップ classId の生徒を主クエリにし、classIds array-contains 分を
-// try/catch で併合する (証明失敗でも主クエリ分で集計を続行)。
-// 学校管理者は従来どおり自校の生徒全員から所属で絞る。
 async function statsLoadRoster(classId) {
     const byId = new Map();
     const addDoc = doc => {
@@ -254,20 +213,14 @@ async function statsLoadRoster(classId) {
     return students;
 }
 
-// 出欠カレンダー (学校管理者が登録した祝日・指定日) を期間分だけ読む。
-// 保存先: schools/{schoolId}/calendarDays/{YYYY-MM-DD}
-//   { date, countsAsSchoolDay: bool, title, schoolId, tenantId, updatedBy, updatedAt }
-// 日付が文書IDなので documentId の範囲指定で期間分だけ読める (複合インデックス不要)。
-// 読めなかった場合は黙って平日だけで集計せず、呼び出し側で画面に警告を出す。
 async function statsLoadCalendar(schoolId, startStr, endStr) {
-    const map = new Map(); // dateStr -> countsAsSchoolDay (bool)
+    const map = new Map();
     if (!schoolId) return { map: map, error: true };
     try {
         const span = statsSpanDays(startStr, endStr);
         const snap = await db.collection('schools').doc(schoolId).collection('calendarDays')
             .where(firebase.firestore.FieldPath.documentId(), '>=', startStr)
             .where(firebase.firestore.FieldPath.documentId(), '<=', endStr)
-            // 日付IDは1日1件のため通常は期間日数以下。+1 件で上限超過を検出する
             .limit(span + 1)
             .get();
         if (snap.size > span) throw new Error('calendarDays が期間日数を超えています');
@@ -282,11 +235,10 @@ async function statsLoadCalendar(schoolId, startStr, endStr) {
     }
 }
 
-// 授業日として数える日の集合を作る。平日が基本で、カレンダー登録が優先する。
 function statsCountedDates(startStr, endStr, calendarMap) {
     const counted = new Set();
-    let excludedDays = 0; // 平日だが「カウントしない」で除外した日数
-    let addedDays = 0;    // 土日だが「カウントする」で加算した日数
+    let excludedDays = 0;
+    let addedDays = 0;
     const end = statsParseDateStr(endStr);
     for (let d = statsParseDateStr(startStr); d.getTime() <= end.getTime(); d.setDate(d.getDate() + 1)) {
         const dateStr = statsLocalDateStr(d);
@@ -310,8 +262,6 @@ function statsTooManyError() {
     return err;
 }
 
-// 指定期間を集計する。取得は月ごとに分割して順に行い、各取得に件数上限を付ける。
-// onProgress(0〜1) は進捗表示用 (目安)。
 async function statsAggregate(cls, startStr, effEndStr, onProgress) {
     const schoolId = cls.schoolId || statsProfile.schoolId;
     const roster = await statsLoadRoster(statsClassId);
@@ -330,7 +280,6 @@ async function statsAggregate(cls, startStr, effEndStr, onProgress) {
         const rangeStart = statsParseDateStr(chunk.startStr);
         const chunkEnd = statsParseDateStr(chunk.endStr);
         const rangeEndExcl = new Date(chunkEnd.getFullYear(), chunkEnd.getMonth(), chunkEnd.getDate() + 1);
-        // 上限+1 件まで読んで超過を検出する。超過したら欠けた数字を出さずに止める
         const [attendSnap, recordsSnap] = await Promise.all([
             db.collection('attendance').where('classId', '==', statsClassId).where('schoolId', '==', schoolId)
                 .where('date', '>=', chunk.startStr).where('date', '<=', chunk.endStr)
@@ -345,10 +294,8 @@ async function statsAggregate(cls, startStr, effEndStr, onProgress) {
         attendSnap.forEach(doc => {
             const d = doc.data();
             const row = byStudent.get(d.studentId);
-            if (!row) return; // 名簿外の記録は集計に入れない
-            if (!cal.counted.has(d.date)) return; // 授業日でない日の出欠は数えない
-            // 同じ生徒・同じ日・同じ区分の連絡が複数あっても1日分として数える
-            // (二重送信で欠席日数が授業日数を超える表示にならないようにする)
+            if (!row) return;
+            if (!cal.counted.has(d.date)) return;
             if (!row.attendSeen) row.attendSeen = new Set();
             const seenKey = d.date + '|' + d.type;
             if (row.attendSeen.has(seenKey)) return;
@@ -362,8 +309,6 @@ async function statsAggregate(cls, startStr, effEndStr, onProgress) {
             const row = byStudent.get(d.studentId);
             if (!row) return;
             const dateStr = d.createdAt ? statsLocalDateStr(d.createdAt.toDate()) : null;
-            // 旧SOS記録 (sos: true) は健康観察の提出ではないため提出日数に数えない (要対応件数には数える)
-            // 健康提出は授業日の分だけ数える (注意フラグは授業日かどうかによらず数える)
             if (dateStr && !d.sos && cal.counted.has(dateStr)) row.healthDates.add(dateStr);
             if ((typeof d.temperature === 'number' && d.temperature > 37.5) || d.mood === 'bad') row.flags++;
         });
@@ -428,7 +373,6 @@ async function statsRun() {
         await showDialog('期間は最大1年度（366日）までにしてください。');
         return;
     }
-    // 終了日が未来なら今日までで集計する (未来の記録は存在しないため)
     const todayStr = statsLocalDateStr();
     const effEndStr = endStr > todayStr ? todayStr : endStr;
     if (effEndStr < startStr) { await showDialog('選んだ期間は未来だけのため、まだ集計できません。今日を含む期間を選んでください。'); return; }
@@ -449,9 +393,6 @@ async function statsRun() {
     }
 }
 
-// 年度一括ダウンロード: 4/1〜翌3/31 を内部で月ごとに分割取得して合算し、
-// CSV は1ファイルで出す。
-// 終了日が未来の年度は今日までで集計する。
 async function statsDownloadYearCsv() {
     const cls = statsCurrentClass();
     if (!cls || statsBusy) return;
@@ -492,7 +433,6 @@ function statsInitYearInput() {
     const el = document.getElementById('stats-year');
     if (!el) return;
     const today = new Date();
-    // 4月始まりの年度 (1〜3月は前年度)
     el.value = today.getMonth() >= 3 ? today.getFullYear() : today.getFullYear() - 1;
 }
 
@@ -541,10 +481,8 @@ function statsRender() {
     document.getElementById('stats-result').classList.remove('hidden');
 }
 
-// --- CSV 出力 (集計済みの内容だけを使う。追加の読み取りはしない) ---
 
 function statsCsvCell(v) {
-    // 数式インジェクション対策込みの共通実装 (js/escape.js)。未読込時は同じ判定で代替する。
     if (typeof window !== 'undefined' && typeof window.gbCsvCell === 'function') return window.gbCsvCell(v);
     let s = (v === null || v === undefined) ? '' : String(v);
     const dangerous = /^\s*[=+\-@|%]/.test(s);

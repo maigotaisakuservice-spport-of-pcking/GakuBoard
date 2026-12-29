@@ -1,20 +1,10 @@
-// 監査ログ閲覧ページ (第3波-b)
-// 管理操作の記録 (auditLogs) を、自分の管理範囲分だけ期間を絞って表示する。
-// 記録側は js/admin-utils.js の gbAudit / gbAuditStrict と
-// js/cbt-api.js の audit、js/quiz.js の qzAuditDuplicate で、
-// v3.33 から auditCounters 増分と同一トランザクションで書く
-// (大量投入レート制限)。このページは閲覧専用で書込みはしない。
-// ページを開いただけでは読まず、「表示する」を押したときに範囲内の分だけ読む。
-// 購読・定期取得はしない。
-
 let auditUser = null;
 let auditProfile = null;
 let auditRows = [];
 let auditLoaded = false;
-// auditRows: { createdAt(Date|null), action, targetType, targetId, targetName, actorName, actorRole, detail }
 
-const AUDIT_MAX_DAYS = 366;   // 期間の上限 (読み取り範囲の上限)
-const AUDIT_LIMIT = 500;      // 1回の表示件数の上限
+const AUDIT_MAX_DAYS = 366;
+const AUDIT_LIMIT = 500;
 
 const AUDIT_ACTION_LABELS = {
     user_delete: 'ユーザー完全削除',
@@ -56,8 +46,6 @@ const AUDIT_ACTION_LABELS = {
     cbt_exam_delete: 'GakuCabinet試験の削除',
     cbt_attempt_void: 'GakuCabinet受験の無効化',
     cbt_regrade: 'GakuCabinet再採点',
-    // v3.33 棚卸しで不足していた既存 action のラベルを追加
-    // (ルールの許可リストと一致させる。表示のみで記録側は不変)
     announcement_send: 'お知らせの送信',
     emergency_announcement_delete: '緊急連絡の削除',
     survey_create: 'アンケートの作成',
@@ -100,7 +88,6 @@ const AUDIT_ROLE_LABELS = {
     student: '生徒'
 };
 
-// ローカル日付 (JST) の YYYY-MM-DD。toISOString() は UTC 基準でずれるため使わない。
 function auditLocalDateStr(d) {
     const x = d || new Date();
     const m = String(x.getMonth() + 1).padStart(2, '0');
@@ -146,7 +133,6 @@ window.__firebaseReady.then(() => {
             : role === 'tenant_admin' ? '（自テナント分）'
             : '（自校分）';
 
-        // 操作フィルターの選択肢
         const filter = document.getElementById('audit-action-filter');
         Object.keys(AUDIT_ACTION_LABELS).forEach(key => {
             const opt = document.createElement('option');
@@ -173,7 +159,6 @@ function auditSetPreset(kind) {
     }
     document.getElementById('audit-start').value = auditLocalDateStr(start);
     document.getElementById('audit-end').value = auditLocalDateStr(today);
-    // プリセットは期間を入れるだけ。読み込み済みの場合は「表示する」が必要なことを伝える
     const statusEl = document.getElementById('audit-status');
     if (statusEl && auditLoaded) statusEl.textContent = '期間を変更しました。新しい期間で見るには「表示する」を押してください。';
 }
@@ -197,7 +182,6 @@ async function auditRun() {
     document.getElementById('audit-result').classList.add('hidden');
     btn.disabled = true;
     try {
-        // 自分の管理範囲で絞ってから期間で絞る (範囲外は読まない)
         let query = db.collection('auditLogs');
         const role = auditProfile.role;
         if (role === 'tenant_admin') {
@@ -251,7 +235,6 @@ function auditRender() {
     const filterValue = document.getElementById('audit-action-filter').value;
     const searchEl = document.getElementById('audit-search');
     const q = searchEl ? searchEl.value.trim().toLowerCase() : '';
-    // 検索は読み込み済み最大500件の中だけ (追加読み取りなし)
     const rows = auditRows.filter(r => {
         if (filterValue && r.action !== filterValue) return false;
         if (!q) return true;

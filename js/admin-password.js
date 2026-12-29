@@ -1,22 +1,6 @@
-// js/admin-password.js — 管理者によるパスワード直接設定
-// (2026-12-27)
-//
-// 学校管理者 / テナント管理者が配下ユーザーのパスワードを直接設定する。
-// 実際の変更は専用 GAS (gakuboard-gas/admin-password) が行い、
-// ID トークン検証 + 管理者ロール + 配下ユーザー確認 + MFA トークンを
-// サーバー側で必須にする。クライアント側の表示制御は補助にすぎない。
-//
-// 設定されたユーザーは users/{uid}.mustChangePassword が立つが、
-// 初回ログイン時変更強制は廃止 (2026-12-27 ユーザー決定)。フラグは記録のみ。
-//
-// パスワードは画面に残さない: 入力欄は送信・終了のたびに即クリアし、
-// ログ・監査・保存領域には一切書かない。
-
 (function () {
     'use strict';
 
-    // デプロイ後に admin-password GAS のウェブアプリ URL を設定する。
-    // 未設定の間は設定ダイアログが未設定案内を表示する (fail-closed)。
     var GAS_URL = 'https://script.google.com/macros/s/AKfycbzE_Czs3j-A--bb2-EDONlve1yeajt0N4RRfUFwOyfuRH4elDtCS1FOZAcBMoLS1Cgt9Q/exec';
 
     var PASSWORD_MIN_LENGTH = 8;
@@ -36,8 +20,6 @@
     };
 
     function reasonMessage(data) {
-        // サーバー側 detail は日本語の案内のときだけ使う
-        // (英語の内部メッセージをそのまま画面に出さない)
         if (data && data.detail && /[ぁ-んァ-ヶ一-龠]/.test(String(data.detail))) {
             return String(data.detail);
         }
@@ -81,7 +63,6 @@
         return null;
     }
 
-    // ---- オーバーレイ共通部品 (admin-mfa.js と同じ作り) ----
 
     function buildOverlay(titleText, descText) {
         var previouslyFocused = document.activeElement;
@@ -118,11 +99,9 @@
                     document.contains(previouslyFocused) &&
                     typeof previouslyFocused.focus === 'function') {
                 try { previouslyFocused.focus({ preventScroll: true }); }
-                catch (e) { try { previouslyFocused.focus(); } catch (e2) { /* 補助 */ } }
+                catch (e) { try { previouslyFocused.focus(); } catch (e2) { } }
             }
         }
-        // Tab でオーバーレイの外へ抜けないようにする。Esc では閉じない
-        // (パスワード入力中の誤操作防止。やめる場合はボタンで)。
         function onKeydown(e) {
             if (e.key !== 'Tab') return;
             var list = Array.prototype.slice.call(
@@ -154,8 +133,6 @@
         var input = document.createElement('input');
         input.type = 'password';
         input.autocomplete = autocomplete;
-        // maxlength で黙って切り捨てると、伝えたパスワードと実際に
-        // 設定されたものが食い違うため付けない (長さは送信前に検証)
         input.setAttribute('aria-label', labelText);
         input.setAttribute('style',
             'width:100%;box-sizing:border-box;border:1px solid #9ca3af;border-radius:8px;' +
@@ -197,10 +174,7 @@
         return btn;
     }
 
-    // ---- 管理者: 配下ユーザーのパスワード設定 ----
 
-    // ユーザー一覧の「パスワードを設定」ボタンから呼ばれる
-    // (data-gb-action="openSetPasswordForUser"、arg=uid、arg2=表示名)。
     function openSetPasswordForUser(uid, label) {
         if (!uid) {
             if (typeof showDialog === 'function') {
@@ -234,7 +208,6 @@
             '新しいパスワード（' + PASSWORD_MIN_LENGTH + '〜' +
             PASSWORD_MAX_LENGTH + '文字）', 'new-password');
         var confirmInput = addPasswordField(ui.box, '確認のためもう一度', 'new-password');
-        // 本人へ伝える必要があるため、表示切替を用意する (既定は伏せ字)。
         var showLabel = document.createElement('label');
         showLabel.setAttribute('style',
             'display:flex;align-items:center;gap:6px;font-size:14px;color:#374151;margin-top:10px;cursor:pointer;');
@@ -295,7 +268,6 @@
             cancelBtn.disabled = true;
             submitBtn.textContent = '設定中…';
             msg.textContent = '';
-            // 送信前に画面から消す (処理中も画面に残さない)。
             clearInputs();
             callGas(user, {
                 action: 'setPassword',
@@ -310,7 +282,6 @@
                         '設定したパスワードを本人へ安全な方法で伝えてください。' +
                         '本人はこのパスワードのままログインできます（初回変更は強制されません）。';
                     if (data.auditFailed && typeof gbAudit === 'function') {
-                        // GAS 側監査が書けなかった分をクライアント監査で補う。
                         gbAudit('password_set_by_admin', 'user', uid,
                             targetLabel, '管理者がパスワードを直接設定');
                         doneMsg += '（監査ログは画面側で補って記録しました）';
@@ -332,7 +303,6 @@
         });
     }
 
-    // ---- 本人: パスワード変更 (任意。現在はゲートから呼ばれない) ----
 
     function isPasswordProviderUser(user) {
         return !!(user && Array.isArray(user.providerData) &&
@@ -341,9 +311,6 @@
             }));
     }
 
-    // mustChangePassword が立っていれば変更完了まで進ませない。
-    // 完了/対象外で true、ログアウト選択・読み込み失敗で false。
-    // 同時呼び出し (ログイン後フローと共通ブロック) は1つに束ねる。
     var ensurePromise = null;
     var ensureUid = null;
     function ensureChanged(user, profile) {
@@ -351,8 +318,6 @@
             return Promise.resolve(true);
         }
         if (!isPasswordProviderUser(user)) {
-            // GAS はパスワード方式以外へフラグを立てないため通常来ない。
-            // 来た場合は締め出さず進める (変更手段が無いため)。
             console.warn('mustChangePassword on non-password account; skipping gate');
             return Promise.resolve(true);
         }
@@ -370,8 +335,6 @@
     }
 
     function ensureChangedInner(user) {
-        // 既に変更済み (前回、解除確認だけ失敗した等) なら GAS が
-        // フラグを解除して通す。未変更なら変更オーバーレイを出す。
         var precheck = GAS_URL
             ? callGas(user, { action: 'completePasswordChange' })
                 .then(function (data) { return !!(data && data.ok); })
@@ -402,7 +365,7 @@
             currentInput.focus();
 
             var busy = false;
-            var changed = false; // パスワード変更済みで、解除確認だけ残っている状態
+            var changed = false;
             function clearInputs() {
                 currentInput.value = '';
                 newInput.value = '';
@@ -419,8 +382,6 @@
 
             function completeOnServer() {
                 if (!GAS_URL) {
-                    // GAS 未設定では解除確認ができない。変更自体は済んで
-                    // いるため、再ログイン後に再表示される旨を伝えて止める。
                     msg.textContent = 'パスワードは変更できましたが、完了確認の' +
                         'サーバー設定が未完了のため進めません。管理者に連絡してください。';
                     return Promise.resolve(false);
@@ -473,7 +434,7 @@
                 try {
                     credential = window.firebase.auth.EmailAuthProvider
                         .credential(user.email, currentPw);
-                } catch (e) { /* 下でエラー表示 */ }
+                } catch (e) { }
                 var reauth = (credential && user.reauthenticateWithCredential)
                     ? user.reauthenticateWithCredential(credential)
                     : Promise.reject(new Error('reauth-unavailable'));
@@ -522,8 +483,6 @@
         });
     }
 
-    // ユーザー一覧のログイン方式表示。authProviders 未記録 (次回ログインで
-    // 記録される既存ユーザー等) は「不明」。
     var PROVIDER_LABELS = {
         'password': 'パスワード',
         'google.com': 'Google',
@@ -535,8 +494,6 @@
             .filter(Boolean);
         return labels.length ? labels.join(' / ') : '不明';
     }
-    // パスワード方式が無いと記録されているユーザーには設定ボタンを出さない。
-    // 未記録 (不明) の場合はボタンを出し、最終判定は GAS に任せる。
     function canSetPasswordByProviders(data) {
         var list = data && Array.isArray(data.authProviders) ? data.authProviders : [];
         if (!list.length) return true;

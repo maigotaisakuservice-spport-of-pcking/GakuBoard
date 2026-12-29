@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>時間割 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
@@ -37,7 +37,6 @@
                 <select id="tt-class-select" aria-label="表示するクラス" title="表示するクラス" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none"></select>
             </div>
 
-            <!-- 週表示: 標準の時間割に今週の「その日だけ変更」を重ねて表示する -->
             <section class="bg-white p-4 md:p-6 rounded-xl shadow-sm">
                 <div class="flex flex-wrap items-center gap-2 mb-4">
                     <h3 class="font-bold text-lg text-gray-700">週間の時間割</h3>
@@ -52,7 +51,6 @@
                 <p class="text-xs text-gray-400 mt-3">標準の時間割に、その日だけの変更を重ねて表示しています。「変更あり」の日は、その日専用の時間割になっています。</p>
             </section>
 
-            <!-- 日表示: 日付を選んでその日の時間割を見る・変更する -->
             <section class="bg-white p-4 md:p-6 rounded-xl shadow-sm">
                 <div class="flex flex-wrap items-center gap-3 mb-4">
                     <h3 class="font-bold text-lg text-gray-700">日ごとの時間割</h3>
@@ -60,7 +58,6 @@
                 </div>
                 <div id="tt-day"><p class="text-sm text-gray-400">読み込み中...</p></div>
 
-                <!-- その日だけ変更の編集エリア -->
                 <div id="tt-editor" class="hidden mt-4 border-t pt-4">
                     <h4 class="font-bold text-gray-700 mb-2">その日だけの時間割を編集</h4>
                     <div id="tt-editor-rows" class="space-y-2 max-w-xl"></div>
@@ -74,7 +71,6 @@
                         <label class="block text-sm font-bold text-gray-700 mb-1">メモ（理由など）</label>
                         <input type="text" id="tt-editor-note" maxlength="200" class="w-full border p-2 rounded text-sm" placeholder="例: 運動会のため">
                     </div>
-                    <!-- 期間指定: チェックしたときだけ開始日・終了日・対象曜日を出す (通常は1日だけ) -->
                     <div class="mt-4 max-w-xl">
                         <label class="flex items-start gap-2 text-sm text-gray-700">
                             <input type="checkbox" id="tt-range-enabled" class="mt-0.5" onchange="ttToggleRangePanel()">

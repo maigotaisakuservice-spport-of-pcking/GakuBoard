@@ -1,24 +1,20 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"><!-- CSP: GitHub Pages はヘッダーを付けられないため meta で指定。インライン script/style は sha256 ハッシュ許可、ハンドラ属性は script-src-attr で許可。インライン script/style を編集したらハッシュ再生成が必要。frame-ancestors は meta で無効なためクリックジャッキング対策は js/frame-guard.js --><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-FwvKb7fXRsA+KDNHgczgy1MbQkuuE/2Y2ywK/LGvA9w='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-l+SHwV/mhTZpCq7V3/u/cfOBGHAdNTBSuf3e4VhuQAA='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-tenant-key.gakuboard.workers.dev; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-FwvKb7fXRsA+KDNHgczgy1MbQkuuE/2Y2ywK/LGvA9w='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-2++6K88ChVCXXwqR3snOiulPAkIHremYXNCT6kjVjCY='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-tenant-key.gakuboard.workers.dev; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>先生ダッシュボード | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
     <link rel="stylesheet" href="css/common.css?v=20261221b">
     <style>
-        /* 項目13: サイドバーの項目間隔を少し詰め、画面高さ 1000px 程度でも
-           下端 (Q&A・ヘルプ) までスクロールなしで届くようにする。文字サイズは変えない。 */
         #dashboard-sidebar nav .nav-item,
         #dashboard-sidebar nav a { padding-top: 0.55rem; padding-bottom: 0.55rem; }
         #dashboard-sidebar nav > div { padding-top: 0.6rem; padding-bottom: 0.25rem; }
-        /* UI整理 (2026-12-13): サブタブ・名前メニュー・折りたたみフォーム */
         .gb-subtabs { display:flex; flex-wrap:wrap; gap:0.5rem; }
         .gb-subtab { padding:0.45rem 1rem; border-radius:9999px; background:#eef2ff; color:#4338ca; font-weight:bold; font-size:0.875rem; }
         .gb-subtab:hover { background:#e0e7ff; }
         .gb-subtab-active { background:#4f46e5; color:#fff; }
-        /* hover の薄背景 (#e0e7ff) が詳細度で勝ち白文字が読めなくなるのを防ぐ */
         .gb-subtab.gb-subtab-active:hover, .gb-subtab.gb-subtab-active:focus { background:#4338ca; color:#fff; }
         .gb-name-menu { position:relative; }
         .gb-name-menu-list { position:absolute; right:0; top:calc(100% + 0.25rem); min-width:12rem; background:#fff; color:#1f2937; border:1px solid #e5e7eb; border-radius:0.75rem; box-shadow:0 10px 25px rgba(0,0,0,0.15); padding:0.5rem; z-index:60; }
@@ -38,11 +34,9 @@
 </head>
 <body class="bg-gray-50 h-screen flex overflow-hidden text-gray-800">
 
-    <!-- Sidebar -->
     <aside id="dashboard-sidebar" class="gb-sidebar w-64 bg-indigo-900 text-white flex-shrink-0 hidden md:flex flex-col shadow-xl">
         <div class="p-6 text-center font-bold text-2xl border-b border-indigo-800 tracking-wider">GakuBoard</div>
 
-        <!-- Context Switcher -->
         <div class="p-4 border-b border-indigo-800">
              <label class="text-xs text-indigo-300 block mb-1 font-bold">表示対象:</label>
              <select id="ctx-class-select" class="w-full bg-indigo-800 text-white text-sm border-none rounded p-2 focus:ring-2 focus:ring-indigo-500 cursor-pointer">
@@ -51,15 +45,11 @@
         </div>
 
         <nav class="flex-grow p-4 space-y-1 overflow-y-auto">
-            <!-- UI整理 (2026-12-13): サイドバーは6項目に集約。配下は各画面のサブタブで切り替える。
-                 表示設定・Q&A・ログアウトは右上の名前メニューへ移動。 -->
             <button data-nav-group="home" onclick="showSection('home')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-house"></i></span> ホーム</button>
             <button data-nav-group="learning" onclick="showSection('materials')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-book"></i></span><span>学習<span class="block text-xs text-indigo-300 font-normal">教材・課題・小テスト</span></span></button>
             <button data-nav-group="announce" onclick="showSection('announce')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-bullhorn"></i></span><span>お知らせ<span class="block text-xs text-indigo-300 font-normal">連絡・アンケート</span></span></button>
             <a href="gakutalk.html" target="_blank" rel="noopener" class="w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-comments"></i></span><span>GAKU-Talk<span class="block text-xs text-indigo-300 font-normal">別タブで開きます</span></span></a>
-            <!-- GakuCabinet: 利用可能な学校でのみ js/teacher-dashboard.js が表示する (別タブで開く) -->
             <a href="cbt/" target="_blank" rel="noopener" id="nav-cbt" class="w-full text-left p-3 rounded hover:bg-indigo-800 hidden items-center gap-3 transition"><span><i class="fa-solid fa-pen-to-square"></i></span><span>GakuCabinet<span class="block text-xs text-indigo-300 font-normal">試験の作成・採点（別タブで開きます）</span></span></a>
-            <!-- GakuCode: 契約有効な学校でのみ js/gakucode-entry.js が表示する -->
             <button id="nav-gakucode" class="w-full text-left p-3 rounded hover:bg-indigo-800 hidden items-center gap-3 transition"><span><i class="fa-solid fa-code"></i></span><span>GakuCode<span class="block text-xs text-indigo-300 font-normal">プログラミング学習（別タブで開きます）</span></span></button>
             <button data-nav-group="schedule" onclick="showSection('schedule')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-calendar-days"></i></span><span>時間割・行事<span class="block text-xs text-indigo-300 font-normal">今日の予定・学校行事</span></span></button>
             <button id="nav-records" data-nav-group="records" onclick="showSection('daily')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-temperature-half"></i></span><span>記録<span class="block text-xs text-indigo-300 font-normal">健康観察・生徒一覧</span></span></button>
@@ -67,7 +57,6 @@
 
     </aside>
 
-    <!-- Main Content -->
     <main class="flex-grow flex flex-col overflow-y-auto">
         <div class="hidden md:block flex-shrink-0"><header class="gb-header">
             <span class="gb-logo">GakuBoard</span>
@@ -96,20 +85,16 @@
         <div class="p-4 md:p-8 max-w-6xl mx-auto w-full">
             <div id="loading" class="text-center text-gray-500 py-10">読み込み中...</div>
 
-            <!-- HOME Section -->
             <section id="section-home" class="hidden space-y-6">
                 <h2 class="text-2xl font-bold text-gray-800 flex items-center gap-2">ホーム <span id="home-class-name" class="text-gray-400 text-lg font-normal"></span></h2>
 
-                <!-- クラス未割当の先生向け案内 (所属クラスが 0 件のときだけ js/teacher-dashboard.js が表示する) -->
                 <div id="no-class-notice" class="hidden bg-yellow-50 border-l-8 border-yellow-400 p-6 rounded-xl shadow-sm">
                     <p class="font-bold text-yellow-800 mb-1">まだクラスが割り当てられていません</p>
                     <p class="text-sm text-yellow-700">学校の管理者に連絡して、担当するクラスへの割り当てを依頼してください。割り当てが完了すると、次回ログイン時からクラスを選べるようになります。</p>
                 </div>
 
-                <!-- 緊急連絡バナー: 未確認の緊急お知らせがある時だけ表示 (js/teacher-dashboard.js の renderUrgentBanner が描画) -->
                 <div id="urgent-banner" class="hidden"></div>
 
-                <!-- 今日やること: 要点だけを1枚に集約 (js/teacher-dashboard.js の renderTodayCard が描画。表示する行が無い時はカードごと隠れる) -->
                 <div id="today-card" class="hidden bg-white p-6 rounded-xl shadow-sm border-l-8 border-indigo-400">
                     <div class="flex flex-wrap items-center gap-2 mb-2">
                         <h3 class="font-bold text-lg flex items-center gap-2 text-gray-700"><span><i class="fa-solid fa-list-check"></i></span> 今日やること <span id="today-date" class="text-sm text-gray-400 font-normal"></span></h3>
@@ -123,7 +108,6 @@
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
                         <h3 class="font-bold text-lg mb-4 flex items-center gap-2 text-blue-600"><span><i class="fa-solid fa-screwdriver-wrench"></i></span> リアルタイム授業ツール</h3>
-                        <!-- UI整理: 開始操作は「授業を始める」1ボタンに集約し、押すとメニューが開く -->
                         <button type="button" onclick="toggleLessonMenu()" class="w-full bg-blue-600 text-white py-3 rounded-lg hover:bg-blue-700 font-bold flex items-center justify-center gap-2 transition">
                             <i class="fa-solid fa-play"></i> 授業を始める
                         </button>
@@ -158,14 +142,12 @@
                         <details class="gb-fold mt-4 border-t pt-2">
                             <summary>欠席・遅刻の連絡を見る</summary>
                             <div id="home-absentees-container" class="mt-2">
-                                 <!-- Absentees -->
                             </div>
                         </details>
                     </div>
                 </div>
             </section>
 
-            <!-- MATERIALS Section -->
             <section id="section-materials" class="hidden space-y-6">
                 <div class="gb-subtabs">
                     <button type="button" onclick="showSection('materials')" class="gb-subtab gb-subtab-active">教材・アプリ</button>
@@ -175,11 +157,9 @@
                 <h2 class="text-2xl font-bold text-gray-800">教材・アプリ<a href="qa.html?q=%E6%95%99%E6%9D%90" target="_blank" rel="noopener" class="gb-help-link"><i class="fa-solid fa-circle-question"></i>ヘルプ</a></h2>
 
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    <!-- Library -->
                     <div class="bg-white p-6 rounded-xl shadow-sm border">
                         <h3 class="font-bold mb-4 text-indigo-600">教材ライブラリ (資料共有)</h3>
                         <div id="material-list" class="space-y-2">
-                            <!-- List -->
                         </div>
                         <details class="gb-fold mt-4">
                             <summary>＋ 教材を追加</summary>
@@ -191,14 +171,12 @@
                         </details>
                     </div>
 
-                    <!-- Portal -->
                     <div class="bg-white p-6 rounded-xl shadow-sm border">
                         <div class="flex justify-between items-center mb-4">
                             <h3 class="font-bold text-indigo-600">学習ポータル (リンク集)</h3>
                             <button onclick="openClassStudentPreview()" class="text-xs text-indigo-500 hover:underline">生徒画面をプレビュー</button>
                         </div>
                         <div id="portal-list-edit" class="grid grid-cols-2 md:grid-cols-3 gap-3">
-                            <!-- Icons -->
                         </div>
                         <details class="gb-fold mt-4">
                             <summary>＋ リンクを追加</summary>
@@ -212,14 +190,12 @@
                         <details class="gb-fold mt-2">
                             <summary>テナント・学校共通のアプリ（閲覧のみ）</summary>
                             <div id="portal-list-shared" class="grid grid-cols-2 md:grid-cols-3 gap-3 mt-2">
-                                <!-- Shared links (tenant-wide / school-wide, read-only) -->
                             </div>
                         </details>
                     </div>
                 </div>
             </section>
 
-            <!-- ASSIGNMENTS Section -->
             <section id="section-assignments" class="hidden space-y-6">
                 <div class="gb-subtabs">
                     <button type="button" onclick="showSection('materials')" class="gb-subtab">教材・アプリ</button>
@@ -243,10 +219,8 @@
                     </select>
                 </div>
                 <div id="assignment-list" class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <!-- Cards -->
                 </div>
 
-                <!-- Submissions View (Hidden by default) -->
                 <div id="submission-viewer" class="hidden bg-white p-6 rounded-xl shadow-lg border">
                     <div class="flex justify-between items-center mb-4 border-b pb-2">
                         <h3 id="view-assignment-title" class="font-bold text-xl text-indigo-800">課題名</h3>
@@ -273,7 +247,6 @@
                 </div>
             </section>
 
-            <!-- SURVEYS Section -->
             <section id="section-surveys" class="hidden space-y-6">
                 <div class="gb-subtabs">
                     <button type="button" onclick="showSection('announce')" class="gb-subtab">お知らせ</button>
@@ -285,11 +258,9 @@
                 </div>
                 <input type="search" id="survey-search" placeholder="アンケート名・説明で検索" aria-label="アンケートを検索" class="border rounded-lg px-3 py-2 text-sm w-full bg-white" oninput="renderSurveys()">
                 <div id="survey-list" class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <!-- Survey Cards -->
                 </div>
             </section>
 
-            <!-- DAILY RECORDS Section -->
             <section id="section-daily" class="hidden space-y-6">
                 <div class="gb-subtabs">
                     <button type="button" data-daily-nav onclick="showSection('daily')" class="gb-subtab gb-subtab-active">毎日の記録</button>
@@ -331,7 +302,6 @@
                 </div>
             </section>
 
-            <!-- STUDENT LIST Section -->
             <section id="section-students" class="hidden space-y-6">
                 <div class="gb-subtabs">
                     <button type="button" data-daily-nav onclick="showSection('daily')" class="gb-subtab">毎日の記録</button>
@@ -360,7 +330,6 @@
                 </div>
             </section>
 
-            <!-- ANNOUNCEMENTS Section -->
             <section id="section-announce" class="hidden space-y-6">
                 <div class="gb-subtabs">
                     <button type="button" onclick="showSection('announce')" class="gb-subtab gb-subtab-active">お知らせ</button>
@@ -389,7 +358,6 @@
                 </details>
             </section>
 
-            <!-- SCHEDULE Section (時間割・行事への導線。同一タブで開く) -->
             <section id="section-schedule" class="hidden space-y-6">
                 <h2 class="text-2xl font-bold text-gray-800">時間割・行事</h2>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -406,9 +374,7 @@
         </div>
     </main>
 
-    <!-- Modals -->
     <div id="modal-overlay" class="fixed inset-0 bg-black bg-opacity-50 hidden flex items-center justify-center z-50">
-        <!-- Assignment Modal -->
         <div id="assign-modal" class="bg-white p-6 rounded-xl shadow-xl w-full max-w-md hidden">
             <h3 class="font-bold text-xl mb-4">新規課題の作成</h3>
             <p class="text-sm font-bold text-indigo-700 mb-3" data-recipient-label>宛先：読み込み中…</p>
@@ -431,7 +397,6 @@
             </div>
         </div>
 
-        <!-- Survey Modal -->
         <div id="survey-modal" class="bg-white p-6 rounded-xl shadow-xl w-full max-w-md hidden">
             <h3 class="font-bold text-xl mb-4">新規アンケートの作成</h3>
             <p class="text-sm font-bold text-indigo-700 mb-3" data-recipient-label>宛先：読み込み中…</p>
@@ -452,7 +417,6 @@
         </div>
     </div>
 
-    <!-- Preview Modal -->
     <div id="preview-modal" class="fixed inset-0 bg-gray-900 bg-opacity-90 hidden flex items-center justify-center z-50">
         <div class="bg-white w-full h-full md:w-11/12 md:h-5/6 rounded shadow-lg flex flex-col relative">
             <div class="bg-gray-800 text-white p-3 flex justify-between items-center rounded-t">
