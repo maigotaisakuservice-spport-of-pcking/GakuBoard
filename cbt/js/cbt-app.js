@@ -2671,8 +2671,12 @@ function sanitizeDownloadFilename(filename) {
         .trim();
     if (!name) name = 'download';
     if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name)) name = '_' + name;
-    var maxBase = Math.max(1, 100 - ext.length);
-    if (name.length > maxBase) name = name.slice(0, maxBase).replace(/[. ]+$/, '');
+    // UTF-8で200バイト以内に収める (長い日本語タイトルでも255バイト制限に触れない)
+    var maxBytes = Math.max(1, 200 - ext.length);
+    while (new TextEncoder().encode(name).length > maxBytes) {
+        name = name.slice(0, -1).replace(/[. ]+$/, '');
+        if (!name) { name = 'download'; break; }
+    }
     return name + ext;
 }
 
