@@ -38,7 +38,7 @@ async function checkAndShowProfileSetup(user, db, force = false) {
         }
 
         // If not complete or forced, show modal
-        showProfileModal(userDocRef, data, db, force || data.isProfileComplete === true);
+        showProfileModal(userDocRef, data, db, force || data.isProfileComplete === true, user);
 
     } catch (e) {
         console.error("Error checking profile:", e);
@@ -52,7 +52,7 @@ async function checkAndShowProfileSetup(user, db, force = false) {
     }
 }
 
-function showProfileModal(userDocRef, userData, db, closeable) {
+function showProfileModal(userDocRef, userData, db, closeable, user) {
     const modalId = 'profile-setup-modal';
     if (document.getElementById(modalId)) return; // Already showing
 
@@ -251,6 +251,19 @@ function showProfileModal(userDocRef, userData, db, closeable) {
         const saveBtn = document.getElementById('save-profile-btn');
         if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中...'; }
         try {
+            // 氏名・ふりがなは暗号化フィールド。更新データに tenantId が
+            // 無いため、鍵未取得・currentTenant未設定だと暗号化が
+            // fail-closed で保存全体が失敗する。保存前に本人の
+            // テナント鍵を取得して currentTenant を確定させる。
+            var tenantIdForKey = userData.tenantId
+                || ((userData.affiliations || []).find(a => a && a.tenantId) || {}).tenantId;
+            if (window.FieldCrypto && typeof window.FieldCrypto.ensureKey === 'function' && user) {
+                var gotKey = await window.FieldCrypto.ensureKey(user, tenantIdForKey);
+                if (!gotKey && !(window.FieldCrypto.lastKeyError
+                    && window.FieldCrypto.lastKeyError() === 'not-configured')) {
+                    throw new Error('暗号化キーを取得できないため保存できません。再ログインして、もう一度お試しください。直らない場合は学校の管理者に連絡してください。');
+                }
+            }
             // 本人が書き換えられるのはふりがなと初回氏名だけ。
             // 所属・出席番号・登録済み氏名はここでは一切書き込まない。
             const update = {
