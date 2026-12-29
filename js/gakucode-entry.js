@@ -57,6 +57,8 @@
                     shown = data.contracted === true;
                     nav.classList.toggle('hidden', !shown);
                     nav.classList.toggle('flex', shown);
+                    var wrap = document.getElementById('gakucode-app-wrap');
+                    if (wrap) { wrap.classList.toggle('hidden', !shown); wrap.classList.toggle('grid', shown); }
                     attempt = delays.length;
                 }
             } catch (e) {

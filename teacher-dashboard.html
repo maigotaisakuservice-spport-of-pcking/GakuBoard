@@ -50,7 +50,6 @@
             <button data-nav-group="announce" onclick="showSection('announce')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-bullhorn"></i></span><span>お知らせ<span class="block text-xs text-indigo-300 font-normal">連絡・アンケート</span></span></button>
             <a href="gakutalk.html" target="_blank" rel="noopener" class="w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-comments"></i></span><span>GAKU-Talk<span class="block text-xs text-indigo-300 font-normal">別タブで開きます</span></span></a>
             <a href="cbt/" target="_blank" rel="noopener" id="nav-cbt" class="w-full text-left p-3 rounded hover:bg-indigo-800 hidden items-center gap-3 transition"><span><i class="fa-solid fa-pen-to-square"></i></span><span>GakuCabinet<span class="block text-xs text-indigo-300 font-normal">試験の作成・採点（別タブで開きます）</span></span></a>
-            <button id="nav-gakucode" class="w-full text-left p-3 rounded hover:bg-indigo-800 hidden items-center gap-3 transition"><span><i class="fa-solid fa-code"></i></span><span>GakuCode<span class="block text-xs text-indigo-300 font-normal">プログラミング学習（別タブで開きます）</span></span></button>
             <button data-nav-group="schedule" onclick="showSection('schedule')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-calendar-days"></i></span><span>時間割・行事<span class="block text-xs text-indigo-300 font-normal">今日の予定・学校行事</span></span></button>
             <button id="nav-records" data-nav-group="records" onclick="showSection('daily')" class="nav-item w-full text-left p-3 rounded hover:bg-indigo-800 flex items-center gap-3 transition"><span><i class="fa-solid fa-temperature-half"></i></span><span>記録<span class="block text-xs text-indigo-300 font-normal">健康観察・生徒一覧</span></span></button>
         </nav>
@@ -175,6 +174,9 @@
                         <div class="flex justify-between items-center mb-4">
                             <h3 class="font-bold text-indigo-600">学習ポータル (リンク集)</h3>
                             <button onclick="openClassStudentPreview()" class="text-xs text-indigo-500 hover:underline">生徒画面をプレビュー</button>
+                        </div>
+                        <div id="gakucode-app-wrap" class="hidden grid-cols-2 md:grid-cols-3 gap-3 mb-3">
+                            <button id="nav-gakucode" class="hidden bg-white p-4 rounded-2xl shadow-sm border border-blue-50 flex-col items-center hover:shadow-md transition transform hover:-translate-y-1"><span class="w-12 h-12 mb-2 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center text-xl"><i class="fa-solid fa-code"></i></span><span class="text-[10px] font-bold text-center leading-tight text-gray-700">GakuCode</span><span class="text-[10px] text-gray-400 text-center">プログラミング学習（別タブで開きます）</span></button>
                         </div>
                         <div id="portal-list-edit" class="grid grid-cols-2 md:grid-cols-3 gap-3">
                         </div>
@@ -431,7 +433,7 @@
     <script src="js/common-ui.js?v=20261227q"></script>
     <script src="js/cbt-api.js?v=20261227q"></script>
     <script src="js/teacher-dashboard.js?v=20261227q"></script>
-    <script src="js/gakucode-entry.js?v=20261229c"></script>
+    <script src="js/gakucode-entry.js?v=20261230a"></script>
     <script>
         async function openClassStudentPreview() {
             if(!currentClassId) return showDialog("クラスが選択されていません");

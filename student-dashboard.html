@@ -51,7 +51,6 @@
             <button onclick="showStudentSection('announce')" id="nav-announce" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-bullhorn"></i></span><span>お知らせ<span class="block text-xs text-gray-500 font-normal">先生からの連絡・アンケート</span></span></button>
             <a href="gakutalk.html" target="_blank" rel="noopener" id="nav-gakutalk" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-comments"></i></span><span>GAKU-Talk<span class="block text-xs text-gray-500 font-normal">別タブで開きます</span></span></a>
             <a href="cbt/" target="_blank" rel="noopener" id="nav-cbt" class="nav-item w-full text-left p-3 rounded-xl hidden items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-pen-to-square"></i></span><span>GakuCabinet<span class="block text-xs text-gray-500 font-normal">テストを受ける（別タブで開きます）</span></span></a>
-            <button id="nav-gakucode" class="nav-item w-full text-left p-3 rounded-xl hidden items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-code"></i></span><span>GakuCode<span class="block text-xs text-gray-500 font-normal">プログラミング学習（別タブで開きます）</span></span></button>
             <button onclick="showStudentSection('schedule')" id="nav-schedule" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-calendar-days"></i></span><span>時間割・行事<span class="block text-xs text-gray-500 font-normal">今日の予定・学校行事</span></span></button>
             <button onclick="showStudentSection('attendance')" id="nav-attendance" class="nav-item w-full text-left p-3 rounded-xl flex items-center gap-3 transition text-gray-600 hover:bg-gray-50"><span><i class="fa-solid fa-temperature-half"></i></span><span>記録<span class="block text-xs text-gray-500 font-normal">健康観察・欠席の連絡</span></span></button>
         </nav>
@@ -136,6 +135,9 @@
 
                 <div>
                     <h2 class="text-2xl font-bold text-gray-800 mb-6">学習アプリ</h2>
+                    <div id="gakucode-app-wrap" class="hidden grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-4 mb-8">
+                        <button id="nav-gakucode" class="hidden bg-white p-4 rounded-2xl shadow-sm border border-blue-50 flex-col items-center hover:shadow-md transition transform hover:-translate-y-1"><span class="w-12 h-12 mb-2 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center text-xl"><i class="fa-solid fa-code"></i></span><span class="text-[10px] font-bold text-center leading-tight text-gray-700">GakuCode</span><span class="text-[10px] text-gray-400 text-center">プログラミング学習（別タブで開きます）</span></button>
+                    </div>
                     <div class="space-y-8">
                         <div>
                             <h3 class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-3 ml-1">クラス・部活</h3>
@@ -309,7 +311,7 @@
     <script src="js/common-ui.js?v=20261227q"></script>
     <script src="js/cbt-api.js?v=20261227q"></script>
     <script src="js/student-dashboard.js?v=20261227q"></script>
-    <script src="js/gakucode-entry.js?v=20261229c"></script>
+    <script src="js/gakucode-entry.js?v=20261230a"></script>
     <script>
         function closeSubmitModal() { document.getElementById('submit-modal').classList.add('hidden'); }
         function closeSurveyModal() { document.getElementById('survey-resp-modal').classList.add('hidden'); }
