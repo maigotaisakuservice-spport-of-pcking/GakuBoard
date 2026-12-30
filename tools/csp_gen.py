@@ -8,7 +8,11 @@ VER = '20261227'
 
 FIREBASE_CONNECT = ("https://firestore.googleapis.com wss://firestore.googleapis.com "
     "https://identitytoolkit.googleapis.com https://securetoken.googleapis.com "
-    "https://www.googleapis.com https://script.google.com https://script.googleusercontent.com")
+    "https://www.googleapis.com https://script.google.com https://script.googleusercontent.com "
+    "https://gakuboard-support-ticket.gakuboard.workers.dev "
+    "https://gakuboard-admin-password.gakuboard.workers.dev "
+    "https://gakuboard-tenant-key.gakuboard.workers.dev "
+    "https://gakuboard-lockout.gakuboard.workers.dev")
 AUTH_FRAME = "https://gakuboard.firebaseapp.com https://accounts.google.com"
 CDNJS = "https://cdnjs.cloudflare.com"
 GSTATIC = "https://www.gstatic.com https://apis.google.com"

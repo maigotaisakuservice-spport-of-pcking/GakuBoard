@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-7bs5YLPZ0bi4iZ/jV6W6Nw6TywYL+IlgQXXbcecLuKE=' 'sha256-8iwFXAyyFd9xQLIrsjHgAuuB44PkGp8DjuyW2AT/ci8=' 'sha256-BH+q7lhcIhhjWLyv+VaLmqOURT/HCl31CydebrYki+g=' 'sha256-VH/1ptM0/GbkfPLeXVSRd+VRtJMBEyw/QqcBdZw+E8w='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-nEz9VR864A+//xIE99ExDbK+47RgfohXkdnhH5aseJU='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com 'sha256-7bs5YLPZ0bi4iZ/jV6W6Nw6TywYL+IlgQXXbcecLuKE=' 'sha256-8iwFXAyyFd9xQLIrsjHgAuuB44PkGp8DjuyW2AT/ci8=' 'sha256-ICN6esHxaYq4cr2GgZsd5tNPhDS/1hCLoFX4PpT9Tyw=' 'sha256-VH/1ptM0/GbkfPLeXVSRd+VRtJMBEyw/QqcBdZw+E8w='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-nEz9VR864A+//xIE99ExDbK+47RgfohXkdnhH5aseJU='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>スーパー管理 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
@@ -141,14 +141,14 @@
                 <summary class="cursor-pointer font-bold text-gray-700">ボタンの説明と状態の意味</summary>
                 <ul class="list-disc pl-5 mt-2 space-y-1">
                     <li><strong>解除</strong>: 遮断を解き、ログインアカウントの有効化と招待の復元まで行って通常に戻します。暗号化済みデータが残っている間は実行できません（先に「復元（復号）」が必要です）。</li>
-                    <li><strong>暗号化を実行</strong>: 氏名・メール・メッセージ本文などの個人情報の項目を暗号化して読めなくします。遮断は続きます。鍵は GAS の環境変数に保管され、復号できるのは「復元（復号）」を判断したときだけです。途中で失敗したら、もう一度押すと続きから処理できます。</li>
+                    <li><strong>暗号化を実行</strong>: 氏名・メール・メッセージ本文などの個人情報の項目を暗号化して読めなくします。遮断は続きます。鍵はサーバー側に保管され、復号できるのは「復元（復号）」を判断したときだけです。途中で失敗したら、もう一度押すと続きから処理できます。</li>
                     <li><strong>却下（解除して終了）</strong>: 申請を却下し、遮断を解除して案件を終了します。誤申請・いたずら申請のときに使います。</li>
                     <li><strong>復元（復号）</strong>: 暗号化したデータを元に戻します。遮断自体は続くので、通常に戻すには続けて「解除」を押してください。</li>
                     <li><strong>緊急停止</strong>（テナント一覧のボタン）: 申請なしでスーパー管理者が直接遮断します。押すと範囲の選択画面が開き、「テナント全体」か、一覧から選んだ学校だけの「学校単位」かを選んで止められます（学校IDの手入力は不要です）。</li>
                 </ul>
                 <p class="mt-2"><strong>状態の意味</strong>: 遮断中＝止まっていて判断待ち／暗号化中・復元中＝処理中（完了後に「更新」）／暗号化済み＝データは読めない状態で判断待ち／失敗＝処理が途中で止まった状態（再実行・復元・解除から選ぶ）／解除済み・却下＝終了した案件。</p>
             </details>
-            <p id="lockout-gas-note" class="text-sm text-red-600 mb-4 hidden">緊急ロックアウト用 GAS が未設定のため、判断ボタンとテナント一覧の「緊急停止」ボタンは無効です。</p>
+            <p id="lockout-unset-note" class="text-sm text-red-600 mb-4 hidden">緊急ロックアウトが未設定のため、判断ボタンとテナント一覧の「緊急停止」ボタンは無効です。</p>
             <div id="incident-list" class="space-y-3">
                 <p class="text-gray-500">読み込み中...</p>
             </div>
@@ -271,7 +271,7 @@
     </div>
 
     <script>
-        const LOCKOUT_GAS_URL = 'https://script.google.com/macros/s/AKfycbxpcPU2_ZKMJLbuUJ0PrBLSX2NDxwas_WkjeKgK89F67KorGgAG9iqisK2KGZEiCcEc/exec';
+        const LOCKOUT_URL = 'https://gakuboard-lockout.gakuboard.workers.dev/';
 
         let currentEditingTenantId = null;
 
@@ -478,7 +478,7 @@
                         <button data-cbt-tenant-id="${escapeHtml(doc.id)}" class="cbt-contract-btn text-indigo-600 border border-indigo-600 px-3 py-1 rounded text-sm hover:bg-indigo-50">GakuCabinet契約</button>
                         <button data-gakucode-tenant-id="${escapeHtml(doc.id)}" class="gakucode-contract-btn text-indigo-600 border border-indigo-600 px-3 py-1 rounded text-sm hover:bg-indigo-50">GakuCode契約</button>
                         <button data-gb-action="renameTenant" data-gb-arg="${escapeHtml(doc.id)}" class="text-gray-600 border border-gray-400 px-3 py-1 rounded text-sm hover:bg-gray-50">名前変更</button>
-                        <button data-lockout-tenant-id="${escapeHtml(doc.id)}" ${LOCKOUT_GAS_URL ? '' : 'disabled title="緊急ロックアウト用 GAS が未設定です"'} class="lockout-direct-btn text-yellow-800 bg-yellow-50 border border-yellow-500 px-3 py-1 rounded text-sm hover:bg-yellow-100 ${LOCKOUT_GAS_URL ? '' : 'opacity-40 cursor-not-allowed'}">緊急停止（復旧可能）</button>
+                        <button data-lockout-tenant-id="${escapeHtml(doc.id)}" ${LOCKOUT_URL ? '' : 'disabled title="緊急ロックアウトが未設定です"'} class="lockout-direct-btn text-yellow-800 bg-yellow-50 border border-yellow-500 px-3 py-1 rounded text-sm hover:bg-yellow-100 ${LOCKOUT_URL ? '' : 'opacity-40 cursor-not-allowed'}">緊急停止（復旧可能）</button>
                         <button data-gb-action="deleteTenantFull" data-gb-arg="${escapeHtml(doc.id)}" class="text-white bg-red-600 border border-red-700 px-3 py-1 rounded text-sm font-bold hover:bg-red-700">完全削除（全データ）</button>
                     </div>
                 `;
@@ -1134,9 +1134,9 @@
         async function loadIncidents() {
             const list = document.getElementById('incident-list');
             const countEl = document.getElementById('incident-open-count');
-            const noteEl = document.getElementById('lockout-gas-note');
+            const noteEl = document.getElementById('lockout-unset-note');
             if (!list) return;
-            if (noteEl) noteEl.classList.toggle('hidden', !!LOCKOUT_GAS_URL);
+            if (noteEl) noteEl.classList.toggle('hidden', !!LOCKOUT_URL);
             const gen = ++incidentsLoadGen;
             list.innerHTML = '<p class="text-gray-500">読み込み中...</p>';
             let snap;
@@ -1171,18 +1171,18 @@
                 const progressText = incidentProgressText(d.progress);
                 const history = Array.isArray(d.history) ? d.history : [];
                 const lastHistory = history.length ? history[history.length - 1] : null;
-                const gasDisabled = LOCKOUT_GAS_URL ? '' : 'disabled title="緊急ロックアウト用 GAS が未設定です"';
-                const gasClass = LOCKOUT_GAS_URL ? '' : ' opacity-40 cursor-not-allowed';
+                const lockoutDisabled = LOCKOUT_URL ? '' : 'disabled title="緊急ロックアウトが未設定です"';
+                const lockoutClass = LOCKOUT_URL ? '' : ' opacity-40 cursor-not-allowed';
                 let actionsHtml = '';
                 if (state === 'locked') {
                     actionsHtml = `
-                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="unlock" ${gasDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded bg-green-600 text-white hover:bg-green-700${gasClass}">解除</button>
-                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="encrypt" ${gasDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded bg-red-600 text-white hover:bg-red-700${gasClass}">暗号化を実行</button>
-                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="reject" ${gasDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded border border-gray-400 text-gray-600 hover:bg-gray-100${gasClass}">却下（解除して終了）</button>
+                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="unlock" ${lockoutDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded bg-green-600 text-white hover:bg-green-700${lockoutClass}">解除</button>
+                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="encrypt" ${lockoutDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded bg-red-600 text-white hover:bg-red-700${lockoutClass}">暗号化を実行</button>
+                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="reject" ${lockoutDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded border border-gray-400 text-gray-600 hover:bg-gray-100${lockoutClass}">却下（解除して終了）</button>
                         <span class="w-full text-xs text-gray-500 text-right">解除＝通常に戻す／暗号化を実行＝個人情報を読めなくする（遮断は続く）／却下＝誤申請として解除して終了</span>`;
                 } else if (state === 'encrypted') {
                     actionsHtml = `
-                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="restore" ${gasDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded bg-green-600 text-white hover:bg-green-700${gasClass}">復元（復号）</button>
+                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="restore" ${lockoutDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded bg-green-600 text-white hover:bg-green-700${lockoutClass}">復元（復号）</button>
                         <button disabled title="暗号化したまま解除はできません" class="text-sm font-bold px-3 py-1 rounded border border-gray-300 text-gray-400 opacity-40 cursor-not-allowed">解除のみ</button>
                         <span class="w-full text-xs text-gray-500 text-right">復元（復号）＝データを元に戻す（遮断は続く。戻したら「解除」で通常へ）。暗号化したまま解除はできません。</span>`;
                 } else if (state === 'encrypting' || state === 'restoring') {
@@ -1196,9 +1196,9 @@
                 } else if (state === 'failed') {
                     actionsHtml = `
                         <span class="text-xs text-red-600">処理に失敗しています。再実行するか解除してください。</span>
-                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="unlock" ${gasDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded bg-green-600 text-white hover:bg-green-700${gasClass}">解除</button>
-                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="encrypt" ${gasDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded bg-red-600 text-white hover:bg-red-700${gasClass}">暗号化を実行</button>
-                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="restore" ${gasDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded border border-gray-400 text-gray-600 hover:bg-gray-100${gasClass}">復元（復号）</button>
+                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="unlock" ${lockoutDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded bg-green-600 text-white hover:bg-green-700${lockoutClass}">解除</button>
+                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="encrypt" ${lockoutDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded bg-red-600 text-white hover:bg-red-700${lockoutClass}">暗号化を実行</button>
+                        <button data-incident-id="${escapeHtml(doc.id)}" data-decision="restore" ${lockoutDisabled} class="incident-judge-btn text-sm font-bold px-3 py-1 rounded border border-gray-400 text-gray-600 hover:bg-gray-100${lockoutClass}">復元（復号）</button>
                         <span class="w-full text-xs text-gray-500 text-right">解除＝通常に戻す（暗号化済みが残る間は不可）／暗号化を実行＝続きから再実行／復元（復号）＝暗号化分を元に戻す</span>`;
                 }
                 const card = document.createElement('div');
@@ -1253,12 +1253,12 @@
             });
         }
 
-        async function postLockoutGas(payload) {
+        async function postLockout(payload) {
             const user = auth.currentUser;
             if (!user) throw new Error('ログイン状態を確認できませんでした');
             payload.idToken = await user.getIdToken();
             payload.mfaToken = (window.AdminMfa && window.AdminMfa.token(user.uid)) || undefined;
-            const res = await fetch(LOCKOUT_GAS_URL, {
+            const res = await fetch(LOCKOUT_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                 body: JSON.stringify(payload)
@@ -1266,7 +1266,7 @@
             let data = null;
             try { data = await res.json(); } catch (e) { }
             if (!data || data.ok !== true) {
-                throw new Error((data && data.detail) ? data.detail : 'GAS から正常な応答がありませんでした');
+                throw new Error((data && data.detail) ? data.detail : 'サーバーから正常な応答がありませんでした');
             }
             return data;
         }
@@ -1306,7 +1306,7 @@
             if (!await showConfirm(confirmText, { title: '緊急ロックアウトの判断確認', danger: decision === 'encrypt', okText: '「' + label + '」を実行する' })) return;
             btn.disabled = true;
             try {
-                const data = await postLockoutGas({ action: 'judge', incidentId: incidentId, decision: decision });
+                const data = await postLockout({ action: 'judge', incidentId: incidentId, decision: decision });
                 await gbAudit('lockout_judge', 'incident', incidentId, tenantName, `判断: ${label}`, { tenantId: d.tenantId || null, schoolId: d.schoolId || null });
                 await showDialog(`「${label}」を受け付けました。${data.detail ? '\n' + data.detail : ''}\n処理の完了は「更新」で確認してください。`);
                 await loadIncidents();
@@ -1404,7 +1404,7 @@
         }
 
         async function directLockTenant(tenantId) {
-            if (!LOCKOUT_GAS_URL) return;
+            if (!LOCKOUT_URL) return;
             const tenantName = tenantsCache[tenantId] || tenantId;
             let schools = [];
             let loadError = false;
@@ -1427,7 +1427,7 @@
             if (!await showConfirm(`対象: ${tenantName}\n範囲: ${scopeText}\n理由: ${reason.trim()}\nロック人数: 実行後に「要確認」の案件に表示されます\n現在状態: 通常稼働中（この操作で遮断します）\n\n対象ユーザーは即時遮断され、ログインも無効化されます。実行しますか？`,
                 { title: '緊急停止の最終確認', danger: true, okText: schoolId ? `「${scope.schoolName}」だけを緊急停止する` : `「${tenantName}」全体を緊急停止する` })) return;
             try {
-                const data = await postLockoutGas({
+                const data = await postLockout({
                     action: 'direct-lock',
                     tenantId: tenantId,
                     schoolId: schoolId || null,
