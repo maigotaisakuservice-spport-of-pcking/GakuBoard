@@ -2,6 +2,7 @@
     'use strict';
 
     var GAS_URL = 'https://gakuboard-admin-password.gakuboard.workers.dev/';
+    var FALLBACK_URL = 'https://script.google.com/macros/s/AKfycbzE_Czs3j-A--bb2-EDONlve1yeajt0N4RRfUFwOyfuRH4elDtCS1FOZAcBMoLS1Cgt9Q/exec';
 
     var PASSWORD_MIN_LENGTH = 8;
     var PASSWORD_MAX_LENGTH = 128;
@@ -30,22 +31,9 @@
     function callGas(user, payload) {
         return user.getIdToken().then(function (idToken) {
             payload.idToken = idToken;
-            var controller = (typeof AbortController !== 'undefined')
-                ? new AbortController() : null;
-            var timer = controller
-                ? setTimeout(function () { controller.abort(); }, 20000) : null;
-            var opts = {
-                method: 'POST',
-                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify(payload)
-            };
-            if (controller) opts.signal = controller.signal;
-            return fetch(GAS_URL, opts).then(function (res) {
-                if (timer) clearTimeout(timer);
+            var opts = { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload) };
+            return window.GBWorkerFetch('admin-password', GAS_URL, FALLBACK_URL, opts, 20000).then(function (res) {
                 return res.json();
-            }, function (e) {
-                if (timer) clearTimeout(timer);
-                throw e;
             });
         });
     }

@@ -2,6 +2,7 @@
 'use strict';
 
 var SUPPORT_TICKET_GAS_URL = 'https://gakuboard-support-ticket.gakuboard.workers.dev/';
+var SUPPORT_TICKET_FALLBACK_URL = 'https://script.google.com/macros/s/AKfycbxdvq08Eh83p9m3K2y5hHLzQ_AV2Df5b5J3bEGVy2n8PkqVSPoXP4QQG2s-n8stIo5l/exec';
 
 
 var CATEGORIES = [
@@ -388,20 +389,13 @@ categoryLabel: categoryLabel(form.category),
 subject: form.subject,
 body: form.body
 };
-var controller = (typeof AbortController!== 'undefined')? new AbortController(): null;
-var timer = controller? setTimeout(function () { controller.abort();}, 20000): null;
-try {
-var res = await fetch(SUPPORT_TICKET_GAS_URL, {
+var res = await window.GBWorkerFetch('support-ticket', SUPPORT_TICKET_GAS_URL, SUPPORT_TICKET_FALLBACK_URL, {
 method: 'POST',
 headers: { 'Content-Type': 'text/plain;charset=utf-8'},
-body: JSON.stringify(payload),
-signal: controller? controller.signal: undefined
-});
+body: JSON.stringify(payload)
+}, 20000);
 if (!res.ok) throw new Error('GAS HTTP ' + res.status);
 return await res.json();
-} finally {
-if (timer) clearTimeout(timer);
-}
 }
 
 window.GB_SUPPORT_TICKET = {
