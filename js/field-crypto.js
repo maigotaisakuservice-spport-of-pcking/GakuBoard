@@ -2,7 +2,9 @@
 (function () {
     'use strict';
 
-    var GAS_URL = 'https://script.google.com/macros/s/AKfycbyWN9GRb74jFfxdSt14eEJJ1EF5a_sgLwBZRyVWFgaa3toyzBl6wcNzg_CcaIUSec8o/exec';
+    var WORKER_URL = 'https://gakuboard-tenant-key.gakuboard.workers.dev/';
+    var FALLBACK_URL = 'https://script.google.com/macros/s/AKfycbyWN9GRb74jFfxdSt14eEJJ1EF5a_sgLwBZRyVWFgaa3toyzBl6wcNzg_CcaIUSec8o/exec';
+    var GAS_URL = WORKER_URL;
     var STORAGE_KEY = '_gb_tk_v1';
     var TENANT_STORAGE_KEY = '_gb_tk_tenant_v1';
 
@@ -358,7 +360,10 @@
             body: JSON.stringify(payload)
         };
         if (controller) opts.signal = controller.signal;
-        return fetch(GAS_URL, opts).then(function (res) {
+        var req = (typeof window !== 'undefined' && window.GBWorkerFetch)
+            ? window.GBWorkerFetch('tenant-key', WORKER_URL, FALLBACK_URL, opts, 20000)
+            : fetch(WORKER_URL, opts);
+        return req.then(function (res) {
             if (timer) clearTimeout(timer);
             return res.json();
         }, function (e) {
@@ -471,7 +476,7 @@
 
     function createKey(user, tenantId) {
         if (user && user.uid) bindUser(user.uid);
-        if (!GAS_URL) return Promise.reject(new Error('tenant-key GAS URL 未設定'));
+        if (!GAS_URL) return Promise.reject(new Error('tenant-key URL 未設定'));
         return user.getIdToken().then(function (idToken) {
             return fetchGas({ action: 'createKey', idToken: idToken, tenantId: tenantId, mfaToken: (window.AdminMfa && window.AdminMfa.token(user.uid)) || undefined });
         }).then(function (data) {
@@ -647,6 +652,8 @@
 
     window.FieldCrypto = {
         GAS_URL: GAS_URL,
+        WORKER_URL: WORKER_URL,
+        FALLBACK_URL: FALLBACK_URL,
         ENCRYPTED_FIELDS: ENCRYPTED_FIELDS,
         isEncryptedValue: isEncryptedValue,
         ensureKey: ensureKey,

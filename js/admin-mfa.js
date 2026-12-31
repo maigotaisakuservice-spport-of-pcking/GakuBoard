@@ -5,6 +5,7 @@
     var ADMIN_ROLES = ['super_admin', 'tenant_admin', 'school_admin'];
     var STORAGE_KEY = '_gb_mfa_v1';
     var GAS_URL = (window.FieldCrypto && window.FieldCrypto.GAS_URL) || '';
+    var FALLBACK_URL = (window.FieldCrypto && window.FieldCrypto.FALLBACK_URL) || '';
 
     function loadSession(uid) {
         try {
@@ -48,7 +49,10 @@
                 body: JSON.stringify(payload)
             };
             if (controller) opts.signal = controller.signal;
-            return fetch(GAS_URL, opts).then(function (res) {
+            var req = (typeof window !== 'undefined' && window.GBWorkerFetch && FALLBACK_URL)
+                ? window.GBWorkerFetch('tenant-key', GAS_URL, FALLBACK_URL, opts, 20000)
+                : fetch(GAS_URL, opts);
+            return req.then(function (res) {
                 if (timer) clearTimeout(timer);
                 return res.json();
             }, function (e) {
