@@ -1,22 +1,23 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com https://js.hcaptcha.com https://*.hcaptcha.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com https://js.hcaptcha.com https://*.hcaptcha.com 'sha256-jJBV8wzcCDGo71Y9TWx8tAV/JQrF1T7KI0VmgNdjcP0='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com https://*.hcaptcha.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com https://*.hcaptcha.com; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev https://*.hcaptcha.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com https://*.hcaptcha.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com https://js.hcaptcha.com https://*.hcaptcha.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com https://js.hcaptcha.com https://*.hcaptcha.com 'sha256-jJBV8wzcCDGo71Y9TWx8tAV/JQrF1T7KI0VmgNdjcP0='; script-src-attr 'none'; style-src 'self' https://cdnjs.cloudflare.com https://*.hcaptcha.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com https://*.hcaptcha.com; style-src-attr 'none'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev https://*.hcaptcha.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com https://*.hcaptcha.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20270101n"></script>
     <title>ログイン | GakuBoard</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20261221b">
-    <script src="js/display-settings.js?v=20261227q"></script>
+    <link rel="stylesheet" href="css/common.css?v=20270101n">
+    <script src="js/display-settings.js?v=20270101n"></script>
+    <script src="js/escape.js?v=20270101i"></script>
     <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
-    <script src="js/firebase-ready.js?v=20261227q"></script>
+    <script src="js/firebase-ready.js?v=20270101n"></script>
     <script src="js/firebase-config.js?v=20261227q"></script>
-    <script src="js/worker-fallback.js?v=20261231c"></script>
-    <script src="js/field-crypto.js?v=20261231c"></script>
-    <script type="module" src="js/firebase-init.js?v=20261227q" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/worker-fallback.js?v=20270101a"></script>
+    <script src="js/field-crypto.js?v=20270101k"></script>
+    <script type="module" src="js/firebase-init.js?v=20270101j"></script>
 </head>
 <body class="bg-blue-50 flex items-center justify-center min-h-screen py-8">
-    <header class="gb-header" style="position:absolute;top:0;left:0;right:0;">
+    <header class="gb-header gb-header-abs">
         <span class="gb-logo">GakuBoard</span>
         <nav><a href="index.html">トップに戻る</a></nav>
     </header>
@@ -30,12 +31,12 @@
         <p id="auth-loading" class="text-sm text-gray-600 text-center mb-4" role="status">読み込み中です。ボタンが押せるようになるまで少しお待ちください。</p>
         <noscript><p class="bg-yellow-100 text-yellow-800 text-sm p-3 rounded mb-4" role="alert">このページの利用にはJavaScriptが必要です。ブラウザの設定でJavaScriptを有効にして、ページを再読み込みしてください。</p></noscript>
 
-        <form id="login-section" class="space-y-4" novalidate onsubmit="event.preventDefault(); handleLogin();">
+        <form id="login-section" class="space-y-4" novalidate data-gb-submit="handleLogin" data-gb-prevent-default="1">
             <div class="space-y-2">
-                <button type="button" id="google-btn" data-captcha-gate disabled onclick="handleGoogleLogin(this)" class="w-full bg-white border border-gray-400 text-gray-800 font-bold py-3 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center">
+                <button type="button" id="google-btn" data-captcha-gate disabled data-gb-click="handleGoogleLogin" data-gb-click-args="this" class="w-full bg-white border border-gray-400 text-gray-800 font-bold py-3 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center">
                     Googleでログイン
                 </button>
-                <button type="button" id="microsoft-btn" data-captcha-gate disabled onclick="handleMicrosoftLogin(this)" class="w-full bg-white border border-gray-400 text-gray-800 font-bold py-3 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center">
+                <button type="button" id="microsoft-btn" data-captcha-gate disabled data-gb-click="handleMicrosoftLogin" data-gb-click-args="this" class="w-full bg-white border border-gray-400 text-gray-800 font-bold py-3 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center">
                     Microsoftでログイン
                 </button>
             </div>
@@ -54,7 +55,7 @@
                 <label for="password" class="block text-gray-700 text-sm font-bold mb-2">パスワード</label>
                 <div class="relative">
                     <input type="password" id="password" required placeholder="パスワード" autocomplete="current-password" aria-describedby="captcha-notice" class="w-full border border-gray-400 p-3 pr-20 text-base rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
-                    <button type="button" class="absolute right-1 top-1/2 transform -translate-y-1/2 text-sm text-blue-700 font-bold px-3 py-2 rounded hover:underline" aria-pressed="false" aria-controls="password" onclick="togglePasswordVisibility(this, 'password')">表示</button>
+                    <button type="button" class="absolute right-1 top-1/2 transform -translate-y-1/2 text-sm text-blue-700 font-bold px-3 py-2 rounded hover:underline" aria-pressed="false" aria-controls="password" data-gb-click="togglePasswordVisibility" data-gb-click-args="this,s:password">表示</button>
                 </div>
                 <p id="captcha-notice" class="text-xs text-gray-600 mt-2">パスワードを何回か間違えると、ロボットでないことの確認が表示されます。</p>
             </div>
@@ -64,24 +65,24 @@
             </button>
 
             <div class="text-center">
-                <a href="#" onclick="toggleResetForm(event)" class="inline-block text-sm text-blue-700 underline px-2 py-1 rounded hover:text-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-400" style="text-underline-offset:3px">パスワードをお忘れですか？</a>
+                <a href="#" data-gb-click="toggleResetForm" data-gb-click-args="event" class="inline-block text-sm text-blue-700 underline px-2 py-1 rounded hover:text-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-400 gb-underline-offset">パスワードをお忘れですか？</a>
             </div>
 
             <div class="text-center border-t border-gray-200 pt-3">
                 <span class="text-sm text-gray-600">初めての方は</span>
-                <a href="#" onclick="toggleAuthMode(event, true)" class="inline-block text-sm text-blue-700 underline px-1 py-1 rounded hover:text-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-400" style="text-underline-offset:3px">新規登録はこちら</a>
+                <a href="#" data-gb-click="toggleAuthMode" data-gb-click-args="event,b:true" class="inline-block text-sm text-blue-700 underline px-1 py-1 rounded hover:text-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-400 gb-underline-offset">新規登録はこちら</a>
                 <span class="block text-xs text-gray-500 mt-2">招待を受けた方は、上のGoogle／Microsoftボタンでも登録できます</span>
             </div>
         </form>
 
-        <form id="register-section" class="space-y-4 hidden" novalidate onsubmit="event.preventDefault(); handleRegister();">
+        <form id="register-section" class="space-y-4 hidden" novalidate data-gb-submit="handleRegister" data-gb-prevent-default="1">
             <h2 id="register-heading" tabindex="-1" class="text-xl font-bold text-gray-800 focus:outline-none">新規登録</h2>
             <p class="text-sm text-gray-600">招待されたメールアドレスでのみ登録できます。招待の有無は、確認メールのリンクを開いてログインしたときに確認します。</p>
             <div class="space-y-2">
-                <button type="button" id="reg-google-btn" data-captcha-gate disabled onclick="handleGoogleLogin(this)" class="w-full bg-white border border-gray-400 text-gray-800 font-bold py-3 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center">
+                <button type="button" id="reg-google-btn" data-captcha-gate disabled data-gb-click="handleGoogleLogin" data-gb-click-args="this" class="w-full bg-white border border-gray-400 text-gray-800 font-bold py-3 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center">
                     Googleで登録
                 </button>
-                <button type="button" id="reg-microsoft-btn" data-captcha-gate disabled onclick="handleMicrosoftLogin(this)" class="w-full bg-white border border-gray-400 text-gray-800 font-bold py-3 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center">
+                <button type="button" id="reg-microsoft-btn" data-captcha-gate disabled data-gb-click="handleMicrosoftLogin" data-gb-click-args="this" class="w-full bg-white border border-gray-400 text-gray-800 font-bold py-3 px-4 rounded hover:bg-gray-50 transition flex justify-center items-center">
                     Microsoftで登録
                 </button>
                 <p class="text-xs text-gray-500 text-center">招待されたメールアドレスのアカウントを選ぶと、登録が自動で完了します</p>
@@ -103,7 +104,7 @@
                 <label for="reg-password" class="block text-gray-700 text-sm font-bold mb-2">パスワード <span class="text-red-500">*</span></label>
                 <div class="relative">
                     <input type="password" id="reg-password" required placeholder="6〜128文字" autocomplete="new-password" aria-describedby="reg-password-note" class="w-full border border-gray-400 p-2 pr-20 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
-                    <button type="button" class="absolute right-1 top-1/2 transform -translate-y-1/2 text-sm text-blue-700 font-bold px-3 py-1 rounded hover:underline" aria-pressed="false" aria-controls="reg-password" onclick="togglePasswordVisibility(this, 'reg-password')">表示</button>
+                    <button type="button" class="absolute right-1 top-1/2 transform -translate-y-1/2 text-sm text-blue-700 font-bold px-3 py-1 rounded hover:underline" aria-pressed="false" aria-controls="reg-password" data-gb-click="togglePasswordVisibility" data-gb-click-args="this,s:reg-password">表示</button>
                 </div>
             </div>
 
@@ -111,7 +112,7 @@
                 <label for="reg-password-confirm" class="block text-gray-700 text-sm font-bold mb-2">パスワード（確認） <span class="text-red-500">*</span></label>
                 <div class="relative">
                     <input type="password" id="reg-password-confirm" required placeholder="もう一度入力してください" autocomplete="new-password" class="w-full border border-gray-400 p-2 pr-20 rounded focus:outline-none focus:ring-2 focus:ring-blue-400">
-                    <button type="button" class="absolute right-1 top-1/2 transform -translate-y-1/2 text-sm text-blue-700 font-bold px-3 py-1 rounded hover:underline" aria-pressed="false" aria-controls="reg-password-confirm" onclick="togglePasswordVisibility(this, 'reg-password-confirm')">表示</button>
+                    <button type="button" class="absolute right-1 top-1/2 transform -translate-y-1/2 text-sm text-blue-700 font-bold px-3 py-1 rounded hover:underline" aria-pressed="false" aria-controls="reg-password-confirm" data-gb-click="togglePasswordVisibility" data-gb-click-args="this,s:reg-password-confirm">表示</button>
                 </div>
                 <p id="reg-password-note" class="text-xs text-gray-500 mt-1">入力間違いを防ぐため、同じパスワードを2回入力してください。</p>
             </div>
@@ -123,11 +124,11 @@
 
             <div class="text-center text-sm text-gray-600 pt-2">
                 既にアカウントをお持ちの方は
-                <a href="#" onclick="toggleAuthMode(event, false)" class="inline-block text-sm text-blue-700 underline px-1 py-1 rounded hover:text-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-400" style="text-underline-offset:3px">ログインはこちら</a>
+                <a href="#" data-gb-click="toggleAuthMode" data-gb-click-args="event,b:false" class="inline-block text-sm text-blue-700 underline px-1 py-1 rounded hover:text-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-400 gb-underline-offset">ログインはこちら</a>
             </div>
         </form>
 
-        <form id="verify-section" class="hidden space-y-4" novalidate onsubmit="event.preventDefault(); handleResendVerification();">
+        <form id="verify-section" class="hidden space-y-4" novalidate data-gb-submit="handleResendVerification" data-gb-prevent-default="1">
             <h2 id="verify-heading" tabindex="-1" class="text-xl font-bold text-gray-800 focus:outline-none">メールアドレスの確認</h2>
             <p class="text-sm text-gray-600">確認メールのリンクを開いてから、もう一度ログインしてください。メールが届いていない場合は、迷惑メールフォルダも確認してください。再送は、ログインした状態（確認が済んでいないままログインした直後）でのみできます。登録直後で再送できない場合は、一度ログインしてから再送してください。</p>
             <button type="submit" id="verify-resend-btn" class="w-full bg-blue-600 text-white font-bold py-2 px-4 rounded hover:bg-blue-700 transition disabled:opacity-50">
@@ -135,7 +136,7 @@
             </button>
             <div class="text-center text-sm text-gray-600 pt-2">
                 確認が済んだ方は
-                <a href="#" onclick="toggleAuthMode(event, false)" class="inline-block text-sm text-blue-700 underline px-1 py-1 rounded hover:text-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-400" style="text-underline-offset:3px">ログインはこちら</a>
+                <a href="#" data-gb-click="toggleAuthMode" data-gb-click-args="event,b:false" class="inline-block text-sm text-blue-700 underline px-1 py-1 rounded hover:text-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-400 gb-underline-offset">ログインはこちら</a>
             </div>
         </form>
 
@@ -147,7 +148,7 @@
             </div>
         </div>
 
-        <form id="reset-section" class="space-y-4 hidden" novalidate onsubmit="event.preventDefault(); handlePasswordReset();">
+        <form id="reset-section" class="space-y-4 hidden" novalidate data-gb-submit="handlePasswordReset" data-gb-prevent-default="1">
             <h2 id="reset-heading" tabindex="-1" class="text-xl font-bold text-gray-800 focus:outline-none">パスワードの再設定</h2>
             <p class="text-sm text-gray-600">登録したメールアドレスを入力すると、再設定用のリンクを送ります。Google／Microsoftでログインしている方は、パスワードの再設定は不要です。</p>
             <div>
@@ -158,7 +159,7 @@
                 再設定メールを送信
             </button>
             <div class="text-center text-sm text-gray-600 pt-2">
-                <a href="#" onclick="toggleAuthMode(event, false)" class="inline-block text-sm text-blue-700 underline px-1 py-1 rounded hover:text-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-400" style="text-underline-offset:3px">ログインに戻る</a>
+                <a href="#" data-gb-click="toggleAuthMode" data-gb-click-args="event,b:false" class="inline-block text-sm text-blue-700 underline px-1 py-1 rounded hover:text-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-400 gb-underline-offset">ログインに戻る</a>
             </div>
         </form>
 
@@ -248,9 +249,9 @@
             setTimeout(function () { clearInterval(timer); }, 30000);
         }, 5000);
     </script>
-    <script src="js/dialog.js?v=20261227q"></script>
-    <script src="js/common-ui.js?v=20261227q"></script>
-    <script src="js/auth.js?v=20261227q"></script>
-    <script src="js/admin-mfa.js?v=20261231c"></script>
+    <script src="js/dialog.js?v=20270101n"></script>
+    <script src="js/common-ui.js?v=20270101b"></script>
+    <script src="js/auth.js?v=20270101n"></script>
+    <script src="js/admin-mfa.js?v=20270101n"></script>
 </body>
 </html>

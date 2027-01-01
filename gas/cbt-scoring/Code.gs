@@ -1,54 +1,4 @@
-/**
- * GakuCabinet 採点検証 GAS (2026-12-27 新規作成、未デプロイ)
- *
- * 方式: 「採点検証のみサーバー」。テナント暗号鍵はこのプロジェクトに
- * 置かない (理由は同フォルダ README.md「設計判断」)。先生クライアントが
- * 採点した結果 (点数・設問別得点・設問別配点) を受け取り、次を独立に
- * 検証してから、点数文書へ保存するための HMAC 署名トークンを返す。
- *   1. Firebase ID トークン検証 (Identity Toolkit accounts:lookup)
- *   2. users/{uid} のロール・所属確認 (Firestore ルール cbtStaff と同判定:
- *      先生=作成者本人+自テナント+自校 / 学校管理者=自テナント+自校 /
- *      テナント管理者=scopeType=tenant+自テナント / super_admin=全件)
- *   3. 試験文書 (平文メタ) との突合: 配点合計 == totalPoints、
- *      設問数 == questionCount、status != draft
- *   4. 点数の数値検証: 0〜満点、設問別 0〜配点、合計一致、重複なし
- *   5. 提出済み受験 (cbtAttempts/{examId}_{uid}_{attemptNo}) の実在
- * 署名トークンは点数の中身 (examId/生徒/受験回数/点数/満点/設問別得点
- * ハッシュ/採点者/期限/nonce) に束縛される。後日の監査は action=
- * 'verifyToken' で署名を再検証できる (改竄・無署名の検出用)。
- *
- * このプロジェクトが持つ秘密は署名用 HMAC シークレットのみで、漏れても
- * 復号はできず、被害は「署名トークンの偽造」に限定される (ローテーション
- * で即時無効化できる)。Firestore へは読み取りのみ (datastore.readonly)。
- * 書込みスコープは持たない。点数の書込み自体は従来どおり先生クライアント
- * が Firestore ルールの下で行う。
- *
- * Script Properties:
- *   FIREBASE_WEB_API_KEY    js/firebase-config.js の apiKey と同じ値
- *                           (公開前提の識別子だがコードには直書きしない)
- *   SCORING_HMAC_SECRET     署名シークレット。未設定なら初回利用時に
- *                           自動生成する (値は応答・ログに出さない)
- *   SCORING_HMAC_SECRET_PREV ローテーション直後の旧シークレット
- *                           (verifyToken のみで受け付ける。任意)
- *   SCORING_ENABLED         'false' で全リクエストを拒否 (キルスイッチ)
- *
- * API (doPost、JSON):
- *   { action:'verifyScores', idToken, examId, nonce,
- *     pointsByQid:{qid:配点}, scores:[{studentUid, attemptNo, score,
- *     maxScore, perQuestion:{qid:得点}, status}] }
- *     -> { ok:true, exp, tokens:[{studentUid, token}] }
- *     nonce は 16〜64 文字、10 分以内に同一 uid で再利用不可 (リプレイ防止)。
- *     scores は 1 リクエスト最大 100 件 (クライアントが分割する)。
- *   { action:'verifyToken', idToken, examId, studentUid, attemptNo,
- *     score, maxScore, perQuestion, gradedBy, token }
- *     -> { ok, signatureValid, expired }  ok は署名正当かつ期限内のみ true。
- *        監査で期限切れトークンの真正性だけ見たい場合は signatureValid を使う。
- *
- * レート制限: 認証前 600 回/分 (全体)、認証後 60 回/分 (uid 単位)。
- * ID トークン・シークレット・点数の中身はログに書かない。
- * デプロイ手順は同フォルダ README.md を参照。
- */
-
+// 署名を検証できない場合は受け付けない。
 var FIRESTORE_PROJECT_ID = 'gakuboard';
 var GLOBAL_LIMIT_PER_MIN = 600;
 var AUTH_UID_LIMIT_PER_MIN = 60;
@@ -96,7 +46,6 @@ function doPost(e) {
   return jsonResponse({ ok: false, reason: 'bad_request' });
 }
 
-// ---- 入力検証 (認証前に形だけ見る) ----
 
 function isValidId(v) {
   return typeof v === 'string' && /^[A-Za-z0-9_.-]{1,128}$/.test(v) &&
@@ -121,7 +70,6 @@ function validatePayload(p) {
     for (var i = 0; i < qids.length; i++) {
       if (!isValidId(qids[i])) return 'pointsByQid.qid';
       var pts = p.pointsByQid[qids[i]];
-      // 配点の許容範囲はクライアント structuralErrors (1〜100) と一致させる。
       if (!isFiniteNumber(pts) || pts < 1 || pts > 100) return 'pointsByQid.value';
     }
     if (!Array.isArray(p.scores) || !p.scores.length ||
@@ -153,19 +101,11 @@ function validatePayload(p) {
   return null;
 }
 
-// ---- 認証・認可 ----
 
 function authFailure(reason) {
   return { ok: false, response: { ok: false, reason: reason } };
 }
 
-/**
- * Identity Toolkit accounts:lookup で ID トークンを検証し、
- * users/{uid} のロール・所属を読む。照会失敗は fail-closed。
- * 戻り値: { ok:true, uid, role, tenantId, schoolId, oauthToken }
- * tenantId / schoolId はルールの cbtMyTenant / cbtMySchool と同じく
- * トップレベル優先、無ければ affiliations[0] を使う。
- */
 function authenticate(idToken, props) {
   var apiKey = props.getProperty('FIREBASE_WEB_API_KEY');
   if (!apiKey) {
@@ -212,7 +152,6 @@ function authenticate(idToken, props) {
   }
   var role = firestoreStringField(f, 'role');
   if (STAFF_ROLES.indexOf(role) === -1) return authFailure('forbidden');
-  // 管理者ロールはメール確認済み必須 (tenant-key GAS と同水準)。
   if (role !== 'teacher' && account.emailVerified !== true) {
     return authFailure('email_unverified');
   }
@@ -229,7 +168,6 @@ function authenticate(idToken, props) {
   };
 }
 
-/** Firestore ルール cbtStaff + super_admin と同じ判定。 */
 function isExamStaff(auth, examFields) {
   if (auth.role === 'super_admin') return true;
   var tenantId = firestoreStringField(examFields, 'tenantId');
@@ -248,17 +186,73 @@ function isExamStaff(auth, examFields) {
   return false;
 }
 
-// ---- verifyScores 本体 ----
 
 function round2(v) {
   return Math.round(v * 100) / 100;
 }
 
-/**
- * 点数の数値検証 (純粋関数)。examMeta = { totalPoints, questionCount }。
- * 問題があれば理由文字列、無ければ null。クライアント validateScores と
- * 同じ規則を、試験文書の平文メタ (満点・設問数) を正として再検証する。
- */
+// 配点内訳は試験ドキュメント保存分を正とする。保存分があればクライアント申告と
+// 完全一致を要求し、検証も保存分で行う。
+// 保存分が「無い」旧試験は、補完が終わるまでクライアント申告を合計・設問数検証のみで
+// 受ける従来動作を既定とする。非常時経路だけを先に厳格化すると、通常経路で通る
+// 旧試験の採点が非常時にだけ止まり、フォールバックの目的（通常経路の障害時に
+// 採点を継続すること）を損なうため、既定は通常経路と揃える。補完の完了を確認したら
+// Script Property POINTS_FALLBACK_STRICT="true" で両経路同時に拒否へ切り替える。
+// 未設定/空/"false"=従来動作、それ以外の値は設定ミスとして厳格側に倒す（fail-closed）。
+// 保存分が「あるが不正」（範囲外・空・qid不正・型不正）は改変/破損の疑いとして常時拒否する。
+function pointsFallbackStrict(props) {
+  var v = props.getProperty('POINTS_FALLBACK_STRICT');
+  if (v === undefined || v === null || v === '' || v === 'false') return false;
+  return true;
+}
+
+function serverPointsState(examFields) {
+  var raw = examFields ? examFields.pointsByQid : undefined;
+  if (raw === undefined || raw === null) return { state: 'missing', points: null };
+  var f = (raw && raw.mapValue) ? raw.mapValue.fields : null;
+  if (!f || typeof f !== 'object' || Array.isArray(f)) {
+    return { state: 'invalid', points: null };
+  }
+  var qids = Object.keys(f);
+  if (!qids.length || qids.length > MAX_QUESTIONS) {
+    return { state: 'invalid', points: null };
+  }
+  var out = {};
+  for (var i = 0; i < qids.length; i++) {
+    var n = firestoreNumberField({ x: f[qids[i]] }, 'x');
+    if (!isValidId(qids[i]) || n === null || n < 1 || n > 100) {
+      return { state: 'invalid', points: null };
+    }
+    out[qids[i]] = n;
+  }
+  return { state: 'ok', points: out };
+}
+
+function serverPointsByQid(examFields) {
+  return serverPointsState(examFields).points;
+}
+
+function resolvePoints(examFields, clientPoints, opts) {
+  var resolved = serverPointsState(examFields);
+  if (resolved.state === 'invalid') return { error: 'points_invalid' };
+  if (resolved.state === 'missing') {
+    if (opts && opts.strict === true) return { error: 'points_missing' };
+    return { points: clientPoints, source: 'client_legacy' };
+  }
+  var server = resolved.points;
+  var sKeys = Object.keys(server).sort();
+  var cKeys = Object.keys(clientPoints || {}).sort();
+  if (JSON.stringify(sKeys) !== JSON.stringify(cKeys)) {
+    return { error: 'points_mismatch' };
+  }
+  for (var i = 0; i < sKeys.length; i++) {
+    if (Math.abs(round2(server[sKeys[i]]) - round2(clientPoints[sKeys[i]])) > 0.005) {
+      return { error: 'points_mismatch' };
+    }
+  }
+  return { points: server, source: 'server' };
+}
+
 function validateScoreNumbers(pointsByQid, scores, examMeta) {
   var qids = Object.keys(pointsByQid);
   if (typeof examMeta.questionCount === 'number' &&
@@ -295,7 +289,6 @@ function validateScoreNumbers(pointsByQid, scores, examMeta) {
 }
 
 function handleVerifyScores(p, auth, props) {
-  // nonce の単回使用 (リプレイ防止)。検証前に消費し、失敗時も再利用させない。
   if (!consumeNonce(auth.uid, p.nonce)) {
     return jsonResponse({ ok: false, reason: 'replay' });
   }
@@ -313,12 +306,16 @@ function handleVerifyScores(p, auth, props) {
   var totalPoints = firestoreNumberField(exam.fields, 'totalPoints');
   var questionCount = firestoreNumberField(exam.fields, 'questionCount');
   if (totalPoints === null || !(totalPoints > 0)) {
-    // 旧形式等で平文メタが無い試験は検証できない (fail-closed)。
-    // クライアント側フォールバック運用の間は required 化しないこと。
     return jsonResponse({ ok: false, reason: 'exam_meta_missing' });
   }
 
-  var invalid = validateScoreNumbers(p.pointsByQid, p.scores, {
+  var resolved = resolvePoints(exam.fields, p.pointsByQid, {
+    strict: pointsFallbackStrict(props)
+  });
+  if (resolved.error) {
+    return jsonResponse({ ok: false, reason: 'invalid_scores', detail: resolved.error });
+  }
+  var invalid = validateScoreNumbers(resolved.points, p.scores, {
     totalPoints: totalPoints,
     questionCount: questionCount
   });
@@ -359,8 +356,9 @@ function handleVerifyScores(p, auth, props) {
       })
     };
   });
-  console.log('cbt-scoring verify ok exam=' + p.examId + ' count=' + tokens.length);
-  return jsonResponse({ ok: true, exp: exp, tokens: tokens });
+  console.log('cbt-scoring verify ok exam=' + p.examId + ' count=' + tokens.length +
+    ' pointsSource=' + resolved.source);
+  return jsonResponse({ ok: true, exp: exp, tokens: tokens, pointsSource: resolved.source });
 }
 
 function handleVerifyToken(p, auth, props) {
@@ -387,9 +385,7 @@ function handleVerifyToken(p, auth, props) {
   });
 }
 
-// ---- 署名トークン ----
 
-/** 設問別得点の正規形ハッシュ (qid 昇順、値は小数2桁)。 */
 function perQuestionHash(perQuestion) {
   var canonical = Object.keys(perQuestion).sort().map(function (qid) {
     return qid + '=' + Number(perQuestion[qid]).toFixed(2);
@@ -411,11 +407,6 @@ function signScoreToken(secret, c) {
   return 'v1.' + c.exp + '.' + c.nonce + '.' + base64UrlEncode(sig);
 }
 
-/**
- * トークン検証。現行シークレット、無ければ旧シークレットでも照合する。
- * 戻り値 { signatureValid, expired }。形式不正は両方 false/true 扱い:
- * signatureValid=false, expired=true (ok にならない)。
- */
 function verifyScoreToken(props, token, c) {
   var parts = String(token || '').split('.');
   if (parts.length !== 4 || parts[0] !== 'v1') {
@@ -442,7 +433,6 @@ function verifyScoreToken(props, token, c) {
   return { signatureValid: valid, expired: !(exp > Date.now()) };
 }
 
-/** 署名シークレット。無ければロック内で生成する (tenant-key MFA と同方式)。 */
 function ensureHmacSecret(props) {
   var secret = props.getProperty('SCORING_HMAC_SECRET');
   if (secret) return secret;
@@ -469,11 +459,6 @@ function ensureHmacSecret(props) {
   }
 }
 
-/**
- * 手動ローテーション用 (GAS エディタから実行)。現行を PREV へ退避し
- * 新規生成する。以後の新規トークンは新シークレット、既存トークンは
- * verifyToken で PREV により検証可能。PREV を消せば旧署名は全て無効。
- */
 function rotateScoringSecret() {
   var props = PropertiesService.getScriptProperties();
   var current = props.getProperty('SCORING_HMAC_SECRET');
@@ -483,7 +468,6 @@ function rotateScoringSecret() {
   console.log('cbt-scoring: HMAC secret rotated');
 }
 
-// ---- nonce / レート制限 (CacheService + ScriptLock で原子化) ----
 
 function consumeNonce(uid, nonce) {
   var lock = LockService.getScriptLock();
@@ -528,7 +512,6 @@ function checkRate(bucket, limitPerMin) {
   }
 }
 
-// ---- Firestore REST (読み取り専用) ----
 
 function firestoreDocumentsUrl() {
   return 'https://firestore.googleapis.com/v1/projects/' + FIRESTORE_PROJECT_ID +
@@ -557,11 +540,6 @@ function firestoreGetDocument(path, token) {
   return { status: 'ok', fields: data.fields };
 }
 
-/**
- * 受験記録を batchGet でまとめて読む。
- * 戻り値: { '<studentUid>_<attemptNo>': fields } / 失敗時 null。
- * 見つからない受験はキー自体が無い。
- */
 function fetchAttempts(examId, scores, token) {
   var prefix = 'projects/' + FIRESTORE_PROJECT_ID +
     '/databases/(default)/documents/cbtAttempts/';
@@ -590,7 +568,6 @@ function fetchAttempts(examId, scores, token) {
   data.forEach(function (entry) {
     if (entry && entry.found && entry.found.fields && entry.found.name) {
       var docId = entry.found.name.split('/').pop();
-      // docId = {examId}_{studentUid}_{attemptNo}
       var rest = docId.slice(examId.length + 1);
       out[rest] = entry.found.fields;
     }
@@ -622,18 +599,16 @@ function affiliation0Fields(fields) {
     if (values.length && values[0].mapValue && values[0].mapValue.fields) {
       return values[0].mapValue.fields;
     }
-  } catch (err) { /* affiliations 無し */ }
+  } catch (err) { }
   return null;
 }
 
-// ---- 小物 ----
 
 function base64UrlEncode(bytes) {
   return Utilities.base64Encode(bytes)
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/** 定数時間文字列比較 (tenant-key GAS と同方式)。 */
 function timingSafeEqualStr(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
   var diff = a.length ^ b.length;

@@ -1,6 +1,6 @@
 if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
     window.escapeHtml = function (v) { if (v === null || v === undefined) return ''; return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\//g, '&#x2F;'); };
-    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).replace(/[\u0000-\u0020\u007f]/g, ''); if (/^[\/\\]{2}/.test(u)) return '#'; return /^(https?:\/\/|\/(?![\/\\])|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
+    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).replace(/[\u0000-\u0020\u007f]/g, ''); if (/^[\/\\]{2}/.test(u)) return '#'; return /^(https:\/\/|\/(?![\/\\])|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
 }
 
 let currentUser = null;
@@ -68,13 +68,17 @@ async function withBusy(btn, busyText, fn) {
             return false;
         }
     };
+    if (typeof window.gbWithBusy === 'function') return window.gbWithBusy(btn, busyText, run);
     if (!btn) return run();
+    if (btn.dataset.gbBusy) return false;
+    btn.dataset.gbBusy = '1';
     const orig = btn.innerHTML;
     btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
     btn.innerHTML = '';
     const sp = document.createElement('span'); sp.className = 'gb-spinner'; btn.appendChild(sp);
     btn.appendChild(document.createTextNode(' ' + busyText));
-    try { return await run(); } finally { btn.disabled = false; btn.innerHTML = orig; }
+    try { return await run(); } finally { delete btn.dataset.gbBusy; btn.disabled = false; btn.removeAttribute('aria-busy'); btn.innerHTML = orig; }
 }
 
 function showListError(list, msg, retryFn) {
@@ -222,7 +226,7 @@ function renderTodayCard() {
     }
     if (st.talk && !st.talk.skip) {
         if (st.talk.count > 0) {
-            rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk に未読が ' + st.talk.count + ' 件あります', onClick: () => { window.open('gakutalk.html', '_blank', 'noopener'); } }));
+            rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk に未読が ' + st.talk.count + ' 件あります', onClick: () => { window.open('gakutalk.html', '_blank', 'noopener,noreferrer'); } }));
         } else {
             rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk の未読はありません' }));
         }
@@ -260,7 +264,7 @@ function renderTodayCard() {
                 : '通信環境を確認してください。')
                 + 'タップするとGakuCabinetを開いて直接確認できます',
             onRetry: () => loadTodayCbt(true),
-            onClick: () => { window.open('cbt/', '_blank', 'noopener'); }
+            onClick: () => { window.open('cbt/', '_blank', 'noopener,noreferrer'); }
         }));
         shown++;
     } else if (st.cbt && !st.cbt.skip && st.cbt.count > 0) {
@@ -272,7 +276,7 @@ function renderTodayCard() {
                 : 'GakuCabinetで対応が必要な試験が ' + countLabel + ' 件あります',
             subText: (st.cbt.approximate ? 'インデックス作成中のため概数表示です。' : '')
                 + st.cbt.items.join('、') + (st.cbt.more ? ' ほか' : ''),
-            onClick: () => { window.open('cbt/', '_blank', 'noopener'); }
+            onClick: () => { window.open('cbt/', '_blank', 'noopener,noreferrer'); }
         }));
         shown++;
     }
@@ -307,8 +311,11 @@ function computeTodayTalk() {
         const parsed = JSON.parse(raw);
         if (!parsed || typeof parsed.savedAt !== 'number' || !isFinite(parsed.savedAt)
             || (Date.now() - parsed.savedAt > GT_PREFETCH_TTL_MS)
-            || !parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) { todayState.talk = { skip: true }; renderTodayCard(); return; }
-        const counts = parsed.value;
+            || typeof parsed.enc !== 'string' || !parsed.enc
+            || !window.FieldCrypto || !window.FieldCrypto.decryptLocalDraft) { todayState.talk = { skip: true }; renderTodayCard(); return; }
+        const counts = window.FieldCrypto.decryptLocalDraft(
+            currentUser.uid, 'gakutalk:unread:' + currentUser.uid, parsed.enc);
+        if (!counts || typeof counts !== 'object' || Array.isArray(counts)) { todayState.talk = { skip: true }; renderTodayCard(); return; }
         const muted = (currentProfile && currentProfile.gakutalkMuted) || {};
         let total = 0;
         Object.keys(counts).forEach(id => { const n = counts[id]; if (!muted[id] && /^[A-Za-z0-9_-]{1,200}$/.test(id) && typeof n === 'number' && isFinite(n) && n > 0) total += Math.floor(n); });
@@ -553,10 +560,16 @@ async function checkUrgentConfirmations(urgentDocs) {
 function renderUrgentBanner() {
     const banner = document.getElementById('urgent-banner');
     if (!banner) return;
-    banner.innerHTML = '';
-    if (!urgentQueue.length) { banner.classList.add('hidden'); return; }
-    banner.classList.remove('hidden');
     const item = urgentQueue[0];
+    const sig = item ? (item.id + ':' + urgentQueue.length + ':' + (item.title || '') + ':' + (item.body || '')) : '';
+    if (item && banner.dataset.urgentSig === sig && !banner.classList.contains('hidden')) return;
+    banner.innerHTML = '';
+    if (!urgentQueue.length) { banner.dataset.urgentSig = ''; banner.classList.add('hidden'); return; }
+    banner.dataset.urgentSig = sig;
+    banner.setAttribute('role', 'alert');
+    banner.setAttribute('aria-live', 'assertive');
+    banner.setAttribute('aria-atomic', 'true');
+    banner.classList.remove('hidden');
     const box = document.createElement('div');
     box.className = 'bg-red-50 border-l-8 border-red-500 rounded-xl p-5 shadow-sm';
     const head = document.createElement('div');
@@ -576,11 +589,12 @@ function renderUrgentBanner() {
     date.textContent = item.createdAt ? item.createdAt.toDate().toLocaleString('ja-JP') : '';
     head.appendChild(date);
     box.appendChild(head);
-    const title = document.createElement('div');
+    const title = document.createElement('h2');
     title.className = 'font-bold text-lg text-red-800 mb-1';
     title.textContent = item.title;
     box.appendChild(title);
     const body = document.createElement('p');
+    body.id = 'urgent-banner-body';
     body.className = 'text-sm text-gray-700 whitespace-pre-wrap mb-3';
     body.textContent = item.body;
     box.appendChild(body);
@@ -588,6 +602,10 @@ function renderUrgentBanner() {
     btn.type = 'button';
     btn.className = 'bg-red-600 text-white px-5 py-2 rounded-lg font-bold hover:bg-red-700 transition';
     btn.textContent = '確認しました';
+    btn.setAttribute('aria-label', '緊急連絡「' + (item.title || '') + '」を確認しました');
+    btn.setAttribute('aria-describedby', 'urgent-banner-body');
+    btn.setAttribute('aria-label', '緊急連絡「' + (item.title || '') + '」を確認しました');
+    btn.setAttribute('aria-describedby', 'urgent-banner-body');
     btn.addEventListener('click', () => confirmUrgent(item.id));
     box.appendChild(btn);
     banner.appendChild(box);
@@ -780,17 +798,23 @@ function gtPrefetchSanitize(kind, value) {
 }
 function gtPrefetchIsFresh(uid, kind) {
     const key = 'gakutalk:' + kind + ':' + uid;
-    const raws = [];
-    try { raws.push(localStorage.getItem(key)); } catch (e) { }
-    try { raws.push(sessionStorage.getItem(key)); } catch (e) { }
-    for (const raw of raws) {
+    const sources = [];
+    try { sources.push(localStorage); } catch (e) { }
+    try { sources.push(sessionStorage); } catch (e) { }
+    for (const storage of sources) {
+        let raw = null;
+        try { raw = storage.getItem(key); } catch (e) { }
         if (!raw) continue;
         try {
             const parsed = JSON.parse(raw);
-            if (!!parsed && typeof parsed.savedAt === 'number' && isFinite(parsed.savedAt)
+            // 旧形式の平文キャッシュは使わず削除し、暗号化形式で作り直す。
+            if (!parsed || typeof parsed.enc !== 'string' || !parsed.enc) {
+                try { storage.removeItem(key); } catch (e) { }
+                continue;
+            }
+            if (typeof parsed.savedAt === 'number' && isFinite(parsed.savedAt)
                 && (Date.now() - parsed.savedAt >= -60 * 1000)
-                && (Date.now() - parsed.savedAt <= GT_PREFETCH_TTL_MS)
-                && gtPrefetchSanitize(kind, parsed.value) !== null) return true;
+                && (Date.now() - parsed.savedAt <= GT_PREFETCH_TTL_MS)) return true;
         } catch (e) { }
     }
     return false;
@@ -799,9 +823,19 @@ function gtPrefetchWrite(uid, kind, value) {
     if (typeof uid !== 'string' || !GT_PREFETCH_ID_RE.test(uid)) return;
     const minimal = gtPrefetchSanitize(kind, value);
     if (minimal === null) return;
-    const payload = JSON.stringify({ savedAt: Date.now(), value: minimal });
-    try { localStorage.setItem('gakutalk:' + kind + ':' + uid, payload); } catch (e) { }
-    try { sessionStorage.setItem('gakutalk:' + kind + ':' + uid, payload); } catch (e) { }
+    const key = 'gakutalk:' + kind + ':' + uid;
+    // 氏名・グループ名を含むため暗号化して保存する。鍵が取れない場合は
+    // 平文で保存せず、事前取得自体を行わない（GAKU-Talk側で通常取得になる）。
+    let enc = null;
+    try {
+        if (window.FieldCrypto && window.FieldCrypto.encryptLocalDraft) {
+            enc = window.FieldCrypto.encryptLocalDraft(uid, key, minimal);
+        }
+    } catch (e) { enc = null; }
+    if (!enc) return;
+    const payload = JSON.stringify({ savedAt: Date.now(), enc: enc });
+    try { localStorage.setItem(key, payload); } catch (e) { }
+    try { sessionStorage.setItem(key, payload); } catch (e) { }
 }
 function prefetchGakuTalkGroups(profile) {
     const uid = currentUser && currentUser.uid;
@@ -908,7 +942,7 @@ auth.onAuthStateChanged(async user => {
                     dailyRecordEnabled = false;
                     document.querySelectorAll('[data-daily-nav]').forEach(el => { el.style.display = 'none'; });
                     const recordsBtn = document.getElementById('nav-records');
-                    if(recordsBtn) recordsBtn.setAttribute('onclick', "showSection('students')");
+                    if(recordsBtn) { recordsBtn.setAttribute('data-gb-click', 'showSection'); recordsBtn.setAttribute('data-gb-click-args', 's:students'); }
                     const widget = document.getElementById('home-stats');
                     if(widget) widget.style.display = 'none';
                     todayState.health = { skip: true };
@@ -930,7 +964,7 @@ auth.onAuthStateChanged(async user => {
             const homeDp = document.getElementById('home-absent-date');
             if(homeDp) {
                 homeDp.value = localDateStr();
-                homeDp.onchange = loadAbsenteesWidget;
+                homeDp.addEventListener('change', loadAbsenteesWidget);
             }
 
             cleanOldLogs(db).catch(e => console.error("Cleanup error", e));
@@ -978,7 +1012,9 @@ async function loadAffiliatedClasses(userData) {
     });
     if(classGroup.children.length > 0) select.appendChild(classGroup);
     if(clubGroup.children.length > 0) select.appendChild(clubGroup);
-    select.onchange = (e) => switchClassContext(e.target.value);
+    if (select._gbOnChange) select.removeEventListener('change', select._gbOnChange);
+    select._gbOnChange = (e) => switchClassContext(e.target.value);
+    select.addEventListener('change', select._gbOnChange);
     const lastClassId = gbLoadLastClass();
     switchClassContext(availableClasses.some(c => c.id === lastClassId) ? lastClassId : availableClasses[0].id);
 }
@@ -1139,7 +1175,7 @@ async function loadHomeStats() {
     todayState.health = healthCount > 0 ? { count: healthCount, updatedAt: todayLastUpdatedAt } : { skip: true, updatedAt: todayLastUpdatedAt };
     renderTodayCard();
     const html = `<p class="text-sm text-gray-600">健康観察提出 <span class="font-bold text-indigo-600">${submittedCount}人</span> ／ 要対応（未対応） <span class="font-bold ${healthCount > 0 ? 'text-red-600' : 'text-gray-400'}">${healthCount}件</span></p>` +
-        (healthCount > 0 ? `<button type="button" onclick="showSection('daily')" class="mt-2 text-sm font-bold text-red-600 hover:underline">記録で対応する →</button>` : '');
+        (healthCount > 0 ? `<button type="button" data-gb-click="showSection" data-gb-click-args="s:daily" class="mt-2 text-sm font-bold text-red-600 hover:underline">記録で対応する →</button>` : '');
     if (statsEl) statsEl.innerHTML = html;
     } catch (e) {
         console.error(e);
@@ -1180,7 +1216,7 @@ async function loadAbsenteesWidget() {
 
 async function launchActivity(type) {
     if (!currentClassId) return showDialog("担当クラスが選択されていないため開始できません。学校管理者にクラス割り当てを確認してください。");
-    window.open(`${type}.html?classId=${encodeURIComponent(currentClassId)}`, '_blank', 'noopener');
+    window.open(`${type}.html?classId=${encodeURIComponent(currentClassId)}`, '_blank', 'noopener,noreferrer');
 }
 
 function loadWhiteboards() {
@@ -1215,7 +1251,7 @@ async function createWhiteboard() {
     joinWhiteboard('wb_' + (function(){ const b = new Uint8Array(16); crypto.getRandomValues(b); return Array.from(b, x => x.toString(16).padStart(2, '0')).join(''); })(), boardName);
     nameInput.value = '';
 }
-async function joinWhiteboard(boardId, name) { if (name === undefined) { try { const s = await db.collection('classes').doc(currentClassId).collection('active_boards').doc(boardId).get(); name = s.exists ? (s.data().name || '') : ''; } catch (e) { name = ''; } } window.open(`whiteboard.html?classId=${encodeURIComponent(currentClassId)}&boardId=${encodeURIComponent(boardId)}&name=${encodeURIComponent(name)}`, '_blank', 'noopener'); }
+async function joinWhiteboard(boardId, name) { if (name === undefined) { try { const s = await db.collection('classes').doc(currentClassId).collection('active_boards').doc(boardId).get(); name = s.exists ? (s.data().name || '') : ''; } catch (e) { name = ''; } } window.open(`whiteboard.html?classId=${encodeURIComponent(currentClassId)}&boardId=${encodeURIComponent(boardId)}&name=${encodeURIComponent(name)}`, '_blank', 'noopener,noreferrer'); }
 
 function gbValidateHttpUrl(raw, label) {
     const value = String(raw || '').trim();
@@ -1225,8 +1261,8 @@ function gbValidateHttpUrl(raw, label) {
     try { parsed = new URL(value); } catch (e) {
         return { ok: false, message: label + 'の形式が正しくありません。https:// から始まるリンクを貼り付けてください' };
     }
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-        return { ok: false, message: label + 'は http:// または https:// から始まるURLを入力してください' };
+    if (parsed.protocol !== 'https:') {
+        return { ok: false, message: label + 'は https:// から始まるURLを入力してください' };
     }
     if (!parsed.hostname || (parsed.hostname.indexOf('.') < 0 && parsed.hostname !== 'localhost')) {
         return { ok: false, message: label + 'の形式が正しくありません。リンク全体をコピーし直してください' };
@@ -1260,7 +1296,7 @@ async function loadMaterials() {
         const d = doc.data();
         const div = document.createElement('div'); div.className = "flex justify-between items-center bg-gray-50 p-3 rounded-lg border border-gray-100 group";
         const safeUrl = sanitizeUrl(d.url);
-        div.innerHTML = `<div class="flex items-center gap-3"><span class="text-xl"><i class="fa-solid fa-file"></i></span>${safeUrl !== '#' ? `<a href="${safeUrl}" target="_blank" rel="noopener" class="text-sm font-bold text-indigo-600 hover:underline truncate max-w-xs">${escapeHtml(d.title)}</a>` : `<span class="text-sm font-bold text-gray-700 truncate max-w-xs">${escapeHtml(d.title)}<span class="block text-xs font-normal text-gray-400">リンクが正しくありません（削除して登録し直してください）</span></span>`}</div><button data-gb-action="deleteMaterial" data-gb-arg="${escapeHtml(doc.id)}" data-gb-arg2="${escapeHtml(d.title || '')}" aria-label="教材を削除" title="教材を削除" class="text-red-400 hover:text-red-600 transition">&times;</button>`;
+        div.innerHTML = `<div class="flex items-center gap-3"><span class="text-xl"><i class="fa-solid fa-file"></i></span>${safeUrl !== '#' ? `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-sm font-bold text-indigo-600 hover:underline truncate max-w-xs">${escapeHtml(d.title)}</a>` : `<span class="text-sm font-bold text-gray-700 truncate max-w-xs">${escapeHtml(d.title)}<span class="block text-xs font-normal text-gray-400">リンクが正しくありません（削除して登録し直してください）</span></span>`}</div><button data-gb-action="deleteMaterial" data-gb-arg="${escapeHtml(doc.id)}" data-gb-arg2="${escapeHtml(d.title || '')}" aria-label="教材を削除" title="教材を削除" class="text-red-400 hover:text-red-600 transition">&times;</button>`;
         list.appendChild(div);
     });
     } catch (e) { console.error(e); if (classId === currentClassId) showListError(list, undefined, loadMaterials); }
@@ -1288,7 +1324,7 @@ async function loadPortalLinks() {
     try {
     const snap = await db.collection('portal_links').where('classId', '==', classId).where('schoolId', '==', currentProfile.schoolId).get();
     if (classId !== currentClassId) return;
-    if (snap.empty) { container.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">リンクが登録されていません</p>'; }
+    if (snap.empty) { container.innerHTML = '<p class="gb-empty gb-grid-span-all">リンクが登録されていません</p>'; }
     snap.forEach(doc => {
         const d = doc.data();
         const div = document.createElement('div'); div.className = "bg-gray-50 p-3 rounded-lg flex flex-col items-center relative group border";
@@ -1311,13 +1347,13 @@ async function loadPortalLinks() {
             if (classId !== currentClassId) return;
             snapSchool.forEach(doc => renderSharedPortalLink(doc.data(), shared));
         } catch (e) { console.warn('School-wide portal links unavailable:', e); }
-        if (!shared.children.length) shared.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">共通のアプリはありません</p>';
+        if (!shared.children.length) shared.innerHTML = '<p class="gb-empty gb-grid-span-all">共通のアプリはありません</p>';
     }
 }
 function renderSharedPortalLink(d, container) {
-    const url = (function(){ try { var u = new URL(d.url, window.location.href); return (u.protocol === 'https:' || u.protocol === 'http:') ? u.href : null; } catch (e) { return null; } })();
+    const url = (function(){ try { var u = new URL(d.url, window.location.href); return (u.protocol === 'https:') ? u.href : null; } catch (e) { return null; } })();
     const a = document.createElement(url ? 'a' : 'div');
-    if (url) { a.href = url; a.target = "_blank"; a.rel = "noopener"; }
+    if (url) { a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; }
     a.className = "bg-gray-50 p-3 rounded-lg flex flex-col items-center border hover:shadow-md transition";
     const iconUrl = d.iconUrl ? sanitizeUrl(d.iconUrl) : '#';
     a.innerHTML = `${iconUrl !== '#' ? `<img src="${iconUrl}" alt="" class="w-12 h-12 rounded mb-2 object-cover">` : '<span class="w-12 h-12 rounded mb-2 bg-indigo-100 text-indigo-600 flex items-center justify-center text-xl"><i class="fa-solid fa-globe"></i></span>'}<span class="font-bold text-xs text-center truncate w-full">${escapeHtml(d.title || '')}</span>${url ? '' : '<span class="text-[10px] text-gray-400">リンク未設定</span>'}`;
@@ -1546,7 +1582,7 @@ async function viewSubmissions(assignId, title) {
         snap = await db.collection('assignments').doc(assignId).collection('submissions').get();
     } catch (e) {
         console.error(e);
-        list.innerHTML = '<tr><td colspan="4" class="p-4 text-center text-red-500">提出物の読み込みに失敗しました <button data-gb-action="viewSubmissions" data-gb-arg="' + escapeHtml(assignId) + '" class="gb-btn gb-btn-sm" style="margin-left:0.5rem">再試行</button></td></tr>';
+        list.innerHTML = '<tr><td colspan="4" class="p-4 text-center text-red-500">提出物の読み込みに失敗しました <button data-gb-action="viewSubmissions" data-gb-arg="' + escapeHtml(assignId) + '" class="gb-btn gb-btn-sm gb-ml-half">再試行</button></td></tr>';
         return;
     }
     if (currentSubmissionAssignId !== assignId) return;
@@ -1559,7 +1595,7 @@ async function viewSubmissions(assignId, title) {
         const safeUrl = sanitizeUrl(d.url);
         const tr = document.createElement('tr');
         tr.dataset.studentName = d.studentName || '';
-        tr.innerHTML = `<td class="p-3 font-bold">${escapeHtml(d.studentName)}</td><td class="p-3">${safeUrl !== '#' ? `<a href="${safeUrl}" target="_blank" rel="noopener" class="text-blue-600 underline">開く（別タブ）</a>` : '<span class="text-gray-400 text-xs">URLが記録されていません</span>'}</td><td class="p-3 text-xs text-gray-400">${escapeHtml(date)}</td><td class="p-3 text-center"><input type="text" maxlength="200" placeholder="評価・コメント" id="grade-${escapeHtml(doc.id)}" data-feedback-input data-sub-id="${escapeHtml(doc.id)}" aria-label="${escapeHtml(d.studentName || '生徒')}への評価・コメント" value="${escapeHtml(d.feedback || '')}" class="border rounded px-2 py-2 text-sm w-44 max-w-full"></td>`;
+        tr.innerHTML = `<td class="p-3 font-bold">${escapeHtml(d.studentName)}</td><td class="p-3">${safeUrl !== '#' ? `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-blue-600 underline">開く（別タブ）</a>` : '<span class="text-gray-400 text-xs">URLが記録されていません</span>'}</td><td class="p-3 text-xs text-gray-400">${escapeHtml(date)}</td><td class="p-3 text-center"><input type="text" maxlength="200" placeholder="評価・コメント" id="grade-${escapeHtml(doc.id)}" data-feedback-input data-sub-id="${escapeHtml(doc.id)}" aria-label="${escapeHtml(d.studentName || '生徒')}への評価・コメント" value="${escapeHtml(d.feedback || '')}" class="border rounded px-2 py-2 text-sm w-44 max-w-full"></td>`;
         const input = tr.querySelector('[data-feedback-input]');
         input.dataset.original = d.feedback || '';
         input.addEventListener('input', updateFeedbackDirtyState);
@@ -1759,7 +1795,7 @@ async function loadDailyRecords() {
         renderTodayCard();
     }
     loadDailyMissingSummary(classId, dateStr, userDoc.data());
-    } catch (e) { console.error(e); if (classId === currentClassId) list.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-red-500">読み込みに失敗しました <button onclick="loadDailyRecords()" class="gb-btn gb-btn-sm" style="margin-left:0.5rem">再試行</button></td></tr>'; }
+    } catch (e) { console.error(e); if (classId === currentClassId) list.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-red-500">読み込みに失敗しました <button data-gb-click="loadDailyRecords" class="gb-btn gb-btn-sm gb-ml-half">再試行</button></td></tr>'; }
 }
 async function loadDailyMissingSummary(classId, dateStr, profile) {
     const el = document.getElementById('daily-missing-summary');
@@ -2073,7 +2109,7 @@ async function loadStudentList() {
     const students = Array.from(studentById.values());
     studentRowsCache = { students, absentCounts, clubMap, absenceCountFailed, classId };
     renderStudentRows();
-    } catch (e) { console.error(e); if (classId === currentClassId) tbody.innerHTML = '<tr><td colspan="5" class="text-center p-4 text-red-500">生徒一覧の読み込みに失敗しました <button onclick="loadStudentList()" class="gb-btn gb-btn-sm" style="margin-left:0.5rem">再試行</button></td></tr>'; }
+    } catch (e) { console.error(e); if (classId === currentClassId) tbody.innerHTML = '<tr><td colspan="5" class="text-center p-4 text-red-500">生徒一覧の読み込みに失敗しました <button data-gb-click="loadStudentList" class="gb-btn gb-btn-sm gb-ml-half">再試行</button></td></tr>'; }
 }
 let studentRowsCache = null;
 function renderStudentRows() {
@@ -2118,10 +2154,10 @@ async function editStudent(uid, name, currentNum) {
     }
     const modalId = 'edit-student-modal'; if(document.getElementById(modalId)) document.getElementById(modalId).remove();
     const div = document.createElement('div'); div.id = modalId; div.className = "fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center z-50";
-    div.innerHTML = `<div class="bg-white rounded p-6 w-96"><h3 class="font-bold text-lg mb-4">${escapeHtml(name)} の編集</h3><label class="block text-sm font-bold mb-1">出席番号</label><input type="number" min="1" max="999" id="edit-num" value="${escapeHtml(currentNum)}" class="border p-2 w-full mb-4 rounded"><p class="text-xs text-red-500 mb-4">※ 学年・クラスの変更は、学校管理画面または本人のプロフィール設定から行ってください。</p><div class="flex justify-end gap-2"><button id="btn-cancel-student" class="bg-gray-300 px-4 py-2 rounded">キャンセル</button><button id="btn-save-student" class="bg-blue-600 text-white px-4 py-2 rounded">保存</button></div></div>`;
+    div.innerHTML = `<div class="bg-white rounded p-6 w-96"><h3 class="font-bold text-lg mb-4">${escapeHtml(name)} の編集</h3><label class="block text-sm font-bold mb-1" for="edit-num">出席番号</label><input type="number" min="1" max="999" id="edit-num" value="${escapeHtml(currentNum)}" class="border p-2 w-full mb-4 rounded"><p class="text-xs text-red-500 mb-4">※ 学年・クラスの変更は、学校管理画面または本人のプロフィール設定から行ってください。</p><div class="flex justify-end gap-2"><button id="btn-cancel-student" class="bg-gray-300 px-4 py-2 rounded">キャンセル</button><button id="btn-save-student" class="bg-blue-600 text-white px-4 py-2 rounded">保存</button></div></div>`;
     document.body.appendChild(div);
     document.getElementById('btn-cancel-student').addEventListener('click', () => div.remove());
-    document.getElementById('btn-save-student').onclick = async () => {
+    document.getElementById('btn-save-student').addEventListener('click', async () => {
         const rawNum = document.getElementById('edit-num').value.trim();
         if (rawNum !== '' && !/^\d+$/.test(rawNum)) { await showDialog('出席番号は1〜999の整数で入力してください（空欄にすると未設定になります）'); return; }
         const parsedNum = rawNum === '' ? null : parseInt(rawNum, 10);
@@ -2133,7 +2169,7 @@ async function editStudent(uid, name, currentNum) {
         const newAttendanceNumber = parsedNum;
         try { await db.collection('users').doc(uid).update({ attendanceNumber: newAttendanceNumber }); showToast("出席番号を更新しました"); document.getElementById(modalId).remove(); loadStudentList(); }
         catch(e) { console.error(e); await showDialog("出席番号の更新に失敗しました。通信環境を確認して、もう一度お試しください。"); }
-    };
+    });
 }
 
 async function cleanOldLogs(db) {

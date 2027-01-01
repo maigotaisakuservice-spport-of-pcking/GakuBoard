@@ -1,23 +1,23 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com; script-src-attr 'none'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com; style-src-attr 'none'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20270101n"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>監査ログ | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20261221b">
-    <script src="js/display-settings.js?v=20261227q"></script>
-    <script src="js/dialog.js?v=20261227q"></script>
-    <script src="js/common-ui.js?v=20261227q"></script>
-    <script src="js/escape.js?v=20261227q"></script>
-    <script src="js/firebase-ready.js?v=20261227q"></script>
+    <link rel="stylesheet" href="css/common.css?v=20270101n">
+    <script src="js/display-settings.js?v=20270101n"></script>
+    <script src="js/dialog.js?v=20270101n"></script>
+    <script src="js/common-ui.js?v=20270101b"></script>
+    <script src="js/escape.js?v=20270101i"></script>
+    <script src="js/firebase-ready.js?v=20270101n"></script>
     <script src="js/firebase-config.js?v=20261227q"></script>
-    <script src="js/worker-fallback.js?v=20261231c"></script>
-    <script src="js/field-crypto.js?v=20261231c"></script>
-    <script type="module" src="js/firebase-init.js?v=20261227q" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js?v=20261227q"></script>
-    <script src="js/admin-utils.js?v=20261227q"></script>
+    <script src="js/worker-fallback.js?v=20270101a"></script>
+    <script src="js/field-crypto.js?v=20270101k"></script>
+    <script type="module" src="js/firebase-init.js?v=20270101j"></script>
+    <script src="js/auth.js?v=20270101n"></script>
+    <script src="js/admin-utils.js?v=20270101j"></script>
 </head>
 <body class="bg-gray-50 min-h-screen text-gray-800">
 
@@ -25,7 +25,7 @@
         <span class="gb-logo">GakuBoard</span>
         <nav>
             <a id="audit-back-link" href="school-admin.html" class="text-sm">管理画面に戻る</a>
-            <button onclick="handleLogout()" class="gb-btn gb-btn-ghost text-sm">ログアウト</button>
+            <button data-gb-click="handleLogout" class="gb-btn gb-btn-ghost text-sm">ログアウト</button>
         </nav>
     </header>
 
@@ -41,21 +41,21 @@
             <section class="bg-white p-4 md:p-6 rounded-xl shadow-sm space-y-4">
                 <div class="flex flex-wrap items-center gap-2">
                     <span class="text-sm font-bold text-gray-700 mr-1">期間</span>
-                    <button type="button" onclick="auditSetPreset('today')" class="gb-btn gb-btn-sm" title="期間を今日に設定します（表示するには「表示する」を押してください）">今日</button>
-                    <button type="button" onclick="auditSetPreset('week')" class="gb-btn gb-btn-sm" title="期間を今週（月曜〜今日）に設定します（表示するには「表示する」を押してください）">今週</button>
-                    <button type="button" onclick="auditSetPreset('month')" class="gb-btn gb-btn-sm" title="期間を今月（1日〜今日）に設定します（表示するには「表示する」を押してください）">今月</button>
+                    <button type="button" data-gb-click="auditSetPreset" data-gb-click-args="s:today" class="gb-btn gb-btn-sm" title="期間を今日に設定します（表示するには「表示する」を押してください）">今日</button>
+                    <button type="button" data-gb-click="auditSetPreset" data-gb-click-args="s:week" class="gb-btn gb-btn-sm" title="期間を今週（月曜〜今日）に設定します（表示するには「表示する」を押してください）">今週</button>
+                    <button type="button" data-gb-click="auditSetPreset" data-gb-click-args="s:month" class="gb-btn gb-btn-sm" title="期間を今月（1日〜今日）に設定します（表示するには「表示する」を押してください）">今月</button>
                     <input type="date" id="audit-start" aria-label="期間の開始日" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none">
                     <span class="text-gray-400">〜</span>
                     <input type="date" id="audit-end" aria-label="期間の終了日" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none">
                     <span class="text-sm font-bold text-gray-700 ml-2">操作</span>
-                    <select id="audit-action-filter" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none" onchange="auditRender()">
+                    <select id="audit-action-filter" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none" data-gb-change="auditRender" aria-label="監査ログの操作で絞り込み">
                         <option value="">すべて</option>
                     </select>
-                    <button type="button" id="audit-run-btn" onclick="auditRun()" title="選んだ期間の監査ログを読み込んで表示します" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-700">表示する</button>
+                    <button type="button" id="audit-run-btn" data-gb-click="auditRun" title="選んだ期間の監査ログを読み込んで表示します" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-700">表示する</button>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
                     <span class="text-sm font-bold text-gray-700 mr-1">検索</span>
-                    <input type="search" id="audit-search" placeholder="対象の名前・メールアドレス・実行者・詳細で検索" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none flex-grow" oninput="auditRender()">
+                    <input type="search" id="audit-search" placeholder="対象の名前・メールアドレス・実行者・詳細で検索" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none flex-grow" data-gb-input="auditRender" aria-label="監査ログを検索">
                     <span id="audit-search-count" class="text-xs text-gray-500"></span>
                 </div>
                 <p class="text-xs text-gray-400">管理操作（ユーザー削除・招待・作成/改名/削除・パスワードリセット・年度更新など）の記録です。表示できるのは自分の管理範囲分だけです。期間は最大1年まで、表示は新しい順に最大500件です。検索と操作の絞り込みは、表示中の最大500件の中だけが対象で、全期間の検索ではありません。見つからない場合は期間を変えて「表示する」を押し直してください。</p>

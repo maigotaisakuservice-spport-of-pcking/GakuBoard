@@ -470,7 +470,7 @@ async function patrolGraduatedUsers(auth, db, budget) {
           targetType: 'user',
           targetId: uid,
           targetName: '',
-          detail: `${profile.graduationYear}年度卒業: ${deletedText}`.slice(0, 500),
+          detail: deletedText.slice(0, 500),
           schoolId: profile.schoolId || null,
           tenantId: profile.tenantId || null,
           createdAt: FieldValue.serverTimestamp(),

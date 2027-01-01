@@ -1,25 +1,25 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-31Tjlp9rfrmC2ln3j6b1GApQQxRKZWit6VDKf+d/Mk0='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com; script-src-attr 'none'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-31Tjlp9rfrmC2ln3j6b1GApQQxRKZWit6VDKf+d/Mk0='; style-src-attr 'none'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20270101n"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>学校行事 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20261221b">
+    <link rel="stylesheet" href="css/common.css?v=20270101n">
     <style>
         #ev-add-btn.hidden { display: none; }
     </style>
-    <script src="js/display-settings.js?v=20261227q"></script>
-    <script src="js/dialog.js?v=20261227q"></script>
-    <script src="js/common-ui.js?v=20261227q"></script>
-    <script src="js/escape.js?v=20261227q"></script>
-    <script src="js/firebase-ready.js?v=20261227q"></script>
+    <script src="js/display-settings.js?v=20270101n"></script>
+    <script src="js/dialog.js?v=20270101n"></script>
+    <script src="js/common-ui.js?v=20270101b"></script>
+    <script src="js/escape.js?v=20270101i"></script>
+    <script src="js/firebase-ready.js?v=20270101n"></script>
     <script src="js/firebase-config.js?v=20261227q"></script>
-    <script src="js/worker-fallback.js?v=20261231c"></script>
-    <script src="js/field-crypto.js?v=20261231c"></script>
-    <script type="module" src="js/firebase-init.js?v=20261227q" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js?v=20261227q"></script>
+    <script src="js/worker-fallback.js?v=20270101a"></script>
+    <script src="js/field-crypto.js?v=20270101k"></script>
+    <script type="module" src="js/firebase-init.js?v=20270101j"></script>
+    <script src="js/auth.js?v=20270101n"></script>
 </head>
 <body class="bg-gray-50 min-h-screen text-gray-800">
 
@@ -27,7 +27,7 @@
         <span class="gb-logo">GakuBoard</span>
         <nav>
             <a id="ev-back-link" href="teacher-dashboard.html" class="text-sm">ダッシュボードに戻る</a>
-            <button onclick="handleLogout()" class="gb-btn gb-btn-ghost text-sm">ログアウト</button>
+            <button data-gb-click="handleLogout" class="gb-btn gb-btn-ghost text-sm">ログアウト</button>
         </nav>
     </header>
 
@@ -44,9 +44,9 @@
                 <div class="flex flex-wrap items-center gap-2 mb-4">
                     <h3 id="ev-month-label" class="font-bold text-lg text-gray-700"></h3>
                     <span class="flex-grow"></span>
-                    <button type="button" onclick="evMoveMonth(-1)" class="gb-btn gb-btn-sm">前の月</button>
-                    <button type="button" onclick="evMoveMonth(0)" class="gb-btn gb-btn-sm">今月</button>
-                    <button type="button" onclick="evMoveMonth(1)" class="gb-btn gb-btn-sm">次の月</button>
+                    <button type="button" data-gb-click="evMoveMonth" data-gb-click-args="n:-1" class="gb-btn gb-btn-sm">前の月</button>
+                    <button type="button" data-gb-click="evMoveMonth" data-gb-click-args="n:0" class="gb-btn gb-btn-sm">今月</button>
+                    <button type="button" data-gb-click="evMoveMonth" data-gb-click-args="n:1" class="gb-btn gb-btn-sm">次の月</button>
                 </div>
                 <div class="grid grid-cols-7 gap-1 text-center text-xs font-bold text-gray-400 mb-1">
                     <div class="text-red-400">日</div><div>月</div><div>火</div><div>水</div><div>木</div><div>金</div><div class="text-blue-400">土</div>
@@ -59,7 +59,7 @@
                 <div class="flex flex-wrap items-center gap-2 mb-4">
                     <h3 id="ev-day-title" class="font-bold text-lg text-gray-700"></h3>
                     <span class="flex-grow"></span>
-                    <button type="button" id="ev-add-btn" onclick="evOpenModal(null)" title="選んでいる日に行事を登録します" class="gb-btn gb-btn-sm hidden">＋ 行事を追加</button>
+                    <button type="button" id="ev-add-btn" data-gb-click="evOpenModal" data-gb-click-args="null" title="選んでいる日に行事を登録します" class="gb-btn gb-btn-sm hidden">＋ 行事を追加</button>
                 </div>
                 <div id="ev-day-list" class="space-y-3"></div>
             </section>
@@ -80,9 +80,9 @@
             <label class="block text-sm font-bold text-gray-700 mb-1" for="ev-f-note">メモ</label>
             <textarea id="ev-f-note" maxlength="2000" class="w-full border p-2 rounded mb-4 h-20" placeholder="持ち物・集合時間など"></textarea>
             <div class="flex gap-2">
-                <button type="button" id="ev-f-save" onclick="evSaveEvent()" class="bg-blue-600 text-white px-4 py-2 rounded text-sm font-bold hover:bg-blue-700">保存</button>
-                <button type="button" id="ev-f-delete" onclick="evDeleteEvent()" class="bg-red-600 text-white px-4 py-2 rounded text-sm font-bold hover:bg-red-700 hidden">削除</button>
-                <button type="button" onclick="evCloseModal()" class="bg-gray-300 px-4 py-2 rounded text-sm">キャンセル</button>
+                <button type="button" id="ev-f-save" data-gb-click="evSaveEvent" class="bg-blue-600 text-white px-4 py-2 rounded text-sm font-bold hover:bg-blue-700">保存</button>
+                <button type="button" id="ev-f-delete" data-gb-click="evDeleteEvent" class="bg-red-600 text-white px-4 py-2 rounded text-sm font-bold hover:bg-red-700 hidden">削除</button>
+                <button type="button" data-gb-click="evCloseModal" class="bg-gray-300 px-4 py-2 rounded text-sm">キャンセル</button>
             </div>
         </div>
     </div>

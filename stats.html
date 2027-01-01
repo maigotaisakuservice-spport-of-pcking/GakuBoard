@@ -1,22 +1,22 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com; script-src-attr 'none'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com; style-src-attr 'none'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20270101n"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>出欠・健康の集計 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20261221b">
-    <script src="js/display-settings.js?v=20261227q"></script>
-    <script src="js/dialog.js?v=20261227q"></script>
-    <script src="js/common-ui.js?v=20261227q"></script>
-    <script src="js/escape.js?v=20261227q"></script>
-    <script src="js/firebase-ready.js?v=20261227q"></script>
+    <link rel="stylesheet" href="css/common.css?v=20270101n">
+    <script src="js/display-settings.js?v=20270101n"></script>
+    <script src="js/dialog.js?v=20270101n"></script>
+    <script src="js/common-ui.js?v=20270101b"></script>
+    <script src="js/escape.js?v=20270101i"></script>
+    <script src="js/firebase-ready.js?v=20270101n"></script>
     <script src="js/firebase-config.js?v=20261227q"></script>
-    <script src="js/worker-fallback.js?v=20261231c"></script>
-    <script src="js/field-crypto.js?v=20261231c"></script>
-    <script type="module" src="js/firebase-init.js?v=20261227q" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js?v=20261227q"></script>
+    <script src="js/worker-fallback.js?v=20270101a"></script>
+    <script src="js/field-crypto.js?v=20270101k"></script>
+    <script type="module" src="js/firebase-init.js?v=20270101j"></script>
+    <script src="js/auth.js?v=20270101n"></script>
 </head>
 <body class="bg-gray-50 min-h-screen text-gray-800">
 
@@ -24,7 +24,7 @@
         <span class="gb-logo">GakuBoard</span>
         <nav>
             <a id="stats-back-link" href="teacher-dashboard.html#daily" class="text-sm">記録に戻る</a>
-            <button onclick="handleLogout()" class="gb-btn gb-btn-ghost text-sm">ログアウト</button>
+            <button data-gb-click="handleLogout" class="gb-btn gb-btn-ghost text-sm">ログアウト</button>
         </nav>
     </header>
 
@@ -41,19 +41,19 @@
             <section class="bg-white p-4 md:p-6 rounded-xl shadow-sm space-y-4">
                 <div class="flex flex-wrap items-center gap-2">
                     <span class="text-sm font-bold text-gray-700 mr-1">期間</span>
-                    <button type="button" onclick="statsSetPreset('week')" class="gb-btn gb-btn-sm">今週</button>
-                    <button type="button" onclick="statsSetPreset('month')" class="gb-btn gb-btn-sm">今月</button>
+                    <button type="button" data-gb-click="statsSetPreset" data-gb-click-args="s:week" class="gb-btn gb-btn-sm">今週</button>
+                    <button type="button" data-gb-click="statsSetPreset" data-gb-click-args="s:month" class="gb-btn gb-btn-sm">今月</button>
                     <input type="date" id="stats-start" aria-label="集計期間の開始日" title="集計期間の開始日" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none">
                     <span class="text-gray-400">〜</span>
                     <input type="date" id="stats-end" aria-label="集計期間の終了日" title="集計期間の終了日" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none">
-                    <button type="button" id="stats-run-btn" onclick="statsRun()" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-700">集計する</button>
+                    <button type="button" id="stats-run-btn" data-gb-click="statsRun" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-700">集計する</button>
                 </div>
                 <p class="text-xs text-gray-400">期間は最大1年度（366日）までです。選んだクラスと期間の記録だけを、月ごとに分けて読み込んで集計します。</p>
                 <div class="flex flex-wrap items-center gap-2">
                     <span class="text-sm font-bold text-gray-700 mr-1">年度一括</span>
                     <input type="number" id="stats-year" min="2000" max="2100" step="1" class="border p-2 rounded-lg text-sm bg-white shadow-sm w-24 focus:ring-2 focus:ring-indigo-500 outline-none" aria-label="年度">
                     <span class="text-sm text-gray-500">年度（4月1日〜翌年3月31日）</span>
-                    <button type="button" id="stats-year-btn" onclick="statsDownloadYearCsv()" class="gb-btn gb-btn-sm"><i class="fa-solid fa-download"></i> 年度一括ダウンロード</button>
+                    <button type="button" id="stats-year-btn" data-gb-click="statsDownloadYearCsv" class="gb-btn gb-btn-sm"><i class="fa-solid fa-download"></i> 年度一括ダウンロード</button>
                 </div>
                 <p class="text-xs text-gray-400">「年度一括ダウンロード」は、選んだクラスの1年分を集計してCSVを1ファイルで保存します（年度の途中では今日まで）。内部で月ごとに分けて読み込んで合算します。</p>
 
@@ -63,7 +63,7 @@
                     <div class="flex flex-wrap items-center gap-3 mb-3">
                         <p id="stats-summary" class="font-bold text-gray-700"></p>
                         <span class="flex-grow"></span>
-                        <button type="button" onclick="statsDownloadCsv()" class="gb-btn gb-btn-sm"><i class="fa-solid fa-download"></i> CSV出力</button>
+                        <button type="button" data-gb-click="statsDownloadCsv" class="gb-btn gb-btn-sm"><i class="fa-solid fa-download"></i> CSV出力</button>
                     </div>
                     <div class="overflow-x-auto">
                         <table class="w-full text-sm">
@@ -91,6 +91,6 @@
         <div id="empty" class="hidden text-center text-gray-500 py-10">表示できるクラスがありません。所属クラスが設定されているか、学校管理者に確認してください。</div>
     </main>
 
-    <script src="js/stats.js?v=20261227q"></script>
+    <script src="js/stats.js?v=20270101l"></script>
 </body>
 </html>

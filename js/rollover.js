@@ -567,17 +567,26 @@ function rolloverBuildStudentUpdate(student, item, fiscalYear) {
         .map(a => ({ ...a, schoolId: a.schoolId || roProfile.schoolId }));
 
     if (item.action === 'graduate') {
-        const kept = aff.filter(a => !(a.classId === fromId && a.yearType !== 'club'));
+        const kept = aff.filter(a => a.schoolId !== roProfile.schoolId);
+        const stillEnrolled = kept.some(a => a.yearType !== 'club');
         const update = {
             affiliations: kept,
-            classIds: rolloverClassIdsOf(kept, isPrimary ? null : student.classId),
-            graduated: true,
-            graduationYear: fiscalYear,
-            graduatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+            classIds: rolloverClassIdsOf(kept, stillEnrolled && !isPrimary ? student.classId : null),
             affiliationConfirmPendingYear: firebase.firestore.FieldValue.delete(),
             affiliationConfirmedYear: firebase.firestore.FieldValue.delete()
         };
-        if (isPrimary) update.classId = null;
+        if (stillEnrolled) {
+            const nextPrimary = kept.find(a => a.yearType !== 'club');
+            update.classId = nextPrimary ? nextPrimary.classId : null;
+            update.graduated = firebase.firestore.FieldValue.delete();
+            update.graduationYear = firebase.firestore.FieldValue.delete();
+            update.graduatedAt = firebase.firestore.FieldValue.delete();
+        } else {
+            update.classId = null;
+            update.graduated = true;
+            update.graduationYear = fiscalYear;
+            update.graduatedAt = firebase.firestore.FieldValue.serverTimestamp();
+        }
         return update;
     }
 

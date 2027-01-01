@@ -23,38 +23,40 @@
         cbtAttempts: ['answers', 'studentName', 'voidReason'],
         cbtQuestionBank: ['text', 'choices', 'answer', 'explanation', 'authorName'],
         supportTickets: ['subject', 'body', 'email', 'name', 'senderName'],
-        channels: ['name', 'topic', 'description', 'memberNames'],
+        channels: ['name', 'topic', 'description', 'memberNames', 'title', 'body', 'text', 'note', 'url', 'iconUrl'],
         dmIndex: ['partnerName', 'lastMessage'],
         channelIndex: ['partnerName', 'channelName', 'lastMessage'],
-        announcements: ['title', 'body', 'content', 'authorName', 'createdByName', 'senderName'],
+        announcements: ['title', 'body', 'content', 'authorName', 'createdByName', 'senderName', 'description', 'text', 'name', 'topic', 'note', 'url', 'iconUrl'],
         emergencyAnnouncements: ['title', 'body', 'content', 'authorName', 'createdByName'],
         auditLogs: ['actorName', 'targetName', 'targetId', 'detail', 'details', 'description', 'email'],
-        assignments: ['title', 'description', 'instructions', 'content', 'authorName', 'createdByName'],
-        quizzes: ['title', 'description', 'questions', 'publishedAnswers', 'authorName', 'createdByName'],
+        assignments: ['title', 'description', 'instructions', 'content', 'authorName', 'createdByName', 'body', 'text', 'name', 'topic', 'note', 'url', 'iconUrl'],
+        quizzes: ['title', 'description', 'questions', 'publishedAnswers', 'authorName', 'createdByName', 'body', 'text', 'name', 'topic', 'note', 'url', 'iconUrl'],
         key: ['answers', 'explanations'],
         quizKeys: ['answers', 'correctAnswers', 'explanations'],
-        surveys: ['title', 'description', 'questions', 'options', 'authorName'],
+        surveys: ['title', 'description', 'questions', 'options', 'authorName', 'body', 'text', 'name', 'topic', 'note', 'url', 'iconUrl'],
         responses: ['answers', 'choice', 'comment', 'name', 'studentName', 'respondentName'],
-        materials: ['title', 'description', 'url', 'fileName', 'authorName'],
-        schoolEvents: ['title', 'description', 'location', 'note'],
-        events: ['title', 'description', 'location', 'note'],
+        materials: ['title', 'description', 'url', 'fileName', 'authorName', 'body', 'text', 'name', 'topic', 'note', 'iconUrl'],
+        schoolEvents: ['title', 'description', 'location', 'note', 'body', 'text', 'name', 'topic', 'url', 'iconUrl'],
+        events: ['title', 'description', 'location', 'note', 'body', 'text', 'name', 'topic', 'url', 'iconUrl'],
         meetings: ['title', 'hostName', 'endedByName', 'createdByName', 'description'],
         participants: ['name', 'displayName', 'caption', 'email'],
-        classes: ['homeroomTeacherName'],
-        schools: ['address', 'phone'],
-        tenants: ['contactName', 'contactEmail'],
-        portal_links: ['title', 'url', 'description'],
+        classes: ['name', 'homeroomTeacherName'],
+        schools: ['name', 'address', 'phone'],
+        tenants: ['name', 'contactName', 'contactEmail'],
+        portal_links: ['title', 'url', 'description', 'body', 'text', 'name', 'topic', 'note', 'iconUrl'],
         active_boards: ['title', 'name', 'boardName', 'ownerName', 'content'],
         activities: ['title', 'description', 'studentName', 'comment', 'content'],
         confirmations: ['name', 'studentName', 'comment'],
         reads: ['name', 'userName', 'studentName'],
         parentMessages: ['body', 'text', 'senderName', 'fromName', 'studentName'],
-        class_posts: ['title', 'body', 'content', 'authorName', 'createdByName'],
-        posts: ['title', 'body', 'content', 'authorName', 'createdByName'],
+        class_posts: ['title', 'body', 'content', 'authorName', 'createdByName', 'description', 'text', 'name', 'topic', 'note', 'url', 'iconUrl'],
+        posts: ['title', 'body', 'content', 'authorName', 'createdByName', 'description', 'text', 'name', 'topic', 'note', 'url', 'iconUrl'],
         scheduleOverrides: ['title', 'note', 'description', 'subjectName', 'periods'],
         calendarDays: ['title'],
         transferImports: ['payload'],
-        timetable: ['subjectName', 'note', 'teacherName']
+        timetable: ['subjectName', 'note', 'teacherName'],
+        // Webhook URL は秘密情報のため暗号化して保存する（旧平文は読取可、次回保存で暗号化）。
+        private_config: ['webhookUrl']
     };
 
     var LEGACY_DECRYPT_FIELDS = { messages: ['pollVotes'] };
@@ -246,9 +248,27 @@
     var cacheUid = null;
     var cacheExp = 0;
     var cacheFetchedAt = 0;
-    var KEY_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+    // 鍵キャッシュは最長4時間。管理者はMFAセッション期限（最長4時間）にも合わせる。
+    var KEY_CACHE_TTL_MS = 4 * 60 * 60 * 1000;
+    var LEGACY_KEY_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
     var currentTenantId = null;
     var noKeyTenants = {};
+
+    // Worker側の冪等（requestId）用。形式は英数・_- の8〜128文字。
+    function newRequestId() {
+        try {
+            if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+                return window.crypto.randomUUID();
+            }
+        } catch (e) { }
+        var bytes = new Uint8Array(16);
+        crypto.getRandomValues(bytes);
+        var out = '';
+        bytes.forEach(function (b) {
+            out += ('0' + b.toString(16)).slice(-2);
+        });
+        return out;
+    }
 
     function loadCache() {
         try {
@@ -261,13 +281,24 @@
                 return;
             }
             cacheUid = obj.uid;
-            cacheExp = obj.exp;
             cacheFetchedAt = (typeof obj.fetchedAt === 'number' && obj.fetchedAt > 0)
-                ? obj.fetchedAt : Math.max(0, obj.exp - KEY_CACHE_TTL_MS);
+                ? obj.fetchedAt : Math.max(0, obj.exp - LEGACY_KEY_CACHE_TTL_MS);
+            // 旧12時間キャッシュの移行: 取得時刻から4時間へ切り詰める。
+            // 既に4時間を過ぎていれば期限切れとして扱い、次回取得で再発行する
+            // （壊れるのではなく、通常の期限切れ経路で鍵を取り直す）。
+            cacheExp = Math.min(obj.exp, cacheFetchedAt + KEY_CACHE_TTL_MS);
+            if (cacheExp <= Date.now()) {
+                cacheUid = null;
+                cacheExp = 0;
+                cacheFetchedAt = 0;
+                sessionStorage.removeItem(STORAGE_KEY);
+                return;
+            }
             Object.keys(obj.keys).forEach(function (tid) {
                 var k = b64decode(obj.keys[tid]);
                 if (k.length === 32) keys[tid] = k;
             });
+            if (cacheExp !== obj.exp) saveCache();
         } catch (e) { }
     }
     function saveCache() {
@@ -288,13 +319,15 @@
             }
         } catch (e) { }
     }
+    var TENANT_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
+    function isValidTenantId(v) { return typeof v === 'string' && TENANT_ID_RE.test(v); }
     function loadCurrentTenant() {
         try {
             var raw = sessionStorage.getItem(TENANT_STORAGE_KEY);
             if (!raw) return;
             var obj = JSON.parse(raw);
             if (!obj || typeof obj !== 'object' || obj.uid !== cacheUid
-                || typeof obj.tenantId !== 'string' || !obj.tenantId) {
+                || !isValidTenantId(obj.tenantId)) {
                 sessionStorage.removeItem(TENANT_STORAGE_KEY);
                 return;
             }
@@ -341,6 +374,10 @@
         delete noKeyTenants[tenantId];
         cacheFetchedAt = Date.now();
         cacheExp = cacheFetchedAt + KEY_CACHE_TTL_MS;
+        // 管理者はMFAセッション期限を超えて鍵を保持しない。
+        var mfaExp = (window.AdminMfa && typeof window.AdminMfa.expiresAt === 'function'
+            && cacheUid) ? window.AdminMfa.expiresAt(cacheUid) : 0;
+        if (mfaExp > cacheFetchedAt && mfaExp < cacheExp) cacheExp = mfaExp;
         saveCache();
     }
 
@@ -474,15 +511,38 @@
         return allKeysPromise;
     }
 
+    // createKeyの再送（通信失敗・busy後の再試行）では同じrequestIdを使い、
+    // Worker側の冪等で二重発行を防ぐ。成功したら破棄し、次回は新しいIDにする。
+    var pendingCreateKeyIds = {};
     function createKey(user, tenantId) {
         if (user && user.uid) bindUser(user.uid);
         if (!GAS_URL) return Promise.reject(new Error('tenant-key URL 未設定'));
+        var pendingKey = (user && user.uid ? user.uid : '') + ':' + tenantId;
+        if (!pendingCreateKeyIds[pendingKey]) {
+            pendingCreateKeyIds[pendingKey] = newRequestId();
+        }
+        var requestId = pendingCreateKeyIds[pendingKey];
         return user.getIdToken().then(function (idToken) {
-            return fetchGas({ action: 'createKey', idToken: idToken, tenantId: tenantId, mfaToken: (window.AdminMfa && window.AdminMfa.token(user.uid)) || undefined });
+            return fetchGas({ action: 'createKey', idToken: idToken, tenantId: tenantId, requestId: requestId, mfaToken: (window.AdminMfa && window.AdminMfa.token(user.uid)) || undefined });
         }).then(function (data) {
-            if (data && data.ok) return ensureKey(user, tenantId).then(function () { return data; });
+            if (data && data.ok) {
+                delete pendingCreateKeyIds[pendingKey];
+                return ensureKey(user, tenantId).then(function () { return data; });
+            }
             return data;
         });
+    }
+
+    // mfaStatusのexpiresAt等、外部で確定した期限へ鍵キャッシュを切り詰める。
+    function capCacheExpiry(expiresAt) {
+        if (typeof expiresAt !== 'number' || !(expiresAt > 0)) return;
+        if (!cacheExp || expiresAt >= cacheExp) return;
+        if (expiresAt <= Date.now()) {
+            if (Object.keys(keys).length) clearKeys();
+            return;
+        }
+        cacheExp = expiresAt;
+        saveCache();
     }
 
     function clearKeys() {
@@ -494,7 +554,9 @@
         allKeysUid = null;
         allKeysPending = false;
         currentTenantId = null;
-        try { sessionStorage.removeItem(STORAGE_KEY); sessionStorage.removeItem(TENANT_STORAGE_KEY); } catch (e) { }
+        v1ReadCount = 0;
+        v1FailedCount = 0;
+        try { sessionStorage.removeItem(STORAGE_KEY); sessionStorage.removeItem(TENANT_STORAGE_KEY); sessionStorage.removeItem(V1_STATS_KEY); } catch (e) { }
     }
 
     function encryptValue(tenantId, path, field, value) {
@@ -524,20 +586,29 @@
         if (!isEncryptedValue(value)) return value;
         expireCacheIfNeeded();
         dropKeysIfOwnerMismatch(null);
+        var isV1 = value.indexOf('enc:v1') === 0;
         var candidates = [];
         if (tenantId && keys[tenantId]) candidates.push(keys[tenantId]);
         if (currentTenantId && keys[currentTenantId] && candidates.indexOf(keys[currentTenantId]) < 0) {
             candidates.push(keys[currentTenantId]);
         }
-        Object.keys(keys).forEach(function (tid) {
-            if (candidates.indexOf(keys[tid]) < 0) candidates.push(keys[tid]);
-        });
-        if (!candidates.length) return value;
+        // 旧形式(v1)は保存先に結び付いていないため、対象テナント／現在のテナントの鍵でのみ読む。
+        // 全鍵での試行は他テナントへ移し替えられた暗号文まで読めてしまうため行わない。
+        if (!isV1) {
+            Object.keys(keys).forEach(function (tid) {
+                if (candidates.indexOf(keys[tid]) < 0) candidates.push(keys[tid]);
+            });
+        } else if (!v1Warned) {
+            v1Warned = true;
+            console.warn('FieldCrypto: 旧形式(v1)の暗号データを読み取りました。' +
+                '対象を保存し直すと新形式(v2)へ移行します。');
+        }
+        if (!candidates.length) { if (isV1) noteV1Read(false); return value; }
         var isJson = value.indexOf('enc:v2j:') === 0 || value.indexOf('enc:v1j:') === 0;
         var isV2 = value.indexOf('enc:v2') === 0;
         var body = value.slice(value.indexOf(':', 4) + 1);
         var packed;
-        try { packed = b64decode(body); } catch (e) { return value; }
+        try { packed = b64decode(body); } catch (e) { if (isV1) noteV1Read(false); return value; }
         var iv = packed.subarray(0, 12);
         var tag = packed.subarray(12, 28);
         var ct = packed.subarray(28);
@@ -546,9 +617,11 @@
             try {
                 var plain = gcmDecrypt(candidates[i], iv, ct, tag, isV2 ? aad : new Uint8Array(0));
                 var text = decoder.decode(plain);
+                if (isV1) noteV1Read(true);
                 return isJson ? JSON.parse(text) : text;
             } catch (e) { }
         }
+        if (isV1) noteV1Read(false);
         return value;
     }
 
@@ -568,7 +641,22 @@
                 }
             }
         }
+        if (mode === 'encrypt' && 'tenantId' in data
+                && data.tenantId !== null && data.tenantId !== undefined
+                && !isValidTenantId(data.tenantId)) {
+            // tenantId が壊れた文書を現在のテナントの鍵で暗号化すると所有者が読めなくなる。
+            var err4 = new Error('所属テナントを確認できないため保存できません。再読み込みして、もう一度お試しください。');
+            err4.code = 'field-crypto/bad-tenant';
+            throw err4;
+        }
         var tenantId = typeof data.tenantId === 'string' ? data.tenantId : currentTenantId;
+        var pathParts = String(path).split('/');
+        if (pathParts.length === 2 && pathParts[0] === 'tenants'
+                && isValidTenantId(pathParts[1])) {
+            // テナント文書自体には tenantId 項目が無く、文書IDがテナントID。
+            // 現在のテナントの鍵で暗号化すると、そのテナントの管理者が読めなくなる。
+            tenantId = pathParts[1];
+        }
         if (!tenantId) {
             var tids = Object.keys(keys);
             if (tids.length === 1) tenantId = tids[0];
@@ -589,6 +677,12 @@
                     err2.code = 'field-crypto/undecryptable';
                     throw err2;
                 }
+                // 旧形式(v1)は保存のたびに新形式(v2)へ移行する（対象テナントの鍵がある場合のみ）。
+                if (v.indexOf('enc:v1') === 0 && tenantId && keys[tenantId]) {
+                    var migrated = encryptValue(tenantId, path, f, probe);
+                    if (!out) { out = {}; for (var k2 in data) out[k2] = data[k2]; }
+                    out[f] = migrated;
+                }
                 continue;
             }
             var converted = mode === 'encrypt'
@@ -602,6 +696,27 @@
         return out || data;
     }
 
+    var v1Warned = false;
+    // 旧形式(v1)読取の計数。値は記録せず件数のみ。ページ遷移をまたいで
+    // 確認できるよう sessionStorage に保持する（タブを閉じると消える）。
+    // 確認: FieldCrypto.v1ReadStats() -> { ok: 成功件数, failed: 失敗件数 }
+    var V1_STATS_KEY = '_gb_v1_read_stats';
+    var v1ReadCount = 0;
+    var v1FailedCount = 0;
+    try {
+        var savedV1 = JSON.parse(sessionStorage.getItem(V1_STATS_KEY) || 'null');
+        if (savedV1 && typeof savedV1 === 'object') {
+            if (Number.isSafeInteger(savedV1.ok) && savedV1.ok >= 0) v1ReadCount = savedV1.ok;
+            if (Number.isSafeInteger(savedV1.failed) && savedV1.failed >= 0) v1FailedCount = savedV1.failed;
+        }
+    } catch (e) { }
+    function noteV1Read(ok) {
+        if (ok) v1ReadCount++; else v1FailedCount++;
+        try {
+            sessionStorage.setItem(V1_STATS_KEY,
+                JSON.stringify({ ok: v1ReadCount, failed: v1FailedCount }));
+        } catch (e) { }
+    }
     var LOCAL_DRAFT_PREFIX = 'enc:local:v1:';
     function localDraftKeyCandidates(uid) {
         expireCacheIfNeeded();
@@ -656,9 +771,17 @@
         FALLBACK_URL: FALLBACK_URL,
         ENCRYPTED_FIELDS: ENCRYPTED_FIELDS,
         isEncryptedValue: isEncryptedValue,
+        isLegacyV1Value: function (value) {
+            return typeof value === 'string' && value.indexOf('enc:v1') === 0
+                && isEncryptedValue(value);
+        },
+        v1ReadCount: function () { return v1ReadCount; },
+        v1ReadStats: function () { return { ok: v1ReadCount, failed: v1FailedCount }; },
         ensureKey: ensureKey,
         ensureAllKeys: ensureAllKeys,
         createKey: createKey,
+        newRequestId: newRequestId,
+        capCacheExpiry: capCacheExpiry,
         setKey: setKey,
         clearKeys: clearKeys,
         bindUser: bindUser,
@@ -693,6 +816,8 @@
         decryptLocalDraft: decryptLocalDraft,
         lastKeyError: function () { return lastKeyError; },
         setCurrentTenant: function (tenantId) {
+            // 形式が不正な値は現在のテナントとして受け付けない（誤暗号化防止）。
+            if (tenantId && !isValidTenantId(tenantId)) return;
             currentTenantId = tenantId || null;
             persistCurrentTenant();
         },

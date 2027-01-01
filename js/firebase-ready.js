@@ -23,11 +23,23 @@
             var div = document.createElement('div');
             div.id = 'gb-firebase-fatal';
             div.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.96);padding:24px;box-sizing:border-box;';
-            div.innerHTML = '<div style="max-width:420px;text-align:center;font-family:sans-serif;color:#111;">'
-                + '<p style="font-size:18px;font-weight:700;margin:0 0 8px;">初期化に失敗しました</p>'
-                + '<p style="font-size:14px;line-height:1.7;margin:0 0 16px;">' + message + '</p>'
-                + '<button onclick="location.reload()" style="font-size:15px;padding:10px 22px;border:0;border-radius:8px;background:#2563eb;color:#fff;cursor:pointer;">再読み込みする</button>'
-                + '</div>';
+            var inner = document.createElement('div');
+            inner.style.cssText = 'max-width:420px;text-align:center;font-family:sans-serif;color:#111;';
+            var heading = document.createElement('p');
+            heading.style.cssText = 'font-size:18px;font-weight:700;margin:0 0 8px;';
+            heading.textContent = '初期化に失敗しました';
+            var bodyText = document.createElement('p');
+            bodyText.style.cssText = 'font-size:14px;line-height:1.7;margin:0 0 16px;';
+            bodyText.textContent = message;
+            var reloadBtn = document.createElement('button');
+            reloadBtn.type = 'button';
+            reloadBtn.style.cssText = 'font-size:15px;padding:10px 22px;border:0;border-radius:8px;background:#2563eb;color:#fff;cursor:pointer;';
+            reloadBtn.textContent = '再読み込みする';
+            reloadBtn.addEventListener('click', function () { location.reload(); });
+            inner.appendChild(heading);
+            inner.appendChild(bodyText);
+            inner.appendChild(reloadBtn);
+            div.appendChild(inner);
             document.body.appendChild(div);
         } catch (e) { }
     }
@@ -52,6 +64,18 @@
     window.__firebaseReadyLoadError = function () {
         fail(new Error('Firebase module script failed to load'), 'rejected');
     };
+    // firebase-init の読み込み失敗を拾う（CSP script-src-attr 'none' のため属性では書けない）。
+    // このファイルは firebase-init より前に読み込まれる前提。リソースの error は
+    // バブルしないため、キャプチャ段階で受ける。
+    if (typeof document !== 'undefined') {
+        document.addEventListener('error', function (e) {
+            var t = e && e.target;
+            if (t && t.tagName === 'SCRIPT' && typeof t.src === 'string'
+                && t.src.indexOf('/js/firebase-init.js') !== -1) {
+                window.__firebaseReadyLoadError(e);
+            }
+        }, true);
+    }
 
     setTimeout(function () {
         if (!settled) {

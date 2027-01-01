@@ -331,6 +331,35 @@ async function gbAudit(action, targetType, targetId, targetName, detail, scope) 
         console.warn('監査ログの記録に失敗しました (操作自体は継続します):', e);
     }
 }
+// 平文のまま残った名称（テナント/学校/クラス）を暗号化保存へ移行する。
+// entries: [{ id, rawName, tenantId }]（rawName は復号前の生の値）。
+// 鍵がある場合のみ、1回の呼び出しで最大20件まで。名前が途中で変更されていたら
+// 上書きしない（トランザクション内で生の値が一致する場合のみ更新）。
+async function gbMigratePlainNames(collectionName, entries) {
+    if (!window.FieldCrypto || typeof db === 'undefined') return 0;
+    let migrated = 0;
+    for (const entry of (entries || []).slice(0, 20)) {
+        if (!entry || typeof entry.rawName !== 'string' || !entry.rawName) continue;
+        if (window.FieldCrypto.isEncryptedValue(entry.rawName)) continue;
+        const keyTenantId = entry.tenantId || entry.id;
+        if (!window.FieldCrypto.hasKey(keyTenantId)) continue;
+        try {
+            const ref = db.collection(collectionName).doc(entry.id);
+            await db.runTransaction(async tx => {
+                const snap = await tx.get(ref);
+                if (!snap.exists) return;
+                const raw = typeof snap._rawData === 'function' ? snap._rawData() : null;
+                if (!raw || raw.name !== entry.rawName) return;
+                const update = { name: entry.rawName };
+                if (entry.tenantId) update.tenantId = entry.tenantId;
+                tx.update(ref, update);
+            });
+            migrated++;
+        } catch (e) { /* 移行失敗時は平文のまま残し、次回一覧表示で再試行する */ }
+    }
+    return migrated;
+}
+window.gbMigratePlainNames = gbMigratePlainNames;
 window.gbAudit = gbAudit;
 window.gbAuditStrict = gbAuditStrict;
 

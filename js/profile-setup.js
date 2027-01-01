@@ -1,6 +1,6 @@
 if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
     window.escapeHtml = function (v) { if (v === null || v === undefined) return ''; return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\//g, '&#x2F;'); };
-    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).replace(/[\u0000-\u0020\u007f]/g, ''); if (/^[\/\\]{2}/.test(u)) return '#'; return /^(https?:\/\/|\/(?![\/\\])|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
+    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).replace(/[\u0000-\u0020\u007f]/g, ''); if (/^[\/\\]{2}/.test(u)) return '#'; return /^(https:\/\/|\/(?![\/\\])|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
 }
 
 async function checkAndShowProfileSetup(user, db, force = false) {
@@ -75,7 +75,7 @@ function showProfileModal(userDocRef, userData, db, closeable, user) {
                 </div>
 
                 <div>
-                    <label class="block text-gray-700 text-sm font-bold mb-2">クラスと出席番号</label>
+                    <p class="block text-gray-700 text-sm font-bold mb-2">クラスと出席番号</p>
                     <div id="affiliations-list" class="space-y-3"></div>
                     <p class="text-xs text-gray-500 mt-2">
                         ※ 所属クラスと出席番号は学校が登録するものです。間違っている場合は学校の管理者に連絡してください。
@@ -83,7 +83,7 @@ function showProfileModal(userDocRef, userData, db, closeable, user) {
                 </div>
 
                 <div>
-                    <label class="block text-gray-700 text-sm font-bold mb-1">表示設定（この端末のみ）</label>
+                    <p class="block text-gray-700 text-sm font-bold mb-1">表示設定（この端末のみ）</p>
                     <p class="text-xs text-gray-500 mb-2">文字の大きさを選ぶと、すぐに切り替わります。「保存する」を押さなくても、この端末に保存されます。</p>
                     <div class="flex gap-2">
                         <button type="button" data-fontsize="standard" class="fontsize-btn border px-4 py-2 rounded bg-white">標準</button>
@@ -189,7 +189,8 @@ function showProfileModal(userDocRef, userData, db, closeable, user) {
         });
     }
 
-    document.getElementById('save-profile-btn').onclick = async () => {
+    if (document.getElementById('save-profile-btn')._gbOnClick) document.getElementById('save-profile-btn').removeEventListener('click', document.getElementById('save-profile-btn')._gbOnClick);
+    document.getElementById('save-profile-btn')._gbOnClick = async () => {
         const kana = document.getElementById('setup-kana').value.trim();
         const name = document.getElementById('setup-name').value.trim();
 
@@ -255,4 +256,5 @@ function showProfileModal(userDocRef, userData, db, closeable, user) {
             }
         }
     };
+    document.getElementById('save-profile-btn').addEventListener('click', document.getElementById('save-profile-btn')._gbOnClick);
 }

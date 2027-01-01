@@ -423,7 +423,9 @@ window.__firebaseReady.then(() => {
             qzCheckCbtAvailability();
             document.getElementById('teacher-area').classList.remove('hidden');
             select.classList.toggle('hidden', qzClasses.length <= 1);
-            select.onchange = e => qzSelectClass(e.target.value);
+            if (select._gbOnChange) select.removeEventListener('change', select._gbOnChange);
+            select._gbOnChange = e => qzSelectClass(e.target.value);
+            select.addEventListener('change', select._gbOnChange);
             const paramClassId = new URLSearchParams(window.location.search).get('classId');
             const savedClassId = qzSavedClassId();
             const initial = (paramClassId && qzClasses.some(c => c.id === paramClassId)) ? paramClassId
@@ -841,8 +843,8 @@ function qzLoadCbtApi() {
     return new Promise(resolve => {
         const script = document.createElement('script');
         script.src = 'js/cbt-api.js?v=20261227d';
-        script.onload = () => resolve((typeof CbtApi !== 'undefined' && CbtApi) ? CbtApi : null);
-        script.onerror = () => resolve(null);
+        script.addEventListener('load', () => resolve((typeof CbtApi !== 'undefined' && CbtApi) ? CbtApi : null));
+        script.addEventListener('error', () => resolve(null));
         document.head.appendChild(script);
     });
 }
@@ -977,7 +979,7 @@ async function qzDuplicateAsCbt(quiz, btn) {
             'GakuCabinetの下書き試験として複製しました' + (examId ? '（試験ID: ' + examId + '）' : '') + '。' + auditNote + '\n'
             + 'まだ公開されていないので、生徒には見えません。CBT画面で内容と期間を確認してから公開してください。',
             { title: '複製が完了しました', okText: 'GakuCabinetを別タブで開く', cancelText: '閉じる' });
-        if (openCbt) window.open('cbt/', '_blank', 'noopener');
+        if (openCbt) window.open('cbt/', '_blank', 'noopener,noreferrer');
     } finally {
         qzEndBusy(busyKey, btn);
     }
@@ -1927,7 +1929,8 @@ async function qzSubmitAnswers() {
                 return;
             }
             const cls = qzClasses.find(c => c.id === quiz.classId);
-            const ref = await db.collection('quizAnswers').add({
+            const answerRef = db.collection('quizAnswers').doc(quiz.id + '_' + qzUser.uid);
+            await answerRef.set({
                 quizId: quiz.id,
                 classId: quiz.classId,
                 schoolId: quiz.schoolId || (cls && cls.schoolId) || qzProfile.schoolId || null,
@@ -1937,7 +1940,7 @@ async function qzSubmitAnswers() {
                 answers: answers,
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
             });
-            qzMyAnswers[quiz.id] = { id: ref.id, quizId: quiz.id, answers: answers };
+            qzMyAnswers[quiz.id] = { id: answerRef.id, quizId: quiz.id, answers: answers };
             qzRemoveLocalDraft(qzAnswerDraftKey(quiz.id));
             qzCloseTake();
             qzRenderStudentList();

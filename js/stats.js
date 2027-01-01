@@ -117,7 +117,8 @@ window.__firebaseReady.then(() => {
         document.getElementById('stats-status').textContent = statsClasses.length <= 1
             ? '期間を選んで「集計する」を押してください。'
             : 'クラスと期間を選んで「集計する」を押してください。';
-        select.onchange = e => {
+        if (select._gbOnChange) select.removeEventListener('change', select._gbOnChange);
+        select._gbOnChange = e => {
             statsClassId = e.target.value;
             statsSaveClassId(statsClassId);
             statsRows = [];
@@ -127,6 +128,7 @@ window.__firebaseReady.then(() => {
                 ? '期間を選んで「集計する」を押してください。'
                 : 'クラスと期間を選んで「集計する」を押してください。';
         };
+        select.addEventListener('change', select._gbOnChange);
         const paramClassId = new URLSearchParams(window.location.search).get('classId');
         const savedClassId = statsSavedClassId();
         statsClassId = (paramClassId && statsClasses.some(c => c.id === paramClassId)) ? paramClassId

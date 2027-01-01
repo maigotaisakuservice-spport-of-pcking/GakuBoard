@@ -1,6 +1,6 @@
 if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
     window.escapeHtml = function (v) { if (v === null || v === undefined) return ''; return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\//g, '&#x2F;'); };
-    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).replace(/[\u0000-\u0020\u007f]/g, ''); if (/^[\/\\]{2}/.test(u)) return '#'; return /^(https?:\/\/|\/(?![\/\\])|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
+    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).replace(/[\u0000-\u0020\u007f]/g, ''); if (/^[\/\\]{2}/.test(u)) return '#'; return /^(https:\/\/|\/(?![\/\\])|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
 }
 
 let currentUser = null;
@@ -18,13 +18,17 @@ async function withBusy(btn, busyText, fn) {
             return false;
         }
     };
+    if (typeof window.gbWithBusy === 'function') return window.gbWithBusy(btn, busyText, run);
     if (!btn) return run();
+    if (btn.dataset.gbBusy) return false;
+    btn.dataset.gbBusy = '1';
     const orig = btn.innerHTML;
     btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
     btn.innerHTML = '';
     const sp = document.createElement('span'); sp.className = 'gb-spinner'; btn.appendChild(sp);
     btn.appendChild(document.createTextNode(' ' + busyText));
-    try { return await run(); } finally { btn.disabled = false; btn.innerHTML = orig; }
+    try { return await run(); } finally { delete btn.dataset.gbBusy; btn.disabled = false; btn.removeAttribute('aria-busy'); btn.innerHTML = orig; }
 }
 
 function showListError(list, msg, retryFn) {
@@ -203,7 +207,7 @@ function renderTodayCard() {
     }
     if (st.talk && !st.talk.skip) {
         if (st.talk.count > 0) {
-            rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk に未読が ' + st.talk.count + ' 件あります', onClick: () => window.open('gakutalk.html', '_blank', 'noopener') }));
+            rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk に未読が ' + st.talk.count + ' 件あります', onClick: () => window.open('gakutalk.html', '_blank', 'noopener,noreferrer') }));
         } else {
             rowsEl.appendChild(buildTodayRow('fa-comments', { text: 'GAKU-Talk の未読はありません' }));
         }
@@ -230,7 +234,7 @@ function renderTodayCard() {
                     : '通信環境を確認してください。')
                     + 'タップするとGakuCabinetを開いて直接確認できます',
                 onRetry: () => loadTodayCbt(true),
-                onClick: () => window.open('cbt/', '_blank', 'noopener') }));
+                onClick: () => window.open('cbt/', '_blank', 'noopener,noreferrer') }));
         } else if (quizCount > 0 && cbtCount > 0) {
             const titles = st.quiz.items.concat(st.cbt.items).slice(0, 3);
             rowsEl.appendChild(buildTodayRow('fa-list-check', {
@@ -242,7 +246,7 @@ function renderTodayCard() {
             rowsEl.appendChild(buildTodayRow('fa-list-check', {
                 text: 'まだ受けてないCBT（未受験）が ' + cbtCountLabel + ' 件あります',
                 subText: cbtApproxNote + st.cbt.items.join('、') + (st.cbt.more ? ' ほか' : ''),
-                onClick: () => window.open('cbt/', '_blank', 'noopener') }));
+                onClick: () => window.open('cbt/', '_blank', 'noopener,noreferrer') }));
         } else {
             rowsEl.appendChild(buildTodayRow('fa-list-check', {
                 text: 'まだ答えてない小テスト（未回答）が ' + quizCount + ' 件あります',
@@ -300,8 +304,11 @@ function computeTodayTalk() {
         const parsed = JSON.parse(raw);
         if (!parsed || typeof parsed.savedAt !== 'number' || !isFinite(parsed.savedAt)
             || (Date.now() - parsed.savedAt > GT_PREFETCH_TTL_MS)
-            || !parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) { todayState.talk = { skip: true }; renderTodayCard(); return; }
-        const counts = parsed.value;
+            || typeof parsed.enc !== 'string' || !parsed.enc
+            || !window.FieldCrypto || !window.FieldCrypto.decryptLocalDraft) { todayState.talk = { skip: true }; renderTodayCard(); return; }
+        const counts = window.FieldCrypto.decryptLocalDraft(
+            currentUser.uid, 'gakutalk:unread:' + currentUser.uid, parsed.enc);
+        if (!counts || typeof counts !== 'object' || Array.isArray(counts)) { todayState.talk = { skip: true }; renderTodayCard(); return; }
         const muted = (userData && userData.gakutalkMuted) || {};
         let total = 0;
         Object.keys(counts).forEach(id => { const n = counts[id]; if (!muted[id] && /^[A-Za-z0-9_-]{1,200}$/.test(id) && typeof n === 'number' && isFinite(n) && n > 0) total += Math.floor(n); });
@@ -574,17 +581,23 @@ function gtPrefetchSanitize(kind, value) {
 }
 function gtPrefetchIsFresh(uid, kind) {
     const key = 'gakutalk:' + kind + ':' + uid;
-    const raws = [];
-    try { raws.push(localStorage.getItem(key)); } catch (e) { }
-    try { raws.push(sessionStorage.getItem(key)); } catch (e) { }
-    for (const raw of raws) {
+    const sources = [];
+    try { sources.push(localStorage); } catch (e) { }
+    try { sources.push(sessionStorage); } catch (e) { }
+    for (const storage of sources) {
+        let raw = null;
+        try { raw = storage.getItem(key); } catch (e) { }
         if (!raw) continue;
         try {
             const parsed = JSON.parse(raw);
-            if (!!parsed && typeof parsed.savedAt === 'number' && isFinite(parsed.savedAt)
+            // 旧形式の平文キャッシュは使わず削除し、暗号化形式で作り直す。
+            if (!parsed || typeof parsed.enc !== 'string' || !parsed.enc) {
+                try { storage.removeItem(key); } catch (e) { }
+                continue;
+            }
+            if (typeof parsed.savedAt === 'number' && isFinite(parsed.savedAt)
                 && (Date.now() - parsed.savedAt >= -60 * 1000)
-                && (Date.now() - parsed.savedAt <= GT_PREFETCH_TTL_MS)
-                && gtPrefetchSanitize(kind, parsed.value) !== null) return true;
+                && (Date.now() - parsed.savedAt <= GT_PREFETCH_TTL_MS)) return true;
         } catch (e) { }
     }
     return false;
@@ -593,9 +606,19 @@ function gtPrefetchWrite(uid, kind, value) {
     if (typeof uid !== 'string' || !GT_PREFETCH_ID_RE.test(uid)) return;
     const minimal = gtPrefetchSanitize(kind, value);
     if (minimal === null) return;
-    const payload = JSON.stringify({ savedAt: Date.now(), value: minimal });
-    try { localStorage.setItem('gakutalk:' + kind + ':' + uid, payload); } catch (e) { }
-    try { sessionStorage.setItem('gakutalk:' + kind + ':' + uid, payload); } catch (e) { }
+    const key = 'gakutalk:' + kind + ':' + uid;
+    // 氏名・グループ名を含むため暗号化して保存する。鍵が取れない場合は
+    // 平文で保存せず、事前取得自体を行わない（GAKU-Talk側で通常取得になる）。
+    let enc = null;
+    try {
+        if (window.FieldCrypto && window.FieldCrypto.encryptLocalDraft) {
+            enc = window.FieldCrypto.encryptLocalDraft(uid, key, minimal);
+        }
+    } catch (e) { enc = null; }
+    if (!enc) return;
+    const payload = JSON.stringify({ savedAt: Date.now(), enc: enc });
+    try { localStorage.setItem(key, payload); } catch (e) { }
+    try { sessionStorage.setItem(key, payload); } catch (e) { }
 }
 function prefetchGakuTalkGroups(profile) {
     const uid = currentUser && currentUser.uid;
@@ -652,10 +675,10 @@ const previewClassId = urlParams.get('classId');
 const previewSchoolId = urlParams.get('schoolId');
 
 function hidePreviewLogoutButtons() {
-    document.querySelectorAll('.logout-btn, button[onclick*="handleLogout"]').forEach(btn => {
+    document.querySelectorAll('.logout-btn, button[data-gb-click="handleLogout"]').forEach(btn => {
         btn.disabled = true;
         btn.style.display = 'none';
-        btn.removeAttribute('onclick');
+        btn.removeAttribute('data-gb-click');
     });
 }
 if (isPreview) hidePreviewLogoutButtons();
@@ -1115,7 +1138,7 @@ async function initDashboard(data) {
         hidePreviewLogoutButtons();
         document.querySelectorAll('button, input, select').forEach(el => {
             if(el.id === 'student-context-select' || el.classList.contains('nav-item') || el.classList.contains('subtab-btn')) return;
-            if ((el.getAttribute('onclick') || '').includes('toggleNameMenu')) return;
+            if (el.getAttribute('data-gb-click') === 'toggleNameMenu') return;
             el.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); showDialog("プレビューモードでは操作できません"); }, true);
         });
     }
@@ -1210,7 +1233,7 @@ window.toggleNameMenu = function(btn) {
     if (wasHidden) menu.classList.remove('hidden');
 };
 document.addEventListener('click', (e) => {
-    if (!e.target.closest('.name-menu') && !e.target.closest('[onclick^="toggleNameMenu"]')) {
+    if (!e.target.closest('.name-menu') && !e.target.closest('[data-gb-click="toggleNameMenu"]')) {
         document.querySelectorAll('.name-menu').forEach(m => m.classList.add('hidden'));
     }
 });
@@ -1347,7 +1370,7 @@ async function loadMaterials() {
                 <span class="text-2xl"><i class="fa-solid fa-file"></i></span>
                 <div>
                     <h4 class="font-bold text-gray-800">${escapeHtml(d.title)}</h4>
-                    ${safeUrl !== '#' ? `<a href="${safeUrl}" target="_blank" rel="noopener" class="text-xs text-blue-500 hover:underline">資料を開く（別タブ）</a>` : '<span class="text-xs text-gray-400">リンクが設定されていません（先生に確認してください）</span>'}
+                    ${safeUrl !== '#' ? `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-xs text-blue-500 hover:underline">資料を開く（別タブ）</a>` : '<span class="text-xs text-gray-400">リンクが設定されていません（先生に確認してください）</span>'}
                 </div>
             </div>
             <span class="text-blue-200 group-hover:text-blue-500 transition">→</span>
@@ -1409,7 +1432,7 @@ async function loadAssignments() {
             <div class="text-xs text-gray-400 mb-4">期限（いつまでに出すか）: ${escapeHtml(gbFormatDueDate(d.dueDate))}</div>
             ${isSubmitted ?
                 `<div class="bg-green-50 p-3 rounded-lg text-sm text-green-800 space-y-2">
-                    <div><strong>提出したURL:</strong> ${submittedUrl ? `<a data-submitted-url href="${sanitizeUrl(submittedUrl)}" target="_blank" rel="noopener" class="text-blue-600 underline break-all">${escapeHtml(submittedUrl)}</a>` : '（URLが記録されていません）'}</div>
+                    <div><strong>提出したURL:</strong> ${submittedUrl ? `<a data-submitted-url href="${sanitizeUrl(submittedUrl)}" target="_blank" rel="noopener noreferrer" class="text-blue-600 underline break-all">${escapeHtml(submittedUrl)}</a>` : '（URLが記録されていません）'}</div>
                     ${submittedAt && submittedAt.toDate ? `<div class="text-xs text-green-700">提出日時: ${escapeHtml(submittedAt.toDate().toLocaleString('ja-JP'))}</div>` : ''}
                     <div><strong>先生からのコメント:</strong> ${escapeHtml(feedback || 'まだありません')}</div>
                 </div>
@@ -1445,8 +1468,8 @@ function validateAssignmentUrl(raw) {
     try { parsed = new URL(value); } catch (e) {
         return { ok: false, message: 'URLの形式が正しくありません。https:// から始まるリンクを貼り付けてください' };
     }
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-        return { ok: false, message: 'http:// または https:// から始まるURLを入力してください' };
+    if (parsed.protocol !== 'https:') {
+        return { ok: false, message: 'https:// から始まるURLを入力してください' };
     }
     if (!parsed.hostname || (parsed.hostname.indexOf('.') < 0 && parsed.hostname !== 'localhost')) {
         return { ok: false, message: 'URLの形式が正しくありません。リンク全体をコピーし直してください' };
@@ -1472,7 +1495,7 @@ window.checkSubmitUrlLink = function() {
     const input = document.getElementById('submit-url');
     const result = validateAssignmentUrl(input ? input.value : '');
     if (!result.ok) return showDialog(result.message);
-    window.open(result.url, '_blank', 'noopener');
+    window.open(result.url, '_blank', 'noopener,noreferrer');
 };
 
 async function openSubmitModal(id) {
@@ -1795,10 +1818,16 @@ async function checkUrgentConfirmations(urgentDocs) {
 function renderUrgentBanner() {
     const banner = document.getElementById('urgent-banner');
     if (!banner) return;
-    banner.innerHTML = '';
-    if (!urgentQueue.length) { banner.classList.add('hidden'); return; }
-    banner.classList.remove('hidden');
     const item = urgentQueue[0];
+    const sig = item ? (item.id + ':' + urgentQueue.length + ':' + (item.title || '') + ':' + (item.body || '')) : '';
+    if (item && banner.dataset.urgentSig === sig && !banner.classList.contains('hidden')) return;
+    banner.innerHTML = '';
+    if (!urgentQueue.length) { banner.dataset.urgentSig = ''; banner.classList.add('hidden'); return; }
+    banner.dataset.urgentSig = sig;
+    banner.setAttribute('role', 'alert');
+    banner.setAttribute('aria-live', 'assertive');
+    banner.setAttribute('aria-atomic', 'true');
+    banner.classList.remove('hidden');
     const box = document.createElement('div');
     box.className = 'bg-red-50 border-l-8 border-red-500 rounded-2xl p-5 shadow-sm';
     const head = document.createElement('div');
@@ -1818,11 +1847,12 @@ function renderUrgentBanner() {
     date.textContent = (item.createdAt && item.createdAt.toDate) ? item.createdAt.toDate().toLocaleString('ja-JP') : '';
     head.appendChild(date);
     box.appendChild(head);
-    const title = document.createElement('div');
+    const title = document.createElement('h2');
     title.className = 'font-bold text-lg text-red-800 mb-1';
     title.textContent = item.title;
     box.appendChild(title);
     const body = document.createElement('p');
+    body.id = 'urgent-banner-body';
     body.className = 'text-sm text-gray-700 whitespace-pre-wrap mb-3';
     body.textContent = item.body;
     box.appendChild(body);
@@ -1830,6 +1860,10 @@ function renderUrgentBanner() {
     btn.type = 'button';
     btn.className = 'bg-red-600 text-white px-5 py-2 rounded-xl font-bold hover:bg-red-700 transition';
     btn.textContent = '確認しました';
+    btn.setAttribute('aria-label', '緊急連絡「' + (item.title || '') + '」を確認しました');
+    btn.setAttribute('aria-describedby', 'urgent-banner-body');
+    btn.setAttribute('aria-label', '緊急連絡「' + (item.title || '') + '」を確認しました');
+    btn.setAttribute('aria-describedby', 'urgent-banner-body');
     btn.addEventListener('click', () => confirmUrgent(item.id));
     box.appendChild(btn);
     banner.appendChild(box);
@@ -1908,14 +1942,14 @@ async function loadUnifiedPortal(schoolId) {
     const portalEmptyText = portalLoadFailed
         ? 'アプリ一覧を読み込めませんでした。通信環境を確認して、ページを再読み込みしてください。'
         : '登録されたアプリはありません';
-    if (!gridClass.children.length) gridClass.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">' + portalEmptyText + '</p>';
-    if (!gridSchool.children.length) gridSchool.innerHTML = '<p class="gb-empty" style="grid-column:1/-1">' + portalEmptyText + '</p>';
+    if (!gridClass.children.length) gridClass.innerHTML = '<p class="gb-empty gb-grid-span-all">' + portalEmptyText + '</p>';
+    if (!gridSchool.children.length) gridSchool.innerHTML = '<p class="gb-empty gb-grid-span-all">' + portalEmptyText + '</p>';
 }
 
 function renderPortalLink(d, container) {
-    const url = (function(){ try { var u = new URL(d.url, window.location.href); return (u.protocol === 'https:' || u.protocol === 'http:') ? u.href : null; } catch (e) { return null; } })();
+    const url = (function(){ try { var u = new URL(d.url, window.location.href); return (u.protocol === 'https:') ? u.href : null; } catch (e) { return null; } })();
     const a = document.createElement(url && !isPreview ? 'a' : 'div');
-    if (url && !isPreview) { a.href = url; a.target = "_blank"; a.rel = "noopener"; }
+    if (url && !isPreview) { a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; }
     a.className = "bg-white p-4 rounded-2xl shadow-sm border border-blue-50 flex flex-col items-center hover:shadow-md transition transform hover:-translate-y-1";
     const iconUrl = d.iconUrl ? sanitizeUrl(d.iconUrl) : '#';
     const iconHtml = iconUrl !== '#'
@@ -2032,7 +2066,9 @@ function updateScreenShareUI(isPresenting, cid) {
         card.classList.remove('opacity-50', 'border-gray-300'); card.classList.add('border-green-400', 'shadow-lg');
         btn.disabled = false; btn.classList.replace('bg-gray-400', 'bg-green-500'); btn.classList.remove('cursor-not-allowed');
         txt.textContent = "開催中"; txt.classList.replace('bg-gray-200', 'bg-green-100'); txt.classList.replace('text-gray-600', 'text-green-700');
-        btn.onclick = () => joinActivity('screenshare', null, cid);
+        if (btn._gbOnClick) btn.removeEventListener('click', btn._gbOnClick);
+        btn._gbOnClick = () => joinActivity('screenshare', null, cid);
+        btn.addEventListener('click', btn._gbOnClick);
     } else {
         card.classList.add('opacity-50', 'border-gray-300'); card.classList.remove('border-green-400', 'shadow-lg');
         btn.disabled = true; btn.classList.replace('bg-green-500', 'bg-gray-400'); btn.classList.add('cursor-not-allowed');

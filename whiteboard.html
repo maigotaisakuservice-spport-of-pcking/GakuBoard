@@ -1,23 +1,23 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'sha256-gv/4Rh1/drrGDLMPPAKewHAnoc9WC2vICKnDAj0UtP0='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-N54gPjk5K5fhurWaaqcXbVN8o6CkX4Tfv7vnaTiNJqg='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev https://0.peerjs.com wss://0.peerjs.com https:; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'sha256-fw2P0sVvxGtKFFuF8R3KhUJTlx94xVs8SX/FLxLFNa0='; script-src-attr 'none'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-b/LFBlQZobCbEKEOWZc7dWZgo2IAv/Gth6GCzTtfYBY='; style-src-attr 'none'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev https://0.peerjs.com wss://0.peerjs.com https:; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20270101n"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ホワイトボード | GakuBoard</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20261221b">
-    <script src="js/display-settings.js?v=20261227q"></script>
-    <script src="js/dialog.js?v=20261227q"></script>
+    <link rel="stylesheet" href="css/common.css?v=20270101n">
+    <script src="js/display-settings.js?v=20270101n"></script>
+    <script src="js/dialog.js?v=20270101n"></script>
 
-    <script src="js/common-ui.js?v=20261227q"></script>
-    <script src="js/firebase-ready.js?v=20261227q"></script>
+    <script src="js/common-ui.js?v=20270101b"></script>
+    <script src="js/firebase-ready.js?v=20270101n"></script>
     <script src="js/firebase-config.js?v=20261227q"></script>
-    <script src="js/worker-fallback.js?v=20261231c"></script>
-    <script src="js/field-crypto.js?v=20261231c"></script>
-    <script type="module" src="js/firebase-init.js?v=20261227q" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/admin-mfa.js?v=20261231c"></script>
+    <script src="js/worker-fallback.js?v=20270101a"></script>
+    <script src="js/field-crypto.js?v=20270101k"></script>
+    <script type="module" src="js/firebase-init.js?v=20270101j"></script>
+    <script src="js/admin-mfa.js?v=20270101n"></script>
     <script src="js/key-guard.js?v=20261227q"></script>
-    <script src="js/escape.js?v=20261227q"></script>
+    <script src="js/escape.js?v=20270101i"></script>
 
     <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js" integrity="sha384-QfGw0R4npwfR5dPhK7V7G0NNR+eDrkBOqtXT22mGx56CokD6Gx18KyAQMtDQbQne" crossorigin="anonymous"></script>
 
@@ -51,83 +51,102 @@
 
         #statusDisplay { font-size: 0.8em; color: #bbb; }
         .color-picker { width: 30px; height: 30px; padding: 0; border: none; }
+        #whiteboard:focus { outline: 3px solid #f39c12; outline-offset: -3px; }
+        #wbKbCursor { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border: 2px solid #e67e22; border-radius: 50%; pointer-events: none; display: none; z-index: 5; box-sizing: border-box; }
+        #wbKbCursor.pen-down { background: rgba(230,126,34,0.45); }
+        .wb-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+        #wbKbHelp { position: absolute; top: 58px; left: 10px; z-index: 15; max-width: min(30rem, calc(100vw - 20px)); background: #fff; color: #1f2937; border: 1px solid #9ca3af; border-radius: 8px; padding: 12px 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); font-size: 14px; line-height: 1.7; }
+        #wbTextInput { width: 130px; padding: 5px; border-radius: 3px; border: 1px solid #7f8c8d; }
     </style>
 </head>
 <body>
 
-    <div class="toolbar gb-header">
-        <div class="tool-group" aria-label="ボードの運営">
-            <span style="font-weight:bold;">GakuBoard</span>
-            <button onclick="exitBoard()" class="btn-tool" title="ホワイトボードを退出する"><i class="fas fa-arrow-left"></i> 退出</button>
-            <a href="qa.html?q=%E3%83%9B%E3%83%AF%E3%82%A4%E3%83%88%E3%83%9C%E3%83%BC%E3%83%89" target="_blank" rel="noopener" class="btn-tool" title="ヘルプ (Q&A)" style="text-decoration:none;"><i class="fas fa-circle-question"></i> ヘルプ</a>
-            <span id="roleDisplay" style="font-weight:bold;">読み込み中…</span>
+    <div class="toolbar gb-header" role="toolbar" aria-label="ホワイトボード操作">
+        <div class="tool-group" role="group" aria-label="ボードの運営">
+            <span class="gb-bold">GakuBoard</span>
+            <button data-gb-click="exitBoard" class="btn-tool" title="ホワイトボードを退出する"><i class="fas fa-arrow-left" aria-hidden="true"></i> 退出</button>
+            <a href="qa.html?q=%E3%83%9B%E3%83%AF%E3%82%A4%E3%83%88%E3%83%9C%E3%83%BC%E3%83%89" target="_blank" rel="noopener" class="btn-tool wb-no-underline" title="ヘルプ (Q&A)"><i class="fas fa-circle-question" aria-hidden="true"></i> ヘルプ</a>
+            <span id="roleDisplay" class="gb-bold">読み込み中…</span>
             <span id="boardNameDisplay" class="text-sm text-gray-300"></span>
         </div>
 
-        <div class="tool-group" aria-label="ページ">
+        <div class="tool-group" role="group" aria-label="ページ">
             <span class="tool-group-label">ページ</span>
-            <button onclick="changePage(-1)" class="btn-tool" title="前のページ"><i class="fas fa-chevron-left"></i> 前へ</button>
-            <span id="pageDisplay" class="text-white font-bold">1 / 6</span>
-            <button onclick="changePage(1)" class="btn-tool" title="次のページ">次へ <i class="fas fa-chevron-right"></i></button>
+            <button data-gb-click="changePage" data-gb-click-args="n:-1" class="btn-tool" title="前のページ"><i class="fas fa-chevron-left" aria-hidden="true"></i> 前へ</button>
+            <span id="pageDisplay" class="text-white font-bold" role="status" aria-live="polite" aria-label="現在のページ">1 / 6</span>
+            <button data-gb-click="changePage" data-gb-click-args="n:1" class="btn-tool" title="次のページ">次へ <i class="fas fa-chevron-right" aria-hidden="true"></i></button>
         </div>
 
-        <div class="tool-group draw-tools" id="drawTools" style="display:none;" aria-label="描画ツール">
+        <div class="tool-group draw-tools gb-hidden" id="drawTools" role="group" aria-label="描画ツール">
             <span class="tool-group-label">描画</span>
-            <button class="btn-tool active" id="penBtn" onclick="setTool('pen')" title="ペンで書く"><i class="fas fa-pen"></i> ペン</button>
-            <button class="btn-tool" id="eraserBtn" onclick="setTool('eraser')" title="消しゴムで消す"><i class="fas fa-eraser"></i> 消しゴム</button>
+            <button class="btn-tool active" id="penBtn" data-gb-click="setTool" data-gb-click-args="s:pen" title="ペンで書く" aria-pressed="true"><i class="fas fa-pen" aria-hidden="true"></i> ペン</button>
+            <button class="btn-tool" id="eraserBtn" data-gb-click="setTool" data-gb-click-args="s:eraser" title="消しゴムで消す" aria-pressed="false"><i class="fas fa-eraser" aria-hidden="true"></i> 消しゴム</button>
             <label class="tool-group-label" for="colorPicker">色</label>
-            <input type="color" id="colorPicker" class="color-picker" value="#000000" onchange="setColor(this.value)" title="ペンの色">
+            <input type="color" id="colorPicker" class="color-picker" value="#000000" data-gb-change="setColor" data-gb-change-args="value" title="ペンの色">
             <span class="tool-separator" aria-hidden="true"></span>
-            <button class="btn-tool btn-clear" id="clearBtn" onclick="clearBoard()" title="このページを全部消す（確認あり）"><i class="fas fa-trash"></i> 全消去</button>
+            <label class="tool-group-label" for="wbTextInput">文字</label>
+            <input type="text" id="wbTextInput" maxlength="100" placeholder="ボードに書く文字" aria-describedby="wbTextHint">
+            <span id="wbTextHint" class="wb-visually-hidden">入力して「文字を書く」を押すと、キーボードカーソルの位置に文字が書かれ、参加者にも表示されます</span>
+            <button class="btn-tool" id="wbTextBtn" data-gb-click="drawTextFromInput" title="入力した文字をボードに書く">文字を書く</button>
+            <span class="tool-separator" aria-hidden="true"></span>
+            <button class="btn-tool btn-clear" id="clearBtn" data-gb-click="clearBoard" title="このページを全部消す（確認あり）"><i class="fas fa-trash" aria-hidden="true"></i> 全消去</button>
         </div>
-        <span id="wbViewingNotice">読み込み中…</span>
+        <span id="wbViewingNotice" role="status" aria-live="polite">読み込み中…</span>
+        <button class="btn-tool" id="wbKbHelpBtn" data-gb-click="toggleKbHelp" aria-expanded="false" aria-controls="wbKbHelp" title="キーボードで書く方法">キー操作</button>
 
-        <div class="tool-group" aria-label="配信と送信">
-            <span id="statusDisplay">接続中…</span>
+        <div class="tool-group" role="group" aria-label="配信と送信">
+            <span id="statusDisplay" role="status" aria-live="polite">接続中…</span>
             <span id="studentCountDisplay" class="text-sm text-gray-300"></span>
-            <button id="wbBroadcastBtn" class="btn-tool" style="display:none;" onclick="openBroadcastSettings()" title="配信先（このボードを見せる生徒）"><i class="fas fa-users"></i> 配信先</button>
-            <button id="wbSettingsBtn" class="btn-tool" style="display:none;" onclick="openSettings()" title="設定（配信先と送信先）"><i class="fas fa-cog"></i> 設定</button>
-            <button id="studentDrawToggle" class="btn-tool" style="display:none;" onclick="toggleStudentDraw()" title="生徒がこのボードに書き込めるかどうか">
-                <i class="fas fa-pencil-alt"></i> 生徒書き込み: <span id="studentDrawStatus">OFF</span>
+            <button id="wbBroadcastBtn" class="btn-tool gb-hidden" data-gb-click="openBroadcastSettings" title="配信先（このボードを見せる生徒）"><i class="fas fa-users" aria-hidden="true"></i> 配信先</button>
+            <button id="wbSettingsBtn" class="btn-tool gb-hidden" data-gb-click="openSettings" title="設定（配信先と送信先）"><i class="fas fa-cog" aria-hidden="true"></i> 設定</button>
+            <button id="studentDrawToggle" class="btn-tool gb-hidden" data-gb-click="toggleStudentDraw" title="生徒がこのボードに書き込めるかどうか" aria-pressed="false">
+                <i class="fas fa-pencil-alt" aria-hidden="true"></i> 生徒書き込み: <span id="studentDrawStatus">OFF</span>
             </button>
-            <button id="wbSendBtn" class="btn-tool btn-send" style="display:none;" onclick="finishAndSend()" title="終了してボード画像を保存・送信する"><i class="fas fa-paper-plane"></i> 送信</button>
+            <button id="wbSendBtn" class="btn-tool btn-send gb-hidden" data-gb-click="finishAndSend" title="終了してボード画像を保存・送信する"><i class="fas fa-paper-plane" aria-hidden="true"></i> 送信</button>
         </div>
     </div>
 
-    <div id="broadcast-modal" style="display:none; position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); background:white; padding:20px; border-radius:8px; box-shadow:0 0 10px rgba(0,0,0,0.5); z-index:20; max-height:80vh; overflow-y:auto; min-width:300px;">
-        <h3 style="margin-top:0;">配信先設定</h3>
-        <div style="margin-bottom:10px;">
-            <label><input type="radio" name="broadcast-target" value="all" checked onchange="toggleStudentList(false)"> 全員 (クラス全体)</label>
+    <div id="broadcast-modal" role="dialog" aria-modal="true" aria-labelledby="broadcast-modal-title" tabindex="-1" class="wb-broadcast-modal">
+        <h3 id="broadcast-modal-title" class="wb-modal-title">配信先設定</h3>
+        <div class="wb-mb-10">
+            <label for="broadcast-target-all"><input type="radio" id="broadcast-target-all" name="broadcast-target" value="all" checked data-gb-change="toggleStudentList" data-gb-change-args="b:false"> 全員 (クラス全体)</label>
         </div>
-        <div style="margin-bottom:10px;">
-            <label><input type="radio" name="broadcast-target" value="select" onchange="toggleStudentList(true)"> 生徒を選択</label>
-        </div>
-
-        <div id="student-selection-list" style="display:none; border:1px solid #ccc; padding:10px; margin-bottom:10px; max-height:200px; overflow-y:auto;">
-            <p style="color:#888;">読み込み中...</p>
+        <div class="wb-mb-10">
+            <label for="broadcast-target-select"><input type="radio" id="broadcast-target-select" name="broadcast-target" value="select" data-gb-change="toggleStudentList" data-gb-change-args="b:true"> 生徒を選択</label>
         </div>
 
-        <div style="margin-top:10px; border-top:1px solid #eee; padding-top:10px;">
-            <label style="font-weight:bold; color:#e74c3c; cursor:pointer;">
+        <div id="student-selection-list" role="group" aria-label="配信する生徒の選択" class="wb-student-list">
+            <p class="wb-loading-note">読み込み中...</p>
+        </div>
+
+        <div class="wb-section-top">
+            <label for="force-project-check" class="wb-force-label">
                 <input type="checkbox" id="force-project-check"> 生徒の画面に強制表示する
             </label>
-            <p style="font-size:0.8em; color:#666;">※ 現在の画面では、生徒のダッシュボードから自動でこのボードへ移動する動作は行われません（設定だけが保存されます）。</p>
+            <p class="wb-note-sm">※ 現在の画面では、生徒のダッシュボードから自動でこのボードへ移動する動作は行われません（設定だけが保存されます）。</p>
         </div>
 
-        <div style="margin-top:10px; border-top:1px solid #eee; padding-top:10px;">
-            <label style="display:block; margin-bottom:5px; font-weight:bold;">送信先（Webhook URL・表示のみ）:</label>
-            <input type="text" id="webhook-url" maxlength="2048" readonly style="width:100%; padding:5px; margin-bottom:5px; background:#f3f4f6; color:#374151; box-sizing:border-box;" placeholder="未設定">
-            <p style="font-size:12px; color:#6b7280; margin:0;">「送信」でボード画像を送る先です。変更は学校管理画面（学校管理 &gt; クラス設定）から行ってください。</p>
+        <div class="wb-section-top">
+            <label for="webhook-url" class="wb-field-label">送信先（Webhook URL・表示のみ）:</label>
+            <input type="text" id="webhook-url" maxlength="2048" readonly aria-describedby="webhook-url-note" class="wb-webhook-input" placeholder="未設定">
+            <p id="webhook-url-note" class="wb-webhook-note">「送信」でボード画像を送る先です。URL自体が秘密情報のため、送信先のホスト名だけを表示します。変更は学校管理画面（学校管理 &gt; クラス設定）から行ってください。</p>
         </div>
 
-        <div style="text-align:right; margin-top:10px;">
-            <button onclick="saveBroadcastSettings()" style="background:#3498db; color:white; border:none; padding:5px 10px; border-radius:3px;">適用</button>
-            <button onclick="document.getElementById('broadcast-modal').style.display='none'" style="background:#95a5a6; color:white; border:none; padding:5px 10px; border-radius:3px;">閉じる</button>
+        <div class="wb-actions-right">
+            <button data-gb-click="saveBroadcastSettings" class="wb-btn-apply">適用</button>
+            <button data-gb-click="__gbHideDisplay" data-gb-click-args="s:broadcast-modal" class="wb-btn-close">閉じる</button>
         </div>
     </div>
 
+    <div id="wbKbHelp" hidden>
+        <p class="wb-kb-title">キーボードで書く方法</p>
+        <p class="wb-m-0">ボード（描画エリア）に Tab キーで移動し、矢印キーでカーソルを動かします（Shift キーと一緒で大きく移動）。スペースキーでペンの上げ下げを切り替え、ペンを下げたまま矢印キーで動かすと線が引けます。P キーでペン、E キーで消しゴム、PageUp / PageDown キーでページ移動、Esc キーでペンを上げます。文字で伝えたいときは、上の「文字」欄に入力して「文字を書く」を押してください。板書が見えにくい・読めない場合は、先生に <a href="gakutalk.html" target="_blank" rel="noopener">GAKU-Talk のテキストチャット</a> で文字での説明をお願いしてください。</p>
+    </div>
+    <span id="wbKbHelpText" class="wb-visually-hidden">矢印キーでカーソル移動、スペースキーでペンの上げ下げ、Pキーでペン、Eキーで消しゴム、PageUpとPageDownでページ移動。文字入力欄から文字を書くこともできます。</span>
+    <span id="wbLive" class="wb-visually-hidden" role="status" aria-live="polite"></span>
     <div id="canvas-container">
-        <canvas id="whiteboard"></canvas>
+        <canvas id="whiteboard" tabindex="0" role="application" aria-label="ホワイトボード描画エリア" aria-describedby="wbKbHelpText">ホワイトボードの描画エリアです。キーボード操作の説明は「キー操作」ボタンで確認できます。</canvas>
+        <div id="wbKbCursor" aria-hidden="true"></div>
     </div>
 
     <script>
@@ -178,20 +197,20 @@
         function initDB() {
             return new Promise((resolve, reject) => {
                 const request = indexedDB.open(dbName, 1);
-                request.onupgradeneeded = (event) => {
+                request.addEventListener('upgradeneeded', (event) => {
                     const db = event.target.result;
                     if (!db.objectStoreNames.contains(storeName)) {
                         db.createObjectStore(storeName);
                     }
-                };
-                request.onsuccess = (event) => {
+                });
+                request.addEventListener('success', (event) => {
                     idb = event.target.result;
                     resolve(idb);
-                };
-                request.onerror = (event) => {
+                });
+                request.addEventListener('error', (event) => {
                     console.error("IDB Error", event);
                     reject(event);
-                };
+                });
             });
         }
 
@@ -211,7 +230,7 @@
                 const store = tx.objectStore(storeName);
                 const req = store.get(dbKey);
 
-                req.onsuccess = (event) => {
+                req.addEventListener('success', (event) => {
                     const data = event.target.result;
                     if (data && Array.isArray(data)) {
                         for(let i=0; i<maxPages; i++) {
@@ -219,8 +238,8 @@
                         }
                     }
                     resolve();
-                };
-                req.onerror = () => resolve();
+                });
+                req.addEventListener('error', () => resolve());
             });
         }
 
@@ -228,7 +247,7 @@
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             if (pageData[currentPage]) {
                 const img = new Image();
-                img.onload = () => ctx.drawImage(img, 0, 0);
+                img.addEventListener('load', () => ctx.drawImage(img, 0, 0));
                 img.src = pageData[currentPage];
             }
         }
@@ -240,7 +259,7 @@
             canvas.height = window.innerHeight - 50;
 
             const img = new Image();
-            img.onload = () => ctx.drawImage(img, 0, 0);
+            img.addEventListener('load', () => ctx.drawImage(img, 0, 0));
             img.src = currentContent;
         }
         window.addEventListener('resize', resizeCanvas);
@@ -436,6 +455,8 @@
 
         let cachedStudents = null;
 
+        // Webhook URL 全文は画面(DOM)に出さず、ここにだけ保持する。
+        let loadedWebhookUrlValue = '';
         async function refreshWebhookUrlInput() {
             try {
                 let loadedWebhookUrl = '';
@@ -447,7 +468,20 @@
                     const classDoc = await db.collection('classes').doc(classId).get();
                     if (classDoc.exists && classDoc.data().webhookUrl) loadedWebhookUrl = classDoc.data().webhookUrl;
                 }
-                document.getElementById('webhook-url').value = loadedWebhookUrl || '';
+                if (loadedWebhookUrl && window.FieldCrypto
+                        && window.FieldCrypto.isEncryptedValue(loadedWebhookUrl)) {
+                    // 鍵が取れず読み取れない場合は送信先として使わない。
+                    loadedWebhookUrlValue = '';
+                    document.getElementById('webhook-url').value = '設定済み（この端末では読み取れません）';
+                    return;
+                }
+                loadedWebhookUrlValue = loadedWebhookUrl || '';
+                let masked = '';
+                if (loadedWebhookUrlValue) {
+                    try { masked = new URL(loadedWebhookUrlValue).origin + '/••••'; }
+                    catch (e) { masked = '設定済み'; }
+                }
+                document.getElementById('webhook-url').value = masked;
             } catch(e) {
                 console.error("Failed to load class webhook config", e);
             }
@@ -468,6 +502,7 @@
 
         async function openBroadcastSettings() {
             document.getElementById('broadcast-modal').style.display = 'block';
+            document.getElementById('broadcast-modal').focus();
             if (boardState.known) {
                 applyBroadcastSettingsToUI(boardState.allowedStudents, boardState.forceProject);
             }
@@ -615,7 +650,8 @@
                 }
             }
 
-            let webhookUrl = document.getElementById('webhook-url').value.trim();
+            await refreshWebhookUrlInput();
+            let webhookUrl = (loadedWebhookUrlValue || '').trim();
             const webhookEntered = !!webhookUrl;
             try {
                 const parsedWebhook = new URL(webhookUrl);
@@ -689,7 +725,7 @@
 
             if (pageData[currentPage] && isValidImageDataUrl(pageData[currentPage], 16 * 1024 * 1024)) {
                 const img = new Image();
-                img.onload = () => ctx.drawImage(img, 0, 0);
+                img.addEventListener('load', () => ctx.drawImage(img, 0, 0));
                 img.src = pageData[currentPage];
             }
 
@@ -742,6 +778,7 @@
                     }
                     if (doc.exists && doc.data().studentCanDraw !== undefined) {
                         document.getElementById('studentDrawStatus').textContent = doc.data().studentCanDraw ? 'ON' : 'OFF';
+                        document.getElementById('studentDrawToggle').setAttribute('aria-pressed', doc.data().studentCanDraw ? 'true' : 'false');
                     }
                 }, err => { console.error(err); });
             });
@@ -844,8 +881,17 @@
             return true;
         }
 
+        function validateTextData(data) {
+            if (!data || typeof data !== 'object' || data.type !== 'text') return null;
+            if (!isFiniteInRange(data.x, -10000, 10000) || !isFiniteInRange(data.y, -10000, 10000)) return null;
+            if (!isValidDrawColor(data.color)) return null;
+            if (typeof data.text !== 'string' || !data.text.trim() || data.text.length > 100) return null;
+            if (/[\u0000-\u001f\u007f]/.test(data.text)) return null;
+            return { type: 'text', x: data.x, y: data.y, color: data.color, text: data.text };
+        }
+
         function handleStudentData(conn, data) {
-            const draw = validateDrawData(data);
+            const draw = validateDrawData(data) || validateTextData(data);
             if (!draw) return;
             if (!conn._wbVerified) {
                 if (conn._wbQueue.length < 200) conn._wbQueue.push(draw);
@@ -858,11 +904,10 @@
 
         function generateJoinCode() {
             const bytes = new Uint8Array(16);
-            if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
-                window.crypto.getRandomValues(bytes);
-            } else {
-                for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+            if (!window.crypto || typeof window.crypto.getRandomValues !== 'function') {
+                throw new Error('安全な乱数を利用できないため、参加コードを生成できません。');
             }
+            window.crypto.getRandomValues(bytes);
             return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
         }
 
@@ -917,7 +962,7 @@
                     if (data.allowedStudents && data.allowedStudents !== 'all') {
                          if (!Array.isArray(data.allowedStudents) || !data.allowedStudents.includes(user.uid)) {
                              boardClosed = true;
-                             document.body.innerHTML = '<div style="display:flex;height:100vh;justify-content:center;align-items:center;flex-direction:column;gap:12px;padding:16px;text-align:center"><h1>アクセス権がありません</h1><p>このホワイトボードは特定の生徒のみに公開されています。対象に含まれていない場合は先生に確認してください。</p><a href="student-dashboard.html" style="color:#2563eb;text-decoration:underline">ダッシュボードに戻る</a></div>';
+                             document.body.innerHTML = '<div class="gb-access-denied"><h1>アクセス権がありません</h1><p>このホワイトボードは特定の生徒のみに公開されています。対象に含まれていない場合は先生に確認してください。</p><a href="student-dashboard.html" class="gb-access-denied-link">ダッシュボードに戻る</a></div>';
                              if(peer) peer.destroy();
                              return;
                          }
@@ -1113,7 +1158,7 @@
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             if (!dataUrl) return;
             const img = new Image();
-            img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            img.addEventListener('load', () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height));
             img.src = dataUrl;
         }
 
@@ -1122,6 +1167,11 @@
             if (data.type === 'draw') {
                 const draw = validateDrawData(data);
                 if (draw) drawOnCanvas(draw.x0, draw.y0, draw.x1, draw.y1, draw.color, draw.width);
+                return;
+            }
+            if (data.type === 'text') {
+                const t = validateTextData(data);
+                if (t) drawTextOnCanvas(t.x, t.y, t.text, t.color);
                 return;
             }
             if (!fromTeacher) return;
@@ -1171,7 +1221,7 @@
                 ctx.clearRect(0, 0, canvas.width, canvas.height);
                 if (pageData[currentPage] && isValidImageDataUrl(pageData[currentPage], 16 * 1024 * 1024)) {
                     const img = new Image();
-                    img.onload = () => ctx.drawImage(img, 0, 0);
+                    img.addEventListener('load', () => ctx.drawImage(img, 0, 0));
                     img.src = pageData[currentPage];
                 }
             }
@@ -1207,17 +1257,7 @@
             e.preventDefault();
             const pos = getPos(e);
 
-            drawOnCanvas(lastX, lastY, pos.x, pos.y, currentColor, currentWidth);
-
-            const data = {
-                type: 'draw',
-                x0: lastX, y0: lastY,
-                x1: pos.x, y1: pos.y,
-                color: currentColor,
-                width: currentWidth
-            };
-            if (mode === 'teacher') broadcast(data);
-            else if (connections.length > 0) connections[0].send(data);
+            emitDraw(lastX, lastY, pos.x, pos.y);
 
             lastX = pos.x;
             lastY = pos.y;
@@ -1249,7 +1289,11 @@
 
         function setTool(tool) {
             currentTool = tool;
-            document.querySelectorAll('.btn-tool').forEach(b => b.classList.remove('active'));
+            ['penBtn', 'eraserBtn'].forEach(id => { const b = document.getElementById(id); if (b) b.classList.remove('active'); });
+            const penBtn = document.getElementById('penBtn');
+            const eraserBtn = document.getElementById('eraserBtn');
+            if (penBtn) penBtn.setAttribute('aria-pressed', tool === 'pen' ? 'true' : 'false');
+            if (eraserBtn) eraserBtn.setAttribute('aria-pressed', tool === 'eraser' ? 'true' : 'false');
 
             if(tool === 'pen') {
                 document.getElementById('penBtn').classList.add('active');
@@ -1289,6 +1333,7 @@
                 boardState.studentCanDraw = newState;
                 boardState.known = true;
                 statusSpan.textContent = newState ? 'ON' : 'OFF';
+            document.getElementById('studentDrawToggle').setAttribute('aria-pressed', newState ? 'true' : 'false');
             } catch (e) {
                 console.error(e);
                 await showDialog('書き込み許可の更新に失敗しました（設定は変わっていません）。通信環境を確認して、もう一度お試しください。');
@@ -1317,6 +1362,135 @@
                 }
             }, 300);
         }
+
+        function emitDraw(x0, y0, x1, y1) {
+            drawOnCanvas(x0, y0, x1, y1, currentColor, currentWidth);
+            const data = { type: 'draw', x0: x0, y0: y0, x1: x1, y1: y1, color: currentColor, width: currentWidth };
+            if (mode === 'teacher') broadcast(data);
+            else if (connections.length > 0) connections[0].send(data);
+        }
+
+        function drawTextOnCanvas(x, y, text, color) {
+            ctx.save();
+            ctx.font = '28px sans-serif';
+            ctx.fillStyle = color;
+            ctx.textBaseline = 'top';
+            ctx.fillText(text, x, y, Math.max(50, canvas.width - x));
+            ctx.restore();
+        }
+
+        function announceKb(message) {
+            const live = document.getElementById('wbLive');
+            if (!live) return;
+            live.textContent = '';
+            setTimeout(() => { live.textContent = message; }, 30);
+        }
+
+        function toggleKbHelp() {
+            const panel = document.getElementById('wbKbHelp');
+            const btn = document.getElementById('wbKbHelpBtn');
+            const willShow = panel.hidden;
+            panel.hidden = !willShow;
+            if (btn) btn.setAttribute('aria-expanded', willShow ? 'true' : 'false');
+        }
+
+        let kbX = null;
+        let kbY = null;
+        let kbPenDown = false;
+
+        function ensureKbCursor() {
+            if (kbX === null || kbY === null) {
+                kbX = Math.round(canvas.width / 2);
+                kbY = Math.round(canvas.height / 2);
+            }
+            kbX = Math.max(0, Math.min(canvas.width, kbX));
+            kbY = Math.max(0, Math.min(canvas.height, kbY));
+        }
+
+        function showKbCursor() {
+            ensureKbCursor();
+            const marker = document.getElementById('wbKbCursor');
+            if (!marker) return;
+            marker.style.display = 'block';
+            marker.style.left = kbX + 'px';
+            marker.style.top = kbY + 'px';
+            marker.classList.toggle('pen-down', kbPenDown);
+        }
+
+        function drawTextFromInput() {
+            const input = document.getElementById('wbTextInput');
+            const text = input ? input.value.trim() : '';
+            if (!text) { announceKb('書く文字を入力してください'); if (input) input.focus(); return; }
+            if (!canDraw) { announceKb('今は書き込みできません。先生の許可が必要です'); return; }
+            ensureKbCursor();
+            const color = currentTool === 'eraser' ? document.getElementById('colorPicker').value : currentColor;
+            const data = { type: 'text', x: kbX, y: kbY, color: color, text: text.slice(0, 100) };
+            drawTextOnCanvas(data.x, data.y, data.text, data.color);
+            if (mode === 'teacher') broadcast(data);
+            else if (connections.length > 0) connections[0].send(data);
+            saveToLocal();
+            if (input) input.value = '';
+            announceKb('文字を書きました: ' + data.text);
+        }
+
+        canvas.addEventListener('focus', () => {
+            showKbCursor();
+            announceKb(canDraw
+                ? '描画エリアです。矢印キーで移動、スペースキーでペンの上げ下げができます'
+                : '描画エリアです。今は閲覧のみです。PageUpとPageDownでページを移動できます');
+        });
+        canvas.addEventListener('blur', () => {
+            const marker = document.getElementById('wbKbCursor');
+            if (marker) marker.style.display = 'none';
+            if (kbPenDown) { kbPenDown = false; saveToLocal(); }
+        });
+        canvas.addEventListener('keydown', (e) => {
+            const step = e.shiftKey ? 50 : 10;
+            ensureKbCursor();
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                e.preventDefault();
+                const oldX = kbX;
+                const oldY = kbY;
+                if (e.key === 'ArrowLeft') kbX -= step;
+                if (e.key === 'ArrowRight') kbX += step;
+                if (e.key === 'ArrowUp') kbY -= step;
+                if (e.key === 'ArrowDown') kbY += step;
+                ensureKbCursor();
+                if (kbPenDown && canDraw && (kbX !== oldX || kbY !== oldY)) emitDraw(oldX, oldY, kbX, kbY);
+                showKbCursor();
+            } else if (e.key === ' ' || e.key === 'Enter') {
+                e.preventDefault();
+                if (e.repeat) return;
+                if (!canDraw) { announceKb('今は書き込みできません。先生の許可が必要です'); return; }
+                kbPenDown = !kbPenDown;
+                showKbCursor();
+                if (!kbPenDown) saveToLocal();
+                announceKb(kbPenDown ? 'ペンを下げました。矢印キーで線が引けます' : 'ペンを上げました');
+            } else if (e.key === 'Escape') {
+                if (kbPenDown) { kbPenDown = false; showKbCursor(); saveToLocal(); announceKb('ペンを上げました'); }
+            } else if (e.key === 'p' || e.key === 'P') {
+                setTool('pen');
+                announceKb('ペンを選びました');
+            } else if (e.key === 'e' || e.key === 'E') {
+                setTool('eraser');
+                announceKb('消しゴムを選びました');
+            } else if (e.key === 'PageDown') {
+                e.preventDefault();
+                changePage(1);
+            } else if (e.key === 'PageUp') {
+                e.preventDefault();
+                changePage(-1);
+            }
+        });
+        const wbTextInputEl = document.getElementById('wbTextInput');
+        if (wbTextInputEl) {
+            wbTextInputEl.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); drawTextFromInput(); }
+            });
+        }
+        document.getElementById('broadcast-modal').addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') document.getElementById('broadcast-modal').style.display = 'none';
+        });
 
         canvas.addEventListener('mousedown', startDraw);
         canvas.addEventListener('mousemove', moveDraw);

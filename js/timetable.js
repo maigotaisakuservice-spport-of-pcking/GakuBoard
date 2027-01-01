@@ -152,7 +152,9 @@ window.__firebaseReady.then(() => {
             select.appendChild(opt);
         });
         select.classList.toggle('hidden', ttClasses.length <= 1);
-        select.onchange = e => ttSelectClass(e.target.value);
+        if (select._gbOnChange) select.removeEventListener('change', select._gbOnChange);
+        select._gbOnChange = e => ttSelectClass(e.target.value);
+        select.addEventListener('change', select._gbOnChange);
 
         const paramClassId = new URLSearchParams(window.location.search).get('classId');
         const affs = Array.isArray(ttProfile.affiliations) ? ttProfile.affiliations.filter(a => a && a.classId) : [];

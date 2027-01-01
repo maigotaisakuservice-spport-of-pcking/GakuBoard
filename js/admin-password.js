@@ -10,7 +10,7 @@
     var REASON_MESSAGES = {
         auth: 'ログイン状態を確認できませんでした。再ログインしてください。',
         email_unverified: 'あなたのメールアドレスが未確認のため実行できません。メール確認を完了してから、再度ログインしてください。',
-        mfa_required: '管理者ログイン確認の有効期限が切れています。一度ログアウトして再ログインし、確認コードを入力してから実行してください。',
+        mfa_required: '管理者ログイン確認の有効期限が切れています。一度ログアウトして再ログインし、認証アプリのコードを入力してから実行してください。',
         forbidden: 'このユーザーはあなたの管理範囲外のため、パスワードを設定できません。',
         not_found: '対象ユーザーが見つかりませんでした。一覧を再読み込みしてください。',
         no_password_provider: 'このユーザーはメール+パスワード方式ではないため、パスワードを設定できません。',
@@ -28,11 +28,35 @@
             'うまくいきませんでした。時間をおいて再度お試しください。';
     }
 
+    function newRequestId() {
+        if (window.FieldCrypto && typeof window.FieldCrypto.newRequestId === 'function') {
+            return window.FieldCrypto.newRequestId();
+        }
+        return window.crypto.randomUUID();
+    }
+
+    // 同じ依頼の再送では同じrequestIdを使うための照合用ハッシュ。
+    // パスワード自体は保持しない（メモリ内のみ、保存・送信しない）。
+    function fingerprint(text) {
+        if (!window.crypto || !window.crypto.subtle) {
+            return Promise.resolve('nohash:' + newRequestId());
+        }
+        return window.crypto.subtle.digest('SHA-256',
+            new TextEncoder().encode(text)).then(function (buf) {
+            return Array.prototype.map.call(new Uint8Array(buf), function (b) {
+                return ('0' + b.toString(16)).slice(-2);
+            }).join('');
+        }).catch(function () { return 'nohash:' + newRequestId(); });
+    }
+
     function callGas(user, payload) {
         return user.getIdToken().then(function (idToken) {
             payload.idToken = idToken;
             var opts = { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload) };
-            return window.GBWorkerFetch('admin-password', GAS_URL, FALLBACK_URL, opts, 20000).then(function (res) {
+            var req = window.GBWorkerFetch
+                ? window.GBWorkerFetch('admin-password', GAS_URL, FALLBACK_URL, opts, 20000)
+                : fetch(GAS_URL, opts);
+            return req.then(function (res) {
                 return res.json();
             });
         });
@@ -55,26 +79,26 @@
     function buildOverlay(titleText, descText) {
         var previouslyFocused = document.activeElement;
         var overlay = document.createElement('div');
-        overlay.setAttribute('style',
+        overlay.style.cssText =
             'position:fixed;inset:0;z-index:99999;background:rgba(17,24,39,.92);' +
-            'display:flex;align-items:center;justify-content:center;padding:16px;');
+            'display:flex;align-items:center;justify-content:center;padding:16px;';
         var box = document.createElement('div');
         box.setAttribute('role', 'dialog');
         box.setAttribute('aria-modal', 'true');
         box.setAttribute('aria-labelledby', 'gb-pw-title');
         box.setAttribute('aria-describedby', 'gb-pw-desc');
-        box.setAttribute('style',
+        box.style.cssText =
             'background:#fff;border-radius:12px;padding:28px;max-width:420px;width:100%;' +
             'box-shadow:0 20px 50px rgba(0,0,0,.4);font-family:sans-serif;' +
-            'max-height:90vh;overflow:auto;');
+            'max-height:90vh;overflow:auto;';
         var title = document.createElement('h2');
         title.id = 'gb-pw-title';
         title.textContent = titleText;
-        title.setAttribute('style', 'font-size:20px;font-weight:700;margin:0 0 8px;');
+        title.style.cssText = 'font-size:20px;font-weight:700;margin:0 0 8px;';
         var desc = document.createElement('p');
         desc.id = 'gb-pw-desc';
         desc.textContent = descText;
-        desc.setAttribute('style', 'font-size:14px;color:#374151;margin:0 0 16px;line-height:1.6;');
+        desc.style.cssText = 'font-size:14px;color:#374151;margin:0 0 16px;line-height:1.6;';
         box.appendChild(title);
         box.appendChild(desc);
         overlay.appendChild(box);
@@ -116,15 +140,15 @@
     function addPasswordField(box, labelText, autocomplete) {
         var label = document.createElement('label');
         label.textContent = labelText;
-        label.setAttribute('style',
-            'display:block;font-size:14px;font-weight:700;color:#374151;margin:12px 0 4px;');
+        label.style.cssText =
+            'display:block;font-size:14px;font-weight:700;color:#374151;margin:12px 0 4px;';
         var input = document.createElement('input');
         input.type = 'password';
         input.autocomplete = autocomplete;
         input.setAttribute('aria-label', labelText);
-        input.setAttribute('style',
+        input.style.cssText =
             'width:100%;box-sizing:border-box;border:1px solid #9ca3af;border-radius:8px;' +
-            'padding:12px;font-size:16px;');
+            'padding:12px;font-size:16px;';
         label.appendChild(input);
         box.appendChild(label);
         return input;
@@ -134,8 +158,8 @@
         var msg = document.createElement('p');
         msg.setAttribute('role', 'status');
         msg.setAttribute('aria-live', 'polite');
-        msg.setAttribute('style',
-            'font-size:14px;color:#b91c1c;min-height:20px;margin:10px 0 0;line-height:1.6;');
+        msg.style.cssText =
+            'font-size:14px;color:#b91c1c;min-height:20px;margin:10px 0 0;line-height:1.6;';
         box.appendChild(msg);
         return msg;
     }
@@ -144,9 +168,9 @@
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.textContent = text;
-        btn.setAttribute('style',
+        btn.style.cssText =
             'width:100%;margin-top:16px;background:#2563eb;color:#fff;border:0;' +
-            'border-radius:8px;padding:12px;font-size:16px;cursor:pointer;');
+            'border-radius:8px;padding:12px;font-size:16px;cursor:pointer;';
         box.appendChild(btn);
         return btn;
     }
@@ -155,9 +179,9 @@
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.textContent = text;
-        btn.setAttribute('style',
+        btn.style.cssText =
             'width:100%;margin-top:8px;background:none;border:0;color:#4b5563;' +
-            'font-size:14px;cursor:pointer;padding:8px;');
+            'font-size:14px;cursor:pointer;padding:8px;';
         box.appendChild(btn);
         return btn;
     }
@@ -188,8 +212,8 @@
         var ui = buildOverlay('パスワードを設定',
             '「' + targetLabel + '」のパスワードを直接設定します。' +
             '設定すると、本人の今のパスワードは使えなくなり、ログイン中の端末も' +
-            'すべてログアウトされます。本人はこのパスワードのままログインできます' +
-            '（初回変更は強制されません）。設定したパスワードは、' +
+            'すべてログアウトされます。本人は次回ログイン時に、このパスワードから' +
+            '自分だけが知る新しいパスワードへの変更を求められます。設定したパスワードは、' +
             '本人へ安全な方法で伝えてください。この操作は監査ログに記録されます' +
             '（パスワード自体は記録されません）。');
         var pwInput = addPasswordField(ui.box,
@@ -197,8 +221,8 @@
             PASSWORD_MAX_LENGTH + '文字）', 'new-password');
         var confirmInput = addPasswordField(ui.box, '確認のためもう一度', 'new-password');
         var showLabel = document.createElement('label');
-        showLabel.setAttribute('style',
-            'display:flex;align-items:center;gap:6px;font-size:14px;color:#374151;margin-top:10px;cursor:pointer;');
+        showLabel.style.cssText =
+            'display:flex;align-items:center;gap:6px;font-size:14px;color:#374151;margin-top:10px;cursor:pointer;';
         var showCheck = document.createElement('input');
         showCheck.type = 'checkbox';
         showCheck.addEventListener('change', function () {
@@ -216,6 +240,7 @@
         pwInput.focus();
 
         var busy = false;
+        var pendingRequest = null;
         function clearInputs() {
             pwInput.value = '';
             confirmInput.value = '';
@@ -257,18 +282,28 @@
             submitBtn.textContent = '設定中…';
             msg.textContent = '';
             clearInputs();
-            callGas(user, {
-                action: 'setPassword',
-                mfaToken: mfaToken,
-                targetUid: uid,
-                newPassword: pw
+            fingerprint(uid + '\n' + pw).then(function (fp) {
+                // 通信失敗・処理中（busy）後の再送は、同じ対象・同じ
+                // パスワードなら同じrequestIdで送り、二重設定を防ぐ。
+                // 対象やパスワードが変われば新しいIDにする。
+                if (!pendingRequest || pendingRequest.fingerprint !== fp) {
+                    pendingRequest = { fingerprint: fp, requestId: newRequestId() };
+                }
+                return callGas(user, {
+                    action: 'setPassword',
+                    mfaToken: mfaToken,
+                    targetUid: uid,
+                    newPassword: pw,
+                    requestId: pendingRequest.requestId
+                });
             }).then(function (data) {
                 pw = '';
                 if (data && data.ok) {
+                    pendingRequest = null;
                     finish();
                     var doneMsg = '「' + targetLabel + '」のパスワードを設定しました。' +
                         '設定したパスワードを本人へ安全な方法で伝えてください。' +
-                        '本人はこのパスワードのままログインできます（初回変更は強制されません）。';
+                        '本人は次回ログイン時に新しいパスワードへの変更を求められます。';
                     if (data.auditFailed && typeof gbAudit === 'function') {
                         gbAudit('password_set_by_admin', 'user', uid,
                             targetLabel, '管理者がパスワードを直接設定');
@@ -281,7 +316,8 @@
             }).catch(function () {
                 pw = '';
                 msg.textContent = '通信に失敗しました。設定できているか分からないため、' +
-                    '対象ユーザーのログイン可否を確認してから、必要なら再度設定してください。';
+                    '対象ユーザーのログイン可否を確認してから、必要なら同じパスワードで再度設定してください' +
+                    '（同じ依頼として扱われ、二重には設定されません）。';
             }).then(function () {
                 busy = false;
                 submitBtn.disabled = false;
@@ -323,15 +359,7 @@
     }
 
     function ensureChangedInner(user) {
-        var precheck = GAS_URL
-            ? callGas(user, { action: 'completePasswordChange' })
-                .then(function (data) { return !!(data && data.ok); })
-                .catch(function () { return false; })
-            : Promise.resolve(false);
-        return precheck.then(function (cleared) {
-            if (cleared) return true;
-            return showChangeOverlay(user);
-        });
+        return showChangeOverlay(user);
     }
 
     function showChangeOverlay(user) {
@@ -354,6 +382,7 @@
 
             var busy = false;
             var changed = false;
+            var pendingCompleteId = null;
             function clearInputs() {
                 currentInput.value = '';
                 newInput.value = '';
@@ -374,9 +403,16 @@
                         'サーバー設定が未完了のため進めません。管理者に連絡してください。';
                     return Promise.resolve(false);
                 }
-                return callGas(user, { action: 'completePasswordChange' })
+                if (!pendingCompleteId) pendingCompleteId = newRequestId();
+                return callGas(user, {
+                    action: 'completePasswordChange',
+                    requestId: pendingCompleteId
+                })
                     .then(function (data) {
-                        if (data && data.ok) return true;
+                        if (data && data.ok) {
+                            pendingCompleteId = null;
+                            return true;
+                        }
                         msg.textContent = reasonMessage(data);
                         return false;
                     })

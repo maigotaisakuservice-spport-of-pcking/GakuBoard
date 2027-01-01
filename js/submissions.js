@@ -67,9 +67,15 @@ window.__firebaseReady.then(() => {
             select.appendChild(opt);
         });
         select.classList.toggle('hidden', subClasses.length <= 1);
-        select.onchange = e => subSelectClass(e.target.value);
-        document.getElementById('sub-assignment-select').onchange = e => subSelectAssignment(e.target.value);
-        document.getElementById('sub-filter-unsubmitted').onchange = () => subRender();
+        if (select._gbOnChange) select.removeEventListener('change', select._gbOnChange);
+        select._gbOnChange = e => subSelectClass(e.target.value);
+        select.addEventListener('change', select._gbOnChange);
+        if (document.getElementById('sub-assignment-select')._gbOnChange) document.getElementById('sub-assignment-select').removeEventListener('change', document.getElementById('sub-assignment-select')._gbOnChange);
+        document.getElementById('sub-assignment-select')._gbOnChange = e => subSelectAssignment(e.target.value);
+        document.getElementById('sub-assignment-select').addEventListener('change', document.getElementById('sub-assignment-select')._gbOnChange);
+        if (document.getElementById('sub-filter-unsubmitted')._gbOnChange) document.getElementById('sub-filter-unsubmitted').removeEventListener('change', document.getElementById('sub-filter-unsubmitted')._gbOnChange);
+        document.getElementById('sub-filter-unsubmitted')._gbOnChange = () => subRender();
+        document.getElementById('sub-filter-unsubmitted').addEventListener('change', document.getElementById('sub-filter-unsubmitted')._gbOnChange);
 
         const paramClassId = new URLSearchParams(window.location.search).get('classId');
         const savedClassId = subSavedClassId();

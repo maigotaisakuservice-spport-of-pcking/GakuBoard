@@ -1,6 +1,6 @@
 if (typeof window !== 'undefined' && typeof window.escapeHtml !== 'function') {
     window.escapeHtml = function (v) { if (v === null || v === undefined) return ''; return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\//g, '&#x2F;'); };
-    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).replace(/[\u0000-\u0020\u007f]/g, ''); if (/^[\/\\]{2}/.test(u)) return '#'; return /^(https?:\/\/|\/(?![\/\\])|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
+    window.sanitizeUrl = function (v) { if (v === null || v === undefined) return '#'; var u = String(v).replace(/[\u0000-\u0020\u007f]/g, ''); if (/^[\/\\]{2}/.test(u)) return '#'; return /^(https:\/\/|\/(?![\/\\])|\.\/|\.\.\/|#)/i.test(u) ? window.escapeHtml(u) : '#'; };
 }
 
 const GT_DEBUG = false;
@@ -74,7 +74,10 @@ function gtSanitizeCacheValue(kind, value) {
     if (kind === 'profile') return gtMinimalProfile(value);
     return null;
 }
-function gtParseCacheEntry(raw, ttlMs) {
+// キャッシュ（氏名・グループ名を含む）は暗号化して保存する。
+// 鍵が取れない場合は平文で保存せず、保存自体を行わない。
+// 旧形式の平文キャッシュは読み取らずに削除する（移行）。
+function gtParseCacheEntry(raw, ttlMs, uid, key) {
     if (!raw || typeof raw !== 'string' || raw.length > 512 * 1024) return null;
     try {
         const parsed = JSON.parse(raw);
@@ -82,7 +85,9 @@ function gtParseCacheEntry(raw, ttlMs) {
         if (typeof parsed.savedAt !== 'number' || !isFinite(parsed.savedAt)) return null;
         const age = Date.now() - parsed.savedAt;
         if (age < -60 * 1000 || age > ttlMs) return null;
-        return parsed.value;
+        if (typeof parsed.enc !== 'string' || !parsed.enc) return null;
+        if (!window.FieldCrypto || !window.FieldCrypto.decryptLocalDraft) return null;
+        return window.FieldCrypto.decryptLocalDraft(uid, key, parsed.enc);
     } catch (e) { return null; }
 }
 function gtReadCache(kind, uid) {
@@ -97,7 +102,7 @@ function gtReadCache(kind, uid) {
             const storage = src.storage();
             const raw = storage.getItem(key);
             if (raw === null) continue;
-            const value = gtSanitizeCacheValue(kind, gtParseCacheEntry(raw, src.ttl));
+            const value = gtSanitizeCacheValue(kind, gtParseCacheEntry(raw, src.ttl, uid, key));
             if (value !== null && value !== undefined) return value;
             try { storage.removeItem(key); } catch (e) { }
         } catch (e) { }
@@ -108,9 +113,22 @@ function gtWriteCache(kind, uid, value) {
     if (!gtIsValidId(uid)) return;
     const minimal = gtSanitizeCacheValue(kind, value);
     if (minimal === null) return;
-    const payload = JSON.stringify({ savedAt: Date.now(), value: minimal });
-    try { localStorage.setItem(gtCacheKey(kind, uid), payload); } catch (e) { }
-    try { sessionStorage.setItem(gtCacheKey(kind, uid), payload); } catch (e) { }
+    const key = gtCacheKey(kind, uid);
+    let enc = null;
+    try {
+        if (window.FieldCrypto && window.FieldCrypto.encryptLocalDraft) {
+            enc = window.FieldCrypto.encryptLocalDraft(uid, key, minimal);
+        }
+    } catch (e) { enc = null; }
+    if (!enc) {
+        // 鍵が無い間は平文キャッシュを残さない（旧平文もここで消える）。
+        try { localStorage.removeItem(key); } catch (e) { }
+        try { sessionStorage.removeItem(key); } catch (e) { }
+        return;
+    }
+    const payload = JSON.stringify({ savedAt: Date.now(), enc: enc });
+    try { localStorage.setItem(key, payload); } catch (e) { }
+    try { sessionStorage.setItem(key, payload); } catch (e) { }
 }
 function gtGroupsKey(gs) {
     return JSON.stringify((gs || []).map(g => [g.id, g.name, g.type || null]).sort((a, b) => a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0)));
@@ -378,6 +396,7 @@ auth.onAuthStateChanged(async user => {
     }
     if (!userData.name && userData.displayName) userData.name = userData.displayName;
     gtNormalizeSchoolId(userData);
+    gtSweepLegacyPlaintextDrafts();
     gtLoadPrefs();
     gtWriteCache('profile', user.uid, userData);
 
@@ -529,8 +548,8 @@ function renderGroups(groups) {
         card.setAttribute('role', 'button');
         card.setAttribute('tabindex', '0');
         card.setAttribute('aria-label', (data.name || 'グループ') + 'に参加する');
-        card.onclick = () => enterGroup(data.id, data.name);
-        card.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enterGroup(data.id, data.name); } };
+        card.addEventListener('click', () => enterGroup(data.id, data.name));
+        card.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enterGroup(data.id, data.name); } });
         card.innerHTML = `
             <div>
                 <div class="flex items-start justify-between gap-2">
@@ -748,8 +767,8 @@ async function loadDmList() {
             card.setAttribute('role', 'button');
             card.setAttribute('tabindex', '0');
             card.setAttribute('aria-label', partnerName + 'さんとのDMを開く');
-            card.onclick = () => enterDm(id);
-            card.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enterDm(id); } };
+            card.addEventListener('click', () => enterDm(id));
+            card.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enterDm(id); } });
             card.innerHTML = `
                 <div class="flex items-center gap-2 min-w-0">
                     <span class="text-xs font-bold px-2 py-1 rounded bg-green-50 text-green-600">DM</span>
@@ -875,7 +894,7 @@ async function gtOpenDmPicker() {
         const row = document.createElement('button');
         row.className = "w-full text-left py-2 px-2 hover:bg-indigo-50 rounded flex items-center justify-between gap-2";
         row.innerHTML = `<span class="font-medium text-gray-800">${escapeHtml(c.name)}</span><span class="text-xs text-gray-400">${escapeHtml(c.role === 'teacher' ? '先生' : (c.role === 'school_admin' ? '学校管理者' : (c.role === 'student' ? '生徒' : '')))}</span>`;
-        row.onclick = () => { picker.classList.add('hidden'); gtCreateOrOpenDm(c.uid, c.name, c.role); };
+        row.addEventListener('click', () => { picker.classList.add('hidden'); gtCreateOrOpenDm(c.uid, c.name, c.role); });
         box.appendChild(row);
     });
 }
@@ -1061,8 +1080,8 @@ async function loadInvitedChannels() {
             card.setAttribute('role', 'button');
             card.setAttribute('tabindex', '0');
             card.setAttribute('aria-label', '招待されたチャンネル「' + (data.name || 'チャンネル') + '」を開く');
-            card.onclick = () => enterInvitedChannel(id);
-            card.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enterInvitedChannel(id); } };
+            card.addEventListener('click', () => enterInvitedChannel(id));
+            card.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enterInvitedChannel(id); } });
             card.innerHTML = `
                 <div class="flex items-center gap-2 min-w-0">
                     <span class="text-xs font-bold px-2 py-1 rounded bg-purple-50 text-purple-600">招待</span>
@@ -1320,7 +1339,7 @@ function loadChannels(groupId) {
                 badgeSpan.innerHTML = gtBadgeHtml(gtUnread[doc.id] || 0, !!gtMuted[doc.id]);
                 btn.appendChild(nameSpan);
                 btn.appendChild(badgeSpan);
-                btn.onclick = () => selectChannel(doc.id, data.name);
+                btn.addEventListener('click', () => selectChannel(doc.id, data.name));
 
                 div.appendChild(btn);
 
@@ -1329,7 +1348,7 @@ function loadChannels(groupId) {
                 muteBtn.title = gtMuted[doc.id] ? 'ミュートを解除' : 'このチャンネルをミュート';
                 muteBtn.setAttribute('aria-label', muteBtn.title);
                 muteBtn.innerHTML = gtMuted[doc.id] ? '🔕' : '🔔';
-                muteBtn.onclick = (e) => { e.stopPropagation(); gtToggleMute(doc.id); };
+                muteBtn.addEventListener('click', (e) => { e.stopPropagation(); gtToggleMute(doc.id); });
                 div.appendChild(muteBtn);
 
                 if (userData.role === 'teacher' || userData.role === 'school_admin') {
@@ -1338,14 +1357,14 @@ function loadChannels(groupId) {
                     editBtn.title = 'チャンネル名を変更';
                     editBtn.setAttribute('aria-label', 'チャンネル名を変更');
                     editBtn.innerHTML = "✎";
-                    editBtn.onclick = (e) => { e.stopPropagation(); editChannel(doc.id, data.name); };
+                    editBtn.addEventListener('click', (e) => { e.stopPropagation(); editChannel(doc.id, data.name); });
 
                     const delBtn = document.createElement('button');
                     delBtn.className = "opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-600 px-1 text-xs transition";
                     delBtn.title = 'チャンネルを削除';
                     delBtn.setAttribute('aria-label', 'チャンネルを削除');
                     delBtn.innerHTML = "×";
-                    delBtn.onclick = (e) => { e.stopPropagation(); deleteChannel(doc.id, data.name); };
+                    delBtn.addEventListener('click', (e) => { e.stopPropagation(); deleteChannel(doc.id, data.name); });
 
                     div.appendChild(editBtn);
                     div.appendChild(delBtn);
@@ -1682,7 +1701,7 @@ function gtFormatTextHtml(data) {
     let html = escapeHtml(data.text || '');
     const codeSpans = [];
     html = html.replace(/`([^`\n]+)`/g, (m, p1) => { codeSpans.push(p1); return '\u0001' + (codeSpans.length - 1) + '\u0002'; });
-    html = html.replace(/https?:(?:&#x2F;){2}[^\s<]+/g, u =>
+    html = html.replace(/https:(?:&#x2F;){2}[^\s<]+/g, u =>
         '<a href="' + u + '" target="_blank" rel="noopener noreferrer" class="underline break-all">' + u + '</a>');
     html = html.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
     html = html.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
@@ -1744,7 +1763,7 @@ function buildMessageElement(id, data) {
         quote.className = `rounded-lg px-2 py-1 mb-2 text-xs cursor-pointer ${isMe && !isAnnounce ? 'bg-white bg-opacity-20' : 'bg-gray-100'}`;
         quote.innerHTML = `<span class="font-bold">${escapeHtml(data.replyTo.senderName || '')}</span><br>${escapeHtml(gtExcerpt(data.replyTo.text || '', 80))}`;
         quote.title = 'クリックで元のメッセージへ移動';
-        quote.onclick = () => jumpToMessage(data.replyTo.id);
+        quote.addEventListener('click', () => jumpToMessage(data.replyTo.id));
         wrapper.appendChild(quote);
     }
 
@@ -1761,11 +1780,11 @@ function buildMessageElement(id, data) {
         const saveBtn = document.createElement('button');
         saveBtn.className = "text-xs bg-indigo-600 text-white rounded-lg px-3 py-1 font-bold";
         saveBtn.textContent = '保存';
-        saveBtn.onclick = () => gtSaveEdit(id);
+        saveBtn.addEventListener('click', () => gtSaveEdit(id));
         const cancelBtn = document.createElement('button');
         cancelBtn.className = "text-xs border rounded-lg px-3 py-1 text-gray-500 bg-white";
         cancelBtn.textContent = 'キャンセル';
-        cancelBtn.onclick = () => { gtEditingId = null; renderMessages(); };
+        cancelBtn.addEventListener('click', () => { gtEditingId = null; renderMessages(); });
         row.appendChild(saveBtn);
         row.appendChild(cancelBtn);
         wrapper.appendChild(row);
@@ -1806,7 +1825,7 @@ function buildMessageElement(id, data) {
             const chip = document.createElement('button');
             chip.className = 'gt-reaction-chip' + (uids.includes(currentUser.uid) ? ' mine' : '');
             chip.textContent = `${emoji} ${uids.length}`;
-            chip.onclick = () => gtToggleReaction(id, emoji);
+            chip.addEventListener('click', () => gtToggleReaction(id, emoji));
             row.appendChild(chip);
         });
         wrapper.appendChild(row);
@@ -1822,7 +1841,7 @@ function buildMessageElement(id, data) {
     const addAction = (label, fn) => {
         const b = document.createElement('button');
         b.textContent = label;
-        b.onclick = (e) => { e.stopPropagation(); fn(e); };
+        b.addEventListener('click', (e) => { e.stopPropagation(); fn(e); });
         actions.appendChild(b);
     };
     addAction('返信', () => gtStartReply(id, data));
@@ -1861,12 +1880,13 @@ function buildPollElement(id, data) {
         const btn = document.createElement('button');
         btn.className = "block w-full text-left mb-1.5 rounded-lg border overflow-hidden relative bg-white";
         btn.innerHTML = `
-            <span class="gt-poll-bar absolute inset-y-0 left-0" style="width:${pct}%"></span>
+            <span class="gt-poll-bar absolute inset-y-0 left-0"></span>
             <span class="relative flex justify-between px-2 py-1.5 text-xs text-gray-800">
                 <span>${myVote === opt.id ? '✓ ' : ''}${escapeHtml(opt.text)}</span>
                 <span>${count}票 (${pct}%)</span>
             </span>`;
-        btn.onclick = () => gtVote(id, opt.id);
+        btn.querySelector('.gt-poll-bar').style.width = pct + '%';
+        btn.addEventListener('click', () => gtVote(id, opt.id));
         box.appendChild(btn);
     });
     const totalEl = document.createElement('p');
@@ -1916,7 +1936,7 @@ function gtShowReactionPopup(msgId, anchorEl) {
         const b = document.createElement('button');
         b.className = "text-xl hover:scale-125 transition px-0.5";
         b.textContent = emoji;
-        b.onclick = () => { gtToggleReaction(msgId, emoji); gtCloseReactionPopup(); };
+        b.addEventListener('click', () => { gtToggleReaction(msgId, emoji); gtCloseReactionPopup(); });
         popup.appendChild(b);
     });
     document.body.appendChild(popup);
@@ -1965,7 +1985,7 @@ function renderPinnedBar() {
         const chip = document.createElement('button');
         chip.className = "text-xs bg-white border border-yellow-300 rounded-full px-3 py-1 truncate max-w-xs text-left hover:bg-yellow-100";
         chip.textContent = `📌 ${data.senderName || ''}: ${gtExcerpt(data.text || (data.type === 'poll' ? '投票' : '音声メッセージ'), 40)}`;
-        chip.onclick = () => jumpToMessage(id);
+        chip.addEventListener('click', () => jumpToMessage(id));
         bar.appendChild(chip);
     });
     bar.classList.remove('hidden');
@@ -2195,8 +2215,8 @@ async function gtStartRecording() {
     gtRecMime = candidates.find(m => { try { return MediaRecorder.isTypeSupported(m); } catch (e) { return false; } }) || '';
     gtRecChunks = [];
     gtRecorder = new MediaRecorder(stream, gtRecMime ? { mimeType: gtRecMime } : undefined);
-    gtRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) gtRecChunks.push(e.data); };
-    gtRecorder.onstop = gtOnRecordingStop;
+    gtRecorder.addEventListener('dataavailable', (e) => { if (e.data && e.data.size > 0) gtRecChunks.push(e.data); });
+    gtRecorder.addEventListener('stop', gtOnRecordingStop);
     gtRecSend = false;
     gtRecStartedAt = Date.now();
     gtRecorder.start(250);
@@ -2232,8 +2252,8 @@ async function gtOnRecordingStop() {
     }
     const dataUrl = await new Promise((resolve, reject) => {
         const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = reject;
+        reader.addEventListener('load', () => resolve(reader.result));
+        reader.addEventListener('error', reject);
         reader.readAsDataURL(blob);
     });
     const base64 = String(dataUrl).split(',')[1] || '';
@@ -2263,25 +2283,61 @@ async function gtOnRecordingStop() {
 
 function gtDraftKey(chanId) { return 'gtdraft:' + (currentUser ? currentUser.uid : '') + ':' + chanId; }
 const GT_DRAFT_MAX_LENGTH = 4000;
+const GT_DRAFT_TTL_MS = 7 * 24 * 3600 * 1000;
+// 下書きは平文で端末に残さない。鍵が取れない場合は保存しない（入力中の内容は画面に残る）。
 function gtSaveDraft() {
     if (!currentChannelId || !currentUser || !gtIsValidId(currentChannelId)) return;
     const input = document.getElementById('msg-input');
     if (!input) return;
+    const key = gtDraftKey(currentChannelId);
     try {
-        if (input.value) localStorage.setItem(gtDraftKey(currentChannelId), String(input.value).slice(0, GT_DRAFT_MAX_LENGTH));
-        else localStorage.removeItem(gtDraftKey(currentChannelId));
+        if (!input.value) { localStorage.removeItem(key); return; }
+        if (!window.FieldCrypto) return;
+        const savedAt = Date.now();
+        const enc = window.FieldCrypto.encryptLocalDraft(currentUser.uid, key, {
+            text: String(input.value).slice(0, GT_DRAFT_MAX_LENGTH), savedAt: savedAt
+        });
+        localStorage.setItem(key, JSON.stringify({ v: 2, uid: currentUser.uid, savedAt: savedAt, enc: enc }));
     } catch (e) { }
 }
 function gtLoadDraft(chanId) {
-    if (!gtIsValidId(chanId)) return '';
+    if (!gtIsValidId(chanId) || !currentUser) return '';
+    const key = gtDraftKey(chanId);
     try {
-        const v = localStorage.getItem(gtDraftKey(chanId)) || '';
-        if (v.length > GT_DRAFT_MAX_LENGTH) {
-            try { localStorage.removeItem(gtDraftKey(chanId)); } catch (e) { }
+        const raw = localStorage.getItem(key);
+        if (!raw) return '';
+        let v = null;
+        try { v = JSON.parse(raw); } catch (e) { v = null; }
+        if (!v || v.v !== 2 || typeof v.enc !== 'string' || v.uid !== currentUser.uid
+                || typeof v.savedAt !== 'number' || Date.now() - v.savedAt > GT_DRAFT_TTL_MS) {
+            // 旧形式の平文下書き・期限切れは残さず消す。
+            try { localStorage.removeItem(key); } catch (e) { }
             return '';
         }
-        return v;
+        if (!window.FieldCrypto) return '';
+        const value = window.FieldCrypto.decryptLocalDraft(currentUser.uid, key, v.enc);
+        if (!value || typeof value.text !== 'string') return '';
+        if (typeof value.savedAt === 'number' && Date.now() - value.savedAt > GT_DRAFT_TTL_MS) {
+            try { localStorage.removeItem(key); } catch (e) { }
+            return '';
+        }
+        return value.text.slice(0, GT_DRAFT_MAX_LENGTH);
     } catch (e) { return ''; }
+}
+function gtSweepLegacyPlaintextDrafts() {
+    try {
+        const remove = [];
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (!key || key.indexOf('gtdraft:') !== 0) continue;
+            let v = null;
+            try { v = JSON.parse(localStorage.getItem(key)); } catch (e) { v = null; }
+            if (!v || v.v !== 2 || typeof v.enc !== 'string'
+                    || typeof v.savedAt !== 'number'
+                    || Date.now() - v.savedAt > GT_DRAFT_TTL_MS) remove.push(key);
+        }
+        remove.forEach(key => { try { localStorage.removeItem(key); } catch (e) { } });
+    } catch (e) { }
 }
 function gtClearDraft(chanId) {
     if (!gtIsValidId(chanId)) return;
@@ -2315,7 +2371,7 @@ async function gtRunSearch() {
             const row = document.createElement('button');
             row.className = "w-full text-left py-2 px-1 hover:bg-indigo-50 rounded";
             row.innerHTML = `<p class="text-xs text-gray-400">${escapeHtml(data.senderName || '')} ・ ${escapeHtml(time)}</p><p class="text-sm text-gray-700">${excerptHtml}</p>`;
-            row.onclick = () => jumpToMessage(id);
+            row.addEventListener('click', () => jumpToMessage(id));
             box.appendChild(row);
         });
         if (hits.length > 50) {
@@ -2367,16 +2423,16 @@ function renderBookmarksPanel() {
             </div>
             <p class="text-sm text-gray-700 mt-1">${escapeHtml(bm.text || '')}</p>
             <p class="text-xs text-gray-400 mt-1">${escapeHtml(context)}</p>`;
-        row.querySelector('button').onclick = async (e) => {
+        row.querySelector('button').addEventListener('click', async (e) => {
             e.stopPropagation();
             delete gtBookmarks[key];
             if (userData) userData.gakutalkBookmarks = gtBookmarks;
             await gtUpdateMyPref('gakutalkBookmarks', gtBookmarks);
             renderBookmarksPanel();
             if (currentChannelId) renderMessages();
-        };
-        row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); row.onclick(); } };
-        row.onclick = async () => {
+        });
+        row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); row.click(); } });
+        row.addEventListener('click', async () => {
             gtCloseSidePanel();
             pendingJumpId = bm.messageId;
             if (bm.dm) {
@@ -2395,7 +2451,7 @@ function renderBookmarksPanel() {
             } else if (gtInvitedChannels[bm.channelId]) {
                 enterInvitedChannel(bm.channelId);
             }
-        };
+        });
         body.appendChild(row);
     });
 }
@@ -2553,7 +2609,7 @@ function renderMembersPanel(statusMsg) {
         const btn = document.createElement('button');
         btn.className = "bg-indigo-600 text-white text-sm px-4 py-1.5 rounded-lg font-bold hover:bg-indigo-700 flex-shrink-0";
         btn.textContent = '招待';
-        btn.onclick = () => gtInviteByEmail(input.value);
+        btn.addEventListener('click', () => gtInviteByEmail(input.value));
         row.appendChild(input);
         row.appendChild(btn);
         box.appendChild(row);
@@ -2582,7 +2638,7 @@ function renderMembersPanel(statusMsg) {
             const rm = document.createElement('button');
             rm.className = "text-xs text-gray-400 hover:text-red-600 flex-shrink-0 ml-2";
             rm.textContent = '外す';
-            rm.onclick = () => gtRemoveMember(uid, name);
+            rm.addEventListener('click', () => gtRemoveMember(uid, name));
             rowEl.appendChild(rm);
         }
         body.appendChild(rowEl);
@@ -2593,7 +2649,7 @@ function renderMembersPanel(statusMsg) {
         const leave = document.createElement('button');
         leave.className = "w-full text-sm border border-red-200 text-red-600 rounded-lg px-3 py-2 hover:bg-red-50";
         leave.textContent = 'このチャンネルから退出する';
-        leave.onclick = () => gtLeaveChannel();
+        leave.addEventListener('click', () => gtLeaveChannel());
         body.appendChild(leave);
     }
 }
@@ -2790,7 +2846,7 @@ function initComposer() {
             row.dataset.uid = c.uid;
             row.dataset.name = c.name;
             row.textContent = '@' + c.name;
-            row.onmousedown = (e) => { e.preventDefault(); selectMention(c.uid, c.name); };
+            row.addEventListener('mousedown', (e) => { e.preventDefault(); selectMention(c.uid, c.name); });
             mentionPopup.appendChild(row);
         });
         mentionPopup.classList.remove('hidden');
@@ -2862,7 +2918,7 @@ function initComposer() {
         const b = document.createElement('button');
         b.className = "text-xl p-1 hover:bg-indigo-50 rounded";
         b.textContent = em;
-        b.onclick = () => {
+        b.addEventListener('click', () => {
             const s = input.selectionStart || input.value.length;
             const en = input.selectionEnd || s;
             input.value = input.value.slice(0, s) + em + input.value.slice(en);
@@ -2874,7 +2930,7 @@ function initComposer() {
             renderEmojis();
             gtSaveDraft();
             gtAutoGrowComposer();
-        };
+        });
         return b;
     };
     document.getElementById('btn-emoji').addEventListener('click', () => {
@@ -2957,6 +3013,6 @@ function initComposer() {
 function startMeeting() {
     if (!currentChannelId || isDmMode || isInvitedMode) return;
     const url = `meeting.html?groupId=${encodeURIComponent(currentGroupId)}&channelId=${encodeURIComponent(currentChannelId)}`;
-    const win = window.open(url, '_blank', 'noopener,width=1200,height=800');
+    const win = window.open(url, '_blank', 'noopener,noreferrer,width=1200,height=800');
     if (!win) showDialog('会議画面を開けませんでした。ブラウザのポップアップブロックを解除して、もう一度お試しください。');
 }

@@ -1,19 +1,19 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'sha256-p3exdDX3kpZbEYIRuc/7ePsVdGMYladd20Pxdyq81ms='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-FGU+UwwosHAnTq76o1nM5vsRKZNGFAmHz6jsmnZEG/Q='; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev https://0.peerjs.com wss://0.peerjs.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com https://unpkg.com 'sha256-p3exdDX3kpZbEYIRuc/7ePsVdGMYladd20Pxdyq81ms='; script-src-attr 'none'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com 'sha256-FGU+UwwosHAnTq76o1nM5vsRKZNGFAmHz6jsmnZEG/Q='; style-src-attr 'none'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev https://0.peerjs.com wss://0.peerjs.com; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20270101n"></script>
     <title>会議 | GakuBoard</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20261221b">
-    <script src="js/display-settings.js?v=20261227q"></script>
+    <link rel="stylesheet" href="css/common.css?v=20270101n">
+    <script src="js/display-settings.js?v=20270101n"></script>
     <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js" integrity="sha384-QfGw0R4npwfR5dPhK7V7G0NNR+eDrkBOqtXT22mGx56CokD6Gx18KyAQMtDQbQne" crossorigin="anonymous"></script>
-    <script src="js/firebase-ready.js?v=20261227q"></script>
+    <script src="js/firebase-ready.js?v=20270101n"></script>
     <script src="js/firebase-config.js?v=20261227q"></script>
-    <script src="js/worker-fallback.js?v=20261231c"></script>
-    <script src="js/field-crypto.js?v=20261231c"></script>
-    <script type="module" src="js/firebase-init.js?v=20261227q" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
+    <script src="js/worker-fallback.js?v=20270101a"></script>
+    <script src="js/field-crypto.js?v=20270101k"></script>
+    <script type="module" src="js/firebase-init.js?v=20270101j"></script>
     <style>
         .video-wrapper { position: relative; border-radius: 0.75rem; overflow: hidden; background: #1f2937; aspect-ratio: 16/9; }
         video { width: 100%; height: 100%; object-fit: cover; }
@@ -67,123 +67,126 @@
             <span class="bg-green-600 px-2 py-1 rounded text-xs font-bold animate-pulse">LIVE</span>
             <h1 id="room-name" class="font-bold truncate">会議中...</h1>
         </div>
-        <div class="flex items-center gap-4" aria-label="会議の状態">
-            <span class="text-sm text-gray-300 font-medium" title="経過時間"><i class="fa-regular fa-clock"></i> <span id="elapsed-time">00:00</span></span>
-            <span id="recording-indicator" class="hidden text-sm text-red-400 font-bold" title="録画中"><i class="fa-solid fa-circle animate-pulse"></i> 録画中 <span id="recording-time">00:00</span></span>
-            <span class="text-sm text-gray-300 font-medium" title="手を挙げている人数"><i class="fa-solid fa-hand text-yellow-400"></i> 挙手 <span id="hand-count">0</span></span>
+        <div class="flex items-center gap-4" role="group" aria-label="会議の状態">
+            <span class="text-sm text-gray-300 font-medium" title="経過時間"><i class="fa-regular fa-clock" aria-hidden="true"></i> <span id="elapsed-time">00:00</span></span>
+            <span id="recording-indicator" class="hidden text-sm text-red-400 font-bold" title="録画中"><i class="fa-solid fa-circle animate-pulse" aria-hidden="true"></i> 録画中 <span id="recording-time">00:00</span></span>
+            <span class="text-sm text-gray-300 font-medium" title="手を挙げている人数"><i class="fa-solid fa-hand text-yellow-400" aria-hidden="true"></i> 挙手 <span id="hand-count">0</span></span>
             <div id="participant-count" class="text-sm text-gray-300 font-medium">参加者: 取得中...</div>
         </div>
         <div class="flex items-center gap-2">
-            <button onclick="copyMeetingLink()" class="text-sm bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded transition" title="会議リンクをコピー"><i class="fa-solid fa-link"></i> リンクをコピー</button>
-            <button onclick="toggleChatPanel()" id="btn-chat" class="relative text-sm bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded transition" title="チャット"><i class="fa-solid fa-comments"></i> チャット <span id="chat-unread" class="hidden absolute -top-2 -right-2 bg-red-600 text-white text-xs font-bold rounded-full px-1.5 py-0.5">0</span></button>
-            <button onclick="togglePanel()" id="btn-panel" class="text-sm bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded transition" title="参加者一覧"><i class="fa-solid fa-users"></i> 参加者</button>
-            <a href="qa.html?q=%E4%BC%9A%E8%AD%B0" target="_blank" rel="noopener" class="text-sm bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded transition" title="ヘルプ (Q&A)"><i class="fa-solid fa-circle-question"></i> ヘルプ</a>
+            <button data-gb-click="copyMeetingLink" class="text-sm bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded transition" title="会議リンクをコピー"><i class="fa-solid fa-link" aria-hidden="true"></i> リンクをコピー</button>
+            <button data-gb-click="toggleChatPanel" id="btn-chat" aria-expanded="false" aria-controls="chat-panel" aria-label="チャット" class="relative text-sm bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded transition" title="チャット"><i class="fa-solid fa-comments" aria-hidden="true"></i> チャット <span id="chat-unread" aria-hidden="true" class="hidden absolute -top-2 -right-2 bg-red-600 text-white text-xs font-bold rounded-full px-1.5 py-0.5">0</span></button>
+            <button data-gb-click="togglePanel" id="btn-panel" aria-expanded="false" aria-controls="participant-panel" class="text-sm bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded transition" title="参加者一覧"><i class="fa-solid fa-users" aria-hidden="true"></i> 参加者</button>
+            <a href="qa.html?q=%E4%BC%9A%E8%AD%B0" target="_blank" rel="noopener" class="text-sm bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded transition" title="ヘルプ (Q&A)"><i class="fa-solid fa-circle-question" aria-hidden="true"></i> ヘルプ</a>
         </div>
     </header>
 
     <div id="meeting-main" class="flex-grow flex overflow-hidden relative">
         <div class="flex-grow flex flex-col min-w-0">
-            <div id="stage-area" class="hidden"><button id="btn-stage-fullscreen" onclick="toggleStageFullscreen()" class="absolute bottom-3 right-3 z-10 bg-black bg-opacity-60 hover:bg-opacity-80 text-white text-xs px-3 py-2 rounded transition" title="全画面表示"><i class="fa-solid fa-expand"></i> 全画面</button></div>
+            <div id="stage-area" class="hidden"><button id="btn-stage-fullscreen" data-gb-click="toggleStageFullscreen" class="absolute bottom-3 right-3 z-10 bg-black bg-opacity-60 hover:bg-opacity-80 text-white text-xs px-3 py-2 rounded transition" title="全画面表示"><i class="fa-solid fa-expand" aria-hidden="true"></i> 全画面</button></div>
             <main id="video-grid" class="flex-grow p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 overflow-y-auto content-start">
                 <div class="video-wrapper border-2 border-indigo-500" id="local-video-container">
-                    <video id="local-video" autoplay muted playsinline></video>
+                    <video id="local-video" autoplay muted playsinline aria-label="自分の映像"></video>
                     <div id="local-cam-off-note" class="local-cam-off">
-                        <span class="text-2xl"><i class="fa-solid fa-video-slash"></i></span>
+                        <span class="text-2xl"><i class="fa-solid fa-video-slash" aria-hidden="true"></i></span>
                         <span id="local-cam-off-title">カメラはオフです</span>
                         <span id="local-cam-off-sub" class="text-xs text-gray-400">下の「カメラ」ボタンでオンにできます</span>
                     </div>
                     <div class="name-tag">あなた (自分)</div>
-                    <div id="local-caption" class="tile-caption" style="display:none"></div>
+                    <div id="local-caption" class="tile-caption gb-hidden" aria-label="自分の字幕"></div>
                     <div class="tile-badges">
-                        <span id="local-hand-badge" class="tile-badge hand" style="display:none" title="手を挙げています"><i class="fa-solid fa-hand"></i><span id="local-hand-num" class="hand-queue-num"></span></span>
-                        <span id="local-mic-badge" class="tile-badge micoff" style="display:none" title="マイクOFF"><i class="fa-solid fa-microphone-slash"></i></span>
-                        <span id="local-share-badge" class="tile-badge share" style="display:none" title="画面共有中"><i class="fa-solid fa-display"></i></span>
+                        <span id="local-hand-badge" class="tile-badge hand gb-hidden" title="手を挙げています"><i class="fa-solid fa-hand" aria-hidden="true"></i><span id="local-hand-num" class="hand-queue-num"></span></span>
+                        <span id="local-mic-badge" class="tile-badge micoff gb-hidden" title="マイクOFF"><i class="fa-solid fa-microphone-slash" aria-hidden="true"></i></span>
+                        <span id="local-share-badge" class="tile-badge share gb-hidden" title="画面共有中"><i class="fa-solid fa-display" aria-hidden="true"></i></span>
                     </div>
                 </div>
             </main>
         </div>
-        <aside id="participant-panel" class="hidden w-72 flex-none bg-gray-800 border-l border-gray-700 flex-col overflow-hidden">
+        <aside id="participant-panel" aria-label="参加者一覧" class="hidden w-72 flex-none bg-gray-800 border-l border-gray-700 flex-col overflow-hidden">
             <div class="flex items-center justify-between px-4 py-3 border-b border-gray-700">
                 <span class="font-bold text-sm">参加者</span>
-                <button onclick="togglePanel()" class="text-gray-400 hover:text-white" title="参加者一覧を閉じる" aria-label="参加者一覧を閉じる"><i class="fa-solid fa-xmark"></i></button>
+                <button data-gb-click="togglePanel" class="text-gray-400 hover:text-white" title="参加者一覧を閉じる" aria-label="参加者一覧を閉じる"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
             </div>
             <div id="panel-host-bar" class="hidden px-3 py-2 border-b border-gray-700">
-                <div class="text-xs font-bold text-gray-300 mb-2"><i class="fa-solid fa-crown text-yellow-400"></i> ホスト操作</div>
+                <div class="text-xs font-bold text-gray-300 mb-2"><i class="fa-solid fa-crown text-yellow-400" aria-hidden="true"></i> ホスト操作</div>
                 <div class="flex flex-wrap gap-2">
-                    <button onclick="requestMuteAll()" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded transition">全員にミュート依頼</button>
-                    <button id="btn-clear-spotlight" onclick="clearSpotlight()" class="hidden text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded transition">指名を解除</button>
-                    <button onclick="toggleSettings(true)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded transition" title="待機室を使うかどうかは設定で変更できます">待機室の設定</button>
+                    <button data-gb-click="requestMuteAll" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded transition">全員にミュート依頼</button>
+                    <button id="btn-clear-spotlight" data-gb-click="clearSpotlight" class="hidden text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded transition">指名を解除</button>
+                    <button data-gb-click="toggleSettings" data-gb-click-args="b:true" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded transition" title="待機室を使うかどうかは設定で変更できます">待機室の設定</button>
                 </div>
                 <p class="text-xs text-gray-400 mt-2">入室許可待ちの承認は下の一覧から。指名・ミュート依頼・退出は各参加者の行から行えます。</p>
             </div>
-            <ul id="participant-list" class="flex-grow overflow-y-auto p-2"><li class="px-2 py-3 text-sm text-gray-400">参加者を読み込んでいます…</li></ul>
+            <ul id="participant-list" aria-label="参加者" class="flex-grow overflow-y-auto p-2"><li class="px-2 py-3 text-sm text-gray-400">参加者を読み込んでいます…</li></ul>
         </aside>
-        <aside id="chat-panel" class="hidden w-80 flex-none bg-gray-800 border-l border-gray-700 flex-col overflow-hidden">
+        <aside id="chat-panel" aria-label="テキストチャット" class="hidden w-80 flex-none bg-gray-800 border-l border-gray-700 flex-col overflow-hidden">
             <div class="flex items-center justify-between px-4 py-3 border-b border-gray-700">
                 <span class="font-bold text-sm">チャット <span class="text-xs text-gray-400 font-normal">(このチャンネルの GAKU-Talk に残ります)</span></span>
-                <button onclick="toggleChatPanel()" class="text-gray-400 hover:text-white" title="チャットを閉じる" aria-label="チャットを閉じる"><i class="fa-solid fa-xmark"></i></button>
+                <button data-gb-click="toggleChatPanel" class="text-gray-400 hover:text-white" title="チャットを閉じる" aria-label="チャットを閉じる"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
             </div>
-            <div id="chat-messages" class="flex-grow overflow-y-auto p-3 space-y-3 text-sm"><p class="text-gray-400 text-sm">チャットを読み込んでいます…</p></div>
+            <p id="chat-caption-note" class="px-3 py-2 text-xs text-gray-300 bg-gray-900 border-b border-gray-700">字幕が使えない・聞き取りにくいときは、このテキストチャットで文字で連絡してください。発言の要点を文字で書いてもらうようお願いすることもできます。</p>
+            <div id="chat-messages" role="log" aria-label="チャットのメッセージ一覧" class="flex-grow overflow-y-auto p-3 space-y-3 text-sm"><p class="text-gray-400 text-sm">チャットを読み込んでいます…</p></div>
+            <span id="chat-live" class="sr-only" role="status" aria-live="polite"></span>
             <div class="p-3 border-t border-gray-700 flex gap-2">
-                <input id="chat-input" data-gb-no-count maxlength="5000" type="text" class="flex-grow min-w-0 bg-gray-700 rounded px-3 py-2 text-sm" placeholder="メッセージを入力（Enterで送信）" aria-label="チャットメッセージ入力欄（Enterで送信）" autocomplete="off">
-                <button onclick="sendChatMessage()" id="btn-chat-send" class="bg-indigo-600 hover:bg-indigo-500 px-3 py-2 rounded text-sm font-bold transition">送信</button>
+                <label for="chat-input" class="sr-only">チャットメッセージ（Enterで送信）</label>
+                <input id="chat-input" data-gb-no-count maxlength="5000" type="text" class="flex-grow min-w-0 bg-gray-700 rounded px-3 py-2 text-sm" placeholder="メッセージを入力（Enterで送信）" aria-describedby="chat-caption-note" autocomplete="off">
+                <button data-gb-click="sendChatMessage" id="btn-chat-send" class="bg-indigo-600 hover:bg-indigo-500 px-3 py-2 rounded text-sm font-bold transition">送信</button>
             </div>
         </aside>
     </div>
 
-    <div id="toast-container" class="fixed top-16 right-4 z-50 flex flex-col gap-2 items-end"></div>
+    <div id="toast-container" aria-live="polite" class="fixed top-16 right-4 z-50 flex flex-col gap-2 items-end"></div>
 
-    <div id="meeting-ended-overlay" class="hidden fixed inset-0 z-50 bg-black bg-opacity-80 flex items-center justify-center">
+    <div id="meeting-ended-overlay" role="alertdialog" aria-modal="true" aria-label="会議は終了しました" class="hidden fixed inset-0 z-50 bg-black bg-opacity-80 flex items-center justify-center">
         <div class="bg-gray-800 rounded-xl p-8 text-center max-w-sm mx-4 shadow-2xl">
             <div class="text-xl font-bold mb-3">会議は終了しました</div>
             <p class="text-sm text-gray-400 mb-6">ホストが会議を終了しました。</p>
-            <button onclick="hangup()" class="bg-red-600 hover:bg-red-700 px-6 py-3 rounded-full font-bold transition">退出する</button>
+            <button data-gb-click="hangup" class="bg-red-600 hover:bg-red-700 px-6 py-3 rounded-full font-bold transition">退出する</button>
         </div>
     </div>
 
-    <div id="meeting-waiting-overlay" class="hidden fixed inset-0 z-50 bg-black bg-opacity-80 flex items-center justify-center">
+    <div id="meeting-waiting-overlay" role="alertdialog" aria-modal="true" aria-label="入室許可を待っています" class="hidden fixed inset-0 z-50 bg-black bg-opacity-80 flex items-center justify-center">
         <div class="bg-gray-800 rounded-xl p-8 text-center max-w-sm mx-4 shadow-2xl">
             <div class="text-xl font-bold mb-3">入室許可を待っています</div>
             <p class="text-sm text-gray-400 mb-6">この会議は待機室が有効です。ホストが承認すると会議に入れます。そのままお待ちください。</p>
-            <button onclick="hangup()" class="bg-red-600 hover:bg-red-700 px-6 py-3 rounded-full font-bold transition">退出する</button>
+            <button data-gb-click="hangup" class="bg-red-600 hover:bg-red-700 px-6 py-3 rounded-full font-bold transition">退出する</button>
         </div>
     </div>
 
-    <div id="meeting-removed-overlay" class="hidden fixed inset-0 z-50 bg-black bg-opacity-80 flex items-center justify-center">
+    <div id="meeting-removed-overlay" role="alertdialog" aria-modal="true" aria-label="ホストにより退出されました" class="hidden fixed inset-0 z-50 bg-black bg-opacity-80 flex items-center justify-center">
         <div class="bg-gray-800 rounded-xl p-8 text-center max-w-sm mx-4 shadow-2xl">
             <div class="text-xl font-bold mb-3">ホストにより退出されました</div>
             <p class="text-sm text-gray-400 mb-6">この会議からは退出済みです。</p>
-            <button onclick="hangup()" class="bg-red-600 hover:bg-red-700 px-6 py-3 rounded-full font-bold transition">閉じる</button>
+            <button data-gb-click="hangup" class="bg-red-600 hover:bg-red-700 px-6 py-3 rounded-full font-bold transition">閉じる</button>
         </div>
     </div>
 
-    <div id="mute-request-banner" class="hidden fixed top-16 left-1/2 transform -translate-x-1/2 z-50 bg-yellow-500 text-gray-900 pl-4 pr-2 py-2 rounded shadow-2xl flex items-center gap-3 text-sm font-bold">
-        <span><i class="fa-solid fa-microphone-slash"></i> ホストからミュートの依頼がありました</span>
-        <button onclick="acceptMuteRequest()" class="bg-gray-900 text-white px-3 py-1 rounded text-sm">ミュートする</button>
-        <button onclick="dismissMuteRequest()" class="px-2 py-1 text-sm">閉じる</button>
+    <div id="mute-request-banner" role="alert" class="hidden fixed top-16 left-1/2 transform -translate-x-1/2 z-50 bg-yellow-500 text-gray-900 pl-4 pr-2 py-2 rounded shadow-2xl flex items-center gap-3 text-sm font-bold">
+        <span><i class="fa-solid fa-microphone-slash" aria-hidden="true"></i> ホストからミュートの依頼がありました</span>
+        <button data-gb-click="acceptMuteRequest" class="bg-gray-900 text-white px-3 py-1 rounded text-sm">ミュートする</button>
+        <button data-gb-click="dismissMuteRequest" class="px-2 py-1 text-sm">閉じる</button>
     </div>
 
-    <div id="reconnect-banner" class="hidden fixed top-16 left-1/2 transform -translate-x-1/2 z-50 bg-red-700 text-white px-4 py-2 rounded shadow-2xl text-sm font-bold">
-        <i class="fa-solid fa-triangle-exclamation"></i> <span id="reconnect-banner-text">接続が切れました。再接続中...</span>
+    <div id="reconnect-banner" role="alert" class="hidden fixed top-16 left-1/2 transform -translate-x-1/2 z-50 bg-red-700 text-white px-4 py-2 rounded shadow-2xl text-sm font-bold">
+        <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> <span id="reconnect-banner-text">接続が切れました。再接続中...</span>
     </div>
 
     <div id="reaction-popover" class="hidden fixed bottom-32 left-1/2 transform -translate-x-1/2 z-50 bg-gray-800 border border-gray-600 rounded-full px-3 py-2 flex gap-1 shadow-2xl"></div>
 
-    <div id="settings-modal" class="hidden fixed inset-0 z-50 bg-black bg-opacity-70 flex items-center justify-center">
+    <div id="settings-modal" role="dialog" aria-modal="true" aria-label="設定" class="hidden fixed inset-0 z-50 bg-black bg-opacity-70 flex items-center justify-center">
         <div class="bg-gray-800 rounded-xl p-6 max-w-sm w-full mx-4 shadow-2xl">
             <div class="flex items-center justify-between mb-4">
                 <span class="font-bold">設定</span>
-                <button onclick="toggleSettings(false)" class="text-gray-400 hover:text-white" title="設定を閉じる" aria-label="設定を閉じる"><i class="fa-solid fa-xmark"></i></button>
+                <button data-gb-click="toggleSettings" data-gb-click-args="b:false" class="text-gray-400 hover:text-white" title="設定を閉じる" aria-label="設定を閉じる"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
             </div>
             <div class="space-y-3 text-sm">
                 <div class="font-bold text-gray-300">音声（聞き取りやすさ）</div>
-                <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="set-echo" onchange="onAudioSettingChange()" class="accent-indigo-500"> エコー除去</label>
-                <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="set-noise" onchange="onAudioSettingChange()" class="accent-indigo-500"> ノイズ抑制</label>
-                <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="set-gain" onchange="onAudioSettingChange()" class="accent-indigo-500"> 自動音量調整</label>
+                <label for="set-echo" class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="set-echo" data-gb-change="onAudioSettingChange" class="accent-indigo-500"> エコー除去</label>
+                <label for="set-noise" class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="set-noise" data-gb-change="onAudioSettingChange" class="accent-indigo-500"> ノイズ抑制</label>
+                <label for="set-gain" class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="set-gain" data-gb-change="onAudioSettingChange" class="accent-indigo-500"> 自動音量調整</label>
                 <p class="text-xs text-gray-400">変更するとマイクを取り直して反映されます。</p>
                 <div id="settings-host-section" class="hidden border-t border-gray-700 pt-3 space-y-3">
                     <div class="font-bold text-gray-300">ホスト設定</div>
-                    <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="set-lobby" onchange="onLobbySettingChange()" class="accent-indigo-500"> 待機室を使う（入室にホストの承認が必要）</label>
+                    <label for="set-lobby" class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="set-lobby" data-gb-change="onLobbySettingChange" class="accent-indigo-500"> 待機室を使う（入室にホストの承認が必要）</label>
                 </div>
                 <p class="text-xs text-gray-400 border-t border-gray-700 pt-3">録画はこの端末にのみ保存されます。サーバーには送信されません。</p>
             </div>
@@ -191,75 +194,75 @@
     </div>
 
     <footer class="relative py-2 bg-gray-800 border-t border-gray-700 flex flex-wrap justify-center items-center gap-2 sm:gap-4 px-4">
-        <button onclick="toggleMic()" id="btn-mic" class="ctl-btn bg-gray-700 hover:bg-gray-600 transition shadow-lg" title="マイクのオン／オフ">
-            <span id="icon-mic" class="text-xl"><i class="fa-solid fa-microphone"></i></span>
+        <button data-gb-click="toggleMic" id="btn-mic" aria-pressed="true" aria-label="マイク" class="ctl-btn bg-gray-700 hover:bg-gray-600 transition shadow-lg" title="マイクのオン／オフ">
+            <span id="icon-mic" class="text-xl"><i class="fa-solid fa-microphone" aria-hidden="true"></i></span>
             <span class="ctl-label">マイク</span>
         </button>
-        <button onclick="toggleCam()" id="btn-cam" class="ctl-btn bg-gray-700 hover:bg-gray-600 transition shadow-lg" title="カメラのオン／オフ">
-            <span id="icon-cam" class="text-xl"><i class="fa-solid fa-video"></i></span>
+        <button data-gb-click="toggleCam" id="btn-cam" aria-pressed="false" aria-label="カメラ" class="ctl-btn bg-gray-700 hover:bg-gray-600 transition shadow-lg" title="カメラのオン／オフ">
+            <span id="icon-cam" class="text-xl"><i class="fa-solid fa-video" aria-hidden="true"></i></span>
             <span class="ctl-label">カメラ</span>
         </button>
-        <button onclick="toggleShare()" id="btn-share" class="ctl-btn bg-gray-700 hover:bg-gray-600 transition shadow-lg" title="自分の画面をみんなに見せる">
-            <span id="icon-share" class="text-xl"><i class="fa-solid fa-display"></i></span>
+        <button data-gb-click="toggleShare" id="btn-share" aria-pressed="false" aria-label="画面共有" class="ctl-btn bg-gray-700 hover:bg-gray-600 transition shadow-lg" title="自分の画面をみんなに見せる">
+            <span id="icon-share" class="text-xl"><i class="fa-solid fa-display" aria-hidden="true"></i></span>
             <span class="ctl-label">画面共有</span>
         </button>
-        <button onclick="toggleHand()" id="btn-hand" class="ctl-btn bg-gray-700 hover:bg-gray-600 transition shadow-lg" title="手を挙げる／おろす">
-            <span id="icon-hand" class="text-xl"><i class="fa-solid fa-hand"></i></span>
+        <button data-gb-click="toggleHand" id="btn-hand" aria-pressed="false" aria-label="挙手" class="ctl-btn bg-gray-700 hover:bg-gray-600 transition shadow-lg" title="手を挙げる／おろす">
+            <span id="icon-hand" class="text-xl"><i class="fa-solid fa-hand" aria-hidden="true"></i></span>
             <span class="ctl-label">挙手</span>
         </button>
 
         <div class="relative">
-            <button onclick="toggleMoreMenu(event)" id="btn-more" class="ctl-btn bg-gray-700 hover:bg-gray-600 transition shadow-lg" title="その他の操作" aria-haspopup="true" aria-expanded="false">
-                <span class="text-xl"><i class="fa-solid fa-ellipsis"></i></span>
+            <button data-gb-click="toggleMoreMenu" data-gb-click-args="event" id="btn-more" aria-controls="more-menu" class="ctl-btn bg-gray-700 hover:bg-gray-600 transition shadow-lg" title="その他の操作" aria-haspopup="true" aria-expanded="false">
+                <span class="text-xl"><i class="fa-solid fa-ellipsis" aria-hidden="true"></i></span>
                 <span class="ctl-label">その他</span>
             </button>
             <div id="more-menu" class="ctl-menu hidden" role="menu">
-                <button onclick="toggleCaptions()" id="btn-caption" class="hidden bg-gray-700 hover:bg-gray-600 transition" title="ライブ字幕 (実験的)">
-                    <span id="icon-caption" class="text-lg"><i class="fa-solid fa-closed-captioning"></i></span>
-                    <span class="font-bold text-sm">字幕<span class="menu-sub">話した言葉を文字で表示（実験的）</span></span>
+                <button data-gb-click="toggleCaptions" id="btn-caption" aria-pressed="false" class="hidden bg-gray-700 hover:bg-gray-600 transition" title="ライブ字幕 (実験的)">
+                    <span id="icon-caption" class="text-lg"><i class="fa-solid fa-closed-captioning" aria-hidden="true"></i></span>
+                    <span class="font-bold text-sm">字幕<span class="menu-sub" id="caption-sub">話した言葉を文字で表示（実験的）。使えない場合はチャットで文字連絡</span></span>
                 </button>
-                <button onclick="toggleReactionPopover()" id="btn-reaction" class="bg-gray-700 hover:bg-gray-600 transition" title="リアクション">
-                    <span class="text-lg"><i class="fa-solid fa-face-smile"></i></span>
+                <button data-gb-click="toggleReactionPopover" id="btn-reaction" class="bg-gray-700 hover:bg-gray-600 transition" title="リアクション">
+                    <span class="text-lg"><i class="fa-solid fa-face-smile" aria-hidden="true"></i></span>
                     <span class="font-bold text-sm">リアクション<span class="menu-sub">絵文字で気持ちを伝える</span></span>
                 </button>
-                <button onclick="toggleRecording()" id="btn-record" class="hidden bg-gray-700 hover:bg-gray-600 transition" title="録画 (この端末にのみ保存されます)">
-                    <span id="icon-record" class="text-lg text-red-400"><i class="fa-solid fa-circle"></i></span>
+                <button data-gb-click="toggleRecording" id="btn-record" aria-pressed="false" class="hidden bg-gray-700 hover:bg-gray-600 transition" title="録画 (この端末にのみ保存されます)">
+                    <span id="icon-record" class="text-lg text-red-400"><i class="fa-solid fa-circle" aria-hidden="true"></i></span>
                     <span class="font-bold text-sm">録画<span class="menu-sub">先生のみ・この端末にのみ保存</span></span>
                 </button>
-                <button onclick="toggleSettings(true)" id="btn-settings" class="bg-gray-700 hover:bg-gray-600 transition" title="設定">
-                    <span class="text-lg"><i class="fa-solid fa-gear"></i></span>
+                <button data-gb-click="toggleSettings" data-gb-click-args="b:true" id="btn-settings" class="bg-gray-700 hover:bg-gray-600 transition" title="設定">
+                    <span class="text-lg"><i class="fa-solid fa-gear" aria-hidden="true"></i></span>
                     <span class="font-bold text-sm">設定<span class="menu-sub">音声・待機室など</span></span>
                 </button>
             </div>
         </div>
 
         <div class="relative flex items-stretch">
-            <button onclick="hangup()" id="btn-hangup" class="ctl-btn bg-red-600 hover:bg-red-700 transition shadow-lg" title="自分だけ会議から出る">
-                <span class="text-xl"><i class="fa-solid fa-phone-slash"></i></span>
+            <button data-gb-click="hangup" id="btn-hangup" class="ctl-btn bg-red-600 hover:bg-red-700 transition shadow-lg" title="自分だけ会議から出る">
+                <span class="text-xl"><i class="fa-solid fa-phone-slash" aria-hidden="true"></i></span>
                 <span class="ctl-label">退室</span>
             </button>
-            <button onclick="toggleLeaveMenu(event)" id="btn-leave-menu" class="hidden bg-red-600 hover:bg-red-700 transition shadow-lg px-2 rounded-r-2xl border-l border-red-400" title="退室のその他の操作" aria-label="退室のその他の操作" aria-haspopup="true" aria-expanded="false">
-                <i class="fa-solid fa-chevron-up"></i>
+            <button data-gb-click="toggleLeaveMenu" data-gb-click-args="event" id="btn-leave-menu" aria-controls="leave-menu" class="hidden bg-red-600 hover:bg-red-700 transition shadow-lg px-2 rounded-r-2xl border-l border-red-400" title="退室のその他の操作" aria-label="退室のその他の操作" aria-haspopup="true" aria-expanded="false">
+                <i class="fa-solid fa-chevron-up" aria-hidden="true"></i>
             </button>
             <div id="leave-menu" class="ctl-menu hidden" role="menu">
-                <button onclick="hangup()" class="bg-gray-700 hover:bg-gray-600 transition" title="自分だけ会議から出る">
-                    <span class="text-lg"><i class="fa-solid fa-right-from-bracket"></i></span>
+                <button data-gb-click="hangup" class="bg-gray-700 hover:bg-gray-600 transition" title="自分だけ会議から出る">
+                    <span class="text-lg"><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i></span>
                     <span class="font-bold text-sm">自分だけ退室<span class="menu-sub">会議はそのまま続きます</span></span>
                 </button>
-                <button onclick="endMeeting()" id="btn-end-meeting" class="hidden bg-red-900 hover:bg-red-800 transition" title="会議を全員終了する">
-                    <span class="text-lg"><i class="fa-solid fa-ban"></i></span>
+                <button data-gb-click="endMeeting" id="btn-end-meeting" class="hidden bg-red-900 hover:bg-red-800 transition" title="会議を全員終了する">
+                    <span class="text-lg"><i class="fa-solid fa-ban" aria-hidden="true"></i></span>
                     <span class="font-bold text-sm">全員終了<span class="menu-sub">全参加者の会議を終了します（確認あり）</span></span>
                 </button>
             </div>
         </div>
     </footer>
 
-    <script src="js/dialog.js?v=20261227q"></script>
-    <script src="js/common-ui.js?v=20261227q"></script>
-    <script src="js/escape.js?v=20261227q"></script>
-    <script src="js/admin-mfa.js?v=20261231c"></script>
+    <script src="js/dialog.js?v=20270101n"></script>
+    <script src="js/common-ui.js?v=20270101b"></script>
+    <script src="js/escape.js?v=20270101i"></script>
+    <script src="js/admin-mfa.js?v=20270101n"></script>
     <script src="js/key-guard.js?v=20261227q"></script>
-    <script src="js/meeting.js?v=20261227q"></script>
+    <script src="js/meeting.js?v=20270101n"></script>
     <script>
         function closeCtlMenus() {
             document.getElementById('more-menu').classList.add('hidden');

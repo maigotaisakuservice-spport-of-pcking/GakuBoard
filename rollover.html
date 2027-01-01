@@ -1,23 +1,23 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com; script-src-attr 'none'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com; style-src-attr 'none'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20270101n"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>年度更新 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20261221b">
-    <script src="js/display-settings.js?v=20261227q"></script>
-    <script src="js/dialog.js?v=20261227q"></script>
-    <script src="js/common-ui.js?v=20261227q"></script>
-    <script src="js/escape.js?v=20261227q"></script>
-    <script src="js/firebase-ready.js?v=20261227q"></script>
+    <link rel="stylesheet" href="css/common.css?v=20270101n">
+    <script src="js/display-settings.js?v=20270101n"></script>
+    <script src="js/dialog.js?v=20270101n"></script>
+    <script src="js/common-ui.js?v=20270101b"></script>
+    <script src="js/escape.js?v=20270101i"></script>
+    <script src="js/firebase-ready.js?v=20270101n"></script>
     <script src="js/firebase-config.js?v=20261227q"></script>
-    <script src="js/worker-fallback.js?v=20261231c"></script>
-    <script src="js/field-crypto.js?v=20261231c"></script>
-    <script type="module" src="js/firebase-init.js?v=20261227q" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js?v=20261227q"></script>
-    <script src="js/admin-utils.js?v=20261227q"></script>
+    <script src="js/worker-fallback.js?v=20270101a"></script>
+    <script src="js/field-crypto.js?v=20270101k"></script>
+    <script type="module" src="js/firebase-init.js?v=20270101j"></script>
+    <script src="js/auth.js?v=20270101n"></script>
+    <script src="js/admin-utils.js?v=20270101j"></script>
 </head>
 <body class="bg-gray-50 min-h-screen text-gray-800">
 
@@ -25,7 +25,7 @@
         <span class="gb-logo">GakuBoard</span>
         <nav>
             <a href="school-admin.html" class="text-sm" title="年度更新を実行せず、学校管理画面に戻ります">学校管理に戻る</a>
-            <button onclick="handleLogout()" class="gb-btn gb-btn-ghost text-sm">ログアウト</button>
+            <button data-gb-click="handleLogout" class="gb-btn gb-btn-ghost text-sm">ログアウト</button>
         </nav>
     </header>
 
@@ -67,13 +67,13 @@
                         <option value="keep">そのまま残す</option>
                         <option value="carry">時間割だけ進級先へ引き継ぐ</option>
                     </select>
-                    <button type="button" onclick="rolloverApplyBulkDataMode()" title="選んだ内部データの扱いを全クラスに入れます（この時点では削除されません）" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-700">全クラスに適用</button>
+                    <button type="button" data-gb-click="rolloverApplyBulkDataMode" title="選んだ内部データの扱いを全クラスに入れます（この時点では削除されません）" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-700">全クラスに適用</button>
                     <span class="text-xs text-gray-500">適用したあと、クラスごとに変更できます。「変更しない」クラスは内部データも変更しません。</span>
                     <span id="ro-bulk-data-note" class="text-xs text-indigo-700 w-full" role="status"></span>
                 </div>
                 <div id="ro-class-list" class="space-y-4"></div>
                 <div class="flex flex-wrap gap-2 mt-6">
-                    <button type="button" id="ro-preview-btn" onclick="rolloverPreview()" title="実行前に進級先・人数・削除件数を確認します（まだ何も変更されません）" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-700">プレビューを表示</button>
+                    <button type="button" id="ro-preview-btn" data-gb-click="rolloverPreview" title="実行前に進級先・人数・削除件数を確認します（まだ何も変更されません）" class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-indigo-700">プレビューを表示</button>
                 </div>
                 <p class="text-xs text-gray-500 mt-2">「プレビューを表示」は、実行前に進級先と対象人数を確認するためのボタンです。この時点ではまだ何も変更されません。</p>
             </section>
@@ -82,7 +82,7 @@
                 <h3 class="font-bold text-lg text-gray-700 mb-4">プレビュー（実行内容の確認）</h3>
                 <div id="ro-preview" class="space-y-2 text-sm text-gray-700"></div>
                 <div class="flex flex-wrap gap-2 mt-6">
-                    <button type="button" id="ro-execute-btn" onclick="rolloverExecute()" title="プレビューどおりに所属を付け替えます。押すと最終確認が表示されます" class="bg-red-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-red-700">この内容で年度更新を実行する</button>
+                    <button type="button" id="ro-execute-btn" data-gb-click="rolloverExecute" title="プレビューどおりに所属を付け替えます。押すと最終確認が表示されます" class="bg-red-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-red-700">この内容で年度更新を実行する</button>
                 </div>
                 <p class="text-xs text-gray-500 mt-2">「この内容で年度更新を実行する」は、上のプレビューどおりに生徒の所属を実際に付け替えるボタンです。押すと最終確認が表示されます。</p>
                 <p id="ro-progress" class="text-sm text-gray-400 mt-3"></p>
@@ -92,6 +92,6 @@
         <div id="empty" class="hidden text-center text-gray-500 py-10">年度更新の対象クラスがありません。先に学校管理画面でクラスを作成してください。</div>
     </main>
 
-    <script src="js/rollover.js?v=20261227q"></script>
+    <script src="js/rollover.js?v=20270101d"></script>
 </body>
 </html>

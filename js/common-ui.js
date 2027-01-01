@@ -118,7 +118,13 @@
     }
 
     function markNewTab(a) {
-        if (!a || a._gbNewTabMarked) return;
+        if (!a) return;
+        var rel = (a.getAttribute('rel') || '').split(/\s+/).filter(Boolean);
+        ['noopener', 'noreferrer'].forEach(function (token) {
+            if (rel.indexOf(token) === -1) rel.push(token);
+        });
+        a.setAttribute('rel', rel.join(' '));
+        if (a._gbNewTabMarked) return;
         a._gbNewTabMarked = true;
         if (!a.getAttribute('title')) a.setAttribute('title', '新しいタブで開きます');
         if (/新しいタブ/.test(a.textContent || '')) return;
@@ -162,6 +168,68 @@
         init();
     }
 
+    var gbInFlight = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
+    var gbInFlightKeys = {};
+
+    function gbGuardSubmit(key, fn) {
+        var store = null, mapKey = null;
+        if (key && (typeof key === 'object' || typeof key === 'function') && gbInFlight) {
+            store = gbInFlight; mapKey = key;
+            if (store.get(mapKey)) return Promise.resolve(false);
+            store.set(mapKey, true);
+        } else {
+            mapKey = String(key);
+            if (gbInFlightKeys[mapKey]) return Promise.resolve(false);
+            gbInFlightKeys[mapKey] = true;
+        }
+        return Promise.resolve().then(fn).then(function (result) {
+            return result === undefined ? true : result;
+        }).finally(function () {
+            if (store) store.delete(mapKey);
+            else delete gbInFlightKeys[mapKey];
+        });
+    }
+
+    function gbWithBusy(btn, busyText, fn) {
+        var el = resolveField(btn);
+        if (!el) return gbGuardSubmit(fn, fn);
+        return gbGuardSubmit(el, async function () {
+            var origHtml = el.innerHTML;
+            var origDisabled = !!el.disabled;
+            el.disabled = true;
+            el.setAttribute('aria-busy', 'true');
+            if (busyText) {
+                el.innerHTML = '';
+                var sp = document.createElement('span');
+                sp.className = 'gb-spinner';
+                sp.setAttribute('aria-hidden', 'true');
+                el.appendChild(sp);
+                el.appendChild(document.createTextNode(' ' + busyText));
+            }
+            try {
+                return await fn();
+            } finally {
+                el.innerHTML = origHtml;
+                el.disabled = origDisabled;
+                el.removeAttribute('aria-busy');
+            }
+        });
+    }
+
+    document.addEventListener('submit', function (e) {
+        var form = e.target;
+        if (!form || form.tagName !== 'FORM') return;
+        var now = Date.now();
+        if (form._gbLastSubmitAt && now - form._gbLastSubmitAt < 1000) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            return;
+        }
+        form._gbLastSubmitAt = now;
+    }, true);
+
     window.gbFieldError = gbFieldError;
     window.gbClearFieldError = gbClearFieldError;
+    window.gbGuardSubmit = gbGuardSubmit;
+    window.gbWithBusy = gbWithBusy;
 })();

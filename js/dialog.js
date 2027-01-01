@@ -130,7 +130,7 @@
 
             var overlay = document.createElement('div');
             overlay.className = 'gb-dialog-overlay';
-            overlay.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;');
+            overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;';
 
             var box = document.createElement('div');
             box.className = 'gb-dialog';
@@ -139,13 +139,13 @@
             box.setAttribute('aria-describedby', messageId);
             if (opts.title) box.setAttribute('aria-labelledby', titleId);
             else box.setAttribute('aria-label', opts.input ? '入力' : (isConfirm ? '確認' : 'お知らせ'));
-            box.setAttribute('style', 'background:#fff;color:#1f2937;border-radius:0.75rem;box-shadow:0 20px 40px rgba(0,0,0,0.25);width:100%;max-width:28rem;max-height:90vh;overflow-y:auto;padding:1.5rem;font-family:sans-serif;');
+            box.style.cssText = 'background:#fff;color:#1f2937;border-radius:0.75rem;box-shadow:0 20px 40px rgba(0,0,0,0.25);width:100%;max-width:28rem;max-height:90vh;overflow-y:auto;padding:1.5rem;font-family:sans-serif;';
 
             if (opts.title) {
                 var titleEl = document.createElement('div');
                 titleEl.className = 'gb-dialog-title';
                 titleEl.id = titleId;
-                titleEl.setAttribute('style', 'font-weight:bold;font-size:1.125rem;margin-bottom:0.75rem;');
+                titleEl.style.cssText = 'font-weight:bold;font-size:1.125rem;margin-bottom:0.75rem;';
                 titleEl.textContent = opts.title;
                 box.appendChild(titleEl);
             }
@@ -153,19 +153,19 @@
             var msgEl = document.createElement('div');
             msgEl.className = 'gb-dialog-message';
             msgEl.id = messageId;
-            msgEl.setAttribute('style', 'line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;');
+            msgEl.style.cssText = 'line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;';
             msgEl.textContent = normalized.text;
             box.appendChild(msgEl);
 
             if (normalized.detail) {
                 var detailsEl = document.createElement('details');
                 detailsEl.className = 'gb-dialog-details';
-                detailsEl.setAttribute('style', 'margin-top:0.75rem;font-size:0.8125rem;color:#4b5563;');
+                detailsEl.style.cssText = 'margin-top:0.75rem;font-size:0.8125rem;color:#4b5563;';
                 var summaryEl = document.createElement('summary');
                 summaryEl.textContent = '技術的な詳細（問い合わせのときに使います）';
-                summaryEl.setAttribute('style', 'cursor:pointer;');
+                summaryEl.style.cssText = 'cursor:pointer;';
                 var detailBody = document.createElement('div');
-                detailBody.setAttribute('style', 'margin-top:0.375rem;white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f4f6;border-radius:0.375rem;padding:0.5rem 0.625rem;');
+                detailBody.style.cssText = 'margin-top:0.375rem;white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f4f6;border-radius:0.375rem;padding:0.5rem 0.625rem;';
                 detailBody.textContent = normalized.detail;
                 detailsEl.appendChild(summaryEl);
                 detailsEl.appendChild(detailBody);
@@ -178,7 +178,7 @@
                 inputEl.type = 'text';
                 inputEl.className = 'gb-dialog-input';
                 inputEl.setAttribute('aria-label', opts.inputLabel || opts.placeholder || '入力欄');
-                inputEl.setAttribute('style', 'width:100%;margin-top:0.75rem;padding:0.5rem 0.75rem;border:1px solid #9ca3af;border-radius:0.5rem;font-size:16px;box-sizing:border-box;');
+                inputEl.style.cssText = 'width:100%;margin-top:0.75rem;padding:0.5rem 0.75rem;border:1px solid #9ca3af;border-radius:0.5rem;font-size:16px;box-sizing:border-box;';
                 if (opts.placeholder) inputEl.placeholder = opts.placeholder;
                 inputEl.maxLength = opts.maxLength || 1000;
                 if (opts.defaultValue != null) inputEl.value = String(opts.defaultValue);
@@ -187,7 +187,7 @@
 
             var actions = document.createElement('div');
             actions.className = 'gb-dialog-actions';
-            actions.setAttribute('style', 'display:flex;justify-content:flex-end;flex-wrap:wrap;gap:0.5rem;margin-top:1.25rem;');
+            actions.style.cssText = 'display:flex;justify-content:flex-end;flex-wrap:wrap;gap:0.5rem;margin-top:1.25rem;';
 
             var settled = false;
             var cancelBtn = null;
@@ -217,7 +217,7 @@
                         if (!inputErrorEl) {
                             inputErrorEl = document.createElement('div');
                             inputErrorEl.setAttribute('role', 'alert');
-                            inputErrorEl.setAttribute('style', 'margin-top:0.5rem;font-size:0.8125rem;color:#b91c1c;');
+                            inputErrorEl.style.cssText = 'margin-top:0.5rem;font-size:0.8125rem;color:#b91c1c;';
                             box.insertBefore(inputErrorEl, actions);
                         }
                         inputErrorEl.textContent = opts.requiredMessage || '入力してください。';
@@ -286,7 +286,7 @@
                 cancelBtn = document.createElement('button');
                 cancelBtn.type = 'button';
                 cancelBtn.className = 'gb-btn';
-                cancelBtn.setAttribute('style', 'padding:0.5rem 1rem;border-radius:0.5rem;border:1px solid #9ca3af;background:#fff;color:#1f2937;font-weight:bold;cursor:pointer;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center;');
+                cancelBtn.style.cssText = 'padding:0.5rem 1rem;border-radius:0.5rem;border:1px solid #9ca3af;background:#fff;color:#1f2937;font-weight:bold;cursor:pointer;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center;';
                 cancelBtn.textContent = opts.cancelText || 'キャンセル';
                 cancelBtn.addEventListener('click', function () { closeWithCancel(); });
                 actions.appendChild(cancelBtn);
@@ -295,9 +295,9 @@
             var okBtn = document.createElement('button');
             okBtn.type = 'button';
             okBtn.className = opts.danger ? 'gb-btn gb-btn-danger' : 'gb-btn gb-btn-primary';
-            okBtn.setAttribute('style', opts.danger
+            okBtn.style.cssText = opts.danger
                 ? 'padding:0.5rem 1rem;border-radius:0.5rem;border:1px solid #b91c1c;background:#dc2626;color:#fff;font-weight:bold;cursor:pointer;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center;'
-                : 'padding:0.5rem 1rem;border-radius:0.5rem;border:1px solid #2563eb;background:#2563eb;color:#fff;font-weight:bold;cursor:pointer;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center;');
+                : 'padding:0.5rem 1rem;border-radius:0.5rem;border:1px solid #2563eb;background:#2563eb;color:#fff;font-weight:bold;cursor:pointer;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center;';
             okBtn.textContent = opts.okText || 'OK';
             okBtn.addEventListener('click', function () { closeWithOk(); });
             actions.appendChild(okBtn);
@@ -336,10 +336,10 @@
         toastContainer.className = 'gb-toast-container';
         toastContainer.setAttribute('aria-live', 'polite');
         toastContainer.setAttribute('aria-atomic', 'false');
-        toastContainer.setAttribute('style',
+        toastContainer.style.cssText =
             'position:fixed;left:50%;transform:translateX(-50%);bottom:1rem;z-index:10000;' +
             'display:flex;flex-direction:column;align-items:center;gap:0.5rem;' +
-            'width:max-content;max-width:calc(100vw - 2rem);pointer-events:none;');
+            'width:max-content;max-width:calc(100vw - 2rem);pointer-events:none;';
         document.body.appendChild(toastContainer);
         return toastContainer;
     }
@@ -354,14 +354,14 @@
         var toast = document.createElement('div');
         toast.className = 'gb-toast';
         toast.setAttribute('role', 'status');
-        toast.setAttribute('style',
+        toast.style.cssText =
             'pointer-events:auto;display:flex;align-items:center;gap:0.75rem;' +
             'background:#1f2937;color:#fff;border-radius:9999px;' +
             'padding:0.625rem 1rem;box-shadow:0 10px 25px rgba(0,0,0,0.3);' +
-            'font-size:0.875rem;font-weight:bold;line-height:1.4;max-width:100%;');
+            'font-size:0.875rem;font-weight:bold;line-height:1.4;max-width:100%;';
 
         var msgEl = document.createElement('span');
-        msgEl.setAttribute('style', 'overflow-wrap:anywhere;white-space:pre-wrap;');
+        msgEl.style.cssText = 'overflow-wrap:anywhere;white-space:pre-wrap;';
         msgEl.textContent = text;
         toast.appendChild(msgEl);
 
@@ -374,9 +374,9 @@
         closeBtn.type = 'button';
         closeBtn.textContent = '×';
         closeBtn.setAttribute('aria-label', '通知を閉じる');
-        closeBtn.setAttribute('style',
+        closeBtn.style.cssText =
             'flex:none;background:transparent;border:0;color:#d1d5db;cursor:pointer;' +
-            'font-size:1rem;line-height:1;padding:0.25rem;min-width:1.75rem;min-height:1.75rem;');
+            'font-size:1rem;line-height:1;padding:0.25rem;min-width:1.75rem;min-height:1.75rem;';
         closeBtn.addEventListener('click', dismiss);
         toast.appendChild(closeBtn);
 

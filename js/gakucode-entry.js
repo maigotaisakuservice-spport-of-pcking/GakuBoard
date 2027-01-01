@@ -22,6 +22,7 @@
     }
     async function openGakuCode() {
         var tab = window.open('about:blank', '_blank');
+        if (tab) { try { tab.opener = null; } catch (e) { } }
         try {
             var data = await callWorker('gakucodeLaunch');
             if (!data || !data.ok || !data.launchToken) {
@@ -31,7 +32,7 @@
                     : 'GakuCodeを開けませんでした。時間をおいて再度お試しください。（' + reason + '）');
             }
             var url = GAKUCODE_URL + '#launch=' + encodeURIComponent(data.launchToken);
-            if (tab) tab.location.href = url; else window.open(url, '_blank', 'noopener');
+            if (tab) tab.location.href = url; else window.open(url, '_blank', 'noopener,noreferrer');
         } catch (e) {
             if (tab) tab.close();
             alert(e && e.message ? e.message : 'GakuCodeを開けませんでした。');

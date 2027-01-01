@@ -9,7 +9,7 @@
 
     function el(tag, style, text) {
         var node = document.createElement(tag);
-        if (style) node.setAttribute('style', style);
+        if (style) node.style.cssText = style;
         if (text) node.textContent = text;
         return node;
     }
@@ -122,7 +122,7 @@
         var res = await window.FieldCrypto.ensureAllKeys(user);
         if (res && res.degraded) {
             setStatus(panel, '鍵サーバーに接続できないため、キャッシュ済みの鍵で継続中です' +
-                '（最終取得から12時間まで）。未発行テナントの有無は接続回復後に再確認してください。', true);
+                '（最終取得から最長4時間まで）。未発行テナントの有無は接続回復後に再確認してください。', true);
             return;
         }
         if (!res || !res.ok) {

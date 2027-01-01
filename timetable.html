@@ -1,23 +1,23 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com 'unsafe-inline'; script-src-elem 'self' https://www.gstatic.com https://apis.google.com; script-src-attr 'none'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com; style-src-attr 'none'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com wss://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://script.google.com https://script.googleusercontent.com https://gakuboard-support-ticket.gakuboard.workers.dev https://gakuboard-admin-password.gakuboard.workers.dev https://gakuboard-tenant-key.gakuboard.workers.dev https://gakuboard-lockout.gakuboard.workers.dev; frame-src https://gakuboard.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="js/frame-guard.js?v=20270101n"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>時間割 | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20261221b">
-    <script src="js/display-settings.js?v=20261227q"></script>
-    <script src="js/dialog.js?v=20261227q"></script>
-    <script src="js/common-ui.js?v=20261227q"></script>
-    <script src="js/escape.js?v=20261227q"></script>
-    <script src="js/firebase-ready.js?v=20261227q"></script>
+    <link rel="stylesheet" href="css/common.css?v=20270101n">
+    <script src="js/display-settings.js?v=20270101n"></script>
+    <script src="js/dialog.js?v=20270101n"></script>
+    <script src="js/common-ui.js?v=20270101b"></script>
+    <script src="js/escape.js?v=20270101i"></script>
+    <script src="js/firebase-ready.js?v=20270101n"></script>
     <script src="js/firebase-config.js?v=20261227q"></script>
-    <script src="js/worker-fallback.js?v=20261231c"></script>
-    <script src="js/field-crypto.js?v=20261231c"></script>
-    <script type="module" src="js/firebase-init.js?v=20261227q" onerror="window.__firebaseReadyLoadError && window.__firebaseReadyLoadError(event)"></script>
-    <script src="js/auth.js?v=20261227q"></script>
-    <script src="js/admin-utils.js?v=20261227q"></script>
+    <script src="js/worker-fallback.js?v=20270101a"></script>
+    <script src="js/field-crypto.js?v=20270101k"></script>
+    <script type="module" src="js/firebase-init.js?v=20270101j"></script>
+    <script src="js/auth.js?v=20270101n"></script>
+    <script src="js/admin-utils.js?v=20270101j"></script>
 </head>
 <body class="bg-gray-50 min-h-screen text-gray-800">
 
@@ -25,7 +25,7 @@
         <span class="gb-logo">GakuBoard</span>
         <nav>
             <a id="tt-back-link" href="teacher-dashboard.html" class="text-sm">ダッシュボードに戻る</a>
-            <button onclick="handleLogout()" class="gb-btn gb-btn-ghost text-sm">ログアウト</button>
+            <button data-gb-click="handleLogout" class="gb-btn gb-btn-ghost text-sm">ログアウト</button>
         </nav>
     </header>
 
@@ -43,9 +43,9 @@
                     <h3 class="font-bold text-lg text-gray-700">週間の時間割</h3>
                     <span id="tt-week-range" class="text-sm text-gray-400"></span>
                     <span class="flex-grow"></span>
-                    <button type="button" onclick="ttMoveWeek(-1)" class="gb-btn gb-btn-sm">前の週</button>
-                    <button type="button" onclick="ttMoveWeek(0)" class="gb-btn gb-btn-sm">今週</button>
-                    <button type="button" onclick="ttMoveWeek(1)" class="gb-btn gb-btn-sm">次の週</button>
+                    <button type="button" data-gb-click="ttMoveWeek" data-gb-click-args="n:-1" class="gb-btn gb-btn-sm">前の週</button>
+                    <button type="button" data-gb-click="ttMoveWeek" data-gb-click-args="n:0" class="gb-btn gb-btn-sm">今週</button>
+                    <button type="button" data-gb-click="ttMoveWeek" data-gb-click-args="n:1" class="gb-btn gb-btn-sm">次の週</button>
                 </div>
                 <div id="tt-week-empty" class="hidden text-center text-gray-500 py-6">時間割がまだ設定されていません。学校管理画面でクラスの時間割を設定すると、ここに表示されます。</div>
                 <div id="tt-week" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3"><p class="text-sm text-gray-400">読み込み中...</p></div>
@@ -55,7 +55,7 @@
             <section class="bg-white p-4 md:p-6 rounded-xl shadow-sm">
                 <div class="flex flex-wrap items-center gap-3 mb-4">
                     <h3 class="font-bold text-lg text-gray-700">日ごとの時間割</h3>
-                    <input type="date" id="tt-date" aria-label="表示する日付" title="表示する日付" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none" onchange="ttSelectDate(this.value)">
+                    <input type="date" id="tt-date" aria-label="表示する日付" title="表示する日付" class="border p-2 rounded-lg text-sm bg-white shadow-sm focus:ring-2 focus:ring-indigo-500 outline-none" data-gb-change="ttSelectDate" data-gb-change-args="value">
                 </div>
                 <div id="tt-day"><p class="text-sm text-gray-400">読み込み中...</p></div>
 
@@ -64,17 +64,17 @@
                     <div id="tt-editor-rows" class="space-y-2 max-w-xl"></div>
                     <datalist id="tt-subject-list"></datalist>
                     <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2">
-                        <button type="button" onclick="ttAddEditorRow('')" class="text-sm text-blue-600 hover:text-blue-800">＋ 行を追加</button>
-                        <button type="button" onclick="ttCopyPrevWeek()" class="text-sm text-blue-600 hover:text-blue-800">前週の同じ曜日の内容をコピー</button>
+                        <button type="button" data-gb-click="ttAddEditorRow" data-gb-click-args="s:" class="text-sm text-blue-600 hover:text-blue-800">＋ 行を追加</button>
+                        <button type="button" data-gb-click="ttCopyPrevWeek" class="text-sm text-blue-600 hover:text-blue-800">前週の同じ曜日の内容をコピー</button>
                     </div>
                     <p class="text-xs text-gray-400 mt-1">空欄の時限は「空き」として残り、後ろの時限は繰り上がりません。科目は入力すると候補が出ます。</p>
                     <div class="mt-4 max-w-xl">
-                        <label class="block text-sm font-bold text-gray-700 mb-1">メモ（理由など）</label>
+                        <label for="tt-editor-note" class="block text-sm font-bold text-gray-700 mb-1">メモ（理由など）</label>
                         <input type="text" id="tt-editor-note" maxlength="200" class="w-full border p-2 rounded text-sm" placeholder="例: 運動会のため">
                     </div>
                     <div class="mt-4 max-w-xl">
-                        <label class="flex items-start gap-2 text-sm text-gray-700">
-                            <input type="checkbox" id="tt-range-enabled" class="mt-0.5" onchange="ttToggleRangePanel()">
+                        <label for="tt-range-enabled" class="flex items-start gap-2 text-sm text-gray-700">
+                            <input type="checkbox" id="tt-range-enabled" class="mt-0.5" data-gb-change="ttToggleRangePanel">
                             <span><span class="font-bold">期間にまとめて適用する</span><br>
                             <span class="text-xs text-gray-400">開始日〜終了日の対象曜日に、上の時間割をそのまま適用します（最大365日間）。チェックしない場合は、選んでいる1日だけに保存します。</span></span>
                         </label>
@@ -100,8 +100,8 @@
                         </div>
                     </div>
                     <div class="flex gap-2 mt-4">
-                        <button type="button" onclick="ttSaveOverride()" class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">保存</button>
-                        <button type="button" onclick="ttCloseEditor()" class="bg-gray-300 px-4 py-2 rounded text-sm">キャンセル</button>
+                        <button type="button" data-gb-click="ttSaveOverride" class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">保存</button>
+                        <button type="button" data-gb-click="ttCloseEditor" class="bg-gray-300 px-4 py-2 rounded text-sm">キャンセル</button>
                     </div>
                 </div>
             </section>
@@ -110,6 +110,6 @@
         <div id="empty" class="hidden text-center text-gray-500 py-10">表示できるクラスがありません。所属クラスが設定されているか、学校管理者に確認してください。</div>
     </main>
 
-    <script src="js/timetable.js?v=20261227q"></script>
+    <script src="js/timetable.js?v=20270101l"></script>
 </body>
 </html>

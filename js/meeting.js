@@ -277,10 +277,16 @@ async function init() {
         handleIncomingCall(call);
     });
 
-    if (window.SpeechRecognition || window.webkitSpeechRecognition) {
-        const captionBtn = document.getElementById('btn-caption');
-        if (captionBtn) captionBtn.classList.remove('hidden');
+    const captionBtn = document.getElementById('btn-caption');
+    if (captionBtn) {
+        captionBtn.classList.remove('hidden');
+        if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) {
+            const sub = document.getElementById('caption-sub');
+            if (sub) sub.textContent = 'このブラウザでは字幕が使えません。代替としてチャットで文字連絡できます';
+            captionBtn.title = '字幕はこのブラウザでは使えません。押すと代替のテキストチャットを開きます';
+        }
     }
+    syncControlPressed();
 
     const mainEl = document.getElementById('meeting-main');
     if (mainEl && !mainEl.dataset.pinHandlerAttached) {
@@ -791,11 +797,21 @@ function removeVideoStream(pid) {
     if (peers[pid]) { peers[pid].close(); delete peers[pid]; }
 }
 
+function syncControlPressed() {
+    const set = (id, on) => { const b = document.getElementById(id); if (b) b.setAttribute('aria-pressed', on ? 'true' : 'false'); };
+    set('btn-mic', isMicOn);
+    set('btn-cam', isCamOn);
+    set('btn-share', isSharing);
+    set('btn-hand', isHandRaised);
+    set('btn-caption', captionOn);
+}
+
 function toggleMic() {
     isMicOn = !isMicOn;
     if(myStream) myStream.getAudioTracks().forEach(t => t.enabled = isMicOn);
     document.getElementById('btn-mic').classList.toggle('bg-red-600', !isMicOn);
-    document.getElementById('icon-mic').innerHTML = isMicOn ? '<i class="fa-solid fa-microphone"></i>' : '<i class="fa-solid fa-microphone-slash"></i>';
+    document.getElementById('icon-mic').innerHTML = isMicOn ? '<i class="fa-solid fa-microphone" aria-hidden="true"></i>' : '<i class="fa-solid fa-microphone-slash" aria-hidden="true"></i>';
+    syncControlPressed();
     updatePresence({ isMicOn });
     updateLocalBadges();
 }
@@ -809,7 +825,7 @@ async function toggleCam() {
             const videoTrack = videoStream.getVideoTracks()[0];
             if (myStream) myStream.addTrack(videoTrack);
             else myStream = videoStream;
-        } catch(e) { isCamOn = false; updateLocalPreview(); return showDialog("カメラを起動できませんでした。ブラウザのアドレスバー付近の設定で、このサイトのカメラを許可し、他のアプリがカメラを使っていないか確認してください。"); }
+        } catch(e) { isCamOn = false; syncControlPressed(); updateLocalPreview(); return showDialog("カメラを起動できませんでした。ブラウザのアドレスバー付近の設定で、このサイトのカメラを許可し、他のアプリがカメラを使っていないか確認してください。"); }
     } else {
         if (myStream) myStream.getVideoTracks().forEach(t => { t.stop(); myStream.removeTrack(t); });
     }
@@ -824,7 +840,8 @@ async function toggleCam() {
         }
     }
     document.getElementById('btn-cam').classList.toggle('bg-red-600', !isCamOn);
-    document.getElementById('icon-cam').innerHTML = isCamOn ? '<i class="fa-solid fa-video"></i>' : '<i class="fa-solid fa-video-slash"></i>';
+    document.getElementById('icon-cam').innerHTML = isCamOn ? '<i class="fa-solid fa-video" aria-hidden="true"></i>' : '<i class="fa-solid fa-video-slash" aria-hidden="true"></i>';
+    syncControlPressed();
     updateLocalPreview();
     updatePresence({ isCameraOn: isCamOn });
     attachAudioMonitor('local', myStream);
@@ -861,13 +878,14 @@ async function toggleShare() {
             updatePresence({ isSharing: true });
             if (!pinnedKey) pinTile('local', true);
             updateLocalBadges();
-            screenTrack.onended = () => { if(isSharing) toggleShare(); };
+            screenTrack.addEventListener('ended', () => { if(isSharing) toggleShare(); });
         } catch (e) {
             console.error(e);
             if (e && e.name === 'NotAllowedError') showToast('画面共有をキャンセルしました');
             else if (typeof showDialog === 'function') showDialog('画面共有を開始できませんでした。ブラウザの共有許可を確認して、もう一度お試しください。');
         }
     }
+    syncControlPressed();
     document.getElementById('local-video').srcObject = myStream;
     attachAudioMonitor('local', myStream);
     if (isSharing) {
@@ -932,6 +950,7 @@ function toggleHand() {
     btn.classList.toggle('bg-yellow-500', isHandRaised);
     btn.classList.toggle('bg-gray-700', !isHandRaised);
     btn.classList.toggle('text-gray-900', isHandRaised);
+    syncControlPressed();
     updatePresence({
         handRaised: isHandRaised,
         raisedAt: isHandRaised ? firebase.firestore.FieldValue.serverTimestamp() : null
@@ -941,13 +960,13 @@ function toggleHand() {
 
 function updateLocalBadges() {
     const hand = document.getElementById('local-hand-badge');
-    if (hand) hand.style.display = isHandRaised ? '' : 'none';
+    if (hand) hand.style.display = isHandRaised ? 'inline-flex' : 'none';
     const handNum = document.getElementById('local-hand-num');
     if (handNum) handNum.textContent = (isHandRaised && handQueueNumbers.has(myId)) ? String(handQueueNumbers.get(myId)) : '';
     const mic = document.getElementById('local-mic-badge');
-    if (mic) mic.style.display = isMicOn ? 'none' : '';
+    if (mic) mic.style.display = isMicOn ? 'none' : 'inline-flex';
     const share = document.getElementById('local-share-badge');
-    if (share) share.style.display = isSharing ? '' : 'none';
+    if (share) share.style.display = isSharing ? 'inline-flex' : 'none';
     const local = document.getElementById('local-video-container');
     if (local) local.classList.toggle('hand-raised', isHandRaised);
 }
@@ -976,6 +995,8 @@ function togglePanel() {
     const panel = document.getElementById('participant-panel');
     if (!panel) return;
     const willShow = panel.classList.contains('hidden');
+    const panelBtn = document.getElementById('btn-panel');
+    if (panelBtn) panelBtn.setAttribute('aria-expanded', willShow ? 'true' : 'false');
     panel.classList.toggle('hidden', !willShow);
     panel.classList.toggle('flex', willShow);
     if (willShow) {
@@ -1543,6 +1564,8 @@ function toggleChatPanel() {
     const panel = document.getElementById('chat-panel');
     if (!panel) return;
     const willShow = panel.classList.contains('hidden');
+    const chatBtn = document.getElementById('btn-chat');
+    if (chatBtn) chatBtn.setAttribute('aria-expanded', willShow ? 'true' : 'false');
     panel.classList.toggle('hidden', !willShow);
     panel.classList.toggle('flex', willShow);
     chatOpen = willShow;
@@ -1553,6 +1576,8 @@ function toggleChatPanel() {
         updateChatBadge();
         const box = document.getElementById('chat-messages');
         if (box) box.scrollTop = box.scrollHeight;
+        const input = document.getElementById('chat-input');
+        if (input) input.focus();
     }
 }
 
@@ -1561,6 +1586,8 @@ function updateChatBadge() {
     if (!badge) return;
     badge.textContent = String(chatUnread);
     badge.classList.toggle('hidden', chatUnread <= 0);
+    const chatBtn = document.getElementById('btn-chat');
+    if (chatBtn) chatBtn.setAttribute('aria-label', chatUnread > 0 ? `チャット（未読${chatUnread}件）` : 'チャット');
 }
 
 function initChat() {
@@ -1588,12 +1615,13 @@ function renderChatMessages(snap) {
     const box = document.getElementById('chat-messages');
     if (!box) return;
     let newFromOthers = 0;
+    let latestFromOther = '';
     const parts = [];
     snap.forEach(doc => {
         const d = doc.data() || {};
         if (!chatSeenIds.has(doc.id)) {
             chatSeenIds.add(doc.id);
-            if (chatInitialized && currentUser && d.senderId !== currentUser.uid) newFromOthers++;
+            if (chatInitialized && currentUser && d.senderId !== currentUser.uid) { newFromOthers++; latestFromOther = (d.senderName || '参加者') + ': ' + String(d.text || '').slice(0, 100); }
         }
         const isMe = currentUser && d.senderId === currentUser.uid;
         const time = d.createdAt && typeof d.createdAt.toDate === 'function'
@@ -1613,6 +1641,10 @@ function renderChatMessages(snap) {
         chatUnread = 0;
     } else if (newFromOthers > 0) {
         chatUnread += newFromOthers;
+    }
+    if (newFromOthers > 0 && latestFromOther) {
+        const live = document.getElementById('chat-live');
+        if (live) { live.textContent = ''; setTimeout(() => { live.textContent = 'チャット ' + latestFromOther; }, 30); }
     }
     updateChatBadge();
 }
@@ -1876,8 +1908,8 @@ function startRecording() {
         return;
     }
     recordedChunks = [];
-    mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); };
-    mediaRecorder.onstop = saveRecording;
+    mediaRecorder.addEventListener('dataavailable', e => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); });
+    mediaRecorder.addEventListener('stop', saveRecording);
     mediaRecorder.start(1000);
     recordingStartAt = Date.now();
     updateRecordingUI();
@@ -1898,7 +1930,7 @@ function updateRecordingUI() {
     const indicator = document.getElementById('recording-indicator');
     if (indicator) indicator.classList.toggle('hidden', !active);
     const btn = document.getElementById('btn-record');
-    if (btn) { btn.classList.toggle('bg-red-600', active); btn.classList.toggle('bg-gray-700', !active); }
+    if (btn) { btn.classList.toggle('bg-red-600', active); btn.classList.toggle('bg-gray-700', !active); btn.setAttribute('aria-pressed', active ? 'true' : 'false'); }
     const timeEl = document.getElementById('recording-time');
     if (timeEl && recordingStartAt) {
         const sec = Math.max(0, Math.floor((Date.now() - recordingStartAt) / 1000));
@@ -1927,9 +1959,19 @@ function saveRecording() {
     showToast('録画を保存しました（この端末にのみ保存されます）');
 }
 
+function openChatAsCaptionAlternative(message) {
+    const panel = document.getElementById('chat-panel');
+    if (panel && panel.classList.contains('hidden')) toggleChatPanel();
+    if (typeof showDialog === 'function') showDialog(message);
+}
+
 function toggleCaptions() {
-    if (captionOn) stopCaptions();
-    else startCaptions();
+    if (captionOn) { stopCaptions(); return; }
+    if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) {
+        openChatAsCaptionAlternative('このブラウザではライブ字幕が使えません。代替としてテキストチャットを開きました。聞き取りにくい内容は、チャットで文字で連絡・確認してください。');
+        return;
+    }
+    startCaptions();
 }
 
 function startCaptions() {
@@ -1941,7 +1983,7 @@ function startCaptions() {
     captionRecognition.lang = 'ja-JP';
     captionRecognition.continuous = true;
     captionRecognition.interimResults = true;
-    captionRecognition.onresult = e => {
+    captionRecognition.addEventListener('result', e => {
         const last = e.results[e.results.length - 1];
         if (!last) return;
         const text = (last[0].transcript || '').trim();
@@ -1949,20 +1991,20 @@ function startCaptions() {
         ownCaptionText = text;
         ownCaptionAt = Date.now();
         renderLocalCaption();
-    };
-    captionRecognition.onerror = e => {
+    });
+    captionRecognition.addEventListener('error', e => {
         console.warn('Caption recognition error:', e && e.error);
         if (e && e.error === 'not-allowed') {
             stopCaptions();
-            if (typeof showDialog === 'function') showDialog('マイクの使用が許可されていないため、ライブ字幕を開始できません。');
+            openChatAsCaptionAlternative('マイクの使用が許可されていないため、ライブ字幕を開始できません。代替としてテキストチャットを開きました。文字で連絡・確認してください。');
         } else if (e && e.error === 'network') {
             stopCaptions();
-            showToast('ライブ字幕を継続できませんでした');
+            showToast('ライブ字幕を継続できませんでした。代替としてテキストチャットで文字連絡してください');
         }
-    };
-    captionRecognition.onend = () => {
+    });
+    captionRecognition.addEventListener('end', () => {
         if (captionOn) { try { captionRecognition.start(); } catch (e) {} }
-    };
+    });
     captionOn = true;
     try {
         captionRecognition.start();
@@ -1998,7 +2040,7 @@ function stopCaptions() {
 
 function updateCaptionButton() {
     const btn = document.getElementById('btn-caption');
-    if (btn) { btn.classList.toggle('bg-indigo-600', captionOn); btn.classList.toggle('bg-gray-700', !captionOn); }
+    if (btn) { btn.classList.toggle('bg-indigo-600', captionOn); btn.classList.toggle('bg-gray-700', !captionOn); btn.setAttribute('aria-pressed', captionOn ? 'true' : 'false'); }
 }
 
 function renderLocalCaption() {
@@ -2006,7 +2048,7 @@ function renderLocalCaption() {
     if (!el) return;
     if (ownCaptionText && (Date.now() - ownCaptionAt) <= CAPTION_FRESH_MS) {
         el.textContent = ownCaptionText;
-        el.style.display = '';
+        el.style.display = 'block';
     } else {
         el.style.display = 'none';
     }
@@ -2019,7 +2061,7 @@ function updateTileCaption(pid, data) {
     const text = data && data.caption ? String(data.caption) : '';
     const fresh = !!text && isTimestampFresh(data.captionAt, CAPTION_FRESH_MS);
     if (!fresh) { if (el) el.style.display = 'none'; return; }
-    if (!el) { el = document.createElement('div'); el.className = 'tile-caption'; wrapper.appendChild(el); }
+    if (!el) { el = document.createElement('div'); el.className = 'tile-caption'; el.setAttribute('aria-label', '字幕'); wrapper.appendChild(el); }
     el.textContent = text;
     el.style.display = '';
 }

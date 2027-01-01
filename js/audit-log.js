@@ -46,6 +46,7 @@ const AUDIT_ACTION_LABELS = {
     cbt_exam_delete: 'GakuCabinet試験の削除',
     cbt_attempt_void: 'GakuCabinet受験の無効化',
     cbt_regrade: 'GakuCabinet再採点',
+    cbt_score_save: 'GakuCabinet採点保存',
     announcement_send: 'お知らせの送信',
     emergency_announcement_delete: '緊急連絡の削除',
     survey_create: 'アンケートの作成',

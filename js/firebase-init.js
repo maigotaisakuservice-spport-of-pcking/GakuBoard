@@ -83,6 +83,8 @@ function wrapDocSnapshot(modSnap, dbFacade) {
         ref: wrapDocRef(modSnap.ref, dbFacade),
         metadata: modSnap.metadata,
         data: (options) => fcDecrypt(modSnap.ref.path, modSnap.data(options)),
+        // 復号前の生データ。平文のまま残った項目の移行判定にのみ使う。
+        _rawData: (options) => modSnap.data(options),
         get: (fieldPath) => { const d = fcDecrypt(modSnap.ref.path, modSnap.data()); return d ? d[fieldPath] : modSnap.get(fieldPath); }
     };
 }

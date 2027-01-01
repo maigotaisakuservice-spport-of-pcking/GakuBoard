@@ -35,11 +35,11 @@
         var overlay = document.createElement('div');
         overlay.id = 'gb-display-settings-overlay';
         overlay.className = 'gb-dialog-overlay';
-        overlay.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;');
+        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1rem;';
 
         var box = document.createElement('div');
         box.className = 'gb-dialog';
-        box.setAttribute('style', 'background:#fff;border-radius:0.75rem;box-shadow:0 20px 40px rgba(0,0,0,0.25);width:100%;max-width:24rem;padding:1.5rem;');
+        box.style.cssText = 'background:#fff;border-radius:0.75rem;box-shadow:0 20px 40px rgba(0,0,0,0.25);width:100%;max-width:24rem;padding:1.5rem;';
         box.setAttribute('role', 'dialog');
         box.setAttribute('aria-modal', 'true');
         box.setAttribute('aria-label', '表示設定');

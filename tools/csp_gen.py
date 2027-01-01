@@ -4,7 +4,7 @@ import re, glob, hashlib, base64, os, sys
 
 ROOT = os.path.expanduser('~/workspace/gakuboard-impl')
 os.chdir(ROOT)
-VER = '20261227'
+VER = '20270101n'
 
 FIREBASE_CONNECT = ("https://firestore.googleapis.com wss://firestore.googleapis.com "
     "https://identitytoolkit.googleapis.com https://securetoken.googleapis.com "
@@ -47,7 +47,7 @@ def hashes(s, tag):
 
 def build_csp(path, s):
     extra = EXTRA.get(path, {})
-    is_static = path == 'index.html' or path.startswith('site/')
+    is_static = path in ('index.html', '404.html') or path.startswith('site/')
     is_demo = path.startswith('demo/')
     is_qa = path == 'qa.html'
     firebase = not (is_static or is_demo or is_qa)
@@ -70,10 +70,13 @@ def build_csp(path, s):
     d.append("default-src 'none'")
     d.append("script-src 'self' " + ' '.join(script_hosts + ["'unsafe-inline'"]))
     d.append("script-src-elem 'self' " + ' '.join(script_hosts + script_hashes))
-    d.append("script-src-attr 'unsafe-inline'")
+    # インラインのイベント属性は全ページで廃止済み（data-gb-<イベント> 委譲、js/escape.js）。
+    # 属性経由のスクリプト実行は全ページで禁止する。
+    d.append("script-src-attr 'none'")
     d.append("style-src 'self' " + ' '.join(style_hosts + ["'unsafe-inline'"]))
     d.append("style-src-elem 'self' " + ' '.join(style_hosts + style_hashes))
-    d.append("style-src-attr 'unsafe-inline'")
+    # インラインのスタイル属性は全ページで廃止済み（クラス化／CSSOM）。
+    d.append("style-src-attr 'none'")
     d.append("font-src " + ' '.join(font))
     d.append("img-src " + ' '.join(img))
     d.append("media-src 'self' data: blob:")

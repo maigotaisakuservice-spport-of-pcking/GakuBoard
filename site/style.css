@@ -1,6 +1,6 @@
 :root{
   --blue:#1d4ed8;--blue-d:#1e3a8a;--indigo:#312e81;--sky:#38bdf8;--teal:#2dd4bf;
-  --ink:#111827;--body:#374151;--muted:#6b7280;--line:#e5e7eb;--bg:#f4f7fc;
+  --ink:#111827;--body:#374151;--muted:#4b5563;--line:#e5e7eb;--bg:#f4f7fc;
   --shadow-sm:0 1px 3px rgba(30,58,138,.08),0 4px 14px rgba(30,58,138,.06);
   --shadow-md:0 8px 30px rgba(30,58,138,.14),0 2px 8px rgba(30,58,138,.08);
   --shadow-lg:0 20px 50px rgba(49,46,129,.22);
@@ -16,7 +16,7 @@ body{margin:0;font-family:-apple-system,"Hiragino Sans","Noto Sans JP","Yu Gothi
 ::selection{background:#bfdbfe;color:var(--blue-d)}
 a{color:var(--blue);text-underline-offset:3px}
 a:hover{color:#2563eb}
-:focus-visible{outline:3px solid rgba(56,189,248,.65);outline-offset:2px;border-radius:6px}
+:focus-visible{outline:3px solid #1d4ed8;outline-offset:2px;border-radius:6px}
 
 .banner{position:relative;background:linear-gradient(90deg,#7f1d1d,#b91c1c 45%,#dc2626);color:#fff;text-align:center;padding:14px 16px;font-weight:800;letter-spacing:.02em;box-shadow:0 4px 18px rgba(185,28,28,.35)}
 .banner a{color:#fde68a;font-weight:800}
@@ -164,3 +164,5 @@ footer small{color:#b8c0cf}
 .calc-result{background:linear-gradient(160deg,#f8fafc,#eef2ff);border:1px solid #c7d2fe;border-radius:14px;padding:16px 20px;margin:14px 0}
 .calc-result strong{font-size:1.6rem;color:var(--ink)}
 details summary{cursor:pointer;font-weight:700;color:var(--blue-d);padding:8px 0}
+.site-white{color:#fff}
+.center-links{text-align:center;margin-top:32px}

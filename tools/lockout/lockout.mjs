@@ -76,6 +76,14 @@ function historyEntry(action, note) {
   };
 }
 
+// 監査ログ用detail: 失敗時のエラー自由文（末尾の ": ..."）は平文で残さない。
+// incidents.history には従来どおり note 全文が入る。
+function auditDetail(action, note) {
+  let s = String(note || '');
+  if (action.includes('failed')) { const i = s.indexOf(': '); if (i >= 0) s = s.slice(0, i); }
+  return s.slice(0, 500);
+}
+
 async function appendHistory(db, incidentId, action, note, extraFields = {}) {
   await db.doc(`incidents/${incidentId}`).update({
     ...extraFields,
@@ -92,8 +100,8 @@ async function appendHistory(db, incidentId, action, note, extraFields = {}) {
       action: 'lockout_' + action,
       targetType: 'incident',
       targetId: incidentId,
-      targetName: d.tenantId || '',
-      detail: String(note || '').slice(0, 500),
+      targetName: '',
+      detail: auditDetail(action, note),
       schoolId: d.schoolId || null,
       tenantId: d.tenantId || null,
       createdAt: FieldValue.serverTimestamp(),
@@ -173,7 +181,21 @@ async function escrowFetch(incidentId) {
 
 
 async function verifyApplicant(db) {
-  if (APPLICANT_ROLE === 'super_admin') return { ok: true };
+  if (APPLICANT_ROLE === 'super_admin') {
+    if (!APPLICANT_UID) {
+      return { ok: false, note: '申請者UIDがありません (IDトークン認証経由の申請のみ受け付けます)' };
+    }
+    const snap = await db.doc(`users/${APPLICANT_UID}`).get();
+    if (!snap.exists) return { ok: false, note: '申請者のプロフィールが見つかりません' };
+    const profile = snap.data();
+    if (profile.locked === true || profile.suspended === true) {
+      return { ok: false, note: '遮断中・利用停止中の管理者は申請できません' };
+    }
+    if (profile.role !== 'super_admin') {
+      return { ok: false, note: '申請者の役割がプロフィールと一致しません' };
+    }
+    return { ok: true };
+  }
   if (APPLICANT_ROLE !== 'tenant_admin' && APPLICANT_ROLE !== 'school_admin') {
     return { ok: false, note: `申請者役割が不正です: ${APPLICANT_ROLE || '(空)'}` };
   }
@@ -321,9 +343,11 @@ async function opLock(db, auth) {
     const invitesSnap = { docs: inviteDocs, size: inviteDocs.length };
     const inviteWrites = [];
     for (const doc of invitesSnap.docs) {
+      // 招待のメールアドレスは文書IDが正。項目の複写は退避にも残さない。
+      const { email: _inviteEmail, ...inviteData } = doc.data();
       inviteWrites.push((batch) =>
         batch.set(db.doc(`incidents/${incidentId}/invitesSnapshot/${snapshotDocId(doc.id)}`), {
-          ...doc.data(),
+          ...inviteData,
           originalInviteDocId: doc.id,
         }),
       );
@@ -443,7 +467,8 @@ async function opUnlock(db, auth) {
       if (existing[i].exists) {
         skippedInvites += 1;
       } else {
-        const { originalInviteDocId, ...data } = doc.data();
+        // 旧退避に email 項目が残っていても、招待へは書き戻さない（文書IDが正）。
+        const { originalInviteDocId, email: _inviteEmail, ...data } = doc.data();
         writes.push((batch) => batch.set(db.doc(`whitelist/${originalIds[i]}`), data));
         restoredInvites += 1;
       }

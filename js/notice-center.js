@@ -54,8 +54,13 @@
         });
         var urgent = document.getElementById('urgent-banner');
         if (urgent && !urgent.classList.contains('hidden') && urgent.textContent.trim()) {
-            out.push({ id: 'attn:urgent', kind: '緊急連絡', title: '未確認の緊急連絡', body: firstLine(urgent.textContent.trim().replace(/\s+/g, ' '), 300), ts: Date.now(), read: false, attention: true, count: 1,
-                jump: function () { urgent.scrollIntoView({ behavior: 'smooth', block: 'center' }); } });
+            var countMatch = urgent.textContent.match(/未確認\s*(\d+)\s*件/);
+            out.push({ id: 'attn:urgent', kind: '緊急連絡', title: '未確認の緊急連絡', body: firstLine(urgent.textContent.trim().replace(/\s+/g, ' '), 300), ts: Date.now(), read: false, attention: true, count: countMatch ? parseInt(countMatch[1], 10) : 1,
+                jump: function () {
+                    urgent.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    var confirmBtn = urgent.querySelector('button');
+                    if (confirmBtn) setTimeout(function () { confirmBtn.focus(); }, 350);
+                } });
         }
         return out;
     }
@@ -69,7 +74,7 @@
         var body = String(o.body || o.message || '').trim();
         if (!body && !o.title) return null;
         var item = {
-            id: 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+            id: 'n' + Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(6)), function (b) { return b.toString(16).padStart(2, '0'); }).join(''),
             kind: String(o.kind || 'お知らせ'),
             title: String(o.title || firstLine(body, 60)),
             body: body,
@@ -86,19 +91,22 @@
 
     function el(tag, style, text) {
         var e = document.createElement(tag);
-        if (style) e.setAttribute('style', style);
+        if (style) e.style.cssText = style;
         if (text != null) e.textContent = text;
         return e;
     }
 
     function syncBadges(pulse) {
         var n = unreadCount();
+        var hasUrgent = attentionItems().some(function (i) { return i.kind === '緊急連絡'; });
         document.querySelectorAll('.gb-notice-badge').forEach(function (b) {
             b.textContent = n > 0 ? (n > 99 ? '99+' : String(n)) : '';
             b.style.display = n > 0 ? 'inline-block' : 'none';
         });
         document.querySelectorAll('.gb-notice-bell').forEach(function (b) {
-            b.setAttribute('aria-label', n > 0 ? 'お知らせ（未読' + n + '件）' : 'お知らせ');
+            b.setAttribute('aria-label', n > 0
+                ? 'お知らせ（未読' + n + '件' + (hasUrgent ? '、未確認の緊急連絡があります' : '') + '）'
+                : 'お知らせ');
             if (pulse && n > 0) {
                 b.style.transform = 'scale(1.15)';
                 setTimeout(function () { b.style.transform = ''; }, 180);
@@ -153,6 +161,7 @@
         all.forEach(function (item) {
             var row = el('button', 'display:flex;gap:0.625rem;align-items:flex-start;width:100%;text-align:left;border:0;border-bottom:1px solid #f3f4f6;background:' + (item.read ? '#fff' : '#eff6ff') + ';cursor:pointer;padding:0.75rem 1rem;');
             row.type = 'button';
+            row.setAttribute('aria-label', item.kind + ': ' + item.title + (item.read ? '' : '（未読）'));
             row.appendChild(kindBadge(item.kind));
             var main = el('span', 'flex:1;min-width:0;');
             main.appendChild(el('span', 'display:block;font-weight:' + (item.read ? 'normal' : 'bold') + ';overflow-wrap:anywhere;', item.title));
@@ -242,6 +251,7 @@
         btn.type = 'button';
         btn.className = 'gb-notice-bell';
         btn.setAttribute('aria-haspopup', 'dialog');
+        btn.setAttribute('aria-controls', 'gb-notice-panel');
         btn.setAttribute('aria-expanded', 'false');
         btn.setAttribute('aria-label', 'お知らせ');
         btn.title = 'お知らせ';
@@ -251,6 +261,7 @@
         btn.appendChild(icon);
         var badge = el('span', 'position:absolute;top:0;right:0;min-width:1.125rem;text-align:center;background:#dc2626;color:#fff;border-radius:9999px;font-size:0.625rem;font-weight:bold;padding:0.0625rem 0.25rem;display:none;');
         badge.className = 'gb-notice-badge';
+        badge.setAttribute('aria-hidden', 'true');
         btn.appendChild(badge);
         btn.addEventListener('click', function (e) { e.stopPropagation(); togglePanel(btn); });
         return btn;
@@ -274,7 +285,7 @@
         });
         if (!mounted && document.body && !document.querySelector('.gb-notice-bell')) {
             var bell = makeBell();
-            bell.setAttribute('style', bell.getAttribute('style') + 'position:fixed;top:0.75rem;right:0.75rem;z-index:10000;background:#1f2937;color:#fff;box-shadow:0 4px 12px rgba(0,0,0,0.25);');
+            bell.style.cssText = bell.style.cssText + 'position:fixed;top:0.75rem;right:0.75rem;z-index:10000;background:#1f2937;color:#fff;box-shadow:0 4px 12px rgba(0,0,0,0.25);';
             document.body.appendChild(bell);
         }
         syncBadges(false);
@@ -293,7 +304,7 @@
         var urgent = document.getElementById('urgent-banner');
         if (urgent && !watched.urgent) {
             watched.urgent = true;
-            new MutationObserver(function () { syncBadges(false); })
+            new MutationObserver(function () { syncBadges(true); if (panelOpen && !detailId) renderList(); })
                 .observe(urgent, { childList: true, attributes: true, attributeFilter: ['class'] });
         }
     }

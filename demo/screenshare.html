@@ -1,16 +1,16 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://unpkg.com 'unsafe-inline'; script-src-elem 'self' https://unpkg.com 'sha256-UfOPe8HqLgF/Lkbm65VzkZ5XhId737lipFOfE8yoEYM='; script-src-attr 'unsafe-inline'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com; style-src-attr 'unsafe-inline'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://0.peerjs.com wss://0.peerjs.com; frame-src 'none'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="../js/frame-guard.js?v=20261227q"></script>
+    <meta charset="UTF-8"> <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://unpkg.com 'unsafe-inline'; script-src-elem 'self' https://unpkg.com 'sha256-UfOPe8HqLgF/Lkbm65VzkZ5XhId737lipFOfE8yoEYM='; script-src-attr 'none'; style-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src-elem 'self' https://cdnjs.cloudflare.com; style-src-attr 'none'; font-src 'self' https://cdnjs.cloudflare.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://0.peerjs.com wss://0.peerjs.com; frame-src 'none'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"><script src="../js/frame-guard.js?v=20270101n"></script>
     <title>画面共有（デモ） | GakuBoard</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="../css/common.css?v=20261221b">
-    <script src="../js/dialog.js?v=20261227q"></script>
-    <script src="../js/common-ui.js?v=20261227q"></script>
+    <link rel="stylesheet" href="../css/common.css?v=20270101n">
+    <script src="../js/dialog.js?v=20270101n"></script>
+    <script src="../js/common-ui.js?v=20270101b"></script>
     <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js" integrity="sha384-QfGw0R4npwfR5dPhK7V7G0NNR+eDrkBOqtXT22mGx56CokD6Gx18KyAQMtDQbQne" crossorigin="anonymous"></script>
-    <script src="../js/escape.js?v=20261227q"></script>
+    <script src="../js/escape.js?v=20270101i"></script>
 </head>
 <body class="bg-gray-900 text-white min-h-screen flex flex-col items-center p-4">
     <header class="gb-header w-full max-w-md flex justify-between items-center mb-4">
@@ -21,17 +21,17 @@
     <h1 class="text-2xl font-bold mb-4">デモ: 強制画面共有</h1>
 
     <div class="bg-gray-800 p-6 rounded shadow-lg w-full max-w-md mb-8">
-        <label class="block mb-2 text-base text-gray-100">部屋名 (ユニークな名前を入力)</label>
+        <label for="roomName" class="block mb-2 text-base text-gray-100">部屋名 (ユニークな名前を入力)</label>
         <p class="text-sm text-gray-300 mb-2">部屋名を知っている人だけが参加できます。先生は空欄のまま開始すると推測困難な部屋名が自動生成されます。手入力する場合は12文字以上（半角英数字・-・_）が必要です。</p>
         <div class="flex gap-2 mb-4">
             <input type="text" id="roomName" maxlength="64" autocomplete="off" placeholder="空欄なら自動でランダム生成（推奨）" class="bg-gray-700 border border-gray-600 p-2 rounded flex-grow text-white">
         </div>
 
         <div class="flex flex-col gap-4">
-            <button onclick="startHost()" class="bg-blue-600 hover:bg-blue-700 py-2 rounded font-bold">
+            <button data-gb-click="startHost" class="bg-blue-600 hover:bg-blue-700 py-2 rounded font-bold">
                 <i class="fas fa-satellite-dish"></i> 先生(ホスト)として共有開始
             </button>
-            <button onclick="startGuest()" class="bg-green-600 hover:bg-green-700 py-2 rounded font-bold">
+            <button data-gb-click="startGuest" class="bg-green-600 hover:bg-green-700 py-2 rounded font-bold">
                 <i class="fas fa-tv"></i> 生徒として待機
             </button>
         </div>
@@ -44,7 +44,7 @@
 
     <div id="video-container" class="hidden fixed top-0 left-0 w-full h-full bg-black z-50 flex items-center justify-center">
         <video id="remoteVideo" autoplay playsinline class="max-w-full max-h-full"></video>
-        <button onclick="closeVideo()" class="absolute top-4 right-4 bg-red-600 px-4 py-2 rounded text-sm">閉じる</button>
+        <button data-gb-click="closeVideo" class="absolute top-4 right-4 bg-red-600 px-4 py-2 rounded text-sm">閉じる</button>
     </div>
 
     <script>

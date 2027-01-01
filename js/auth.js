@@ -441,6 +441,8 @@ function gbKeyFailureGuidance() {
 }
 
 var _adminMfaLoadPromise = null;
+// MFA成功時のcustom claim反映（getIdToken(true)）はAdminMfa.ensure内で
+// 行う。ここを通る全経路（ログイン・管理画面・招待登録）で共通。
 function ensureAdminMfa(user, profile) {
     if (!profile || GB_ADMIN_ROLES.indexOf(profile.role) === -1) {
         return Promise.resolve(true);
@@ -449,9 +451,9 @@ function ensureAdminMfa(user, profile) {
     if (!_adminMfaLoadPromise) {
         _adminMfaLoadPromise = new Promise(function (resolve, reject) {
             var s = document.createElement('script');
-            s.src = 'js/admin-mfa.js?v=20261221f';
-            s.onload = resolve;
-            s.onerror = reject;
+            s.src = 'js/admin-mfa.js?v=20270101n';
+            s.addEventListener('load', resolve);
+            s.addEventListener('error', reject);
             document.head.appendChild(s);
         });
     }
@@ -464,7 +466,34 @@ function ensureAdminMfa(user, profile) {
 }
 var _adminPasswordLoadPromise = null;
 function ensurePasswordChanged(user, profile) {
-    return Promise.resolve(true);
+    if (!profile || profile.mustChangePassword !== true) {
+        return Promise.resolve(true);
+    }
+    if (window.GbAdminPassword) {
+        return window.GbAdminPassword.ensureChanged(user, profile)
+            .catch(function (e) {
+                console.error('password change gate failed:', e);
+                return false;
+            });
+    }
+    if (!_adminPasswordLoadPromise) {
+        _adminPasswordLoadPromise = new Promise(function (resolve, reject) {
+            var s = document.createElement('script');
+            s.src = 'js/admin-password.js?v=20270101n';
+            s.addEventListener('load', resolve);
+            s.addEventListener('error', reject);
+            document.head.appendChild(s);
+        });
+    }
+    return _adminPasswordLoadPromise.then(function () {
+        return window.GbAdminPassword
+            ? window.GbAdminPassword.ensureChanged(user, profile)
+            : false;
+    }).catch(function (e) {
+        console.error('admin-password.js load failed:', e);
+        _adminPasswordLoadPromise = null;
+        return false;
+    });
 }
 function checkProfileAccess(profile) {
     if (!profile) return 'アカウント情報が見つかりませんでした。学校の管理者に連絡してください。';
@@ -554,8 +583,8 @@ function ensureAdminUtils() {
         _adminUtilsLoadPromise = new Promise(function (resolve, reject) {
             var sc = document.createElement('script');
             sc.src = 'js/admin-utils.js?v=20261227m';
-            sc.onload = resolve;
-            sc.onerror = reject;
+            sc.addEventListener('load', resolve);
+            sc.addEventListener('error', reject);
             document.head.appendChild(sc);
         });
     }
@@ -1265,9 +1294,9 @@ function deleteIndexedDbByName(name) {
         try {
             if (typeof indexedDB === 'undefined') { done(); return; }
             var request = indexedDB.deleteDatabase(name);
-            request.onsuccess = done;
-            request.onerror = done;
-            request.onblocked = function () { setTimeout(done, 2000); };
+            request.addEventListener('success', done);
+            request.addEventListener('error', done);
+            request.addEventListener('blocked', function () { setTimeout(done, 2000); });
             setTimeout(done, 3000);
         } catch (e) { done(); }
     });
