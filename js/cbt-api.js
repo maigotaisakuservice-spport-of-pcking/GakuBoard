@@ -33,6 +33,13 @@
 
     var SCOPE_TYPES = ['classes', 'grade', 'school', 'tenant'];
 
+    function setTruncated(obj, value) {
+        Object.defineProperty(obj, 'truncated', {
+            value: !!value, enumerable: false, writable: true, configurable: true
+        });
+        return obj;
+    }
+
     function tsMs(v) {
         if (v === null || v === undefined) return null;
         if (typeof v === 'number') return isFinite(v) ? v : null;
@@ -2429,16 +2436,19 @@
         }).then(function (docs) {
             var byUid = {};
             docs.forEach(function (d) { byUid[d.id] = snapToObj(d); });
-            byUid.truncated = !!docs.truncated;
+            setTruncated(byUid, docs.truncated);
             if (typeof CbtScoringVerify === 'undefined'
                 || !CbtScoringVerify.verifyStoredScores) return byUid;
-            var list = Object.keys(byUid).map(function (uid) {
+            var scoreUids = Object.keys(byUid).filter(function (uid) {
+                return byUid[uid] && typeof byUid[uid] === 'object';
+            });
+            var list = scoreUids.map(function (uid) {
                 return Object.assign({}, byUid[uid], { studentUid: uid });
             });
             return CbtScoringVerify.verifyStoredScores(examId, list)
                 .then(function (states) {
-                    Object.keys(byUid).forEach(function (uid) {
-                        byUid[uid].verification = states[uid] || 'unavailable';
+                    scoreUids.forEach(function (uid) {
+                        byUid[uid].verification = (states && states[uid]) || 'unavailable';
                     });
                     return byUid;
                 }, function () { return byUid; });
@@ -2458,7 +2468,7 @@
         });
         function perDoc() {
             var byUid = {};
-            byUid.truncated = false;
+            setTruncated(byUid, false);
             var chain = Promise.resolve();
             var failed = 0;
             for (var i = 0; i < submittedUids.length; i += 50) {
@@ -2504,7 +2514,7 @@
         return getExam(examId).then(function (fresh) {
             if (!fresh) throw new Error('試験が見つかりませんでした。');
             var emptyAttempts = []; emptyAttempts.truncated = false;
-            var emptyScores = {}; emptyScores.truncated = false;
+            var emptyScores = setTruncated({}, false);
             return Promise.all([
                 settle(fetchKey(examId), { answers: {}, explanations: {} }, 'key', errors),
                 settle(listAttempts(fresh), emptyAttempts, 'attempts', errors)
@@ -2769,7 +2779,7 @@
             if (!fresh) throw new Error('試験が見つかりませんでした。');
             var errors = [];
             var emptyAttempts = []; emptyAttempts.truncated = false;
-            var emptyScores = {}; emptyScores.truncated = false;
+            var emptyScores = setTruncated({}, false);
             var emptyRoster = []; emptyRoster.truncated = false; emptyRoster.countCheckFailed = true;
             return Promise.all([
                 settle(fetchKey(examId), { answers: {}, explanations: {} }, 'key', errors),
