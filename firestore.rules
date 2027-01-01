@@ -1,7 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
 match /databases/{database}/documents {
-// 版: v3.43。許可条件を緩める変更は、拒否されるべき操作で確認してから反映する。
+// 版: v3.54。式数上限対策で条件を分割・共通化した（許可条件は不変）。許可条件を緩める変更は、拒否されるべき操作で確認してから反映する。
 function isAuthenticated() {
 return request.auth!= null;
 }
@@ -15,16 +15,47 @@ function userData() {
 return userDoc().data;
 }
 function hasRole(role) {
-return hasUserDoc() && ('role' in userData()) && userData().role == role;
+return hasUserDoc() && userData().get('role', null) == role;
 }
 function isSuperAdmin() {
 return hasRole('super_admin');
 }
+// MFA custom claim（tenant-key WorkerがTOTP照合成功時に発行、
+// mfa:true / mfaExp:セッション期限の秒）。IDトークン更新後に届く。
+// mfaExpの上限（現在+4時間10分）はWorkerのセッション上限4時間に
+// 時計ずれを加えたもので、異常に長いclaimを弾く。期限側の120秒は
+// Worker/Firestore間の時計ずれ・境界での誤拒否を避ける猶予。
+function mfaClaimValid() {
+return isAuthenticated()
+&& request.auth.token.get('mfa', false) == true
+&& (request.auth.token.get('mfaExp', 0) is int)
+&& request.auth.token.mfaExp * 1000 + 120000 > request.time.toMillis()
+&& request.auth.token.mfaExp * 1000
+<= request.time.toMillis() + 15000000;
+}
+// 管理操作のMFAゲート（段階導入・第1段階）: claimが無い管理者は通す。
+// 理由: IAM付与・Worker/クライアント反映・全管理者の再MFAが済む前に
+// 必須化すると全管理者を締め出すため。一度claimが付いた管理者は、
+// 期限切れ・mfa:false（再登録初期化時）では拒否されるので、
+// パスワードだけでは管理操作できない状態に移行できる。
+// 第2段階（全管理者のclaimIssued確認後）: 下のreturnを
+// mfaClaimValid() のみに変えて必須化する。
+// 適用範囲は第1段階では取消・再試行可能な管理書込のみ
+// （テナント/学校/クラス設定、年間予定、ユーザー作成・更新、
+// 招待、転校パッケージ発行）。削除・super_admin経路・読取・
+// 監査ログ作成・サポート送信・先生/生徒/自己操作には適用しない
+// （締め出し時の復旧経路と監査記録を残すため）。
+function adminMfaGate() {
+return isAuthenticated()
+&& (!('mfa' in request.auth.token) || mfaClaimValid());
+}
 function isBlocked() {
-return hasUserDoc()
-&& (userData().get('locked', false) == true
-|| userData().get('suspended', false) == true)
-&& userData().get('role', '') != 'super_admin';
+return hasUserDoc() && blockedData(userData());
+}
+function blockedData(me) {
+return (me.get('locked', false) == true
+|| me.get('suspended', false) == true)
+&& me.get('role', '') != 'super_admin';
 }
 function transferImportExists() {
 return isAuthenticated() && exists(/databases/$(database)/documents/transferImports/$(myUid()));
@@ -50,62 +81,120 @@ return myUid() == userId && transferImportExists()
 && ('tenantId' in docData()) && docData().tenantId != transferImportData().tenantId
 && docData().get('role', null) == 'student';
 }
+function validRoleData(me) {
+return me.get('role', null)
+in ['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin'];
+}
 function hasValidRole() {
-return hasUserDoc() && ('role' in userData())
-&& userData().role in ['student', 'teacher', 'school_admin', 'tenant_admin', 'super_admin'];
+return hasUserDoc() && validRoleData(userData());
 }
 function isTenantAdminOf(tenantId) {
-return hasRole('tenant_admin') && ('tenantId' in userData()) && userData().tenantId == tenantId;
+return hasUserDoc() && roleFieldEqData(userData(), 'tenant_admin', 'tenantId', tenantId);
 }
 function isSchoolAdminOf(schoolId) {
-return hasRole('school_admin') && ('schoolId' in userData()) && userData().schoolId == schoolId;
+return hasUserDoc() && roleFieldEqData(userData(), 'school_admin', 'schoolId', schoolId);
+}
+function roleFieldEqData(me, role, name, value) {
+return me.get('role', null) == role && me.get(name, null) == value
+&& (name in me);
 }
 function docTenantIsMine() {
-return hasValidRole() && myFieldEq(docData(), 'tenantId');
+return hasUserDoc() && validFieldEqData(userData(), docData(), 'tenantId');
 }
 function docSchoolIsMine() {
-return hasValidRole() && myFieldEq(docData(), 'schoolId');
+return hasUserDoc() && validFieldEqData(userData(), docData(), 'schoolId');
 }
 function docClassIsMine() {
-return hasValidRole() && myFieldEq(docData(), 'classId');
+return hasUserDoc() && validFieldEqData(userData(), docData(), 'classId');
 }
 function newDocTenantIsMine() {
-return hasValidRole() && myFieldEq(newData(), 'tenantId');
+return hasUserDoc() && validFieldEqData(userData(), newData(), 'tenantId');
 }
 function newDocSchoolIsMine() {
-return hasValidRole() && myFieldEq(newData(), 'schoolId');
+return hasUserDoc() && validFieldEqData(userData(), newData(), 'schoolId');
+}
+function validFieldEqData(me, data, name) {
+return validRoleData(me) && (name in data) && (name in me)
+&& data[name] == me[name];
+}
+function fieldEqData(me, data, name) {
+return (name in data) && (name in me) && data[name] == me[name];
+}
+function aff0Data(me) {
+let a = me.get('affiliations', null);
+return (a is list) && a.size() > 0 && (a[0] is map) ? a[0] : {};
+}
+function aff0EqData(me, name, value) {
+let e = aff0Data(me);
+return (name in e) && e[name] == value;
+}
+function aff0FieldEqData(me, data, name) {
+let e = aff0Data(me);
+return (name in data) && (name in e) && data[name] == e[name];
+}
+function affClassAtData(aff, i, classId) {
+return (aff is list) && aff.size() > i && (aff[i] is map)
+&& ('classId' in aff[i]) && aff[i].classId == classId;
+}
+function memberOfClassData(me, classId) {
+let a = me.get('affiliations', null);
+return classId is string && (
+(('classId' in me) && me.classId == classId)
+|| affMemberData(a, classId));
+}
+function affMemberData(a, classId) {
+return (a is list) && a.size() > 0 && (
+((a[0] is map) && ('classId' in a[0]) && a[0].classId == classId)
+|| (a.size() > 1 && (((a[1] is map) && ('classId' in a[1]) && a[1].classId == classId)
+|| (a.size() > 2 && (((a[2] is map) && ('classId' in a[2]) && a[2].classId == classId)
+|| (a.size() > 3 && (((a[3] is map) && ('classId' in a[3]) && a[3].classId == classId)
+|| (a.size() > 4 && (((a[4] is map) && ('classId' in a[4]) && a[4].classId == classId)
+|| (a.size() > 5 && (((a[5] is map) && ('classId' in a[5]) && a[5].classId == classId)
+|| (a.size() > 6 && (((a[6] is map) && ('classId' in a[6]) && a[6].classId == classId)
+|| (a.size() > 7 && (((a[7] is map) && ('classId' in a[7]) && a[7].classId == classId)
+|| (a.size() > 8 && (((a[8] is map) && ('classId' in a[8]) && a[8].classId == classId)
+|| (a.size() > 9 && (((a[9] is map) && ('classId' in a[9]) && a[9].classId == classId))))))))))))))))))));
+}
+function classOkData(me, data) {
+return !(me.get('role', null) in ['student', 'teacher'])
+|| !('classId' in data) || data.classId == null
+|| memberOfClassData(me, data.classId);
 }
 function classDocExists(classId) {
 return exists(/databases/$(database)/documents/classes/$(classId));
 }
 function classTenantIsMine(classId) {
-return hasValidRole() && classDocExists(classId)
-&& myFieldEq(classData(classId), 'tenantId');
+return hasUserDoc() && classDocExists(classId)
+&& validFieldEqData(userData(), classData(classId), 'tenantId');
 }
 function classSchoolIsMine(classId) {
-return hasValidRole() && classDocExists(classId)
-&& myFieldEq(classData(classId), 'schoolId');
+return hasUserDoc() && classDocExists(classId)
+&& validFieldEqData(userData(), classData(classId), 'schoolId');
 }
 function classBoardIsMine(classId) {
-return hasValidRole() && ((classSchoolIsMine(classId)
-&& (roleIn(['school_admin', 'tenant_admin']) || amMemberOfClass(classId)))
-|| (hasUserDoc() && ('classId' in userData()) && userData().classId == classId)
-|| affClassAt(0, classId)
-|| (roleIn(['school_admin', 'tenant_admin'])
+return hasUserDoc() && classBoardData(userData(), classId);
+}
+function classBoardData(me, classId) {
+return validRoleData(me) && ((classSchoolIsMine(classId)
+&& (me.get('role', null) in ['school_admin', 'tenant_admin']
+|| memberOfClassData(me, classId)))
+|| (('classId' in me) && me.classId == classId)
+|| affClassAtData(me.get('affiliations', null), 0, classId)
+|| (me.get('role', null) in ['school_admin', 'tenant_admin']
 && classDocExists(classId)
 && ('schoolId' in classData(classId))
-&& aff0Eq('schoolId', classData(classId).schoolId)));
+&& aff0EqData(me, 'schoolId', classData(classId).schoolId)));
 }
 function announceDocExists(announceId) {
 return exists(/databases/$(database)/documents/announcements/$(announceId));
 }
 function announceSchoolIsMine(announceId) {
-return hasValidRole() && announceDocExists(announceId)
-&& myFieldEq(announceData(announceId), 'schoolId');
+return hasUserDoc() && announceDocExists(announceId)
+&& validFieldEqData(userData(), announceData(announceId), 'schoolId');
 }
 function announceTenantIsMine(announceId) {
-return hasValidRole() && announceDocExists(announceId)
-&& myFieldEq(announceData(announceId), 'tenantId');
+return hasUserDoc() && announceDocExists(announceId)
+&& validFieldEqData(userData(), announceData(announceId), 'tenantId');
 }
 function channelClassTenantIsMine() {
 return ('classId' in docData()) && classTenantIsMine(docData().classId);
@@ -114,7 +203,10 @@ function channelClassSchoolIsMine() {
 return ('classId' in docData()) && classSchoolIsMine(docData().classId);
 }
 function channelAffiliationClassIsMine() {
-return hasValidRole() && aff0FieldEq(docData(), 'classId');
+return hasUserDoc() && channelAffData(userData(), docData());
+}
+function channelAffData(me, data) {
+return validRoleData(me) && aff0FieldEqData(me, data, 'classId');
 }
 function channelDocExists(channelId) {
 return exists(/databases/$(database)/documents/channels/$(channelId));
@@ -130,11 +222,14 @@ return meetingExists(meetingId)
 && ('tenantId' in userData()) && meetingData(meetingId).tenantId == userData().tenantId));
 }
 function meetingAffiliationIsMine(data) {
-return hasValidRole() && (
-(myFieldEq(data, 'schoolId') && classOkForStudentTeacher(data))
-|| myFieldEq(data, 'classId')
-|| aff0FieldEq(data, 'classId')
-|| (aff0FieldEq(data, 'schoolId') && classOkForStudentTeacher(data))
+return hasUserDoc() && meetingAffData(userData(), data);
+}
+function meetingAffData(me, data) {
+return validRoleData(me) && (
+(fieldEqData(me, data, 'schoolId') && classOkData(me, data))
+|| fieldEqData(me, data, 'classId')
+|| aff0FieldEqData(me, data, 'classId')
+|| (aff0FieldEqData(me, data, 'schoolId') && classOkData(me, data))
 );
 }
 function surveyData(surveyId) {
@@ -150,20 +245,8 @@ return exists(/databases/$(database)/documents/quizzes/$(quizId));
 function quizData(quizId) {
 return get(/databases/$(database)/documents/quizzes/$(quizId)).data;
 }
-function affClassAt(i, classId) {
-return (userData().get('affiliations', null) is list)
-&& userData().affiliations.size() > i && (userData().affiliations[i] is map)
-&& ('classId' in userData().affiliations[i])
-&& userData().affiliations[i].classId == classId;
-}
 function amMemberOfClass(classId) {
-return hasUserDoc() && classId is string && (
-(('classId' in userData()) && userData().classId == classId)
-|| affClassAt(0, classId) || affClassAt(1, classId) || affClassAt(2, classId)
-|| affClassAt(3, classId) || affClassAt(4, classId) || affClassAt(5, classId)
-|| affClassAt(6, classId) || affClassAt(7, classId) || affClassAt(8, classId)
-|| affClassAt(9, classId)
-);
+return hasUserDoc() && memberOfClassData(userData(), classId);
 }
 function teacherClassScope(data) {
 return hasRole('teacher')
@@ -193,13 +276,12 @@ return schoolAdminScope(docData())
 || mySchoolIdMatches(docData().schoolId)));
 }
 function myHasClassAffiliation() {
-return hasUserDoc() && (
-((userData().get('classId', null) is string) && userData().classId != '')
-|| ((userData().get('affiliations', null) is list)
-&& userData().affiliations.size() > 0 && (userData().affiliations[0] is map)
-&& ('classId' in userData().affiliations[0])
-&& (userData().affiliations[0].classId is string)
-&& userData().affiliations[0].classId != ''));
+return hasUserDoc() && hasClassAffData(userData());
+}
+function hasClassAffData(me) {
+let e = aff0Data(me);
+return ((me.get('classId', null) is string) && me.classId != '')
+|| (('classId' in e) && (e.classId is string) && e.classId != '');
 }
 function meetingChannelMatches(meetingId) {
 return channelDocExists(meetingId)
@@ -216,12 +298,15 @@ return channelDocExists(meetingId)
 && newData().tenantId == channelData(meetingId).tenantId));
 }
 function contentTeacherAllowed() {
-return hasRole('teacher') && creatorScopeIsMine(docData())
-&& (fieldIsSelf(docData(), 'createdBy')
-|| fieldIsSelf(docData(), 'authorId')
-|| (!('createdBy' in docData()) && !('authorId' in docData())
-&& (docData().get('classId', null) == null
-|| amMemberOfClass(docData().classId))));
+return hasRole('teacher') && contentTeacherData(docData());
+}
+function contentTeacherData(d) {
+return creatorScopeIsMine(d)
+&& (fieldIsSelf(d, 'createdBy')
+|| fieldIsSelf(d, 'authorId')
+|| (!('createdBy' in d) && !('authorId' in d)
+&& (d.get('classId', null) == null
+|| amMemberOfClass(d.classId))));
 }
 function pmUserDocExists(uid) {
 return exists(/databases/$(database)/documents/users/$(uid));
@@ -233,38 +318,42 @@ function channelData(channelId) {
 return get(/databases/$(database)/documents/channels/$(channelId)).data;
 }
 function channelIsMine(channelId) {
-return hasValidRole() && channelDocExists(channelId)
-&& channelData(channelId).get('type', '') != 'dm' && (
-(myFieldEq(channelData(channelId), 'schoolId')
-&& classOkForStudentTeacher(channelData(channelId)))
-|| myFieldEq(channelData(channelId), 'classId')
-|| (('classId' in channelData(channelId)) && classSchoolIsMine(channelData(channelId).classId)
-&& (!roleIn(['student', 'teacher']) || amMemberOfClass(channelData(channelId).classId)))
-|| aff0FieldEq(channelData(channelId), 'classId')
-|| (('classId' in channelData(channelId))
-&& (userData().get('affiliations', null) is list) && userData().affiliations.size() > 0
-&& (userData().affiliations[0] is map) && ('schoolId' in userData().affiliations[0])
-&& classDocExists(channelData(channelId).classId)
-&& ('schoolId' in get(/databases/$(database)/documents/classes/$(channelData(channelId).classId)).data)
-&& userData().affiliations[0].schoolId == get(/databases/$(database)/documents/classes/$(channelData(channelId).classId)).data.schoolId
-&& (!roleIn(['student', 'teacher']) || amMemberOfClass(channelData(channelId).classId)))
-|| (hasRole('tenant_admin') && myFieldEq(channelData(channelId), 'tenantId'))
-|| (hasRole('tenant_admin') && ('classId' in channelData(channelId)) && classTenantIsMine(channelData(channelId).classId))
+return hasUserDoc() && channelDocExists(channelId)
+&& channelMineData(userData(), channelData(channelId));
+}
+function channelMineData(me, ch) {
+return validRoleData(me) && ch.get('type', '') != 'dm' && (
+(fieldEqData(me, ch, 'schoolId') && classOkData(me, ch))
+|| fieldEqData(me, ch, 'classId')
+|| (('classId' in ch) && classSchoolIsMine(ch.classId)
+&& (!(me.get('role', null) in ['student', 'teacher'])
+|| memberOfClassData(me, ch.classId)))
+|| aff0FieldEqData(me, ch, 'classId')
+|| (('classId' in ch)
+&& ('schoolId' in aff0Data(me))
+&& classDocExists(ch.classId)
+&& ('schoolId' in classData(ch.classId))
+&& aff0Data(me).schoolId == classData(ch.classId).schoolId
+&& (!(me.get('role', null) in ['student', 'teacher'])
+|| memberOfClassData(me, ch.classId)))
+|| (me.get('role', null) == 'tenant_admin'
+&& fieldEqData(me, ch, 'tenantId'))
+|| (me.get('role', null) == 'tenant_admin' && ('classId' in ch)
+&& classTenantIsMine(ch.classId))
 );
 }
 function channelInvitedMember(channelId) {
-return hasValidRole() && channelDocExists(channelId)
-&& channelData(channelId).get('type', '') != 'dm'
-&& myFieldEq(channelData(channelId), 'tenantId')
-&& (channelData(channelId).get('memberUids', null) is list)
-&& (myUid() in channelData(channelId).memberUids);
+return hasUserDoc() && channelDocExists(channelId)
+&& channelInvitedData(userData(), channelData(channelId));
+}
+function channelInvitedData(me, ch) {
+return validRoleData(me) && ch.get('type', '') != 'dm'
+&& fieldEqData(me, ch, 'tenantId')
+&& (ch.get('memberUids', null) is list)
+&& (myUid() in ch.memberUids);
 }
 function channelInvitedMemberDoc() {
-return hasValidRole()
-&& docData().get('type', '') != 'dm'
-&& myFieldEq(docData(), 'tenantId')
-&& (docData().get('memberUids', null) is list)
-&& (myUid() in docData().memberUids);
+return hasUserDoc() && channelInvitedData(userData(), docData());
 }
 function channelMembersUpdateAllowed() {
 return hasValidRole()
@@ -288,10 +377,13 @@ return hasValidRole()
 );
 }
 function dmChannelIsMember(channelId) {
-return hasValidRole() && channelDocExists(channelId)
-&& channelData(channelId).get('type', '') == 'dm'
-&& (channelData(channelId).get('memberUids', null) is list)
-&& (myUid() in channelData(channelId).memberUids);
+return hasUserDoc() && channelDocExists(channelId)
+&& dmMemberData(userData(), channelData(channelId));
+}
+function dmMemberData(me, ch) {
+return validRoleData(me) && ch.get('type', '') == 'dm'
+&& (ch.get('memberUids', null) is list)
+&& (myUid() in ch.memberUids);
 }
 function dmMemberAffiliationIsMine(memberUid) {
 return pmUserDocExists(memberUid) && (
@@ -385,88 +477,140 @@ return get(/databases/$(database)/documents/whitelist/$(request.auth.token.email
 function amTeacherOfClass(classId) {
 return hasRole('teacher') && amMemberOfClass(classId);
 }
+function fieldUnchangedData(o, n, name) {
+return (name in o) == (name in n) && o.get(name, null) == n.get(name, null);
+}
 function fieldUnchanged(name) {
-return (name in docData()) == (name in newData())
-&& docData().get(name, null) == newData().get(name, null);
+return fieldUnchangedData(docData(), newData(), name);
+}
+function fieldsUnchangedData(o, n, names) {
+return !n.diff(o).affectedKeys().hasAny(names);
 }
 function affiliationFieldsUnchanged() {
-return fieldUnchanged('schoolId') && fieldUnchanged('tenantId') && fieldUnchanged('classId');
+return affiliationFieldsData(docData(), newData());
+}
+function affiliationFieldsData(o, n) {
+return fieldsUnchangedData(o, n, ['schoolId', 'tenantId', 'classId']);
 }
 function lockedFieldsUnchanged() {
-return fieldUnchanged('locked') && fieldUnchanged('lockIncidentId');
+return lockedFieldsData(docData(), newData());
+}
+function lockedFieldsData(o, n) {
+return fieldsUnchangedData(o, n, ['locked', 'lockIncidentId']);
 }
 function schoolTenantMatches(schoolId, tenantId) {
 return schoolId is string && tenantId is string
 && schoolExists(schoolId)
-&& ('tenantId' in schoolData(schoolId))
-&& schoolData(schoolId).tenantId == tenantId;
+&& schoolData(schoolId).get('tenantId', null) == tenantId;
 }
 function classSchoolMatches(classId, schoolId) {
 return classId is string && schoolId is string
 && classDocExists(classId)
-&& ('schoolId' in classData(classId))
-&& classData(classId).schoolId == schoolId;
+&& classData(classId).get('schoolId', null) == schoolId;
 }
-function affEntryWithinSchool(data, i, schoolId) {
-return data.affiliations.size() <= i
-|| ((data.affiliations[i] is map)
-&& ('schoolId' in data.affiliations[i]) && data.affiliations[i].schoolId == schoolId
-&& (!('classId' in data.affiliations[i]) || data.affiliations[i].classId == null
-|| classSchoolMatches(data.affiliations[i].classId, schoolId)));
+function affEntryShapeOk(data, aff, i, tenantId) {
+let e = aff[i];
+return (e is map)
+&& e.keys().hasOnly(
+['schoolId', 'classId', 'role', 'yearType', 'attendanceNumber', 'tenantId'])
+&& (!('tenantId' in e) || e.tenantId == tenantId)
+&& (e.get('role', null) == null
+|| e.role in ['student', 'teacher']
+|| e.role == data.get('role', null))
+&& (e.get('yearType', null) == null
+|| e.yearType in ['current', 'club'])
+&& (e.get('attendanceNumber', null) == null
+|| ((e.attendanceNumber is int)
+&& e.attendanceNumber >= 1 && e.attendanceNumber <= 999)
+|| (isEncValue(e.attendanceNumber)
+&& e.attendanceNumber.size() <= 512));
+}
+function affEntryWithinSchool(data, aff, i, schoolId, tenantId) {
+return affEntryShapeOk(data, aff, i, tenantId)
+&& ('schoolId' in aff[i]) && aff[i].schoolId == schoolId
+&& (!('classId' in aff[i]) || aff[i].classId == null
+|| classSchoolMatches(aff[i].classId, schoolId));
 }
 function affiliationsWithinSchool(data, schoolId) {
 return !('affiliations' in data)
-|| ((data.affiliations is list) && data.affiliations.size() <= 10
-&& affEntryWithinSchool(data, 0, schoolId) && affEntryWithinSchool(data, 1, schoolId)
-&& affEntryWithinSchool(data, 2, schoolId) && affEntryWithinSchool(data, 3, schoolId)
-&& affEntryWithinSchool(data, 4, schoolId) && affEntryWithinSchool(data, 5, schoolId)
-&& affEntryWithinSchool(data, 6, schoolId) && affEntryWithinSchool(data, 7, schoolId)
-&& affEntryWithinSchool(data, 8, schoolId) && affEntryWithinSchool(data, 9, schoolId));
+|| affiliationsWithinSchoolList(data, data.affiliations, schoolId);
 }
-function affEntryWithinTenant(data, i, tenantId) {
-return data.affiliations.size() <= i
-|| ((data.affiliations[i] is map)
-&& ('schoolId' in data.affiliations[i])
-&& schoolTenantMatches(data.affiliations[i].schoolId, tenantId)
-&& (!('classId' in data.affiliations[i]) || data.affiliations[i].classId == null
-|| classSchoolMatches(data.affiliations[i].classId, data.affiliations[i].schoolId)));
+function affiliationsWithinSchoolList(data, aff, schoolId) {
+return (aff is list) && aff.size() <= 10
+&& (aff.size() == 0
+|| affiliationsWithinSchoolEntries(data, aff, schoolId,
+schoolExists(schoolId) ? schoolData(schoolId).get('tenantId', null) : null));
+}
+function affiliationsWithinSchoolEntries(data, aff, schoolId, tenantId) {
+return affEntryWithinSchool(data, aff, 0, schoolId, tenantId)
+&& (aff.size() <= 1 || (affEntryWithinSchool(data, aff, 1, schoolId, tenantId)
+&& (aff.size() <= 2 || (affEntryWithinSchool(data, aff, 2, schoolId, tenantId)
+&& (aff.size() <= 3 || (affEntryWithinSchool(data, aff, 3, schoolId, tenantId)
+&& (aff.size() <= 4 || (affEntryWithinSchool(data, aff, 4, schoolId, tenantId)
+&& (aff.size() <= 5 || (affEntryWithinSchool(data, aff, 5, schoolId, tenantId)
+&& (aff.size() <= 6 || (affEntryWithinSchool(data, aff, 6, schoolId, tenantId)
+&& (aff.size() <= 7 || (affEntryWithinSchool(data, aff, 7, schoolId, tenantId)
+&& (aff.size() <= 8 || (affEntryWithinSchool(data, aff, 8, schoolId, tenantId)
+&& (aff.size() <= 9 || (affEntryWithinSchool(data, aff, 9, schoolId, tenantId)))))))))))))))))));
+}
+function affEntryWithinTenant(data, aff, i, tenantId) {
+return affEntryShapeOk(data, aff, i, tenantId)
+&& ('schoolId' in aff[i])
+&& schoolTenantMatches(aff[i].schoolId, tenantId)
+&& (!('classId' in aff[i]) || aff[i].classId == null
+|| classSchoolMatches(aff[i].classId, aff[i].schoolId));
 }
 function affiliationsWithinTenant(data, tenantId) {
 return !('affiliations' in data)
-|| ((data.affiliations is list) && data.affiliations.size() <= 10
-&& affEntryWithinTenant(data, 0, tenantId) && affEntryWithinTenant(data, 1, tenantId)
-&& affEntryWithinTenant(data, 2, tenantId) && affEntryWithinTenant(data, 3, tenantId)
-&& affEntryWithinTenant(data, 4, tenantId) && affEntryWithinTenant(data, 5, tenantId)
-&& affEntryWithinTenant(data, 6, tenantId) && affEntryWithinTenant(data, 7, tenantId)
-&& affEntryWithinTenant(data, 8, tenantId) && affEntryWithinTenant(data, 9, tenantId));
+|| affiliationsWithinTenantList(data, data.affiliations, tenantId);
+}
+function affiliationsWithinTenantList(data, aff, tenantId) {
+return (aff is list) && aff.size() <= 10
+&& (aff.size() == 0 || (affEntryWithinTenant(data, aff, 0, tenantId)
+&& (aff.size() <= 1 || (affEntryWithinTenant(data, aff, 1, tenantId)
+&& (aff.size() <= 2 || (affEntryWithinTenant(data, aff, 2, tenantId)
+&& (aff.size() <= 3 || (affEntryWithinTenant(data, aff, 3, tenantId)
+&& (aff.size() <= 4 || (affEntryWithinTenant(data, aff, 4, tenantId)
+&& (aff.size() <= 5 || (affEntryWithinTenant(data, aff, 5, tenantId)
+&& (aff.size() <= 6 || (affEntryWithinTenant(data, aff, 6, tenantId)
+&& (aff.size() <= 7 || (affEntryWithinTenant(data, aff, 7, tenantId)
+&& (aff.size() <= 8 || (affEntryWithinTenant(data, aff, 8, tenantId)
+&& (aff.size() <= 9 || (affEntryWithinTenant(data, aff, 9, tenantId)))))))))))))))))))));
 }
 function creatorOrAdmin() {
 return roleIn(['school_admin', 'tenant_admin']) || isSuperAdmin()
-|| (!('createdBy' in docData()) && !('authorId' in docData()))
-|| fieldIsSelf(docData(), 'createdBy')
-|| fieldIsSelf(docData(), 'authorId');
+|| creatorOrAdminData(docData());
+}
+function creatorOrAdminData(d) {
+return (!('createdBy' in d) && !('authorId' in d))
+|| fieldIsSelf(d, 'createdBy') || fieldIsSelf(d, 'authorId');
 }
 function docClassReadable() {
-return docSchoolIsMine()
-&& (roleIn(['school_admin', 'tenant_admin']) || isSuperAdmin()
-|| docData().get('classId', null) == null
-|| amMemberOfClass(docData().classId));
+return docSchoolIsMine() && docClassReadableData(docData());
+}
+function docClassReadableData(d) {
+return roleIn(['school_admin', 'tenant_admin']) || isSuperAdmin()
+|| d.get('classId', null) == null || amMemberOfClass(d.classId);
 }
 function mySchoolIdMatches(schoolId) {
-return hasUserDoc() && schoolId is string && (
-(('schoolId' in userData()) && userData().schoolId == schoolId)
-|| aff0Eq('schoolId', schoolId));
+return hasUserDoc() && schoolId is string
+&& myIdMatchesData(userData(), 'schoolId', schoolId);
+}
+function myIdMatchesData(me, name, value) {
+return (name in me) && me[name] == value || aff0EqData(me, name, value);
 }
 function classStaffIsMine(classId) {
 return amTeacherOfClass(classId)
-|| (hasRole('school_admin')
-&& classDocExists(classId)
-&& ('schoolId' in classData(classId))
-&& mySchoolIdMatches(classData(classId).schoolId));
+|| (hasRole('school_admin') && classDocExists(classId)
+&& classStaffData(classData(classId)));
+}
+function classStaffData(c) {
+return ('schoolId' in c) && mySchoolIdMatches(c.schoolId);
 }
 function optStrMax(data, name, maxLen) {
-return data.get(name, null) == null
-|| ((data[name] is string) && (isEncValue(data[name]) ? data[name].size() <= maxLen * 4 + 256 : data[name].size() <= maxLen));
+let v = data.get(name, null);
+return v == null
+|| ((v is string) && (isEncValue(v) ? v.size() <= maxLen * 4 + 256 : v.size() <= maxLen));
 }
 function createdByIsSelf() {
 return ('createdBy' in newData())
@@ -476,30 +620,34 @@ function contentAffiliationValid() {
 return createdByIsSelf() && affiliationValidNoCreator();
 }
 function affiliationValidNoCreator() {
-return creatorFieldsValidOnCreate()
-&& newKeysMax(40)
-&& (
-(hasRole('tenant_admin') && newDocTenantIsMine()
-&& (newData().get('schoolId', null) == null
-|| schoolTenantMatches(newData().schoolId, userData().tenantId))
-&& (newData().get('classId', null) == null
-|| (('schoolId' in newData()) && newData().schoolId is string
-&& classSchoolMatches(newData().classId, newData().schoolId))))
-|| ((roleIn(['school_admin', 'teacher'])) && newDocSchoolIsMine()
-&& ('tenantId' in userData())
-&& schoolTenantMatches(newData().schoolId, userData().tenantId)
-&& (!('tenantId' in newData()) || newData().tenantId == userData().tenantId)
-&& (newData().get('classId', null) == null
-|| classSchoolMatches(newData().classId, newData().schoolId))
-&& (!hasRole('teacher') || !('classId' in newData())
-|| newData().classId == null
-|| amMemberOfClass(newData().classId)))
-);
+return creatorFieldsValidOnCreate() && newKeysMax(40) && hasUserDoc()
+&& affiliationValidData(userData(), newData());
+}
+function affiliationValidData(me, n) {
+return (me.get('role', null) == 'tenant_admin'
+&& validFieldEqData(me, n, 'tenantId')
+&& (n.get('schoolId', null) == null
+|| schoolTenantMatches(n.schoolId, me.tenantId))
+&& (n.get('classId', null) == null
+|| (('schoolId' in n) && n.schoolId is string
+&& classSchoolMatches(n.classId, n.schoolId))))
+|| ((me.get('role', null) in ['school_admin', 'teacher'])
+&& validFieldEqData(me, n, 'schoolId')
+&& ('tenantId' in me)
+&& schoolTenantMatches(n.schoolId, me.tenantId)
+&& (!('tenantId' in n) || n.tenantId == me.tenantId)
+&& (n.get('classId', null) == null
+|| classSchoolMatches(n.classId, n.schoolId))
+&& (me.get('role', null) != 'teacher' || !('classId' in n)
+|| n.classId == null || memberOfClassData(me, n.classId)));
 }
 function selfClassUnset() {
-return (docData().get('classId', null) == null || docData().classId == '')
-&& (!('affiliations' in docData())
-|| ((docData().affiliations is list) && docData().affiliations.size() == 0));
+return selfClassUnsetData(docData());
+}
+function selfClassUnsetData(d) {
+return (d.get('classId', null) == null || d.classId == '')
+&& (!('affiliations' in d)
+|| ((d.affiliations is list) && d.affiliations.size() == 0));
 }
 function rolloverWindowOpen() {
 let jst = request.time + duration.value(9, 'h');
@@ -512,57 +660,98 @@ return !(docData().get('graduated', false) != true
 || rolloverWindowOpen();
 }
 function affiliationConfirmPending() {
-return docData().get('role', null) == 'student'
-&& (docData().get('affiliationConfirmPendingYear', null) is int)
-&& docData().get('affiliationConfirmedYear', null)
-!= docData().affiliationConfirmPendingYear;
+return affiliationConfirmPendingData(docData());
 }
-function confirmAffEntryOk(i) {
-return !('affiliations' in newData())
-|| newData().affiliations.size() <= i
-|| ((newData().affiliations[i] is map)
-&& newData().affiliations[i].keys().hasOnly(
+function affiliationConfirmPendingData(d) {
+return d.get('role', null) == 'student'
+&& (d.get('affiliationConfirmPendingYear', null) is int)
+&& d.get('affiliationConfirmedYear', null)
+!= d.affiliationConfirmPendingYear;
+}
+function confirmAffEntryData(e) {
+return (e is map)
+&& e.keys().hasOnly(
 ['schoolId', 'classId', 'role', 'yearType', 'attendanceNumber'])
-&& newData().affiliations[i].get('yearType', null) in ['current', 'club']
-&& newData().affiliations[i].get('role', 'student') == 'student'
-&& (newData().affiliations[i].get('classId', null) is string));
+&& e.get('yearType', null) in ['current', 'club']
+&& e.get('role', 'student') == 'student'
+&& (e.get('classId', null) is string)
+&& (e.get('attendanceNumber', null) == null
+|| ((e.attendanceNumber is int)
+&& e.attendanceNumber >= 1 && e.attendanceNumber <= 999)
+|| (isEncValue(e.attendanceNumber)
+&& e.attendanceNumber.size() <= 512))
+&& (e.yearType != 'current'
+|| !classDocExists(e.classId)
+|| classData(e.classId).get('type', null) != 'club');
 }
-function confirmCurrentAt(i) {
-return ('affiliations' in newData())
-&& (newData().affiliations is list)
-&& newData().affiliations.size() > i
-&& (newData().affiliations[i] is map)
-&& newData().affiliations[i].get('yearType', null) == 'current';
+function confirmCurrentAt(aff, i) {
+return (aff is list) && aff.size() > i && (aff[i] is map)
+&& aff[i].get('yearType', null) == 'current';
+}
+function confirmCurrentCount(aff) {
+return !(aff is list) || aff.size() <= 0 ? 0
+: aff.size() == 1 ? (confirmCurrentAt(aff, 0) ? 1 : 0)
+: aff.size() == 2 ? (confirmCurrentAt(aff, 0) ? 1 : 0) + (confirmCurrentAt(aff, 1) ? 1 : 0)
+: aff.size() == 3 ? (confirmCurrentAt(aff, 0) ? 1 : 0) + (confirmCurrentAt(aff, 1) ? 1 : 0) + (confirmCurrentAt(aff, 2) ? 1 : 0)
+: aff.size() == 4 ? (confirmCurrentAt(aff, 0) ? 1 : 0) + (confirmCurrentAt(aff, 1) ? 1 : 0) + (confirmCurrentAt(aff, 2) ? 1 : 0) + (confirmCurrentAt(aff, 3) ? 1 : 0)
+: aff.size() == 5 ? (confirmCurrentAt(aff, 0) ? 1 : 0) + (confirmCurrentAt(aff, 1) ? 1 : 0) + (confirmCurrentAt(aff, 2) ? 1 : 0) + (confirmCurrentAt(aff, 3) ? 1 : 0) + (confirmCurrentAt(aff, 4) ? 1 : 0)
+: aff.size() == 6 ? (confirmCurrentAt(aff, 0) ? 1 : 0) + (confirmCurrentAt(aff, 1) ? 1 : 0) + (confirmCurrentAt(aff, 2) ? 1 : 0) + (confirmCurrentAt(aff, 3) ? 1 : 0) + (confirmCurrentAt(aff, 4) ? 1 : 0) + (confirmCurrentAt(aff, 5) ? 1 : 0)
+: aff.size() == 7 ? (confirmCurrentAt(aff, 0) ? 1 : 0) + (confirmCurrentAt(aff, 1) ? 1 : 0) + (confirmCurrentAt(aff, 2) ? 1 : 0) + (confirmCurrentAt(aff, 3) ? 1 : 0) + (confirmCurrentAt(aff, 4) ? 1 : 0) + (confirmCurrentAt(aff, 5) ? 1 : 0) + (confirmCurrentAt(aff, 6) ? 1 : 0)
+: aff.size() == 8 ? (confirmCurrentAt(aff, 0) ? 1 : 0) + (confirmCurrentAt(aff, 1) ? 1 : 0) + (confirmCurrentAt(aff, 2) ? 1 : 0) + (confirmCurrentAt(aff, 3) ? 1 : 0) + (confirmCurrentAt(aff, 4) ? 1 : 0) + (confirmCurrentAt(aff, 5) ? 1 : 0) + (confirmCurrentAt(aff, 6) ? 1 : 0) + (confirmCurrentAt(aff, 7) ? 1 : 0)
+: aff.size() == 9 ? (confirmCurrentAt(aff, 0) ? 1 : 0) + (confirmCurrentAt(aff, 1) ? 1 : 0) + (confirmCurrentAt(aff, 2) ? 1 : 0) + (confirmCurrentAt(aff, 3) ? 1 : 0) + (confirmCurrentAt(aff, 4) ? 1 : 0) + (confirmCurrentAt(aff, 5) ? 1 : 0) + (confirmCurrentAt(aff, 6) ? 1 : 0) + (confirmCurrentAt(aff, 7) ? 1 : 0) + (confirmCurrentAt(aff, 8) ? 1 : 0)
+: (confirmCurrentAt(aff, 0) ? 1 : 0) + (confirmCurrentAt(aff, 1) ? 1 : 0) + (confirmCurrentAt(aff, 2) ? 1 : 0) + (confirmCurrentAt(aff, 3) ? 1 : 0) + (confirmCurrentAt(aff, 4) ? 1 : 0) + (confirmCurrentAt(aff, 5) ? 1 : 0) + (confirmCurrentAt(aff, 6) ? 1 : 0) + (confirmCurrentAt(aff, 7) ? 1 : 0) + (confirmCurrentAt(aff, 8) ? 1 : 0) + (confirmCurrentAt(aff, 9) ? 1 : 0);
 }
 function confirmAffiliationsOk() {
-let currents = (confirmCurrentAt(0) ? 1 : 0) + (confirmCurrentAt(1) ? 1 : 0)
-+ (confirmCurrentAt(2) ? 1 : 0) + (confirmCurrentAt(3) ? 1 : 0)
-+ (confirmCurrentAt(4) ? 1 : 0) + (confirmCurrentAt(5) ? 1 : 0)
-+ (confirmCurrentAt(6) ? 1 : 0) + (confirmCurrentAt(7) ? 1 : 0)
-+ (confirmCurrentAt(8) ? 1 : 0) + (confirmCurrentAt(9) ? 1 : 0);
-return affiliationsWithinSchool(newData(), docData().schoolId)
-&& confirmAffEntryOk(0) && confirmAffEntryOk(1) && confirmAffEntryOk(2)
-&& confirmAffEntryOk(3) && confirmAffEntryOk(4) && confirmAffEntryOk(5)
-&& confirmAffEntryOk(6) && confirmAffEntryOk(7) && confirmAffEntryOk(8)
-&& confirmAffEntryOk(9)
+return confirmAffiliationsFull(newData(), docData().schoolId);
+}
+function confirmEntryFull(e, schoolId) {
+return (e is map)
+&& e.keys().hasOnly(
+['schoolId', 'classId', 'role', 'yearType', 'attendanceNumber'])
+&& e.get('yearType', null) in ['current', 'club']
+&& e.get('role', 'student') == 'student'
+&& (e.get('classId', null) is string)
+&& (e.get('attendanceNumber', null) == null
+|| ((e.attendanceNumber is int)
+&& e.attendanceNumber >= 1 && e.attendanceNumber <= 999)
+|| (isEncValue(e.attendanceNumber)
+&& e.attendanceNumber.size() <= 512))
+&& ('schoolId' in e) && e.schoolId == schoolId
+&& classSchoolMatches(e.classId, schoolId)
+&& (e.yearType != 'current'
+|| classData(e.classId).get('type', null) != 'club');
+}
+function confirmAffiliationsFull(n, schoolId) {
+let aff = n.get('affiliations', []);
+let currents = confirmCurrentCount(aff);
+return (aff is list) && aff.size() <= 10
+&& (aff.size() == 0 || (confirmEntryFull(aff[0], schoolId)
+&& (aff.size() <= 1 || (confirmEntryFull(aff[1], schoolId)
+&& (aff.size() <= 2 || (confirmEntryFull(aff[2], schoolId)
+&& (aff.size() <= 3 || (confirmEntryFull(aff[3], schoolId)
+&& (aff.size() <= 4 || (confirmEntryFull(aff[4], schoolId)
+&& (aff.size() <= 5 || (confirmEntryFull(aff[5], schoolId)
+&& (aff.size() <= 6 || (confirmEntryFull(aff[6], schoolId)
+&& (aff.size() <= 7 || (confirmEntryFull(aff[7], schoolId)
+&& (aff.size() <= 8 || (confirmEntryFull(aff[8], schoolId)
+&& (aff.size() <= 9 || (confirmEntryFull(aff[9], schoolId)))))))))))))))))))))
 && currents <= 1
 && (currents == 0
-? newData().get('classId', null) == null
-: ((confirmCurrentAt(0) && newData().affiliations[0].classId == newData().get('classId', null))
-|| (confirmCurrentAt(1) && newData().affiliations[1].classId == newData().get('classId', null))
-|| (confirmCurrentAt(2) && newData().affiliations[2].classId == newData().get('classId', null))
-|| (confirmCurrentAt(3) && newData().affiliations[3].classId == newData().get('classId', null))
-|| (confirmCurrentAt(4) && newData().affiliations[4].classId == newData().get('classId', null))
-|| (confirmCurrentAt(5) && newData().affiliations[5].classId == newData().get('classId', null))
-|| (confirmCurrentAt(6) && newData().affiliations[6].classId == newData().get('classId', null))
-|| (confirmCurrentAt(7) && newData().affiliations[7].classId == newData().get('classId', null))
-|| (confirmCurrentAt(8) && newData().affiliations[8].classId == newData().get('classId', null))
-|| (confirmCurrentAt(9) && newData().affiliations[9].classId == newData().get('classId', null))));
+? n.get('classId', null) == null
+: ((confirmCurrentAt(aff, 0) && aff[0].classId == n.get('classId', null))
+|| (confirmCurrentAt(aff, 1) && aff[1].classId == n.get('classId', null))
+|| (confirmCurrentAt(aff, 2) && aff[2].classId == n.get('classId', null))
+|| (confirmCurrentAt(aff, 3) && aff[3].classId == n.get('classId', null))
+|| (confirmCurrentAt(aff, 4) && aff[4].classId == n.get('classId', null))
+|| (confirmCurrentAt(aff, 5) && aff[5].classId == n.get('classId', null))
+|| (confirmCurrentAt(aff, 6) && aff[6].classId == n.get('classId', null))
+|| (confirmCurrentAt(aff, 7) && aff[7].classId == n.get('classId', null))
+|| (confirmCurrentAt(aff, 8) && aff[8].classId == n.get('classId', null))
+|| (confirmCurrentAt(aff, 9) && aff[9].classId == n.get('classId', null))));
 }
 function myTenantIdMatches(tenantId) {
-return hasUserDoc() && tenantId is string && (
-(('tenantId' in userData()) && userData().tenantId == tenantId)
-|| aff0Eq('tenantId', tenantId));
+return hasUserDoc() && tenantId is string
+&& myIdMatchesData(userData(), 'tenantId', tenantId);
 }
 function creatorScopeIsMine(data) {
 return ((data.get('schoolId', null) is string)
@@ -580,7 +769,10 @@ function creatorFieldsValidOnCreate() {
 return newFieldSelfOrAbsent('createdBy') && newFieldSelfOrAbsent('authorId');
 }
 function creatorFieldsUnchanged() {
-return fieldUnchanged('createdBy') && fieldUnchanged('authorId');
+return creatorFieldsData(docData(), newData());
+}
+function creatorFieldsData(o, n) {
+return fieldsUnchangedData(o, n, ['createdBy', 'authorId']);
 }
 function contentTextValid(data) {
 return data.keys().size() <= 40
@@ -594,134 +786,191 @@ return data.keys().size() <= 40
 && optStrMax(data, 'url', 8000)
 && optStrMax(data, 'iconUrl', 8000);
 }
+function contentTextValidEnc(data) {
+return data.keys().size() <= 40
+&& optEncStrMax(data, 'title', 500)
+&& optEncStrMax(data, 'body', 10000)
+&& optEncStrMax(data, 'description', 10000)
+&& optEncStrMax(data, 'text', 10000)
+&& optEncStrMax(data, 'name', 500)
+&& optEncStrMax(data, 'topic', 500)
+&& optEncStrMax(data, 'note', 10000)
+&& optEncStrMax(data, 'url', 8000)
+&& optEncStrMax(data, 'iconUrl', 8000);
+}
 function inviteAffiliationsValid() {
 return !('affiliations' in newData())
-|| ((newData().affiliations is list)
-&& newData().affiliations.size() <= 1
-&& (newData().affiliations.size() == 0
-|| ((newData().affiliations[0] is map)
-&& newData().affiliations[0].keys().hasOnly(['schoolId', 'classId', 'role'])
-&& ('schoolId' in newData().affiliations[0])
-&& newData().affiliations[0].schoolId == inviteData().schoolId
-&& ('classId' in newData().affiliations[0])
-&& newData().affiliations[0].classId
-== (('classId' in inviteData()) ? inviteData().classId : null)
-&& ('role' in newData().affiliations[0])
-&& newData().affiliations[0].role == inviteData().role)));
+|| inviteAffData(newData(), inviteData());
 }
-function userAffClassAt(i) {
-return ((docData().get('affiliations', null) is list)
-&& docData().affiliations.size() > i && (docData().affiliations[i] is map)
-&& ('classId' in docData().affiliations[i])
-&& (docData().affiliations[i].classId is string))
-? docData().affiliations[i].classId : '';
+function inviteAffData(n, inv) {
+let aff = n.affiliations;
+return (aff is list) && aff.size() <= 1
+&& (aff.size() == 0
+|| ((aff[0] is map)
+&& aff[0].keys().hasOnly(['schoolId', 'classId', 'role'])
+&& ('schoolId' in aff[0]) && aff[0].schoolId == inv.schoolId
+&& ('classId' in aff[0])
+&& aff[0].classId == (('classId' in inv) ? inv.classId : null)
+&& ('role' in aff[0]) && aff[0].role == inv.role));
+}
+function userAffClassAtData(d, i) {
+let a = d.get('affiliations', null);
+return ((a is list) && a.size() > i && (a[i] is map)
+&& ('classId' in a[i]) && (a[i].classId is string))
+? a[i].classId : '';
 }
 function docUserInMyClass() {
-return ((docData().get('classId', null) is string)
-&& amMemberOfClass(docData().classId))
-|| amMemberOfClass(userAffClassAt(0)) || amMemberOfClass(userAffClassAt(1))
-|| amMemberOfClass(userAffClassAt(2)) || amMemberOfClass(userAffClassAt(3))
-|| amMemberOfClass(userAffClassAt(4)) || amMemberOfClass(userAffClassAt(5))
-|| amMemberOfClass(userAffClassAt(6)) || amMemberOfClass(userAffClassAt(7))
-|| amMemberOfClass(userAffClassAt(8)) || amMemberOfClass(userAffClassAt(9));
+return hasUserDoc() && docUserInMyClassData(userData(), docData());
+}
+function docUserInMyClassData(me, d) {
+return ((d.get('classId', null) is string)
+&& memberOfClassData(me, d.classId))
+|| memberOfClassData(me, userAffClassAtData(d, 0))
+|| memberOfClassData(me, userAffClassAtData(d, 1))
+|| memberOfClassData(me, userAffClassAtData(d, 2))
+|| memberOfClassData(me, userAffClassAtData(d, 3))
+|| memberOfClassData(me, userAffClassAtData(d, 4))
+|| memberOfClassData(me, userAffClassAtData(d, 5))
+|| memberOfClassData(me, userAffClassAtData(d, 6))
+|| memberOfClassData(me, userAffClassAtData(d, 7))
+|| memberOfClassData(me, userAffClassAtData(d, 8))
+|| memberOfClassData(me, userAffClassAtData(d, 9));
 }
 function parentAssignmentIsMine(assignmentId) {
 return assignmentExists(assignmentId)
-&& ((('classId' in assignmentData(assignmentId))
-&& (assignmentData(assignmentId).classId is string)
-&& amMemberOfClass(assignmentData(assignmentId).classId)
-&& (!('schoolId' in assignmentData(assignmentId))
-|| assignmentData(assignmentId).schoolId == null
-|| mySchoolIdMatches(assignmentData(assignmentId).schoolId)))
-|| (!('classId' in assignmentData(assignmentId))
-|| assignmentData(assignmentId).classId == null)
-&& ('schoolId' in assignmentData(assignmentId))
-&& mySchoolIdMatches(assignmentData(assignmentId).schoolId));
+&& parentAssignmentData(assignmentData(assignmentId));
 }
-function myAffClassIdListAt(i) {
-return (hasUserDoc() && ('affiliations' in userData())
-&& (userData().affiliations is list)
-&& userData().affiliations.size() > i
-&& (userData().affiliations[i] is map)
-&& ('classId' in userData().affiliations[i])
-&& (userData().affiliations[i].classId is string)
-&& userData().affiliations[i].classId != '')
-? [userData().affiliations[i].classId] : [];
+function parentAssignmentData(a) {
+return ((('classId' in a) && (a.classId is string)
+&& amMemberOfClass(a.classId)
+&& (!('schoolId' in a) || a.schoolId == null
+|| mySchoolIdMatches(a.schoolId)))
+|| (!('classId' in a) || a.classId == null)
+&& ('schoolId' in a) && mySchoolIdMatches(a.schoolId));
+}
+function myAffClassIdListAtData(me, i) {
+let a = me.get('affiliations', null);
+return ((a is list) && a.size() > i && (a[i] is map)
+&& ('classId' in a[i]) && (a[i].classId is string)
+&& a[i].classId != '') ? [a[i].classId] : [];
 }
 function myClassIdList() {
-return hasUserDoc()
-? ((userData().get('classIds', null) is list
-&& userData().classIds.size() > 0) ? userData().classIds
-: ((userData().get('classId', null) is string
-&& userData().classId != '') ? [userData().classId]
-: myAffClassIdListAt(0)))
-: [];
+return hasUserDoc() ? myClassIdListData(userData()) : [];
+}
+function myClassIdListData(me) {
+return ((me.get('classIds', null) is list) && me.classIds.size() > 0)
+? me.classIds
+: (((me.get('classId', null) is string) && me.classId != '')
+? [me.classId] : myAffClassIdListAtData(me, 0));
 }
 function teacherCanReadUser() {
-return hasRole('teacher')
-&& (docData().get('schoolId', null) is string)
-&& ('schoolId' in userData()) && docData().schoolId == userData().schoolId
-&& ('role' in docData()) && (
-docData().role in ['teacher', 'school_admin']
-|| (docData().role == 'student' && (
-((docData().get('classId', null) is string)
-&& amMemberOfClass(docData().classId))
-|| ((docData().get('classIds', null) is list)
-&& docData().classIds.size() <= 10
-&& docData().classIds.hasAny(myClassIdList())))));
+return hasRole('teacher') && teacherReadData(userData(), docData());
 }
-function classIdsEntryWithinSchool(data, i, schoolId) {
-return data.classIds.size() <= i
-|| ((data.classIds[i] is string)
-&& classSchoolMatches(data.classIds[i], schoolId));
+function teacherReadData(me, d) {
+return (d.get('schoolId', null) is string)
+&& ('schoolId' in me) && d.schoolId == me.schoolId
+&& ('role' in d) && (
+d.role in ['teacher', 'school_admin']
+|| (d.role == 'student' && (
+((d.get('classId', null) is string)
+&& memberOfClassData(me, d.classId))
+|| ((d.get('classIds', null) is list)
+&& d.classIds.size() <= 10
+&& d.classIds.hasAny(myClassIdListData(me))))));
 }
 function classIdsWithinSchool(data, schoolId) {
 return !('classIds' in data)
-|| ((data.classIds is list) && data.classIds.size() <= 10
-&& classIdsEntryWithinSchool(data, 0, schoolId)
-&& classIdsEntryWithinSchool(data, 1, schoolId)
-&& classIdsEntryWithinSchool(data, 2, schoolId)
-&& classIdsEntryWithinSchool(data, 3, schoolId)
-&& classIdsEntryWithinSchool(data, 4, schoolId)
-&& classIdsEntryWithinSchool(data, 5, schoolId)
-&& classIdsEntryWithinSchool(data, 6, schoolId)
-&& classIdsEntryWithinSchool(data, 7, schoolId)
-&& classIdsEntryWithinSchool(data, 8, schoolId)
-&& classIdsEntryWithinSchool(data, 9, schoolId));
+|| classIdsWithinSchoolList(data.classIds, schoolId);
+}
+function classIdsWithinSchoolList(ids, schoolId) {
+return (ids is list) && ids.size() <= 10
+&& (ids.size() == 0 || (((ids[0] is string) && classSchoolMatches(ids[0], schoolId))
+&& (ids.size() <= 1 || (((ids[1] is string) && classSchoolMatches(ids[1], schoolId))
+&& (ids.size() <= 2 || (((ids[2] is string) && classSchoolMatches(ids[2], schoolId))
+&& (ids.size() <= 3 || (((ids[3] is string) && classSchoolMatches(ids[3], schoolId))
+&& (ids.size() <= 4 || (((ids[4] is string) && classSchoolMatches(ids[4], schoolId))
+&& (ids.size() <= 5 || (((ids[5] is string) && classSchoolMatches(ids[5], schoolId))
+&& (ids.size() <= 6 || (((ids[6] is string) && classSchoolMatches(ids[6], schoolId))
+&& (ids.size() <= 7 || (((ids[7] is string) && classSchoolMatches(ids[7], schoolId))
+&& (ids.size() <= 8 || (((ids[8] is string) && classSchoolMatches(ids[8], schoolId))
+&& (ids.size() <= 9 || (((ids[9] is string) && classSchoolMatches(ids[9], schoolId))))))))))))))))))))));
 }
 function classTenantMatches(classId, tenantId) {
 return classId is string && tenantId is string
 && classDocExists(classId)
-&& ('schoolId' in classData(classId))
-&& schoolTenantMatches(
-classData(classId).schoolId, tenantId);
-}
-function classIdsEntryWithinTenant(data, i, tenantId) {
-return data.classIds.size() <= i
-|| ((data.classIds[i] is string)
-&& classTenantMatches(data.classIds[i], tenantId));
+&& schoolTenantMatches(classData(classId).get('schoolId', null), tenantId);
 }
 function classIdsWithinTenant(data, tenantId) {
 return !('classIds' in data)
-|| ((data.classIds is list) && data.classIds.size() <= 10
-&& classIdsEntryWithinTenant(data, 0, tenantId)
-&& classIdsEntryWithinTenant(data, 1, tenantId)
-&& classIdsEntryWithinTenant(data, 2, tenantId)
-&& classIdsEntryWithinTenant(data, 3, tenantId)
-&& classIdsEntryWithinTenant(data, 4, tenantId)
-&& classIdsEntryWithinTenant(data, 5, tenantId)
-&& classIdsEntryWithinTenant(data, 6, tenantId)
-&& classIdsEntryWithinTenant(data, 7, tenantId)
-&& classIdsEntryWithinTenant(data, 8, tenantId)
-&& classIdsEntryWithinTenant(data, 9, tenantId));
+|| classIdsWithinTenantList(data.classIds, tenantId);
+}
+function classIdsWithinTenantList(ids, tenantId) {
+return (ids is list) && ids.size() <= 10
+&& (ids.size() == 0 || (((ids[0] is string) && classTenantMatches(ids[0], tenantId))
+&& (ids.size() <= 1 || (((ids[1] is string) && classTenantMatches(ids[1], tenantId))
+&& (ids.size() <= 2 || (((ids[2] is string) && classTenantMatches(ids[2], tenantId))
+&& (ids.size() <= 3 || (((ids[3] is string) && classTenantMatches(ids[3], tenantId))
+&& (ids.size() <= 4 || (((ids[4] is string) && classTenantMatches(ids[4], tenantId))
+&& (ids.size() <= 5 || (((ids[5] is string) && classTenantMatches(ids[5], tenantId))
+&& (ids.size() <= 6 || (((ids[6] is string) && classTenantMatches(ids[6], tenantId))
+&& (ids.size() <= 7 || (((ids[7] is string) && classTenantMatches(ids[7], tenantId))
+&& (ids.size() <= 8 || (((ids[8] is string) && classTenantMatches(ids[8], tenantId))
+&& (ids.size() <= 9 || (((ids[9] is string) && classTenantMatches(ids[9], tenantId))))))))))))))))))))));
 }
 function inviteClassIdsValid() {
-return ((inviteData().get('classId', null) is string)
-&& inviteData().classId != '')
-? (!('classIds' in newData())
-|| newData().classIds == [inviteData().classId])
-: (!('classIds' in newData())
-|| newData().classIds == []);
+return inviteClassIdsData(newData(), inviteData());
+}
+function inviteClassIdsData(n, inv) {
+return ((inv.get('classId', null) is string) && inv.classId != '')
+? (!('classIds' in n) || n.classIds == [inv.classId])
+: (!('classIds' in n) || n.classIds == []);
+}
+function classIdDeclared(data, classId) {
+let aff = data.get('affiliations', null);
+return classId == data.get('classId', null)
+|| affDeclaredData(aff, classId);
+}
+function affDeclaredData(aff, classId) {
+return (aff is list) && aff.size() > 0 && (
+((aff[0] is map) && aff[0].get('classId', null) == classId)
+|| (aff.size() > 1 && (((aff[1] is map) && aff[1].get('classId', null) == classId)
+|| (aff.size() > 2 && (((aff[2] is map) && aff[2].get('classId', null) == classId)
+|| (aff.size() > 3 && (((aff[3] is map) && aff[3].get('classId', null) == classId)
+|| (aff.size() > 4 && (((aff[4] is map) && aff[4].get('classId', null) == classId)
+|| (aff.size() > 5 && (((aff[5] is map) && aff[5].get('classId', null) == classId)
+|| (aff.size() > 6 && (((aff[6] is map) && aff[6].get('classId', null) == classId)
+|| (aff.size() > 7 && (((aff[7] is map) && aff[7].get('classId', null) == classId)
+|| (aff.size() > 8 && (((aff[8] is map) && aff[8].get('classId', null) == classId)
+|| (aff.size() > 9 && (((aff[9] is map) && aff[9].get('classId', null) == classId))))))))))))))))))));
+}
+function classIdsDeclaredOnly(data) {
+let ids = data.get('classIds', null);
+return !(ids is list) || ids.size() == 0 || (classIdDeclared(data, ids[0])
+&& (ids.size() <= 1 || (classIdDeclared(data, ids[1])
+&& (ids.size() <= 2 || (classIdDeclared(data, ids[2])
+&& (ids.size() <= 3 || (classIdDeclared(data, ids[3])
+&& (ids.size() <= 4 || (classIdDeclared(data, ids[4])
+&& (ids.size() <= 5 || (classIdDeclared(data, ids[5])
+&& (ids.size() <= 6 || (classIdDeclared(data, ids[6])
+&& (ids.size() <= 7 || (classIdDeclared(data, ids[7])
+&& (ids.size() <= 8 || (classIdDeclared(data, ids[8])
+&& (ids.size() <= 9 || (classIdDeclared(data, ids[9]))))))))))))))))))));
+}
+function classIdsListOk(data) {
+return !('classIds' in data) || classIdsStringList(data.classIds);
+}
+function classIdsStringList(ids) {
+return (ids is list) && ids.size() <= 10
+&& (ids.size() == 0 || ((ids[0] is string)
+&& (ids.size() <= 1 || ((ids[1] is string)
+&& (ids.size() <= 2 || ((ids[2] is string)
+&& (ids.size() <= 3 || ((ids[3] is string)
+&& (ids.size() <= 4 || ((ids[4] is string)
+&& (ids.size() <= 5 || ((ids[5] is string)
+&& (ids.size() <= 6 || ((ids[6] is string)
+&& (ids.size() <= 7 || ((ids[7] is string)
+&& (ids.size() <= 8 || ((ids[8] is string)
+&& (ids.size() <= 9 || ((ids[9] is string)))))))))))))))))))));
 }
 function isEncValue(v) {
 return (v is string) && v.size() >= 47
@@ -730,73 +979,127 @@ return (v is string) && v.size() >= 47
 function encCap(plainMax) {
 return plainMax * 4 + 256;
 }
+function legacyPlainUnchanged(name, v) {
+return resource != null && (name in resource.data)
+&& resource.data[name] == v;
+}
 function optEncStrMax(data, name, plainMax) {
-return data.get(name, null) == null
-|| ((data[name] is string)
-&& (isEncValue(data[name])
-? data[name].size() <= encCap(plainMax)
-: data[name].size() <= plainMax));
+let v = data.get(name, null);
+return v == null || v == ''
+|| ((v is string)
+&& ((isEncValue(v) && v.size() <= encCap(plainMax))
+|| (v.size() <= plainMax && legacyPlainUnchanged(name, v))));
 }
 function optBool(data, name) {
-return data.get(name, null) == null || (data[name] is bool);
+let v = data.get(name, null);
+return v == null || (v is bool);
 }
 function optTimestamp(data, name) {
-return data.get(name, null) == null || (data[name] is timestamp);
+let v = data.get(name, null);
+return v == null || (v is timestamp);
 }
 function reqEncStrMax(data, name, plainMax) {
-return (name in data) && (data[name] is string) && data[name].size() > 0
-&& (isEncValue(data[name])
-? data[name].size() <= encCap(plainMax)
-: data[name].size() <= plainMax);
+let v = data.get(name, null);
+return (name in data) && (v is string) && v.size() > 0
+&& ((isEncValue(v) && v.size() <= encCap(plainMax))
+|| (v.size() <= plainMax && legacyPlainUnchanged(name, v)));
 }
 function encFieldUnchanged(name) {
-return fieldUnchanged(name)
-|| ((name in docData()) && (name in newData())
-&& (isEncValue(docData()[name]) || isEncValue(newData()[name])));
+return encFieldUnchangedData(docData(), newData(), name);
+}
+function encFieldUnchangedData(o, n, name) {
+return fieldUnchangedData(o, n, name)
+|| ((name in o) && (name in n)
+&& (isEncValue(o[name]) || isEncValue(n[name])));
 }
 function encNameChangeAllowed(name) {
-return fieldUnchanged(name)
-|| ((name in docData()) && (name in newData())
-&& (isEncValue(docData()[name]) || isEncValue(newData()[name])))
-|| !(name in docData()) || docData()[name] == null
-|| docData()[name] == '' || docData()[name] == 'No Name';
+return encNameChangeData(docData(), newData(), name);
+}
+function encNameChangeData(o, n, name) {
+return fieldUnchangedData(o, n, name)
+|| ((name in o) && (name in n)
+&& (isEncValue(o[name]) || isEncValue(n[name])))
+|| !(name in o) || o[name] == null
+|| o[name] == '' || o[name] == 'No Name';
 }
 function optEncMood(data) {
-return !('mood' in data)
-|| data.mood in ['good', 'normal', 'bad']
-|| (isEncValue(data.mood) && data.mood.size() <= 512);
+let v = data.get('mood', null);
+return v == null || v == ''
+|| (isEncValue(v) && v.size() <= 512)
+|| legacyPlainUnchanged('mood', v);
 }
 function optEncTemperature(data) {
-return data.get('temperature', null) == null
-|| ((data.temperature is number) && data.temperature >= 30 && data.temperature <= 45)
-|| (isEncValue(data.temperature) && data.temperature.size() <= 512);
+let v = data.get('temperature', null);
+return v == null
+|| (isEncValue(v) && v.size() <= 512)
+|| legacyPlainUnchanged('temperature', v);
 }
 function optEncAttendanceNumber(data) {
-return data.get('attendanceNumber', null) == null
-|| ((data.attendanceNumber is int)
-&& data.attendanceNumber >= 1 && data.attendanceNumber <= 999)
-|| (isEncValue(data.attendanceNumber) && data.attendanceNumber.size() <= 512);
+let v = data.get('attendanceNumber', null);
+return v == null
+|| (isEncValue(v) && v.size() <= 512)
+|| legacyPlainUnchanged('attendanceNumber', v);
 }
 function optEncReplyTo(data) {
-return data.get('replyTo', null) == null
-|| (data.replyTo is map)
-|| (isEncValue(data.replyTo) && data.replyTo.size() <= 21000);
+let v = data.get('replyTo', null);
+return v == null
+|| (isEncValue(v) && v.size() <= 21000)
+|| legacyPlainUnchanged('replyTo', v);
 }
 function optEncMentionNames(data) {
-return data.get('mentionNames', null) == null
-|| ((data.mentionNames is map) && data.mentionNames.size() <= 50)
-|| (isEncValue(data.mentionNames) && data.mentionNames.size() <= 40000);
+let v = data.get('mentionNames', null);
+return v == null
+|| (isEncValue(v) && v.size() <= 40000)
+|| legacyPlainUnchanged('mentionNames', v);
 }
 function optEncMemberNames(data, maxMembers) {
-return data.get('memberNames', null) == null
-|| ((data.memberNames is map) && data.memberNames.size() <= maxMembers)
-|| (isEncValue(data.memberNames)
-&& data.memberNames.size() <= maxMembers * 600 + 1000);
+let v = data.get('memberNames', null);
+return v == null
+|| (isEncValue(v) && v.size() <= maxMembers * 600 + 1000)
+|| legacyPlainUnchanged('memberNames', v);
 }
 function reqEncAnswers(data) {
+let v = data.get('answers', null);
 return ('answers' in data)
-&& (((data.answers is list) && data.answers.size() <= 200)
-|| (isEncValue(data.answers) && data.answers.size() <= 200000));
+&& ((isEncValue(v) && v.size() <= 200000)
+|| ((v is list) && v.size() <= 200
+&& legacyPlainUnchanged('answers', v)));
+}
+function reactionListData(map, emoji) {
+return (map is map) && (map.get(emoji, null) is list) ? map[emoji] : [];
+}
+function reactionToggleOkData(oMap, nMap, emoji) {
+let o = reactionListData(oMap, emoji);
+let n = reactionListData(nMap, emoji);
+return n == o
+|| (n.size() == o.size() + 1 && !(myUid() in o) && (myUid() in n)
+&& o.removeAll(n).size() == 0 && n.removeAll(o) == [myUid()])
+|| (n == o.removeAll([myUid()]) && (myUid() in o) && !(myUid() in n));
+}
+function reactionsToggleOnly() {
+return reactionsToggleData(docData(), newData());
+}
+function reactionsToggleData(d, nd) {
+let o = d.get('reactions', null);
+let n = nd.get('reactions', null);
+return (o == null || (o is map))
+&& (n is map) && n.size() <= 30
+&& n.diff((o is map) ? o : {})
+.affectedKeys().hasOnly(['👍', '❤️', '🎉', '😄', '😮', '👏'])
+&& reactionToggleOkData(o, n, '👍') && reactionToggleOkData(o, n, '❤️')
+&& reactionToggleOkData(o, n, '🎉') && reactionToggleOkData(o, n, '😄')
+&& reactionToggleOkData(o, n, '😮') && reactionToggleOkData(o, n, '👏');
+}
+function transferImportPackageOk(importUid) {
+return (newData().get('packageId', null) is string)
+&& exists(/databases/$(database)/documents/transferPackages/$(newData().packageId))
+&& get(/databases/$(database)/documents/transferPackages/$(newData().packageId)).data.get('status', null) == 'issued'
+&& (get(/databases/$(database)/documents/transferPackages/$(newData().packageId)).data.get('expiresAt', null) is timestamp)
+&& get(/databases/$(database)/documents/transferPackages/$(newData().packageId)).data.expiresAt > request.time
+&& get(/databases/$(database)/documents/transferPackages/$(newData().packageId)).data.get('sourceUid', null) == importUid
+&& get(/databases/$(database)/documents/transferPackages/$(newData().packageId)).data.get('sourceTenantId', null) == newData().get('sourceTenantId', null)
+&& get(/databases/$(database)/documents/transferPackages/$(newData().packageId)).data.get('sourceSchoolId', null) == newData().get('sourceSchoolId', null)
+&& newData().get('tenantId', null) != newData().get('sourceTenantId', null);
 }
 function cbtOwnIdGet(docId) {
 return resource == null && request.auth != null
@@ -937,10 +1240,10 @@ return d.keys().hasOnly(['tenantId', 'schoolId', 'classIds', 'mode',
 'publishAt', 'showAnswers', 'questionCount', 'totalPoints', 'createdBy',
 'createdAt', 'updatedAt', 'schemaVersion', 'title', 'description',
 'questions', 'publishedAnswers', 'publishedExplanations', 'authorName',
-'scopeType', 'scopeGrade', 'scopeLabel', 'scopeChunkIds'])
+'scopeType', 'scopeGrade', 'scopeLabel', 'scopeChunkIds', 'pointsByQid'])
 && d.classIds is list && d.classIds.size() >= 1 && d.classIds.size() <= 60
 && d.mode in ['quiz', 'check', 'exam']
-&& d.status in ['draft', 'open', 'closed', 'published']
+&& d.status in ['draft', 'open', 'closed', 'published', 'deleting']
 && d.startsAt is timestamp && d.endsAt is timestamp && d.endsAt >= d.startsAt
 && d.durationMin is int && d.durationMin >= 0 && d.durationMin <= 600
 && d.maxAttempts is int && d.maxAttempts >= 0 && d.maxAttempts <= 5
@@ -951,6 +1254,8 @@ return d.keys().hasOnly(['tenantId', 'schoolId', 'classIds', 'mode',
 && d.title is string && d.title.size() >= 47
 && d.title.size() <= 656 && d.title[0:7] == 'enc:v2:'
 && cbtEncOpt(d, 'description', 20256)
+&& (!('pointsByQid' in d) || (d.pointsByQid is map
+&& d.pointsByQid.size() == d.questionCount))
 && d.questions == null && d.publishedAnswers == null
 && d.publishedExplanations == null
 && cbtEncOpt(d, 'authorName', 1056);
@@ -1047,6 +1352,7 @@ let me = cbtMe();
 let d = resource.data;
 return me.get('role', '') == 'student' ? (cbtAlive(me)
 && d.status in ['open', 'closed', 'published']
+&& d.startsAt is timestamp && d.startsAt <= request.time
 && d.tenantId == cbtMyTenant(me)
 && cbtHasMyClass(me, d.classIds)
 && d.questions == null
@@ -1158,17 +1464,26 @@ let d = request.resource.data;
 return cbtExamValid(d) && d.updatedAt == request.time
 && old.tenantId == d.tenantId && old.schoolId == d.schoolId
 && old.createdBy == d.createdBy
-&& ((old.status == 'draft' && d.status in ['draft', 'open', 'closed'])
-|| (old.status == 'open' && d.status in ['open', 'closed', 'published'])
-|| (old.status == 'closed' && d.status in ['closed', 'published'])
-|| (old.status == 'published' && d.status == 'published'))
-&& (old.status == 'draft'
+&& ((old.status == 'draft' && d.status in ['draft', 'open', 'closed', 'deleting'])
+|| (old.status == 'open' && d.status in ['open', 'closed', 'published', 'deleting'])
+|| (old.status == 'closed' && d.status in ['closed', 'published', 'deleting'])
+|| (old.status == 'published' && d.status in ['published', 'deleting'])
+|| (old.status == 'deleting' && d.status == 'deleting'))
+&& (d.status == 'deleting'
+? d.diff(old).affectedKeys().hasOnly(['status', 'updatedAt'])
+: (old.status == 'draft'
 || (d.diff(old).affectedKeys().hasOnly(['status', 'endsAt', 'updatedAt',
 'questions', 'publishedAnswers', 'publishedExplanations', 'classIds',
-'scopeChunkIds'])
+'scopeChunkIds', 'pointsByQid'])
 && d.endsAt >= old.endsAt
 && (d.classIds == old.classIds
-|| (old.questions != null && d.questions == null))));
+|| (old.questions != null && d.questions == null))
+// 配点内訳の変更は旧形式移行時（inline questionsを消す更新）と
+// 欠落時の補完だけ。questionCount/totalPointsは変更不可のまま。
+&& (d.get('pointsByQid', null) == old.get('pointsByQid', null)
+|| (d.get('pointsByQid', null) != null
+&& ((old.questions != null && d.questions == null)
+|| old.get('pointsByQid', null) == null))))));
 }
 function cbtNeedsVerify() {
 let old = resource.data;
@@ -1176,18 +1491,31 @@ let d = request.resource.data;
 return (old.status == 'draft' && d.status == 'open')
 || old.classIds != d.classIds;
 }
+// 学校管理者の書込分離: 他教師の試験は閲覧・削除(deleting)・代理運用の
+// 締切/結果公開(status遷移のみ)まで。内容・正解キーの書込は作成者と
+// super_adminのみ。点数書込はクライアント禁止で採点Worker経由のため、
+// 代理採点はWorker側の認可で従来どおり可能。
 function cbtExamUpdate(examId) {
 let me = cbtMe();
 let d = request.resource.data;
 let role = me.get('role', '');
 return cbtExamUpdateCommon(examId) && (
 role == 'teacher' ? (cbtAlive(me) && cbtStaff(me, resource.data)
+&& (d.status != 'deleting' || resource.data.status == 'draft')
 && d.get('scopeType', 'classes') != 'tenant'
 && (!cbtNeedsVerify()
 || cbtClassSubset(me, d.classIds))
 && cbtToggleOn(d.tenantId, d.schoolId))
 : role == 'school_admin' ? (cbtAlive(me) && cbtStaff(me, resource.data)
 && d.get('scopeType', 'classes') != 'tenant'
+&& (resource.data.createdBy == request.auth.uid
+|| ((d.status == 'deleting'
+|| (d.status == 'closed' && resource.data.status == 'open')
+|| (d.status == 'published' && resource.data.status == 'closed'))
+&& d.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt',
+'questions', 'publishedAnswers', 'publishedExplanations'])
+&& d.questions == null && d.publishedAnswers == null
+&& d.publishedExplanations == null))
 && (!cbtNeedsVerify() || cbtChunksCover(d))
 && cbtToggleOn(d.tenantId, d.schoolId))
 : role == 'tenant_admin' ? (cbtAlive(me)
@@ -1203,9 +1531,17 @@ role == 'teacher' ? (cbtAlive(me) && cbtStaff(me, resource.data)
 function cbtExamDelete() {
 let me = cbtMe();
 let d = resource.data;
-return me.get('role', '') == 'super_admin'
-|| (cbtAlive(me) && cbtStaff(me, d)
+return (me.get('role', '') == 'super_admin' && d.get('status', '') in ['draft', 'deleting'])
+|| (cbtAlive(me) && cbtStaff(me, d) && cbtStaffToggle(me, d)
+&& d.get('status', '') in ['draft', 'deleting']
 && (me.get('role', '') != 'teacher' || d.get('status', '') == 'draft'));
+}
+function cbtSubDelete(examId) {
+let me = cbtMe();
+let exam = cbtExamOf(examId);
+return (me.get('role', '') == 'super_admin' && exam.get('status', '') in ['draft', 'deleting'])
+|| (cbtAlive(me) && cbtStaff(me, exam) && cbtStaffToggle(me, exam)
+&& exam.get('status', '') in ['draft', 'deleting']);
 }
 function cbtSubStaff(examId, needToggle) {
 let me = cbtMe();
@@ -1227,6 +1563,7 @@ return me.get('role', '') == 'super_admin'
 && cbtMyTenant(me) == exam.get('tenantId', null)
 && exam.get('classIds', []) is list
 && cbtHasMyClassAny(me, exam.classIds)
+&& exists(/databases/$(database)/documents/cbtAttempts/$(examId + '_' + request.auth.uid + '_1'))
 && cbtToggleOn(exam.tenantId, cbtMySchool(me)))));
 }
 function cbtContentWrite(examId) {
@@ -1237,7 +1574,9 @@ return d.keys().hasOnly(['questions', 'updatedAt'])
 && cbtEncReq(d, 'questions', 600000)
 && (d.get('updatedAt', null) == null || d.updatedAt is timestamp)
 && (me.get('role', '') == 'super_admin'
-|| (cbtAlive(me) && cbtStaff(me, exam) && cbtStaffToggle(me, exam)))
+|| (cbtAlive(me) && cbtStaff(me, exam) && cbtStaffToggle(me, exam)
+&& (me.get('role', '') != 'school_admin'
+|| exam.createdBy == request.auth.uid)))
 && (exam.get('status', '') == 'draft'
 || exam.get('questions', null) != null);
 }
@@ -1251,7 +1590,9 @@ return d.keys().hasOnly(['answers', 'explanations', 'createdAt', 'updatedAt'])
 && (d.get('createdAt', null) == null || d.createdAt is timestamp)
 && (d.get('updatedAt', null) == null || d.updatedAt is timestamp)
 && (me.get('role', '') == 'super_admin'
-|| (cbtAlive(me) && cbtStaff(me, exam) && cbtStaffToggle(me, exam)))
+|| (cbtAlive(me) && cbtStaff(me, exam) && cbtStaffToggle(me, exam)
+&& (me.get('role', '') != 'school_admin'
+|| exam.createdBy == request.auth.uid)))
 && exam.get('status', '') == 'draft';
 }
 function cbtPublishedRead(examId) {
@@ -1308,8 +1649,12 @@ let att = get(/databases/$(database)/documents/cbtAttempts/$(examId + '_' + stud
 return d.keys().hasOnly(['studentId', 'attemptNo', 'gradedAt', 'gradedBy',
 'status', 'updatedAt', 'score', 'maxScore', 'perQuestion', 'comments',
 'studentName', 'comment', 'feedback', 'answers', 'verifyToken', 'verifyExp'])
-&& (d.get('verifyToken', null) == null || (d.verifyToken is string && d.verifyToken.size() <= 512))
-&& (d.get('verifyExp', null) == null || d.verifyExp is int)
+&& d.get('verifyToken', null) is string && d.verifyToken.size() <= 200
+&& d.verifyToken.matches('v1[.][0-9]{13}[.][A-Za-z0-9_-]{16,64}[.][A-Za-z0-9_-]+')
+&& d.get('verifyExp', null) is int
+&& d.verifyToken.split('[.]')[1] == string(d.verifyExp)
+&& d.verifyExp > request.time.toMillis()
+&& d.verifyExp <= request.time.toMillis() + 900000
 && d.get('studentId', '') == studentUid
 && cbtInt(d, 'attemptNo', 1, 20)
 && att.status in ['submitted', 'expired']
@@ -1375,7 +1720,10 @@ function cbtAttemptCreate(attemptId) {
 let me = cbtMe();
 let d = request.resource.data;
 let exam = cbtExamOf(d.get('examId', ''));
-return me.get('role', '') == 'student' && cbtAlive(me)
+let prevOk = d.get('attemptNo', null) is int && d.attemptNo >= 1
+&& (d.attemptNo == 1
+|| get(/databases/$(database)/documents/cbtAttempts/$(d.examId + '_' + request.auth.uid + '_' + string(d.attemptNo - 1))).data.get('status', '') != 'in_progress');
+return prevOk ? (me.get('role', '') == 'student' && cbtAlive(me)
 && cbtAttemptValid(d)
 && d.studentUid == request.auth.uid
 && attemptId == d.examId + '_' + request.auth.uid
@@ -1408,7 +1756,7 @@ return me.get('role', '') == 'student' && cbtAlive(me)
 && d.get('submittedAt', null) == null
 && d.get('voidedAt', null) == null
 && cbtEmpty(d, 'voidedBy') && cbtEmpty(d, 'voidReason')
-&& cbtToggleOn(d.tenantId, d.schoolId);
+&& cbtToggleOn(d.tenantId, d.schoolId)) : false;
 }
 function cbtAttemptUpdate() {
 let me = cbtMe();
@@ -1416,8 +1764,8 @@ let old = resource.data;
 let d = request.resource.data;
 let oldLeave = old.get('leaveEvents', null) is list ? old.leaveEvents : [];
 let newLeave = d.get('leaveEvents', null) is list ? d.leaveEvents : [];
-return me.get('role', '') == 'super_admin'
-|| (cbtAlive(me) && cbtAttemptValid(d)
+return me.get('role', '') == 'super_admin' ? true
+: (cbtAlive(me) && cbtAttemptValid(d)
 && old.get('examId', null) == d.examId
 && old.get('tenantId', null) == d.tenantId
 && old.get('schoolId', null) == d.schoolId
@@ -1425,10 +1773,9 @@ return me.get('role', '') == 'super_admin'
 && old.get('studentUid', null) == d.studentUid
 && old.get('attemptNo', null) == d.attemptNo
 && old.get('startedAt', null) == d.startedAt
-&& old.get('questionOrder', null) == d.questionOrder
-&& old.get('choiceOrder', null) == d.get('choiceOrder', null)
+&& d.questionOrder.size() == old.questionOrder.size()
 && old.get('schemaVersion', null) == d.schemaVersion
-&& (
+&& (me.get('role', '') == 'student' ? (
 (me.get('role', '') == 'student'
 && old.get('studentUid', '') == request.auth.uid
 && old.get('status', '') == 'in_progress'
@@ -1436,7 +1783,11 @@ return me.get('role', '') == 'super_admin'
 && old.get('deadlineAt', null) is timestamp
 && request.time <= old.deadlineAt + duration.value(60, 's')
 && d.diff(old).affectedKeys().hasOnly(['answers', 'leaveEvents',
-'updatedAt', 'studentName', 'status', 'submittedAt', 'deadlineAt'])
+'updatedAt', 'studentName', 'status', 'submittedAt', 'deadlineAt',
+'questionOrder', 'choiceOrder'])
+&& (!cbtAnswersVisible(cbtExamOf(old.get('examId', '')))
+|| (d.status == 'in_progress'
+&& d.get('answers', null) == old.get('answers', null)))
 && (d.deadlineAt == old.deadlineAt
 || (d.deadlineAt <= old.deadlineAt && d.deadlineAt >= old.startedAt))
 && (d.status == 'in_progress'
@@ -1451,10 +1802,12 @@ return me.get('role', '') == 'super_admin'
 || request.time >= old.updatedAt + duration.value(10, 's')
 || newLeave.size() > oldLeave.size()
 || (d.deadlineAt != old.deadlineAt
-&& d.diff(old).affectedKeys().hasOnly(['deadlineAt', 'updatedAt'])))))
+&& d.diff(old).affectedKeys().hasOnly(['deadlineAt', 'updatedAt']))
+|| (old.questionOrder[0] is string
+&& old.questionOrder[0].matches('pending[0-9]+')))))
 && d.get('voidedAt', null) == null && cbtEmpty(d, 'voidedBy')
-&& cbtToggleOn(d.tenantId, d.schoolId))
-|| (cbtStaff(me, cbtExamOf(old.get('examId', '')))
+&& cbtToggleOn(d.tenantId, d.schoolId)))
+: (cbtStaff(me, cbtExamOf(old.get('examId', '')))
 && old.get('status', null) in ['in_progress', 'submitted', 'expired']
 && d.status == 'voided'
 && d.diff(old).affectedKeys().hasOnly(['status', 'voidedAt',
@@ -1466,14 +1819,16 @@ return me.get('role', '') == 'super_admin'
 function cbtAttemptDelete() {
 let me = cbtMe();
 let d = resource.data;
-return me.get('role', '') == 'super_admin'
-|| (cbtAlive(me) && (
-(me.get('role', '') == 'school_admin'
+let exam = cbtExamOf(d.get('examId', ''));
+return (me.get('role', '') == 'super_admin' && exam.get('status', '') in ['draft', 'deleting'])
+|| (cbtAlive(me) && cbtStaff(me, exam) && cbtStaffToggle(me, exam)
+&& exam.get('status', '') in ['draft', 'deleting']
+&& ((me.get('role', '') == 'school_admin'
 && cbtMyTenant(me) == d.get('tenantId', null)
 && cbtMySchool(me) == d.get('schoolId', null))
 || (me.get('role', '') == 'tenant_admin'
 && cbtMyTenant(me) == d.get('tenantId', null)
-&& cbtExamOf(d.get('examId', '')).get('scopeType', '') == 'tenant')));
+&& exam.get('scopeType', '') == 'tenant')));
 }
 function cbtBankValid(d) {
 return d.keys().hasOnly(['tenantId', 'schoolId', 'subject', 'unit',
@@ -1537,7 +1892,6 @@ return me.get('role', '') == 'super_admin'
 || (old.get('useCount', null) == null
 && d.get('useCount', null) is int && d.useCount <= 10))
 && (old.get('createdBy', '') == request.auth.uid
-|| me.get('role', '') == 'school_admin'
 || d.diff(old).affectedKeys().hasOnly(['useCount', 'updatedAt']))
 && cbtToggleOn(old.tenantId, old.schoolId));
 }
@@ -1575,8 +1929,8 @@ role == 'super_admin'
 }
 function cbtAuditStr(d, name, maxLen) {
 let v = d.get(name, null);
-return v == null || (v is string
-&& (isEncValue(v) ? v.size() <= maxLen * 4 + 256 : v.size() <= maxLen));
+return v == null || v == ''
+|| (isEncValue(v) && v.size() <= maxLen * 4 + 256);
 }
 function auditCounterCreate(counterId) {
 let me = cbtMe();
@@ -1638,10 +1992,18 @@ return (role == 'super_admin' || cbtAlive(me))
 && auditRateOk(logId, role)
 && (role == 'super_admin'
 || (role == 'tenant_admin' && cbtMyTenant(me) == d.get('tenantId', null)
+&& !(d.get('action', null) in ['tenant_create', 'tenant_delete',
+'incident_delete', 'lockout_direct', 'lockout_judge',
+'support_ticket_status_change', 'support_ticket_delete'])
 && (d.get('schoolId', null) == null
 || cbtSchoolTenantOk(d.schoolId, d.tenantId)))
 || (role == 'school_admin' && cbtMySchool(me) == d.get('schoolId', null)
-&& cbtMyTenant(me) == d.get('tenantId', null))
+&& cbtMyTenant(me) == d.get('tenantId', null)
+&& !(d.get('action', null) in ['tenant_create', 'tenant_delete',
+'tenant_rename', 'school_create', 'school_delete',
+'incident_delete', 'lockout_direct', 'lockout_judge',
+'support_ticket_status_change', 'support_ticket_delete',
+'gakucode_settings_change', 'ai_settings_change']))
 || (role == 'teacher'
 && d.get('action', null) in ['cbt_exam_publish', 'cbt_exam_close',
 'cbt_results_publish', 'cbt_exam_delete', 'cbt_regrade',
@@ -1653,27 +2015,37 @@ return (role == 'super_admin' || cbtAlive(me))
 || (role == 'student'
 && d.get('action', null) in ['affiliation_confirm', 'transfer_source_delete']
 && d.get('targetType', null) == 'user'
-&& d.get('targetId', null) == request.auth.uid
+&& (d.get('targetId', null) == request.auth.uid
+|| isEncValue(d.get('targetId', null)))
 && cbtMyTenant(me) == d.get('tenantId', null)
 && cbtMySchool(me) == d.get('schoolId', null)));
 }
 function roleIn(roles) {
-return hasUserDoc() && ('role' in userData()) && userData().role in roles;
+return hasUserDoc() && userData().get('role', null) in roles;
 }
 function tenantAdminDoc() {
-return hasRole('tenant_admin') && docTenantIsMine();
+return hasUserDoc() && adminDocData(userData(), docData(), 'tenant_admin', 'tenantId');
 }
 function schoolAdminDoc() {
-return hasRole('school_admin') && docSchoolIsMine();
+return hasUserDoc() && adminDocData(userData(), docData(), 'school_admin', 'schoolId');
+}
+function adminDocData(me, d, role, name) {
+return me.get('role', null) == role && fieldEqData(me, d, name);
 }
 function docAdminScope() {
 return tenantAdminDoc() || schoolAdminDoc();
 }
 function docStudentIsSelf() {
-return ('studentId' in docData()) && docData().studentId == myUid();
+return docStudentSelfData(docData());
+}
+function docStudentSelfData(d) {
+return ('studentId' in d) && d.studentId == myUid();
 }
 function classSchoolAdminOf(classId) {
-return classDocExists(classId) && ('schoolId' in classData(classId)) && isSchoolAdminOf(classData(classId).schoolId);
+return classDocExists(classId) && classSchoolAdminData(classData(classId));
+}
+function classSchoolAdminData(c) {
+return ('schoolId' in c) && isSchoolAdminOf(c.schoolId);
 }
 function changedOnly(fields) {
 return newData().diff(docData()).affectedKeys().hasOnly(fields);
@@ -1691,45 +2063,36 @@ function newStrMax(name, cap) {
 return optStrMax(newData(), name, cap);
 }
 function newContentTextValid() {
-return contentTextValid(newData());
+return contentTextValidEnc(newData());
 }
 function myFieldEq(data, name) {
-return (name in data) && (name in userData()) && data[name] == userData()[name];
+return fieldEqData(userData(), data, name);
 }
 function aff0Eq(name, value) {
-return (userData().get('affiliations', null) is list)
-&& userData().affiliations.size() > 0 && (userData().affiliations[0] is map)
-&& (name in userData().affiliations[0]) && userData().affiliations[0][name] == value;
+return aff0EqData(userData(), name, value);
 }
 function aff0FieldEq(data, name) {
-return (name in data) && ('affiliations' in userData())
-&& (userData().affiliations is list) && userData().affiliations.size() > 0
-&& (userData().affiliations[0] is map) && (name in userData().affiliations[0])
-&& data[name] == userData().affiliations[0][name];
+return aff0FieldEqData(userData(), data, name);
 }
 function classOkForStudentTeacher(data) {
-return !roleIn(['student', 'teacher']) || !('classId' in data)
-|| data.classId == null || amMemberOfClass(data.classId);
+return !hasUserDoc() || classOkData(userData(), data);
 }
 function contentDeleteAllowed() {
 return isSuperAdmin() || (!isBlocked() && (creatorOrAdmin()
 && ((hasRole('tenant_admin') && docTenantIsMine())
 || (hasRole('school_admin') && docSchoolIsMine()) || contentTeacherAllowed())));
 }
-function contentUpdateAllowed() {
+function contentUpdateAllowed(encTitle) {
 return isSuperAdmin() || (!isBlocked() && (affiliationFieldsUnchanged()
-&& creatorFieldsUnchanged() && contentTextValid(newData()) && creatorOrAdmin()
+&& creatorFieldsUnchanged()
+&& (encTitle ? contentTextValidEnc(newData()) : contentTextValid(newData()))
+&& creatorOrAdmin()
 && ((hasRole('tenant_admin') && docTenantIsMine())
 || (hasRole('school_admin') && docSchoolIsMine()) || contentTeacherAllowed())));
 }
 function contentCreateAllowed() {
 return isSuperAdmin() || (!isBlocked() && (contentAffiliationValid()
-&& (!('title' in newData())
-|| (newData().title is string && newData().title.size() <= 500 * 4 + 256))
-&& (!('body' in newData())
-|| (newData().body is string && newData().body.size() <= 10000 * 4 + 256))
-&& (!('description' in newData())
-|| (newData().description is string && newData().description.size() <= 10000 * 4 + 256))));
+&& contentTextValidEnc(newData())));
 }
 function docClassReadAllowed() {
 return isSuperAdmin() || (!isBlocked() && (docClassReadable() || (hasRole('tenant_admin') && docTenantIsMine())));
@@ -1739,12 +2102,14 @@ return isSuperAdmin() || (!isBlocked() && (classBoardIsMine(classId)));
 }
 function classPostCreateAllowed(classId) {
 return isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate()
-&& contentTextValid(newData())
+&& contentTextValidEnc(newData())
+&& newEncMax('content', 10000)
 && ((classDocExists(classId) && ('schoolId' in classData(classId)) && isSchoolAdminOf(classData(classId).schoolId)) || amTeacherOfClass(classId)));
 }
 function classPostUpdateAllowed(classId) {
 return isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged()
-&& contentTextValid(newData())
+&& contentTextValidEnc(newData())
+&& newEncMax('content', 10000)
 && ((classDocExists(classId) && ('schoolId' in classData(classId)) && isSchoolAdminOf(classData(classId).schoolId))
 || (hasRole('teacher') && (('authorId' in docData()) && docData().authorId == myUid()
 || ('createdBy' in docData()) && docData().createdBy == myUid())
@@ -1821,18 +2186,233 @@ return !('authProviders' in data)
 || ((data.authProviders is list) && data.authProviders.size() <= 5
 && data.authProviders.hasOnly(['password', 'google.com', 'microsoft.com']));
 }
+function quizQuestionOk(data, i) {
+return data.questions.size() <= i
+|| ((data.questions[i] is map)
+&& data.questions[i].keys().hasOnly(['text', 'choices']));
+}
+function quizQuestionsNoAnswers(data) {
+return !('questions' in data)
+|| (isEncValue(data.questions) && data.questions.size() <= 200000)
+|| ((data.questions is list) && data.questions.size() > 0
+&& data.questions.size() <= 20
+&& legacyPlainUnchanged('questions', data.questions)
+&& quizQuestionOk(data, 0) && quizQuestionOk(data, 1) && quizQuestionOk(data, 2)
+&& quizQuestionOk(data, 3) && quizQuestionOk(data, 4) && quizQuestionOk(data, 5)
+&& quizQuestionOk(data, 6) && quizQuestionOk(data, 7) && quizQuestionOk(data, 8)
+&& quizQuestionOk(data, 9) && quizQuestionOk(data, 10) && quizQuestionOk(data, 11)
+&& quizQuestionOk(data, 12) && quizQuestionOk(data, 13) && quizQuestionOk(data, 14)
+&& quizQuestionOk(data, 15) && quizQuestionOk(data, 16) && quizQuestionOk(data, 17)
+&& quizQuestionOk(data, 18) && quizQuestionOk(data, 19));
+}
+function suspendedChangeOk(allowedDocRoles, userId) {
+return suspendedChangeData(docData(), newData(), allowedDocRoles, userId);
+}
+function suspendedChangeData(o, n, allowedDocRoles, userId) {
+return fieldUnchangedData(o, n, 'suspended')
+|| (myUid() != userId
+&& o.get('role', null) in allowedDocRoles
+&& (n.get('suspended', null) is bool));
+}
 function mustChangeFieldsUnchanged() {
-return fieldUnchanged('mustChangePassword')
-&& fieldUnchanged('mustChangePasswordSetAt')
-&& fieldUnchanged('mustChangePasswordSetBy')
-&& fieldUnchanged('mustChangePasswordChangedAt');
+return mustChangeFieldsData(docData(), newData());
+}
+function mustChangeFieldsData(o, n) {
+return fieldsUnchangedData(o, n, ['mustChangePassword',
+'mustChangePasswordSetAt', 'mustChangePasswordSetBy',
+'mustChangePasswordChangedAt']);
+}
+function userEncFieldsData(n) {
+return optEncStrMax(n, 'name', 200) && optEncStrMax(n, 'displayName', 500)
+&& optEncStrMax(n, 'email', 254) && optEncStrMax(n, 'kana', 200)
+&& optEncAttendanceNumber(n)
+&& optEncStrMax(n, 'gakutalkBookmarks', 200000);
+}
+function userTenantAdminCreateData(me, n) {
+return adminMfaGate() && fieldEqData(me, n, 'tenantId')
+&& n.get('role', null) in ['student', 'teacher', 'school_admin']
+&& (n.get('schoolId', null) == null
+|| schoolTenantMatches(n.schoolId, me.tenantId))
+&& (n.get('classId', null) == null
+|| (('schoolId' in n) && classSchoolMatches(n.classId, n.schoolId)))
+&& affiliationsWithinTenant(n, me.tenantId)
+&& classIdsWithinTenant(n, me.tenantId)
+&& userEncFieldsData(n)
+&& !('authProviders' in n) && noLockFieldsNew();
+}
+function userSchoolAdminCreateData(me, n) {
+return adminMfaGate() && fieldEqData(me, n, 'schoolId')
+&& fieldEqData(me, n, 'tenantId')
+&& schoolTenantMatches(n.schoolId, me.tenantId)
+&& n.get('role', null) in ['student', 'teacher']
+&& (n.get('classId', null) == null
+|| classSchoolMatches(n.classId, n.schoolId))
+&& affiliationsWithinSchool(n, n.schoolId)
+&& classIdsWithinSchool(n, n.schoolId)
+&& userEncFieldsData(n)
+&& !('authProviders' in n) && noLockFieldsNew();
+}
+function userInviteCreateData(n, inv) {
+return (!('email' in inv) || inv.email == request.auth.token.email)
+&& inv.get('role', null) in ['student', 'teacher']
+&& ('tenantId' in inv) && ('schoolId' in inv)
+&& schoolTenantMatches(inv.schoolId, inv.tenantId)
+&& (inv.get('classId', null) == null
+|| classSchoolMatches(inv.classId, inv.schoolId))
+&& (inv.get('expiresAt', null) is timestamp)
+&& inv.expiresAt > request.time
+&& n.keys().hasOnly(['email', 'role', 'name', 'displayName', 'tenantId', 'schoolId', 'classId', 'classIds', 'affiliations', 'authProviders', 'createdAt'])
+&& authProvidersValid(n)
+&& optEncStrMax(n, 'name', 100) && optEncStrMax(n, 'displayName', 100)
+&& reqEncStrMax(n, 'email', 254)
+&& ('role' in n) && n.role == inv.role
+&& ('tenantId' in n) && n.tenantId == inv.tenantId
+&& ('schoolId' in n) && n.schoolId == inv.schoolId
+&& (('classId' in inv)
+? (('classId' in n) && n.classId == inv.classId)
+: (n.get('classId', null) == null))
+&& (!('affiliations' in n) || inviteAffData(n, inv))
+&& inviteClassIdsData(n, inv)
+&& noLockFieldsNew() && !('studentIds' in n);
+}
+function userSelfCommonData(o, n) {
+let changed = n.diff(o).affectedKeys();
+return ('role' in o) && ('role' in n) && n.role == o.role
+&& !changed.hasAny(['tenantId', 'schoolId', 'email',
+'locked', 'lockIncidentId', 'suspended', 'mustChangePassword',
+'mustChangePasswordSetAt', 'mustChangePasswordSetBy',
+'mustChangePasswordChangedAt', 'graduated', 'graduationYear',
+'graduatedAt', 'affiliationConfirmPendingYear', 'studentIds'])
+&& authProvidersValid(n)
+&& (!changed.hasAny(['name']) || encNameChangeData(o, n, 'name'))
+&& (!changed.hasAny(['displayName'])
+|| encNameChangeData(o, n, 'displayName'))
+&& optEncStrMax(n, 'name', 200) && optEncStrMax(n, 'displayName', 500)
+&& optEncStrMax(n, 'kana', 200) && optEncAttendanceNumber(n)
+&& optEncStrMax(n, 'gakutalkBookmarks', 200000)
+&& (!changed.hasAny(['attendanceNumber'])
+|| encFieldUnchangedData(o, n, 'attendanceNumber'))
+&& n.keys().size() <= 40;
+}
+function userSelfConfirmBranchData(o, n) {
+return n.get('affiliationConfirmedYear', null)
+== o.affiliationConfirmPendingYear
+&& ('schoolId' in o) && confirmAffiliationsOk()
+&& classIdsListOk(n) && classIdsDeclaredOnly(n);
+}
+function userSelfUnsetBranchData(o, n) {
+return fieldUnchangedData(o, n, 'affiliationConfirmedYear')
+&& ((n.get('classId', null) == null
+|| (('schoolId' in o) && classSchoolMatches(n.classId, o.schoolId)
+&& classData(n.classId).get('type', null) != 'club'))
+&& (('schoolId' in o) && affiliationsWithinSchool(n, o.schoolId)
+&& (!('affiliations' in n) || n.affiliations.size() <= 1)
+&& (!('affiliations' in n) || n.affiliations.size() == 0
+|| n.affiliations[0].get('classId', null) == null
+|| n.affiliations[0].classId == n.get('classId', null))
+&& (!('affiliations' in n) || n.affiliations.size() == 0
+|| n.affiliations[0].get('role', null) == null
+|| n.affiliations[0].role == o.get('role', null)))
+&& classIdsDeclaredOnly(n)
+&& (('schoolId' in o)
+? classIdsListOk(n)
+: (!('classIds' in n) || n.classIds == [])));
+}
+function userSelfNormalBranchData(o, n) {
+return fieldsUnchangedData(o, n,
+['affiliationConfirmedYear', 'classId', 'affiliations', 'classIds']);
+}
+function userTenantAdminUpdateData(me, o, n, userId) {
+return adminMfaGate() && fieldEqData(me, o, 'tenantId')
+&& ('role' in o) && o.role != 'super_admin'
+&& n.get('role', null)
+in ['student', 'teacher', 'school_admin', 'tenant_admin']
+&& (o.role == 'tenant_admin'
+? n.role == 'tenant_admin' : n.role != 'tenant_admin')
+&& suspendedChangeData(o, n, ['student', 'teacher', 'school_admin'], userId)
+&& fieldsUnchangedData(o, n, ['tenantId', 'locked', 'lockIncidentId',
+'email', 'mustChangePassword', 'mustChangePasswordSetAt',
+'mustChangePasswordSetBy', 'mustChangePasswordChangedAt',
+'authProviders'])
+&& (n.get('schoolId', null) == null
+|| schoolTenantMatches(n.schoolId, me.tenantId))
+&& (n.get('classId', null) == null
+|| (('schoolId' in n) && n.schoolId is string
+&& classSchoolMatches(n.classId, n.schoolId)))
+&& affiliationsWithinTenant(n, me.tenantId)
+&& classIdsWithinTenant(n, me.tenantId)
+&& userEncFieldsData(n) && graduatedTransitionOk();
+}
+function userSchoolAdminUpdateData(me, o, n, userId) {
+return adminMfaGate() && fieldEqData(me, o, 'schoolId')
+&& o.get('role', null) in ['student', 'teacher']
+&& n.get('role', null) in ['student', 'teacher']
+&& suspendedChangeData(o, n, ['student', 'teacher'], userId)
+&& fieldsUnchangedData(o, n, ['tenantId', 'schoolId', 'locked',
+'lockIncidentId', 'email', 'mustChangePassword',
+'mustChangePasswordSetAt', 'mustChangePasswordSetBy',
+'mustChangePasswordChangedAt', 'authProviders'])
+&& (n.get('classId', null) == null
+|| classSchoolMatches(n.classId, o.schoolId))
+&& affiliationsWithinSchool(n, o.schoolId)
+&& classIdsWithinSchool(n, o.schoolId)
+&& userEncFieldsData(n) && graduatedTransitionOk();
+}
+function messagePinData(channelId) {
+return (hasRole('school_admin') && channelDocExists(channelId)
+&& messagePinChannelData(userData(), channelData(channelId)))
+|| (hasRole('teacher') && channelIsMine(channelId));
+}
+function messagePinChannelData(me, ch) {
+return (('schoolId' in me) && ('schoolId' in ch)
+&& me.schoolId == ch.schoolId)
+|| (('classId' in ch) && classSchoolIsMine(ch.classId));
+}
+function pollVoteData(o, n) {
+return o.get('type', null) == 'poll'
+&& ('pollVotes' in n)
+&& (n.pollVotes is map) && n.pollVotes.size() <= 200
+&& (o.get('pollVotes', null) == null || (o.pollVotes is map))
+&& n.pollVotes.diff(
+(o.get('pollVotes', null) is map) ? o.pollVotes : {}
+).affectedKeys().hasOnly([myUid()])
+&& (!(myUid() in n.pollVotes)
+|| ((n.pollVotes[myUid()] is string)
+&& n.pollVotes[myUid()].matches('^o([1-9]|10)$')));
+}
+function messageCreateData(n, channelId) {
+return n.keys().hasOnly(['senderId', 'senderName', 'text', 'createdAt', 'replyTo', 'mentions', 'mentionNames', 'announce', 'pinned', 'type', 'pollOptions', 'pollVotes', 'reactions', 'audioData', 'audioMime', 'audioDuration', 'editedAt'])
+&& ('senderId' in n) && n.senderId == myUid()
+&& optEncStrMax(n, 'senderName', 100)
+&& (!('reactions' in n)
+|| ((n.reactions is map) && n.reactions.size() == 0))
+&& (!('pollVotes' in n)
+|| ((n.pollVotes is map) && n.pollVotes.size() == 0))
+&& (!('type' in n) || n.type in ['poll', 'text', 'audio'])
+&& (!('pollOptions' in n)
+|| (isEncValue(n.pollOptions) && n.pollOptions.size() <= 20000))
+&& (!('mentions' in n)
+|| ((n.mentions is list) && n.mentions.size() <= 50))
+&& ('createdAt' in n) && n.createdAt == request.time
+&& optEncStrMax(n, 'text', 5000)
+&& optEncReplyTo(n) && optEncMentionNames(n)
+&& (!('announce' in n) || n.announce != true
+|| roleIn(['teacher', 'school_admin']) || isSuperAdmin())
+&& (!('pinned' in n) || n.pinned != true
+|| roleIn(['teacher', 'school_admin']) || isSuperAdmin())
+&& (!('audioData' in n) || n.audioData == null
+|| n.audioData == ''
+|| (isEncValue(n.audioData) && n.audioData.size() < 1100000))
+&& (isSuperAdmin() || channelIsMine(channelId)
+|| dmChannelIsMember(channelId) || channelInvitedMember(channelId))
+&& dmMessageCreateIsAllowed(channelId);
 }
 match /tenants/{tenantId} {
 allow read: if isSuperAdmin() || (!isBlocked() && ((hasUserDoc() && ('tenantId' in userData()) && userData().tenantId == tenantId)));
-allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && ((isTenantAdminOf(tenantId)
+allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && ((isTenantAdminOf(tenantId) && adminMfaGate()
 && newData().diff(docData()).affectedKeys()
 .hasOnly(['name', 'gakutalkEnabled', 'aiSettings', 'cbtSettings'])
-&& newStrMax('name', 500)
+&& newEncMax('name', 500)
 && optBool(newData(), 'gakutalkEnabled')
 && (newData().get('aiSettings', null) == null
 || ((newData().aiSettings is map)
@@ -1877,19 +2457,19 @@ match /schools/{schoolId} {
 allow read: if isSuperAdmin() || (!isBlocked() && ((hasUserDoc() && ('tenantId' in userData()) && ('tenantId' in docData()) && userData().tenantId == docData().tenantId)));
 allow create: if isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate()
 && newKeysOnly(['name', 'tenantId', 'features', 'createdAt', 'allowStudentDm', 'createdBy', 'authorId'])
-&& newStrMax('name', 500)
+&& newEncMax('name', 500)
 && optBool(newData(), 'allowStudentDm')
 && (newData().get('features', null) == null
 || ((newData().features is map)
 && newData().features.keys().hasOnly(['dailyRecord', 'cbt'])
 && optBool(newData().features, 'dailyRecord')
 && optBool(newData().features, 'cbt')))
-&& ((hasRole('tenant_admin') && newDocTenantIsMine())));
-allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && ((isTenantAdminOf(docData().tenantId)
+&& ((hasRole('tenant_admin') && adminMfaGate() && newDocTenantIsMine())));
+allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && ((isTenantAdminOf(docData().tenantId) && adminMfaGate()
 && newData().tenantId == docData().tenantId
 && newData().diff(docData()).affectedKeys()
 .hasOnly(['name', 'features', 'allowStudentDm', 'tenantId'])
-&& newStrMax('name', 500)
+&& newEncMax('name', 500)
 && optBool(newData(), 'allowStudentDm')
 && (newData().get('features', null) == null
 || ((newData().features is map)
@@ -1899,7 +2479,7 @@ allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged() && 
 && (newData().get('features', {}).get('cbt', false) != true
 || docData().get('features', {}).get('cbt', false) == true
 || cbtContractOn(docData().tenantId)))
-|| (isSchoolAdminOf(schoolId)
+|| (isSchoolAdminOf(schoolId) && adminMfaGate()
 && newData().diff(docData()).affectedKeys()
 .hasOnly(['allowStudentDm', 'features'])
 && (fieldUnchanged('allowStudentDm')
@@ -1934,7 +2514,7 @@ allow read: if isSuperAdmin() || (!isBlocked()
 && ((hasRole('teacher') && mySchoolIdMatches(schoolId))
 || isSchoolAdminOf(schoolId)));
 allow create, update: if isSuperAdmin() || (!isBlocked()
-&& isSchoolAdminOf(schoolId)
+&& isSchoolAdminOf(schoolId) && adminMfaGate()
 && dateId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
 && newKeysOnly(['date', 'countsAsSchoolDay', 'title', 'schoolId', 'tenantId', 'updatedBy', 'updatedAt'])
 && ('date' in newData()) && newData().date == dateId
@@ -1954,7 +2534,7 @@ allow update: if isSuperAdmin() || (!isBlocked() && affiliationFieldsUnchanged()
 && creatorFieldsUnchanged() && newKeysMax(50)
 && newData().diff(docData()).affectedKeys()
 .hasOnly(['name', 'type', 'termType', 'schedule', 'webhookUrl', 'schoolId', 'tenantId'])
-&& newStrMax('name', 500)
+&& newEncMax('name', 500)
 && (newData().get('type', null) == null
 || newData().type in ['class', 'club'])
 && (newData().get('termType', null) == null
@@ -1963,12 +2543,12 @@ allow update: if isSuperAdmin() || (!isBlocked() && affiliationFieldsUnchanged()
 || ((newData().schedule is map)
 && newData().schedule.keys().size() <= 7))
 && (!('webhookUrl' in newData()) || fieldUnchanged('webhookUrl'))
-&& (isSchoolAdminOf(docData().schoolId)
-|| (hasRole('tenant_admin') && docTenantIsMine() && fieldUnchanged('webhookUrl'))
+&& ((isSchoolAdminOf(docData().schoolId) && adminMfaGate())
+|| (hasRole('tenant_admin') && adminMfaGate() && docTenantIsMine() && fieldUnchanged('webhookUrl'))
 || (amTeacherOfClass(classId)
 && fieldUnchanged('webhookUrl'))));
 allow create: if isSuperAdmin() || (!isBlocked() && !('webhookUrl' in newData())
-&& creatorFieldsValidOnCreate() && newStrMax('name', 500)
+&& creatorFieldsValidOnCreate() && newEncMax('name', 500)
 && newKeysOnly(['name', 'type', 'termType', 'schoolId', 'tenantId', 'createdAt', 'schedule', 'createdBy', 'authorId'])
 && (newData().get('type', null) == null
 || newData().type in ['class', 'club'])
@@ -1977,9 +2557,9 @@ allow create: if isSuperAdmin() || (!isBlocked() && !('webhookUrl' in newData())
 && (newData().get('schedule', null) == null
 || ((newData().schedule is map)
 && newData().schedule.keys().size() <= 7))
-&& (((hasRole('tenant_admin') && newDocTenantIsMine()
+&& (((hasRole('tenant_admin') && adminMfaGate() && newDocTenantIsMine()
 && ('schoolId' in newData()) && schoolTenantMatches(newData().schoolId, userData().tenantId))
-|| (hasRole('school_admin') && newDocSchoolIsMine() && newDocTenantIsMine()
+|| (hasRole('school_admin') && adminMfaGate() && newDocSchoolIsMine() && newDocTenantIsMine()
 && schoolTenantMatches(newData().schoolId, userData().tenantId)))));
 allow delete: if isSuperAdmin() || (!isBlocked() && (isSchoolAdminOf(docData().schoolId))) || transferCleanupOwned();
 match /active_boards/{boardId} {
@@ -1987,6 +2567,9 @@ allow read: if isSuperAdmin() || (!isBlocked() && (classBoardIsMine(classId)
 || (hasRole('tenant_admin') && classTenantIsMine(classId))));
 allow create: if isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate()
 && newKeysMax(30)
+&& newEncMax('title', 500) && newEncMax('name', 500)
+&& newEncMax('boardName', 500) && newEncMax('ownerName', 200)
+&& newEncMax('content', 10000)
 && (classSchoolAdminOf(classId)
 || (hasRole('tenant_admin') && classTenantIsMine(classId))
 || amTeacherOfClass(classId)));
@@ -1995,6 +2578,9 @@ allow delete: if isSuperAdmin() || (!isBlocked() && (classSchoolAdminOf(classId)
 || amTeacherOfClass(classId)));
 allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged()
 && newKeysMax(30)
+&& newEncMax('title', 500) && newEncMax('name', 500)
+&& newEncMax('boardName', 500) && newEncMax('ownerName', 200)
+&& newEncMax('content', 10000)
 && (classSchoolAdminOf(classId)
 || (hasRole('tenant_admin') && classTenantIsMine(classId))
 || amTeacherOfClass(classId)
@@ -2020,9 +2606,13 @@ match /meetings/{meetingId} {
 allow read: if classBoardReadAllowed(classId);
 allow create: if isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate()
 && newKeysMax(40)
+&& newEncMax('title', 500) && newEncMax('hostName', 200)
+&& newEncMax('description', 10000)
 && (classSchoolAdminOf(classId) || amTeacherOfClass(classId)));
 allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged()
 && newKeysMax(40)
+&& newEncMax('title', 500) && newEncMax('hostName', 200)
+&& newEncMax('description', 10000)
 && (classSchoolAdminOf(classId) || amTeacherOfClass(classId)));
 allow delete: if isSuperAdmin() || (!isBlocked() && (classSchoolAdminOf(classId) || amTeacherOfClass(classId))) || transferCleanupOwned();
 }
@@ -2030,9 +2620,15 @@ match /activities/{activityId} {
 allow read: if classBoardReadAllowed(classId);
 allow create: if isSuperAdmin() || (!isBlocked() && creatorFieldsValidOnCreate()
 && newKeysMax(40)
+&& newEncMax('title', 500) && newEncMax('description', 10000)
+&& newEncMax('studentName', 200) && newEncMax('comment', 10000)
+&& newEncMax('content', 10000)
 && (classSchoolAdminOf(classId) || amTeacherOfClass(classId)));
 allow update: if isSuperAdmin() || (!isBlocked() && creatorFieldsUnchanged()
 && newKeysMax(40)
+&& newEncMax('title', 500) && newEncMax('description', 10000)
+&& newEncMax('studentName', 200) && newEncMax('comment', 10000)
+&& newEncMax('content', 10000)
 && (classSchoolAdminOf(classId) || amTeacherOfClass(classId)));
 allow delete: if isSuperAdmin() || (!isBlocked() && (classSchoolAdminOf(classId) || amTeacherOfClass(classId))) || transferCleanupOwned();
 }
@@ -2064,10 +2660,12 @@ allow read: if isSuperAdmin() || (!isBlocked() && ((classSchoolIsMine(classId)
 allow create, update: if isSuperAdmin() || (!isBlocked()
 && (!('updatedBy' in newData()) || newData().updatedBy == myUid())
 && newKeysMax(20)
-&& newStrMax('note', 5000)
+&& newEncMax('note', 5000) && newEncMax('title', 500)
+&& newEncMax('subjectName', 500)
 && (!('periods' in newData())
-|| ((newData().periods is list) && newData().periods.size() <= 20)
-|| (isEncValue(newData().periods) && newData().periods.size() <= 200000))
+|| (isEncValue(newData().periods) && newData().periods.size() <= 200000)
+|| ((newData().periods is list) && newData().periods.size() <= 20
+&& legacyPlainUnchanged('periods', newData().periods)))
 && (classSchoolAdminOf(classId)
 || (hasRole('tenant_admin') && classTenantIsMine(classId))
 || amTeacherOfClass(classId)));
@@ -2076,8 +2674,13 @@ allow delete: if isSuperAdmin() || (!isBlocked() && (classSchoolAdminOf(classId)
 || amTeacherOfClass(classId)));
 }
 match /private_config/webhook {
-allow read, write: if isSuperAdmin() || (!isBlocked() && (classStaffIsMine(classId)
+allow read, delete: if isSuperAdmin() || (!isBlocked() && (classStaffIsMine(classId)
 || (hasRole('tenant_admin') && classTenantIsMine(classId))));
+allow create, update: if isSuperAdmin() || (!isBlocked() && (classStaffIsMine(classId)
+|| (hasRole('tenant_admin') && classTenantIsMine(classId)))
+&& newKeysOnly(['webhookUrl', 'updatedAt'])
+&& newEncMax('webhookUrl', 2000)
+&& (!('updatedAt' in newData()) || newData().updatedAt is timestamp));
 }
 }
 match /users/{userId} {
@@ -2090,125 +2693,48 @@ myUid() == userId
 || (hasRole('school_admin') && myFieldEq(docData(), 'schoolId'))
 || teacherCanReadUser()
 ));
-allow create: if !isBlocked() && ((hasUserDoc() && (
-(isSuperAdmin() && authProvidersValid(newData())
-&& (myUid() == userId || !('authProviders' in newData())))
-|| (hasRole('tenant_admin') && myFieldEq(newData(), 'tenantId')
-&& newData().get('role', null) in ['student', 'teacher', 'school_admin', 'tenant_admin']
-&& (newData().get('schoolId', null) == null
-|| schoolTenantMatches(newData().schoolId, userData().tenantId))
-&& (newData().get('classId', null) == null
-|| (('schoolId' in newData()) && classSchoolMatches(newData().classId, newData().schoolId)))
-&& affiliationsWithinTenant(newData(), userData().tenantId)
-&& classIdsWithinTenant(newData(), userData().tenantId)
-&& !('authProviders' in newData())
-&& noLockFieldsNew())
-|| (hasRole('school_admin') && myFieldEq(newData(), 'schoolId')
-&& myFieldEq(newData(), 'tenantId')
-&& schoolTenantMatches(newData().schoolId, userData().tenantId)
-&& newData().get('role', null) in ['student', 'teacher']
-&& (newData().get('classId', null) == null
-|| classSchoolMatches(newData().classId, newData().schoolId))
-&& affiliationsWithinSchool(newData(), newData().schoolId)
-&& classIdsWithinSchool(newData(), newData().schoolId)
-&& !('authProviders' in newData())
-&& noLockFieldsNew())
-))
-|| (myUid() == userId
-&& emailIsVerified()
-&& hasInvite()
-&& ('email' in inviteData()) && (inviteData().email == request.auth.token.email || isEncValue(inviteData().email))
-&& inviteData().get('role', null) in ['student', 'teacher']
-&& ('tenantId' in inviteData()) && ('schoolId' in inviteData())
-&& (!('expiresAt' in inviteData())
-|| ((inviteData().expiresAt is timestamp) && inviteData().expiresAt > request.time))
-&& newKeysOnly(['email', 'role', 'name', 'displayName', 'tenantId', 'schoolId', 'classId', 'classIds', 'affiliations', 'authProviders', 'createdAt'])
+allow create: if myUid() == userId && !isBlocked() && emailIsVerified()
+&& hasInvite() && userInviteCreateData(newData(), inviteData());
+allow create: if isSuperAdmin() && !isBlocked()
 && authProvidersValid(newData())
-&& newEncMax('name', 100)
-&& newEncMax('displayName', 100)
-&& ('email' in newData())
-&& (isEncValue(newData().email)
-? newData().email.size() <= encCap(200)
-: newData().email == request.auth.token.email)
-&& ('role' in newData()) && newData().role == inviteData().role
-&& ('tenantId' in newData()) && newData().tenantId == inviteData().tenantId
-&& ('schoolId' in newData()) && newData().schoolId == inviteData().schoolId
-&& (('classId' in inviteData())
-? (('classId' in newData()) && newData().classId == inviteData().classId)
-: (newData().get('classId', null) == null))
-&& inviteAffiliationsValid()
-&& inviteClassIdsValid()
-&& noLockFieldsNew()
-&& !('studentIds' in newData())));
-allow update: if !isBlocked() && (hasUserDoc() && (
-(myUid() == userId
-&& changedOnly(['publicKey']))
-|| (myUid() == userId
-&& ('role' in docData()) && ('role' in newData()) && newData().role == docData().role
-&& fieldUnchanged('tenantId') && fieldUnchanged('schoolId') && fieldUnchanged('email')
-&& lockedFieldsUnchanged() && fieldUnchanged('suspended')
-&& mustChangeFieldsUnchanged() && authProvidersValid(newData())
-&& encNameChangeAllowed('name')
-&& encNameChangeAllowed('displayName')
-&& newEncMax('name', 200)
-&& newEncMax('displayName', 500)
-&& encFieldUnchanged('attendanceNumber')
-&& newKeysMax(40)
-&& fieldUnchanged('graduated') && fieldUnchanged('graduationYear')
-&& fieldUnchanged('graduatedAt')
-&& fieldUnchanged('affiliationConfirmPendingYear')
-&& (affiliationConfirmPending()
-? (newData().get('affiliationConfirmedYear', null)
-== docData().affiliationConfirmPendingYear
-&& ('schoolId' in docData())
-&& (newData().get('classId', null) == null
-|| classSchoolMatches(newData().classId, docData().schoolId))
-&& confirmAffiliationsOk()
-&& classIdsWithinSchool(newData(), docData().schoolId))
-: (fieldUnchanged('affiliationConfirmedYear')
-&& (selfClassUnset()
-? ((newData().get('classId', null) == null
-|| (('schoolId' in docData()) && classSchoolMatches(newData().classId, docData().schoolId)))
-&& (('schoolId' in docData()) && affiliationsWithinSchool(newData(), docData().schoolId)
-&& (!('affiliations' in newData()) || newData().affiliations.size() <= 1))
-&& (('schoolId' in docData())
-? classIdsWithinSchool(newData(), docData().schoolId)
-: (!('classIds' in newData()) || newData().classIds == [])))
-: (fieldUnchanged('classId') && fieldUnchanged('affiliations')
-&& fieldUnchanged('classIds')))))
-&& fieldUnchanged('studentIds'))
-|| (isSuperAdmin() && graduatedTransitionOk()
-&& (myUid() == userId ? authProvidersValid(newData()) : fieldUnchanged('authProviders')))
-|| (hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId')
-&& ('role' in docData()) && docData().role != 'super_admin'
-&& newData().get('role', null) in ['student', 'teacher', 'school_admin', 'tenant_admin']
-&& fieldUnchanged('tenantId') && lockedFieldsUnchanged() && fieldUnchanged('email')
-&& mustChangeFieldsUnchanged() && fieldUnchanged('authProviders')
-&& (newData().get('schoolId', null) == null
-|| schoolTenantMatches(newData().schoolId, userData().tenantId))
-&& (newData().get('classId', null) == null
-|| (('schoolId' in newData()) && newData().schoolId is string
-&& classSchoolMatches(newData().classId, newData().schoolId)))
-&& affiliationsWithinTenant(newData(), userData().tenantId)
-&& classIdsWithinTenant(newData(), userData().tenantId)
-&& graduatedTransitionOk())
-|| (hasRole('school_admin') && myFieldEq(docData(), 'schoolId')
-&& docData().get('role', null) in ['student', 'teacher']
-&& newData().get('role', null) in ['student', 'teacher']
-&& fieldUnchanged('tenantId') && fieldUnchanged('schoolId') && lockedFieldsUnchanged()
-&& fieldUnchanged('email') && mustChangeFieldsUnchanged() && fieldUnchanged('authProviders')
-&& (newData().get('classId', null) == null
-|| classSchoolMatches(newData().classId, docData().schoolId))
-&& affiliationsWithinSchool(newData(), docData().schoolId)
-&& classIdsWithinSchool(newData(), docData().schoolId)
-&& graduatedTransitionOk())
-|| (hasRole('teacher') && myFieldEq(docData(), 'schoolId')
+&& (myUid() == userId || !('authProviders' in newData()));
+allow create: if hasRole('tenant_admin') && !isBlocked()
+&& userTenantAdminCreateData(userData(), newData());
+allow create: if hasRole('school_admin') && !isBlocked()
+&& userSchoolAdminCreateData(userData(), newData());
+allow update: if myUid() == userId && changedOnly(['publicKey'])
+&& !isBlocked() && hasUserDoc();
+allow update: if myUid() == userId
+&& affiliationConfirmPendingData(docData())
+&& !isBlocked() && hasUserDoc()
+&& userSelfCommonData(docData(), newData())
+&& userSelfConfirmBranchData(docData(), newData());
+allow update: if myUid() == userId
+&& !affiliationConfirmPendingData(docData())
+&& selfClassUnsetData(docData())
+&& !isBlocked() && hasUserDoc()
+&& userSelfCommonData(docData(), newData())
+&& userSelfUnsetBranchData(docData(), newData());
+allow update: if myUid() == userId
+&& !affiliationConfirmPendingData(docData())
+&& !selfClassUnsetData(docData())
+&& !isBlocked() && hasUserDoc()
+&& userSelfCommonData(docData(), newData())
+&& userSelfNormalBranchData(docData(), newData());
+allow update: if hasRole('tenant_admin') && !isBlocked()
+&& userTenantAdminUpdateData(userData(), docData(), newData(), userId);
+allow update: if hasRole('school_admin') && !isBlocked()
+&& userSchoolAdminUpdateData(userData(), docData(), newData(), userId);
+allow update: if hasRole('teacher') && changedOnly(['attendanceNumber'])
+&& !isBlocked() && fieldEqData(userData(), docData(), 'schoolId')
 && docData().get('role', '') == 'student'
-&& docUserInMyClass()
-&& changedOnly(['attendanceNumber'])
-&& optEncAttendanceNumber(newData()))));
+&& docUserInMyClass() && optEncAttendanceNumber(newData());
+allow update: if isSuperAdmin() && !isBlocked() && hasUserDoc()
+&& graduatedTransitionOk()
+&& (myUid() == userId ? authProvidersValid(newData())
+: fieldUnchanged('authProviders'));
 allow delete: if isSuperAdmin() || transferCleanupProfile(userId) || (!isBlocked() && ((hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId')
-&& ('role' in docData()) && docData().role != 'super_admin')
+&& ('role' in docData()) && !(docData().role in ['super_admin', 'tenant_admin']))
 || (hasRole('school_admin') && myFieldEq(docData(), 'schoolId')
 && myFieldEq(docData(), 'tenantId')
 && docData().get('role', null) in ['student', 'teacher'])));
@@ -2230,6 +2756,7 @@ allow create, update: if !isBlocked() && (hasUserDoc()
 && newData().channelId == dmId
 && (newData().get('partnerUid', null) is string)
 && (newData().get('partnerName', null) is string)
+&& newEncMax('partnerName', 200)
 && newKeysOnly(['channelId', 'partnerUid', 'partnerName', 'updatedAt'])
 && (
 (myUid() == userId && newData().partnerUid != userId)
@@ -2259,6 +2786,7 @@ allow create, update: if !isBlocked() && (hasUserDoc()
 && (newData().get('channelId', null) is string)
 && newData().channelId == channelId
 && (newData().get('channelName', null) is string)
+&& newEncMax('channelName', 200)
 && (newData().get('classId', null) is string)
 && newKeysOnly(['channelId', 'channelName', 'classId', 'updatedAt'])
 && (
@@ -2292,7 +2820,20 @@ myUid() == uid
 ));
 allow create, update: if !isBlocked() && isAuthenticated() && myUid() == uid
 && hasUserDoc()
-&& newKeysOnly(['name', 'role', 'schoolId', 'updatedAt'])
+&& newKeysOnly(['name', 'role', 'schoolId', 'updatedAt', 'ssJoinAuth'])
+&& (!('ssJoinAuth' in newData()) || newData().ssJoinAuth == null
+|| ((newData().ssJoinAuth is map)
+&& newData().ssJoinAuth.keys().hasOnly(['code', 'classId', 'peerId', 'expiresAt'])
+&& (newData().ssJoinAuth.get('code', '') is string)
+&& newData().ssJoinAuth.code.matches('^[0-9a-f]{32,64}$')
+&& (newData().ssJoinAuth.get('classId', null) is string)
+&& amMemberOfClass(newData().ssJoinAuth.classId)
+&& (newData().ssJoinAuth.get('peerId', '') is string)
+&& newData().ssJoinAuth.peerId.size() > 0
+&& newData().ssJoinAuth.peerId.size() <= 128
+&& (newData().ssJoinAuth.get('expiresAt', null) is int)
+&& newData().ssJoinAuth.expiresAt > request.time.toMillis()
+&& newData().ssJoinAuth.expiresAt <= request.time.toMillis() + 600000))
 && reqEncStrMax(newData(), 'name', 100)
 && (!('name' in userData()) || isEncValue(newData().name)
 || isEncValue(userData().name)
@@ -2315,38 +2856,43 @@ allow list: if !isBlocked() && (isAuthenticated() && (
 || schoolAdminDoc()
 ));
 allow create: if !isBlocked() && (hasUserDoc()
-&& ('email' in newData()) && (newData().email == inviteId || isEncValue(newData().email))
+&& (!('email' in newData()) || newData().email == inviteId)
 && newData().get('role', null) in ['student', 'teacher']
 && ('schoolId' in newData()) && ('tenantId' in newData())
 && schoolTenantMatches(newData().schoolId, newData().tenantId)
 && newKeysOnly(['email', 'role', 'schoolId', 'tenantId', 'classId', 'createdAt', 'createdBy', 'expiresAt'])
 && (newData().get('expiresAt', null) is timestamp)
+&& newData().expiresAt > request.time
 && newData().expiresAt <= request.time + duration.value(31, 'd')
+&& newData().get('createdAt', null) == request.time
 && ('createdBy' in newData()) && newData().createdBy == myUid()
 && (newData().get('classId', null) == null
 || classSchoolMatches(newData().classId, newData().schoolId))
 && (
 isSuperAdmin()
-|| (hasRole('tenant_admin') && newDocTenantIsMine())
-|| (hasRole('school_admin') && newDocSchoolIsMine() && newDocTenantIsMine())
+|| (hasRole('tenant_admin') && adminMfaGate() && newDocTenantIsMine())
+|| (hasRole('school_admin') && adminMfaGate() && newDocSchoolIsMine() && newDocTenantIsMine())
 ));
 allow update: if !isBlocked() && (hasUserDoc()
-&& ('email' in newData()) && (newData().email == inviteId || isEncValue(newData().email))
+&& (!('email' in newData()) || newData().email == inviteId)
 && newData().get('role', null) in ['student', 'teacher']
 && ('schoolId' in newData()) && ('tenantId' in newData())
 && schoolTenantMatches(newData().schoolId, newData().tenantId)
 && newKeysOnly(['email', 'role', 'schoolId', 'tenantId', 'classId', 'createdAt', 'createdBy', 'expiresAt'])
 && (newData().get('expiresAt', null) is timestamp)
+&& newData().expiresAt > request.time
 && newData().expiresAt <= request.time + duration.value(31, 'd')
+&& (newData().get('createdAt', null) == request.time
+|| fieldUnchanged('createdAt'))
 && ('createdBy' in newData()) && newData().createdBy == myUid()
 && (newData().get('classId', null) == null
 || classSchoolMatches(newData().classId, newData().schoolId))
 && (
 isSuperAdmin()
-|| (hasRole('tenant_admin') && docTenantIsMine() && newDocTenantIsMine())
-|| (hasRole('school_admin') && docSchoolIsMine() && newDocSchoolIsMine() && newDocTenantIsMine())
+|| (hasRole('tenant_admin') && adminMfaGate() && docTenantIsMine() && newDocTenantIsMine())
+|| (hasRole('school_admin') && adminMfaGate() && docSchoolIsMine() && newDocSchoolIsMine() && newDocTenantIsMine())
 ));
-allow delete: if isSuperAdmin() || (!isBlocked() && (docAdminScope()
+allow delete: if isSuperAdmin() || (!isBlocked() && ((docAdminScope() && adminMfaGate())
 || (isAuthenticated() && emailIsVerified() && hasUserDoc()
 && ('email' in request.auth.token) && inviteId == request.auth.token.email)));
 }
@@ -2405,19 +2951,19 @@ allow read: if isSuperAdmin() || (!isBlocked() && ((docTenantIsMine()
 || amMemberOfClass(docData().classId)))
 || docClassReadable()));
 allow create: if contentCreateAllowed();
-allow update: if contentUpdateAllowed();
+allow update: if contentUpdateAllowed(true);
 allow delete: if contentDeleteAllowed() || transferCleanupOwned();
 }
 match /materials/{materialId} {
 allow read: if docClassReadAllowed();
 allow create: if contentCreateAllowed();
-allow update: if contentUpdateAllowed();
+allow update: if contentUpdateAllowed(true);
 allow delete: if contentDeleteAllowed() || transferCleanupOwned();
 }
 match /assignments/{assignmentId} {
 allow read: if docClassReadAllowed();
 allow create: if contentCreateAllowed();
-allow update: if contentUpdateAllowed();
+allow update: if contentUpdateAllowed(true);
 allow delete: if contentDeleteAllowed() || transferCleanupOwned();
 match /submissions/{submissionId} {
 allow read: if !isBlocked() && (hasUserDoc() && (
@@ -2436,14 +2982,16 @@ allow create: if !isBlocked() && (hasValidRole()
 && newKeysMax(30)
 && newEncMax('studentName', 200)
 && newEncMax('comment', 10000)
-&& (!('url' in newData()) || ((newData().url is string && ((isEncValue(newData().url) && newData().url.size() <= encCap(2000)) || (newData().url.size() <= 2000 && newData().url.matches('^https?://.*')))))));
+&& newEncMax('url', 2000) && newEncMax('fileName', 500)
+&& newEncMax('content', 10000) && newEncMax('answer', 10000));
 allow update: if !isBlocked() && (hasUserDoc() && fieldUnchanged('studentId') && (
 (docStudentIsSelf()
 && parentAssignmentIsMine(assignmentId)
 && changedOnly(['url', 'studentName', 'comment', 'updatedAt'])
 && newEncMax('studentName', 200)
 && newEncMax('comment', 10000)
-&& (!('url' in newData()) || ((newData().url is string && ((isEncValue(newData().url) && newData().url.size() <= encCap(2000)) || (newData().url.size() <= 2000 && newData().url.matches('^https?://.*')))))))
+&& newEncMax('url', 2000) && newEncMax('fileName', 500)
+&& newEncMax('content', 10000) && newEncMax('answer', 10000))
 || isSuperAdmin()
 || (assignmentExists(assignmentId)
 && staffClassScope(assignmentData(assignmentId))
@@ -2455,7 +3003,7 @@ allow update: if !isBlocked() && (hasUserDoc() && fieldUnchanged('studentId') &&
 && (newData().get('gradedBy', null) == null
 || newData().gradedBy == myUid()))
 ));
-allow delete: if isSuperAdmin() || (!isBlocked() && ((assignmentExists(assignmentId)
+allow delete: if isSuperAdmin() || transferCleanupOwned() || (!isBlocked() && ((assignmentExists(assignmentId)
 && staffClassScope(assignmentData(assignmentId)))
 || (hasRole('tenant_admin') && ('tenantId' in userData()) && ('tenantId' in assignmentData(assignmentId))
 && userData().tenantId == assignmentData(assignmentId).tenantId)));
@@ -2464,7 +3012,7 @@ allow delete: if isSuperAdmin() || (!isBlocked() && ((assignmentExists(assignmen
 match /surveys/{surveyId} {
 allow read: if docClassReadAllowed();
 allow create: if contentCreateAllowed();
-allow update: if contentUpdateAllowed();
+allow update: if contentUpdateAllowed(true);
 allow delete: if contentDeleteAllowed() || transferCleanupOwned();
 match /responses/{responseId} {
 allow read: if !isBlocked() && (hasUserDoc() && (
@@ -2480,7 +3028,7 @@ allow create: if !isBlocked() && (hasValidRole() && ('studentId' in newData()) &
 && newEncMax('studentName', 200)
 && (!('answers' in newData()) || reqEncAnswers(newData())));
 allow update: if isSuperAdmin();
-allow delete: if isSuperAdmin() || (!isBlocked() && ((hasRole('school_admin') && ('schoolId' in userData())
+allow delete: if isSuperAdmin() || transferCleanupOwned() || (!isBlocked() && ((hasRole('school_admin') && ('schoolId' in userData())
 && ('schoolId' in surveyData(surveyId))
 && surveyData(surveyId).schoolId == userData().schoolId)
 || (hasRole('tenant_admin') && ('tenantId' in userData())
@@ -2499,9 +3047,10 @@ allow create: if isSuperAdmin() || (!isBlocked() && (((roleIn(['teacher', 'schoo
 && myFieldEq(newData(), 'tenantId')
 && ('classId' in newData()) && classSchoolIsMine(newData().classId)
 && (!hasRole('teacher') || amMemberOfClass(newData().classId))
-&& creatorFieldsValidOnCreate()
-&& (newData().get('title', null) is string) && newData().title.size() <= 2256
-&& ('questions' in newData()) && ((((newData().questions is list) && newData().questions.size() > 0 && newData().questions.size() <= 200) || (isEncValue(newData().questions) && newData().questions.size() <= 200000)) || (isEncValue(newData().questions) && newData().questions.size() <= 200000))
+&& creatorFieldsValidOnCreate() && newContentTextValid()
+&& reqEncStrMax(newData(), 'title', 500)
+&& newEncMax('description', 10000)
+&& ('questions' in newData()) && quizQuestionsNoAnswers(newData())
 && newKeysMax(40)
 && (!('status' in newData()) || newData().status == 'open')
 && (!('resultsPublished' in newData()) || newData().resultsPublished == false)
@@ -2509,13 +3058,22 @@ allow create: if isSuperAdmin() || (!isBlocked() && (((roleIn(['teacher', 'schoo
 allow update: if isSuperAdmin() || (!isBlocked() && (((docStaffClassScope() || contentTeacherAllowed())
 && creatorOrAdmin() && affiliationFieldsUnchanged() && creatorFieldsUnchanged()
 && newContentTextValid()
-&& (!('questions' in newData())
-|| (((newData().questions is list) && newData().questions.size() > 0 && newData().questions.size() <= 200) || (isEncValue(newData().questions) && newData().questions.size() <= 200000)))
+&& newEncMax('title', 500) && newEncMax('description', 10000)
+&& (!('questions' in newData()) || fieldUnchanged('questions')
+|| quizQuestionsNoAnswers(newData()))
 && (!('status' in newData()) || newData().status in ['open', 'closed'])
 && (!('resultsPublished' in newData()) || (newData().resultsPublished is bool))
+&& (docData().get('resultsPublished', false) != true
+|| newData().get('resultsPublished', false) == true)
+&& (newData().get('status', null) != 'open'
+|| (newData().get('resultsPublished', false) != true
+&& !('publishedAnswers' in newData())))
 && (!('publishedAnswers' in newData())
-|| ((newData().publishedAnswers is list) && newData().publishedAnswers.size() <= 200)
-|| (isEncValue(newData().publishedAnswers) && newData().publishedAnswers.size() <= 200000)))));
+|| (newData().get('resultsPublished', false) == true
+&& newData().get('status', null) != 'open'
+&& ((isEncValue(newData().publishedAnswers) && newData().publishedAnswers.size() <= 200000)
+|| ((newData().publishedAnswers is list) && newData().publishedAnswers.size() <= 200
+&& legacyPlainUnchanged('publishedAnswers', newData().publishedAnswers))))))));
 allow delete: if isSuperAdmin() || (!isBlocked() && (((docStaffClassScope() || contentTeacherAllowed()) && creatorOrAdmin()))) || transferCleanupOwned();
 match /key/{keyId} {
 allow read: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quizId)
@@ -2528,8 +3086,12 @@ allow create, update: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quiz
 || quizData(quizId).createdBy == myUid())
 && newKeysMax(10)
 && (!('answers' in newData())
-|| ((newData().answers is list) && newData().answers.size() <= 200)
-|| (isEncValue(newData().answers) && newData().answers.size() <= 200000)))));
+|| (isEncValue(newData().answers) && newData().answers.size() <= 200000)
+|| ((newData().answers is list) && newData().answers.size() <= 200
+&& legacyPlainUnchanged('answers', newData().answers)))
+&& (!('explanations' in newData())
+|| (isEncValue(newData().explanations) && newData().explanations.size() <= 200000)
+|| legacyPlainUnchanged('explanations', newData().explanations)))));
 allow delete: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quizId)
 && (staffClassScope(quizData(quizId))
 || quizCreatorInScope(quizData(quizId)))
@@ -2557,11 +3119,13 @@ allow create, update: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quiz
 && newEncMax('comment', 2000)
 && newEncMax('studentName', 200)
 && ('score' in newData())
-&& (((newData().score is int) && newData().score >= 0 && newData().score <= 10000)
-|| (isEncValue(newData().score) && newData().score.size() <= 512))
+&& ((isEncValue(newData().score) && newData().score.size() <= 512)
+|| ((newData().score is int) && newData().score >= 0
+&& newData().score <= 10000
+&& legacyPlainUnchanged('score', newData().score)))
 && (newData().get('maxScore', null) == null
-|| (newData().maxScore is number)
-|| (isEncValue(newData().maxScore) && newData().maxScore.size() <= 512))
+|| (isEncValue(newData().maxScore) && newData().maxScore.size() <= 512)
+|| legacyPlainUnchanged('maxScore', newData().maxScore))
 && (!('answers' in newData()) || reqEncAnswers(newData())))));
 allow delete: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quizId)
 && (staffClassScope(quizData(quizId))
@@ -2569,7 +3133,10 @@ allow delete: if isSuperAdmin() || (!isBlocked() && ((quizDocExists(quizId)
 && (hasRole('school_admin') || !('createdBy' in quizData(quizId))
 || quizData(quizId).createdBy == myUid()))
 || (hasRole('tenant_admin') && ('tenantId' in userData())
-&& quizDocExists(quizId) && ('tenantId' in quizData(quizId)) && quizData(quizId).tenantId == userData().tenantId)));
+&& quizDocExists(quizId) && ('tenantId' in quizData(quizId)) && quizData(quizId).tenantId == userData().tenantId)))
+|| (myUid() == studentUid && transferImportExists()
+&& quizDocExists(quizId)
+&& quizData(quizId).get('tenantId', null) != transferImportData().get('tenantId', null));
 }
 }
 match /quizAnswers/{answerId} {
@@ -2581,10 +3148,13 @@ docStudentIsSelf()
 ));
 allow create: if !isBlocked() && (hasUserDoc() && hasRole('student')
 && newData().studentId == myUid()
+&& ('quizId' in newData()) && answerId == newData().quizId + '_' + myUid()
 && !('score' in newData())
 && !('gradedAt' in newData())
-&& ('quizId' in newData()) && quizDocExists(newData().quizId)
+&& quizDocExists(newData().quizId)
 && quizData(newData().quizId).get('status', '') == 'open'
+&& quizData(newData().quizId).get('resultsPublished', false) != true
+&& !('publishedAnswers' in quizData(newData().quizId))
 && ('classId' in quizData(newData().quizId)) && quizData(newData().quizId).classId == newData().classId
 && ('schoolId' in quizData(newData().quizId)) && quizData(newData().quizId).schoolId == newData().schoolId
 && ('schoolId' in userData()) && newData().schoolId == userData().schoolId
@@ -2594,7 +3164,7 @@ allow create: if !isBlocked() && (hasUserDoc() && hasRole('student')
 && (newData().get('tenantId', null) == null
 || (('tenantId' in userData()) && newData().tenantId == userData().tenantId))
 && newKeysMax(20));
-allow delete: if isSuperAdmin() || (!isBlocked() && ((docStaffClassScope()
+allow delete: if isSuperAdmin() || transferCleanupOwned() || (!isBlocked() && ((docStaffClassScope()
 && (!('quizId' in docData()) || !quizDocExists(docData().quizId)
 || creatorScopeIsMine(quizData(docData().quizId)))
 && (hasRole('school_admin') || !('quizId' in docData())
@@ -2627,23 +3197,23 @@ match /content/{contentId} {
 allow read: if contentId == 'questions' && cbtContentRead(examId);
 allow create, update: if contentId == 'questions'
 && cbtContentWrite(examId);
-allow delete: if cbtSubStaff(examId, false) || transferCleanupOwned();
+allow delete: if cbtSubDelete(examId) || transferCleanupOwned();
 }
 match /key/{keyId} {
 allow read: if keyId == 'answerKey' && cbtSubStaff(examId, true);
 allow create, update: if keyId == 'answerKey' && cbtKeyWrite(examId);
-allow delete: if cbtSubStaff(examId, false) || transferCleanupOwned();
+allow delete: if cbtSubDelete(examId) || transferCleanupOwned();
 }
 match /published/{publishedId} {
 allow read: if publishedId == 'answers' && cbtPublishedRead(examId);
 allow create, update: if publishedId == 'answers'
 && cbtPublishedWrite(examId);
-allow delete: if cbtSubStaff(examId, false) || transferCleanupOwned();
+allow delete: if cbtSubDelete(examId) || transferCleanupOwned();
 }
 match /scores/{studentUid} {
 allow read: if cbtScoreRead(examId, studentUid);
-allow create, update: if cbtScoreWrite(examId, studentUid);
-allow delete: if cbtSubStaff(examId, false) || transferCleanupOwned();
+allow create, update: if false;
+allow delete: if cbtSubDelete(examId) || transferCleanupOwned();
 }
 }
 match /cbtAttempts/{attemptId} {
@@ -2675,10 +3245,10 @@ allow read: if isSuperAdmin() || (!isBlocked() && (docClassReadable() || docClas
 || (myFieldEq(docData(), 'tenantId'))))
 || channelInvitedMemberDoc()));
 allow create: if isSuperAdmin() || (!isBlocked() && (
-(contentAffiliationValid()
+(contentAffiliationValid() && newContentTextValid()
 && (!('type' in newData()) || newData().type in ['channel', 'class'])
-&& newStrMax('name', 100)
-&& newStrMax('topic', 500)
+&& newEncMax('name', 100)
+&& newEncMax('topic', 500) && newEncMax('description', 2000)
 && (!('memberUids' in newData())
 || ((newData().memberUids is list) && newData().memberUids.size() <= 200))
 && optEncMemberNames(newData(), 200)))
@@ -2686,6 +3256,8 @@ allow create: if isSuperAdmin() || (!isBlocked() && (
 allow update: if isSuperAdmin() || (!isBlocked() && (affiliationFieldsUnchanged()
 && fieldUnchanged('type') && creatorFieldsUnchanged()
 && newContentTextValid()
+&& newEncMax('name', 100) && newEncMax('topic', 500)
+&& newEncMax('description', 2000)
 && (!('memberUids' in newData())
 || ((newData().memberUids is list) && newData().memberUids.size() <= 200))
 && optEncMemberNames(newData(), 200)
@@ -2699,6 +3271,7 @@ allow update: if !isBlocked() && (hasUserDoc() && docData().get('type', '') == '
 && (myUid() in docData().memberUids)
 && newKeysOnly(['type', 'memberUids', 'memberNames', 'memberRoles', 'createdAt'])
 && changedOnly(['memberNames', 'memberRoles'])
+&& optEncMemberNames(newData(), 200)
 && newData().type == docData().type
 && newData().memberUids == docData().memberUids);
 allow update: if !isBlocked() && (channelMembersUpdateAllowed());
@@ -2706,78 +3279,26 @@ match /messages/{messageId} {
 allow read: if isSuperAdmin() || (!isBlocked() && (channelIsMine(channelId) || dmChannelIsMember(channelId)
 || channelInvitedMember(channelId)
 || dmChannelAdminScope(channelId)));
-allow create: if !isBlocked() && (hasValidRole()
-&& newKeysOnly(['senderId', 'senderName', 'text', 'createdAt', 'replyTo', 'mentions', 'mentionNames', 'announce', 'pinned', 'type', 'pollOptions', 'pollVotes', 'reactions', 'audioData', 'audioMime', 'audioDuration', 'editedAt'])
-&& ('senderId' in newData()) && newData().senderId == myUid()
-&& (!('senderName' in newData())
-|| ((newData().senderName is string)
-&& (isEncValue(newData().senderName)
-? newData().senderName.size() <= encCap(100)
-: (newData().senderName.size() <= 100
-&& ((('name' in userData()) && (isEncValue(userData().name)
-|| newData().senderName == userData().name))
-|| (('displayName' in userData()) && (isEncValue(userData().displayName)
-|| newData().senderName == userData().displayName))
-|| newData().senderName == '')))))
-&& (!('reactions' in newData())
-|| ((newData().reactions is map) && newData().reactions.size() == 0))
-&& (!('pollVotes' in newData())
-|| ((newData().pollVotes is map) && newData().pollVotes.size() == 0))
-&& (!('type' in newData()) || newData().type in ['poll', 'text', 'audio'])
-&& (!('pollOptions' in newData())
-|| ((newData().pollOptions is list) && newData().pollOptions.size() <= 10)
-|| (isEncValue(newData().pollOptions) && newData().pollOptions.size() <= 20000))
-&& (!('mentions' in newData())
-|| ((newData().mentions is list) && newData().mentions.size() <= 50))
-&& ('createdAt' in newData()) && newData().createdAt == request.time
-&& newEncMax('text', 5000)
-&& optEncReplyTo(newData())
-&& optEncMentionNames(newData())
-&& (!('announce' in newData()) || newData().announce != true
-|| roleIn(['teacher', 'school_admin']) || isSuperAdmin())
-&& (!('pinned' in newData()) || newData().pinned != true
-|| roleIn(['teacher', 'school_admin']) || isSuperAdmin())
-&& (!('audioData' in newData())
-|| (newData().audioData is string && newData().audioData.size() < 1100000))
-&& (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
-|| channelInvitedMember(channelId))
-&& dmMessageCreateIsAllowed(channelId));
-allow update: if !isBlocked() && (hasUserDoc() && (
-((('senderId' in docData()) && myUid() == docData().senderId)
-&& changedOnly(['text', 'editedAt'])
-&& newEncMax('text', 5000))
-|| isSuperAdmin()
-|| (((hasRole('school_admin') && channelDocExists(channelId) && (
-(('schoolId' in userData()) && ('schoolId' in channelData(channelId)) && userData().schoolId == channelData(channelId).schoolId)
-|| (('classId' in channelData(channelId)) && classSchoolIsMine(channelData(channelId).classId))))
-|| (hasRole('teacher') && channelIsMine(channelId)))
-&& changedOnly(['pinned', 'announce']))
-));
-allow delete: if !isBlocked() && (hasUserDoc() && (
-(('senderId' in docData()) && myUid() == docData().senderId)
-|| isSuperAdmin()
-|| ((hasRole('school_admin') && channelDocExists(channelId) && (
-(('schoolId' in userData()) && ('schoolId' in channelData(channelId)) && userData().schoolId == channelData(channelId).schoolId)
-|| (('classId' in channelData(channelId)) && classSchoolIsMine(channelData(channelId).classId))))
-|| (hasRole('teacher') && channelIsMine(channelId)))
-));
-allow update: if !isBlocked() && (hasUserDoc()
-&& (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
-|| channelInvitedMember(channelId))
-&& changedOnly(['pollVotes'])
-&& ('pollVotes' in newData())
-&& (((newData().pollVotes is map)
-&& newData().pollVotes.diff(
-(docData().get('pollVotes', null) is map) ? docData().pollVotes : {}
-).affectedKeys().hasOnly([myUid()]))
-|| ((newData().pollVotes is map) && newData().pollVotes.size() <= 200
-&& ('pollVotes' in docData()) && isEncValue(docData().pollVotes))));
-allow update: if !isBlocked() && (hasUserDoc()
-&& (isSuperAdmin() || channelIsMine(channelId) || dmChannelIsMember(channelId)
-|| channelInvitedMember(channelId))
-&& changedOnly(['reactions'])
-&& (newData().get('reactions', null) is map)
-&& newData().reactions.size() <= 30);
+allow create: if !isBlocked() && hasValidRole()
+&& messageCreateData(newData(), channelId);
+allow update: if changedOnly(['text', 'editedAt']) && !isBlocked()
+&& hasUserDoc() && ('senderId' in docData())
+&& myUid() == docData().senderId && newEncMax('text', 5000);
+allow update: if changedOnly(['pinned', 'announce']) && !isBlocked()
+&& hasUserDoc() && messagePinData(channelId);
+allow update: if changedOnly(['pollVotes']) && !isBlocked() && hasUserDoc()
+&& (isSuperAdmin() || channelIsMine(channelId)
+|| dmChannelIsMember(channelId) || channelInvitedMember(channelId))
+&& pollVoteData(docData(), newData());
+allow update: if changedOnly(['reactions']) && !isBlocked() && hasUserDoc()
+&& (isSuperAdmin() || channelIsMine(channelId)
+|| dmChannelIsMember(channelId) || channelInvitedMember(channelId))
+&& reactionsToggleOnly();
+allow update: if isSuperAdmin() && !isBlocked() && hasUserDoc();
+allow delete: if !isBlocked() && hasUserDoc()
+&& (('senderId' in docData()) && myUid() == docData().senderId);
+allow delete: if !isBlocked() && hasUserDoc() && messagePinData(channelId);
+allow delete: if isSuperAdmin() && !isBlocked() && hasUserDoc();
 allow delete: if !isBlocked() && (hasUserDoc() && hasRole('tenant_admin') && channelDocExists(channelId)
 && ((myFieldEq(channelData(channelId), 'tenantId'))
 || (('classId' in channelData(channelId)) && classTenantIsMine(channelData(channelId).classId))));
@@ -2824,6 +3345,9 @@ allow delete: if !isBlocked() && (hasUserDoc() && (
 match /meetings/{meetingId} {
 allow read: if isSuperAdmin() || (!isBlocked() && (resource == null || meetingAffiliationIsMine(docData()) || tenantAdminDoc()));
 allow create: if isSuperAdmin() || (!isBlocked()
+&& newEncMax('hostName', 200) && newEncMax('title', 500)
+&& newEncMax('description', 10000) && newEncMax('endedByName', 200)
+&& newEncMax('createdByName', 200)
 && meetingChannelMatches(meetingId)
 && ('tenantId' in newData()) && myTenantIdMatches(newData().tenantId)
 && creatorFieldsValidOnCreate()
@@ -2843,7 +3367,9 @@ allow update: if isSuperAdmin() || (!isBlocked() && (affiliationFieldsUnchanged(
 && (!('ended' in newData()) || (newData().ended is bool))
 && (!('removedUids' in newData())
 || ((newData().removedUids is list) && newData().removedUids.size() <= 200))
-&& newStrMax('hostName', 200)
+&& newEncMax('hostName', 200) && newEncMax('title', 500)
+&& newEncMax('description', 10000) && newEncMax('endedByName', 200)
+&& newEncMax('createdByName', 200)
 && (tenantAdminDoc()
 || ((roleIn(['school_admin', 'teacher'])) && meetingAffiliationIsMine(docData())))));
 allow delete: if isSuperAdmin() || (!isBlocked() && (tenantAdminDoc()
@@ -2927,11 +3453,10 @@ match /announcements/{announceId} {
 allow read: if isSuperAdmin() || (!isBlocked() && !hasRole('parent') && (tenantAdminDoc()
 || docClassReadable()));
 allow create: if isSuperAdmin() || (!isBlocked() && (contentAffiliationValid()
-&& (!('body' in newData())
-|| (newData().body is string && newData().body.size() <= 10000 * 4 + 256))
-&& (!('title' in newData())
-|| (newData().title is string && newData().title.size() <= 500 * 4 + 256))));
-allow update: if contentUpdateAllowed();
+&& newContentTextValid()
+&& newEncMax('body', 10000) && newEncMax('content', 10000)
+&& newEncMax('title', 500)));
+allow update: if contentUpdateAllowed(true);
 allow delete: if contentDeleteAllowed() || transferCleanupOwned();
 match /confirmations/{uid} {
 allow read: if isSuperAdmin() || (!isBlocked() && (myUid() == uid
@@ -2955,8 +3480,10 @@ allow read: if isSuperAdmin() || (!isBlocked() && (docSchoolIsMine() || tenantAd
 allow create: if isSuperAdmin() || (!isBlocked() && (((roleIn(['teacher', 'school_admin'])) && newDocSchoolIsMine()
 && creatorFieldsValidOnCreate()
 && ('createdBy' in newData()) && newData().createdBy == myUid()
-&& newStrMax('note', 10000)
-&& (newData().title is string && newData().title.size() > 0 && newData().title.size() <= 1056)
+&& newContentTextValid()
+&& newEncMax('note', 10000) && newEncMax('description', 10000)
+&& newEncMax('location', 1000)
+&& reqEncStrMax(newData(), 'title', 200)
 && (newData().date is string && newData().date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
 && newKeysMax(30)
 && (newData().get('classId', null) == null || classSchoolIsMine(newData().classId))
@@ -2966,6 +3493,8 @@ allow update: if isSuperAdmin() || (!isBlocked() && (((roleIn(['teacher', 'schoo
 && newData().schoolId == docData().schoolId
 && creatorFieldsUnchanged()
 && newContentTextValid()
+&& newEncMax('title', 200) && newEncMax('note', 10000)
+&& newEncMax('description', 10000) && newEncMax('location', 1000)
 && (!('date' in newData())
 || ((newData().date is string) && newData().date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
 && (!('tenantId' in docData()) || !('tenantId' in newData()) || newData().tenantId == docData().tenantId)
@@ -3070,7 +3599,7 @@ allow create: if isSuperAdmin() || (!isBlocked() && (affiliationValidNoCreator()
 || (newData().body is string && newData().body.size() <= 10000 * 4 + 256))
 && (!('description' in newData())
 || (newData().description is string && newData().description.size() <= 10000 * 4 + 256))));
-allow update: if contentUpdateAllowed();
+allow update: if contentUpdateAllowed(false);
 allow delete: if contentDeleteAllowed() || transferCleanupOwned();
 }
 match /auditCounters/{counterId} {
@@ -3132,14 +3661,32 @@ allow update: if isSuperAdmin()
 match /transferPackages/{packageId} {
 allow get: if !isBlocked() && (hasRole('school_admin') || hasRole('tenant_admin') || isSuperAdmin());
 allow list: if !isBlocked() && ((hasRole('tenant_admin') && myFieldEq(docData(), 'sourceTenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'sourceSchoolId') && myFieldEq(docData(), 'sourceTenantId')) || isSuperAdmin());
-allow create: if !isBlocked() && newKeysOnly(['sourceTenantId', 'sourceSchoolId', 'sourceUid', 'status', 'schoolYear', 'attendanceCount', 'dailyCount', 'salt', 'iv', 'ciphertext', 'createdBy', 'createdAt', 'expiresAt']) && newData().status == 'issued' && newData().createdBy == myUid() && newData().ciphertext is string && newData().ciphertext.size() <= 900000 && newData().expiresAt is timestamp && newData().expiresAt <= request.time + duration.value(15, 'd') && ((hasRole('tenant_admin') && myFieldEq(newData(), 'sourceTenantId')) || (hasRole('school_admin') && myFieldEq(newData(), 'sourceSchoolId') && myFieldEq(newData(), 'sourceTenantId')));
-allow update: if !isBlocked() && fieldUnchanged('ciphertext') && fieldUnchanged('salt') && fieldUnchanged('iv') && fieldUnchanged('sourceUid') && fieldUnchanged('sourceTenantId') && ((docData().status == 'issued' && newData().status == 'consumed' && changedOnly(['status', 'destTenantId', 'destSchoolId', 'consumedBy', 'consumedAt']) && newData().consumedBy == myUid() && newData().destTenantId != docData().sourceTenantId && ((hasRole('tenant_admin') && myFieldEq(newData(), 'destTenantId')) || (hasRole('school_admin') && myFieldEq(newData(), 'destSchoolId') && myFieldEq(newData(), 'destTenantId')))) || (docData().status == 'consumed' && newData().status == 'completed' && changedOnly(['status', 'completedAt']) && (docData().sourceUid == myUid() || (hasRole('tenant_admin') && myFieldEq(docData(), 'sourceTenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'sourceSchoolId')))));
+allow create: if !isBlocked() && newKeysOnly(['sourceTenantId', 'sourceSchoolId', 'sourceUid', 'status', 'schoolYear', 'attendanceCount', 'dailyCount', 'salt', 'iv', 'ciphertext', 'createdBy', 'createdAt', 'expiresAt']) && newData().status == 'issued' && newData().createdBy == myUid() && (newData().get('sourceUid', null) is string) && newData().sourceUid.size() > 0 && newData().ciphertext is string && newData().ciphertext.size() <= 900000 && newData().get('createdAt', null) == request.time && newData().expiresAt is timestamp && newData().expiresAt > request.time && newData().expiresAt <= request.time + duration.value(15, 'd') && (newData().get('sourceSchoolId', null) == null || schoolTenantMatches(newData().sourceSchoolId, newData().sourceTenantId)) && ((hasRole('tenant_admin') && adminMfaGate() && myFieldEq(newData(), 'sourceTenantId')) || (hasRole('school_admin') && adminMfaGate() && myFieldEq(newData(), 'sourceSchoolId') && myFieldEq(newData(), 'sourceTenantId')));
+allow update: if !isBlocked() && fieldUnchanged('ciphertext') && fieldUnchanged('salt') && fieldUnchanged('iv') && fieldUnchanged('sourceUid') && fieldUnchanged('sourceTenantId') && fieldUnchanged('sourceSchoolId') && fieldUnchanged('expiresAt') && fieldUnchanged('createdAt') && fieldUnchanged('createdBy') && ((docData().status == 'issued' && newData().status == 'consumed' && (docData().get('expiresAt', null) is timestamp) && docData().expiresAt > request.time && changedOnly(['status', 'destTenantId', 'destSchoolId', 'consumedBy', 'consumedAt']) && newData().consumedBy == myUid() && newData().get('consumedAt', null) == request.time && newData().destTenantId != docData().sourceTenantId && (newData().get('destSchoolId', null) == null || schoolTenantMatches(newData().destSchoolId, newData().destTenantId)) && ((hasRole('tenant_admin') && myFieldEq(newData(), 'destTenantId')) || (hasRole('school_admin') && myFieldEq(newData(), 'destSchoolId') && myFieldEq(newData(), 'destTenantId')))) || (docData().status == 'consumed' && newData().status == 'completed' && changedOnly(['status', 'completedAt']) && newData().get('completedAt', null) == request.time && (docData().sourceUid == myUid() || (hasRole('tenant_admin') && myFieldEq(docData(), 'sourceTenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'sourceSchoolId')))));
 allow delete: if isSuperAdmin() || (!isBlocked() && ((hasRole('tenant_admin') && myFieldEq(docData(), 'sourceTenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'sourceSchoolId')))) || transferCleanupOwned();
 }
 match /transferImports/{importUid} {
 allow get: if !isBlocked() && (myUid() == importUid || (hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'schoolId')) || isSuperAdmin());
 allow list: if false;
-allow create, update: if !isBlocked() && newKeysOnly(['tenantId', 'schoolId', 'classId', 'payload', 'packageId', 'sourceTenantId', 'sourceSchoolId', 'sourceDeleteState', 'sourceDeleteAttempts', 'createdBy', 'createdAt']) && newData().createdBy == myUid() && newData().payload is string && newData().payload.size() <= 900000 && ((hasRole('tenant_admin') && myFieldEq(newData(), 'tenantId') && (newData().get('schoolId', null) == null || schoolTenantMatches(newData().schoolId, newData().tenantId))) || (hasRole('school_admin') && myFieldEq(newData(), 'schoolId') && myFieldEq(newData(), 'tenantId')));
+allow create: if !isBlocked() && newKeysOnly(['tenantId', 'schoolId', 'classId', 'payload', 'packageId', 'sourceTenantId', 'sourceSchoolId', 'sourceDeleteState', 'sourceDeleteAttempts', 'createdBy', 'createdAt']) && newData().createdBy == myUid() && isEncValue(newData().get('payload', null)) && newData().payload.size() <= 900000 && newData().get('createdAt', null) == request.time && transferImportPackageOk(importUid) && (newData().get('classId', null) == null || classSchoolMatches(newData().classId, newData().schoolId)) && newData().get('sourceDeleteState', 'pending') == 'pending' && ((hasRole('tenant_admin') && myFieldEq(newData(), 'tenantId') && (newData().get('schoolId', null) == null || schoolTenantMatches(newData().schoolId, newData().tenantId))) || (hasRole('school_admin') && myFieldEq(newData(), 'schoolId') && myFieldEq(newData(), 'tenantId')));
+allow update: if !isBlocked() && ((myUid() == importUid
+&& changedOnly(['sourceDeleteState', 'sourceDeleteStartedAt', 'sourceDeleteAttempts', 'sourceDeletedAt', 'sourceDeleteFailedLabels', 'importedAt'])
+&& newData().get('sourceDeleteState', 'pending') in ['pending', 'deleting', 'done', 'failed']
+&& (newData().get('sourceDeleteAttempts', 0) is int)
+&& newData().get('sourceDeleteAttempts', 0) >= 0
+&& newData().get('sourceDeleteAttempts', 0) <= 100
+&& (!('sourceDeleteFailedLabels' in newData())
+|| ((newData().sourceDeleteFailedLabels is list)
+&& newData().sourceDeleteFailedLabels.size() <= 20)))
+|| (newKeysOnly(['tenantId', 'schoolId', 'classId', 'payload', 'packageId', 'sourceTenantId', 'sourceSchoolId', 'sourceDeleteState', 'sourceDeleteAttempts', 'createdBy', 'createdAt', 'sourceDeleteStartedAt', 'sourceDeletedAt', 'sourceDeleteFailedLabels', 'importedAt'])
+&& newData().get('createdBy', null) == myUid()
+&& (isEncValue(newData().get('payload', null))
+|| legacyPlainUnchanged('payload', newData().get('payload', null)))
+&& fieldUnchanged('tenantId') && fieldUnchanged('sourceTenantId')
+&& fieldUnchanged('packageId') && fieldUnchanged('sourceSchoolId')
+&& ((hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId'))
+|| (hasRole('school_admin') && myFieldEq(docData(), 'schoolId'))
+|| isSuperAdmin())));
 allow delete: if !isBlocked() && (myUid() == importUid || (hasRole('tenant_admin') && myFieldEq(docData(), 'tenantId')) || (hasRole('school_admin') && myFieldEq(docData(), 'schoolId')) || isSuperAdmin()) || transferCleanupOwned();
 }
 

@@ -7,6 +7,8 @@
         examsStudentPerClass: 50,
         bank: 200,
         attemptsPerExam: 500,
+        attemptsMax: 10000,
+        attemptNoMax: 20,
         myAttempts: 100,
 
         rosterPerClass: 60,
@@ -165,17 +167,27 @@
 
     function round2(n) { return Math.round(n * 100) / 100; }
 
+    function randomIntBelow(n) {
+        var buf = new Uint32Array(1);
+        var limit = Math.floor(4294967296 / n) * n;
+        do { crypto.getRandomValues(buf); } while (buf[0] >= limit);
+        return buf[0] % n;
+    }
+
     function shuffle(arr) {
         var a = arr.slice();
         for (var i = a.length - 1; i > 0; i--) {
-            var j = Math.floor(Math.random() * (i + 1));
+            var j = randomIntBelow(i + 1);
             var t = a[i]; a[i] = a[j]; a[j] = t;
         }
         return a;
     }
 
     function newQid() {
-        return 'q' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+        var buf = new Uint8Array(8);
+        crypto.getRandomValues(buf);
+        return 'q' + Date.now().toString(36) +
+            Array.from(buf, function (b) { return b.toString(16).padStart(2, '0'); }).join('');
     }
 
     function normalizeShortAnswer(s) {
@@ -435,6 +447,10 @@
         var mode = MODES.indexOf(data.mode) !== -1 ? data.mode : 'check';
         var def = modeDefaults(mode);
         var questions = normalizeQuestions(data.questions);
+        var overLimit = [];
+        if (Array.isArray(data.questions) && data.questions.length > LIMITS.questions) overLimit.push('問題数が上限（' + LIMITS.questions + '問）を超えています。問題を減らしてください');
+        if (Array.isArray(data.classIds) && data.classIds.filter(function (v, i, a) { return v && a.indexOf(v) === i; }).length > LIMITS.classIds) overLimit.push('対象クラスが上限（' + LIMITS.classIds + 'クラス）を超えています。配信範囲を狭めてください');
+        (Array.isArray(data.questions) ? data.questions : []).forEach(function (q, i) { if (q && Array.isArray(q.choices) && q.choices.length > LIMITS.choicesMax) overLimit.push('問題' + (i + 1) + 'の選択肢が上限（' + LIMITS.choicesMax + '個）を超えています'); });
         var publishMode = PUBLISH_MODES.indexOf(data.publishMode) !== -1 ? data.publishMode : def.publishMode;
         var durationMin = (typeof data.durationMin === 'number' && isFinite(data.durationMin))
             ? Math.round(data.durationMin) : def.durationMin;
@@ -467,14 +483,19 @@
             showAnswers: typeof data.showAnswers === 'boolean' ? data.showAnswers : def.showAnswers,
             questionCount: questions.length,
             totalPoints: round2(questions.reduce(function (s, q) { return s + (q.points || 0); }, 0)),
+            pointsByQid: questions.reduce(function (m, q) {
+                if (q && typeof q.qid === 'string') m[q.qid] = q.points || 0;
+                return m;
+            }, {}),
             title: String(data.title || '').slice(0, LIMITS.title),
             description: String(data.description || '').slice(0, 2000),
-            questions: questions
+            questions: questions,
+            overLimit: overLimit
         };
     }
 
     function structuralErrors(norm) {
-        var errors = [];
+        var errors = (norm.overLimit || []).slice();
         if (norm.classIds.length > LIMITS.classIds) {
             errors.push('対象クラスが上限（' + LIMITS.classIds + 'クラス）を超えています。配信範囲を狭めてください');
         }
@@ -951,6 +972,7 @@
                     .where('publishedAnswers', '==', null)
                     .where('publishedExplanations', '==', null);
                 queries.push(base.where('questions', '==', null)
+                    .where('startsAt', '<=', toTimestamp(Date.now()))
                     .limit(LIMITS.examsStudentPerClass).get());
 
                 queries.push(db.collection('cbtExams')
@@ -1318,6 +1340,7 @@
             showAnswers: norm.showAnswers,
             questionCount: norm.questionCount,
             totalPoints: norm.totalPoints,
+            pointsByQid: norm.pointsByQid,
             createdBy: uidOf(profile),
             createdAt: serverTs(),
             updatedAt: serverTs(),
@@ -1398,6 +1421,7 @@
                 showAnswers: norm.showAnswers,
                 questionCount: norm.questionCount,
                 totalPoints: norm.totalPoints,
+                pointsByQid: norm.pointsByQid,
                 updatedAt: serverTs(),
                 title: norm.title,
                 description: norm.description,
@@ -1454,6 +1478,13 @@
                         classIds: (fresh.classIds || []).slice().sort(),
                         updatedAt: serverTs()
                     };
+                    var normPub = normalizeExamData(fresh);
+                    if (Object.keys(normPub.pointsByQid).length === normPub.questionCount
+                        && normPub.questionCount > 0) {
+                        update.pointsByQid = normPub.pointsByQid;
+                        update.questionCount = normPub.questionCount;
+                        update.totalPoints = normPub.totalPoints;
+                    }
                     if (chunkIds) update.scopeChunkIds = chunkIds;
                     return db.collection('cbtExams').doc(examId).update(update);
                 }).then(function () {
@@ -1496,6 +1527,23 @@
                 throw new Error('受付中のため結果を公開できません。先に受付を締め切ってください。');
             }
             if (fresh.status === 'draft') throw new Error('公開前の試験の結果は公開できません。');
+            return Promise.all([
+                countQuery(db.collection('cbtAttempts').where('examId', '==', examId)),
+                countQuery(db.collection('cbtExams').doc(examId).collection('scores'))
+            ]).then(function (counts) {
+                if (counts[0] > LIMITS.attemptsMax || counts[1] > LIMITS.attemptsMax) {
+                    throw new Error('受験記録または点数が上限（' + LIMITS.attemptsMax
+                        + '件）を超えているため、一部が欠けたまま結果を公開できません。管理者に連絡してください。');
+                }
+                return publishResultsInner(profile, fresh, res[1]);
+            });
+        });
+    }
+
+    function publishResultsInner(profile, fresh, key) {
+        var examId = fresh.id;
+        return Promise.resolve().then(function () {
+            var res = [fresh, key];
             var update = {
                 status: 'published',
                 questions: null,
@@ -1528,70 +1576,324 @@
             || d.publishedExplanations !== null && d.publishedExplanations !== undefined);
     }
 
+    // 旧形式移行のガード: 書込前に権限・問題データ・配点内訳を検証し、
+    // content/published/試験本体は1つのbatchで原子的に切り替える。
+    // 途中失敗で「本体だけ新形式・問題は旧形式」のような中途半端な状態を
+    // 作らない。配点内訳 pointsByQid は問題データから導出して補完する
+    // （非draftではRulesが移行時・欠落時のみ pointsByQid 変更を許可し、
+    // questionCount/totalPoints は変更しないため、不整合なら書込前に止める）。
+    function legacyPointsOf(questions) {
+        var errors = [];
+        var pointsByQid = {};
+        var total = 0;
+        if (!Array.isArray(questions) || !questions.length) {
+            return { pointsByQid: null, totalPoints: null, errors: ['問題がありません'] };
+        }
+        if (questions.length > LIMITS.questions) {
+            errors.push('問題数が上限（' + LIMITS.questions + '問）を超えています');
+        }
+        questions.forEach(function (q, i) {
+            var qid = q && q.qid;
+            if (typeof qid !== 'string' || !qid) {
+                errors.push('問題' + (i + 1) + 'のIDがありません');
+                return;
+            }
+            if (Object.prototype.hasOwnProperty.call(pointsByQid, qid)) {
+                errors.push('問題IDが重複しています（' + qid + '）');
+                return;
+            }
+            if (typeof q.points !== 'number' || !isFinite(q.points)
+                || q.points < 1 || q.points > 100) {
+                errors.push('問題' + (i + 1) + 'の配点が1〜100点の範囲外です');
+                return;
+            }
+            pointsByQid[qid] = q.points;
+            total += q.points;
+        });
+        if (errors.length) return { pointsByQid: null, totalPoints: null, errors: errors };
+        return { pointsByQid: pointsByQid, totalPoints: round2(total), errors: [] };
+    }
+
+    function legacyPointsEqual(a, b) {
+        if (!a || typeof a !== 'object' || Array.isArray(a) || !b) return false;
+        var ka = Object.keys(a).sort();
+        var kb = Object.keys(b).sort();
+        if (JSON.stringify(ka) !== JSON.stringify(kb)) return false;
+        return ka.every(function (k) {
+            return typeof a[k] === 'number' && isFinite(a[k])
+                && Math.abs(round2(a[k]) - round2(b[k])) <= 0.005;
+        });
+    }
+
+    function assertMigrateStaff(profile) {
+        if (!isStaff(profile) || !uidOf(profile)) {
+            throw new Error('旧形式試験の移行は先生・管理者アカウントだけが実行できます。');
+        }
+    }
+
     function migrateLegacyExam(profile, exam) {
         var examId = examIdOf(exam);
-        return db.collection('cbtExams').doc(examId).get().then(function (doc) {
+        try {
+            assertMigrateStaff(profile);
+            if (typeof examId !== 'string' || !examId) {
+                throw new Error('試験が指定されていません。');
+            }
+        } catch (e) {
+            return Promise.reject(e);
+        }
+        var examRef = db.collection('cbtExams').doc(examId);
+        return examRef.get().then(function (doc) {
             if (!doc.exists) throw new Error('試験が見つかりませんでした。');
             var raw = snapToObj(doc);
+            if (raw.questions !== null && raw.questions !== undefined
+                && !Array.isArray(raw.questions)) {
+                throw new Error('問題データを読み取れないため移行できません。'
+                    + '再ログインしてからもう一度実行してください。');
+            }
             if (!isLegacyExamData(raw)) {
                 return { migrated: false, id: examId };
             }
+            // Rulesと同条件の事前確認。書込を始めてから権限で失敗し、
+            // 一部だけ移行済みになる事態を避ける。
+            var aff = affiliationOf(profile);
+            var uid = uidOf(profile);
+            if (profile.role === 'teacher') {
+                if (raw.createdBy !== uid || !aff.tenantId || !aff.schoolId
+                    || aff.tenantId !== raw.tenantId || aff.schoolId !== raw.schoolId) {
+                    throw new Error('この試験は作成した先生だけが移行できます。');
+                }
+            } else if (profile.role === 'school_admin') {
+                if (!aff.tenantId || !aff.schoolId
+                    || aff.tenantId !== raw.tenantId || aff.schoolId !== raw.schoolId) {
+                    throw new Error('自校の試験だけ移行できます。');
+                }
+                if (raw.createdBy !== uid) {
+                    throw new Error('他の先生が作成した試験は、作成した先生に移行を依頼してください。');
+                }
+            } else if (profile.role === 'tenant_admin') {
+                if (raw.scopeType !== 'tenant' || !aff.tenantId
+                    || aff.tenantId !== raw.tenantId) {
+                    throw new Error('テナント全体配信の試験だけ移行できます。');
+                }
+            }
             var inlineQuestions = Array.isArray(raw.questions) && raw.questions.length
                 ? raw.questions : null;
-            var sortedClassIds = (raw.classIds || []).slice().sort();
-            var chain = Promise.resolve(null);
-            if (inlineQuestions) {
-                chain = chain.then(function () {
-                    return db.collection('cbtExams').doc(examId)
-                        .collection('content').doc('questions')
-                        .set({ questions: inlineQuestions, updatedAt: serverTs() });
-                }).then(function () {
-                    return ensureScopeChunks(profile, raw.tenantId, raw.schoolId,
-                        raw.scopeType || 'classes', sortedClassIds);
-                });
+            var classIds = [];
+            (Array.isArray(raw.classIds) ? raw.classIds : []).forEach(function (id) {
+                if (typeof id === 'string' && id && classIds.indexOf(id) === -1) {
+                    classIds.push(id);
+                }
+            });
+            classIds.sort();
+            if (inlineQuestions && (!classIds.length || classIds.length > LIMITS.classIds)) {
+                throw new Error('対象クラスが不正なため移行できません。管理者に連絡してください。');
             }
-            if ((raw.publishedAnswers !== null && raw.publishedAnswers !== undefined)
-                && raw.showAnswers
-                && (raw.status === 'closed' || raw.status === 'published')) {
-                chain = chain.then(function (chunkIds) {
-                    return db.collection('cbtExams').doc(examId)
-                        .collection('published').doc('answers').set({
-                            answers: raw.publishedAnswers,
-                            explanations: raw.publishedExplanations || {},
-                            updatedAt: serverTs()
-                        }).then(function () { return chunkIds; });
-                });
+            var wantPublished = raw.showAnswers === true
+                && (raw.status === 'closed' || raw.status === 'published');
+            var hasAnswers = raw.publishedAnswers !== null
+                && raw.publishedAnswers !== undefined;
+            var hasExplanations = raw.publishedExplanations !== null
+                && raw.publishedExplanations !== undefined;
+            if (hasAnswers && (typeof raw.publishedAnswers !== 'object'
+                || Array.isArray(raw.publishedAnswers))) {
+                throw new Error('公開済み正解を読み取れないため移行できません。'
+                    + '再ログインしてからもう一度実行してください。');
             }
-            return chain.then(function (chunkIds) {
+            if (hasExplanations && (typeof raw.publishedExplanations !== 'object'
+                || Array.isArray(raw.publishedExplanations))) {
+                throw new Error('公開済み解説を読み取れないため移行できません。'
+                    + '再ログインしてからもう一度実行してください。');
+            }
+            return Promise.all([
+                examRef.collection('content').doc('questions').get(),
+                examRef.collection('published').doc('answers').get()
+            ]).then(function (snaps) {
+                var contentDoc = snaps[0];
+                var publishedDoc = snaps[1];
+                var contentQuestions = null;
+                if (contentDoc.exists) {
+                    var cd = contentDoc.data() || {};
+                    contentQuestions = Array.isArray(cd.questions) && cd.questions.length
+                        ? cd.questions : null;
+                    if (!contentQuestions) {
+                        throw new Error('移行先の問題データが不正なため移行を中止しました。'
+                            + '管理者に連絡してください。');
+                    }
+                    if (inlineQuestions
+                        && JSON.stringify(contentQuestions) !== JSON.stringify(inlineQuestions)) {
+                        throw new Error('移行先に異なる問題データがあるため移行を中止しました。'
+                            + 'どちらが正しいか確認してから実行してください。');
+                    }
+                }
+                if (wantPublished && !hasAnswers && hasExplanations
+                    && !publishedDoc.exists) {
+                    throw new Error('解説だけが残っていて正解が無いため移行を中止しました。'
+                        + '管理者に連絡してください。');
+                }
+                var questions = inlineQuestions || contentQuestions;
+                var derived = questions ? legacyPointsOf(questions) : null;
+                if (derived && derived.errors.length) {
+                    throw new Error('問題データが不正なため移行できません:\n'
+                        + derived.errors.join('\n'));
+                }
                 var update = {
                     questions: null,
                     publishedAnswers: null,
                     publishedExplanations: null,
                     updatedAt: serverTs()
                 };
-                if (inlineQuestions) {
-                    update.classIds = sortedClassIds;
-                    if (chunkIds) update.scopeChunkIds = chunkIds;
+                var pointsBackfilled = false;
+                var pointsCorrected = false;
+                var pointsConflict = false;
+                if (derived) {
+                    var count = Object.keys(derived.pointsByQid).length;
+                    var hasCount = typeof raw.questionCount === 'number'
+                        && isFinite(raw.questionCount);
+                    var hasTotal = typeof raw.totalPoints === 'number'
+                        && isFinite(raw.totalPoints);
+                    if (hasCount && raw.questionCount !== count) {
+                        throw new Error('問題数の記録が問題データと一致しないため移行を中止しました。'
+                            + '管理者に連絡してください。');
+                    }
+                    if (hasTotal
+                        && Math.abs(round2(raw.totalPoints) - derived.totalPoints) > 0.01) {
+                        throw new Error('合計点の記録が問題データと一致しないため移行を中止しました。'
+                            + '管理者に連絡してください。');
+                    }
+                    if ((!hasCount || !hasTotal) && raw.status !== 'draft') {
+                        throw new Error('問題数・合計点の記録が無いため移行できません。'
+                            + '管理者に連絡してください。');
+                    }
+                    if (!hasCount) update.questionCount = count;
+                    if (!hasTotal) update.totalPoints = derived.totalPoints;
+                    var existingPoints = (raw.pointsByQid === undefined)
+                        ? null : raw.pointsByQid;
+                    if (!legacyPointsEqual(existingPoints, derived.pointsByQid)) {
+                        if (inlineQuestions || existingPoints === null
+                            || raw.status === 'draft') {
+                            update.pointsByQid = derived.pointsByQid;
+                            pointsBackfilled = existingPoints === null;
+                            pointsCorrected = existingPoints !== null;
+                        } else {
+                            // 本体は移行済みで配点内訳だけ食い違う非draftは
+                            // クライアントから直せない。黙って成功扱いにせず
+                            // 結果と監査に残す。
+                            pointsConflict = true;
+                        }
+                    }
                 }
-                return db.collection('cbtExams').doc(examId).update(update);
-            }).then(function () {
-                return auditExam(profile, 'cbt_exam_migrate', raw,
-                    '旧形式試験を移行').then(function () {
-                    return { migrated: true, id: examId };
+                if (inlineQuestions) update.classIds = classIds;
+                var chunksPromise = inlineQuestions
+                    ? ensureScopeChunks(profile, raw.tenantId, raw.schoolId,
+                        raw.scopeType || 'classes', classIds)
+                    : Promise.resolve(null);
+                return chunksPromise.then(function (chunkIds) {
+                    if (chunkIds) update.scopeChunkIds = chunkIds;
+                    // batch直前に再読し、検証後に編集されていたら中止する。
+                    return examRef.get().then(function (freshDoc) {
+                        if (!freshDoc.exists) {
+                            throw new Error('試験が見つかりませんでした。');
+                        }
+                        var fresh = snapToObj(freshDoc);
+                        if (fresh.status !== raw.status
+                            || tsMs(fresh.updatedAt) !== tsMs(raw.updatedAt)
+                            || JSON.stringify(fresh.questions || null)
+                                !== JSON.stringify(raw.questions || null)
+                            || JSON.stringify(fresh.publishedAnswers || null)
+                                !== JSON.stringify(raw.publishedAnswers || null)) {
+                            throw new Error('試験が更新されていたため移行を中止しました。'
+                                + 'もう一度実行してください。');
+                        }
+                        var batch = db.batch();
+                        var contentWritten = false;
+                        var publishedWritten = false;
+                        var publishedSkipped = false;
+                        if (inlineQuestions && !contentDoc.exists) {
+                            batch.set(examRef.collection('content').doc('questions'),
+                                { questions: inlineQuestions, updatedAt: serverTs() });
+                            contentWritten = true;
+                        }
+                        if (wantPublished && hasAnswers) {
+                            if (publishedDoc.exists) {
+                                // 公開先が既にある場合は上書きせず、
+                                // 本体の旧コピーだけを消す。
+                                publishedSkipped = true;
+                            } else {
+                                batch.set(examRef.collection('published').doc('answers'), {
+                                    answers: raw.publishedAnswers,
+                                    explanations: raw.publishedExplanations || {},
+                                    updatedAt: serverTs()
+                                });
+                                publishedWritten = true;
+                            }
+                        }
+                        batch.update(examRef, update);
+                        return batch.commit().then(function () {
+                            return {
+                                contentWritten: contentWritten,
+                                publishedWritten: publishedWritten,
+                                publishedSkipped: publishedSkipped
+                            };
+                        });
+                    });
+                }).then(function (wrote) {
+                    var result = {
+                        migrated: true,
+                        id: examId,
+                        pointsBackfilled: pointsBackfilled,
+                        pointsCorrected: pointsCorrected,
+                        pointsConflict: pointsConflict,
+                        contentWritten: wrote.contentWritten,
+                        publishedWritten: wrote.publishedWritten,
+                        publishedSkipped: wrote.publishedSkipped,
+                        auditFailed: false
+                    };
+                    var detail = '旧形式試験を移行'
+                        + (pointsBackfilled ? '（配点内訳を補完）' : '')
+                        + (pointsCorrected ? '（配点内訳を修正）' : '')
+                        + (pointsConflict ? '（配点内訳の不整合が残っています）' : '')
+                        + (wrote.publishedSkipped ? '（公開済み正解は既存を保持）' : '');
+                    return auditExam(profile, 'cbt_exam_migrate', raw, detail)
+                        .then(function () { return result; }, function () {
+                            // 移行自体は完了している。監査失敗で失敗扱いに
+                            // すると再実行しても監査は残らないため、結果で
+                            // 明示して呼び出し側に伝える。
+                            result.auditFailed = true;
+                            return result;
+                        });
                 });
             });
         });
     }
 
     function migrateLegacyExams(profile) {
+        try {
+            assertMigrateStaff(profile);
+        } catch (e) {
+            return Promise.reject(e);
+        }
         return listExams(profile).then(function (exams) {
             var targets = exams.filter(isLegacyExamData);
-            var result = { total: targets.length, migrated: 0, failed: [] };
+            var result = {
+                total: targets.length,
+                migrated: 0,
+                failed: [],
+                auditFailed: [],
+                pointsBackfilled: 0,
+                pointsConflict: [],
+                // 一覧上限に達していると、表示外に旧形式が残る可能性がある。
+                truncated: exams.length >= LIMITS.examsTeacher
+            };
             var chain = Promise.resolve();
             targets.forEach(function (exam) {
                 chain = chain.then(function () {
                     return migrateLegacyExam(profile, exam.id).then(function (r) {
                         if (r.migrated) result.migrated++;
+                        if (r.pointsBackfilled || r.pointsCorrected) {
+                            result.pointsBackfilled++;
+                        }
+                        if (r.pointsConflict) result.pointsConflict.push(exam.id);
+                        if (r.auditFailed) result.auditFailed.push(exam.id);
                     }, function (e) {
                         result.failed.push({
                             id: exam.id,
@@ -1671,7 +1973,18 @@
                     });
                 });
             }
-            return round(0).then(function (res) {
+            var prepare = Promise.resolve();
+            if (profile.role === 'teacher' && fresh.status !== 'draft') {
+                throw new Error('下書き以外の試験は先生アカウントでは削除できません。学校管理者に依頼してください。');
+            }
+            if (fresh.status !== 'draft' && fresh.status !== 'deleting') {
+                prepare = prepare.then(function () {
+                    return db.collection('cbtExams').doc(examId).update({
+                        status: 'deleting', updatedAt: serverTs()
+                    });
+                }).then(function () { fresh.status = 'deleting'; });
+            }
+            return prepare.then(function () { return round(0); }).then(function (res) {
                 if (!res.done) {
                     return auditExam(profile, 'cbt_exam_delete', fresh,
                         '試験削除が未完了 (受験記録' + attemptsDeleted
@@ -1805,6 +2118,23 @@
                 if (inProgress) {
                     inProgress.serverNowMs = Date.now();
                     inProgress.exam = fresh;
+                    var ord = inProgress.questionOrder || [];
+                    if (ord.length && typeof ord[0] === 'string' && ord[0].indexOf('pending') === 0) {
+                        var qs2 = Array.isArray(fresh.questions) ? fresh.questions : [];
+                        if (!qs2.length) throw new Error('問題文を読み込めませんでした。画面を再読み込みしてください。');
+                        var order2 = qs2.map(function (q) { return q.qid; });
+                        if (fresh.shuffleQuestions) order2 = shuffle(order2);
+                        var co2 = {};
+                        qs2.forEach(function (q) {
+                            var idx2 = (q.choices || []).map(function (_, i) { return i; });
+                            co2[q.qid] = fresh.shuffleChoices ? shuffle(idx2) : idx2;
+                        });
+                        inProgress.questionOrder = order2;
+                        inProgress.choiceOrder = co2;
+                        return db.collection('cbtAttempts').doc(inProgress.id)
+                            .update({ questionOrder: order2, choiceOrder: co2, updatedAt: serverTs() })
+                            .then(function () { return inProgress; });
+                    }
                     return inProgress;
                 }
                 var finished = mine.filter(function (a) {
@@ -1816,8 +2146,15 @@
                 var attemptNo = mine.reduce(function (m, a) {
                     return Math.max(m, a.attemptNo || 0);
                 }, 0) + 1;
+                if (attemptNo > LIMITS.attemptNoMax) throw new Error('この試験は受験回数の上限（' + LIMITS.attemptNoMax + '回）に達しています。');
                 var questions = Array.isArray(fresh.questions) ? fresh.questions : [];
-                if (!questions.length) throw new Error('問題文を読み込めませんでした。開始時刻や利用設定を確認してください。');
+                var placeholder = !questions.length;
+                if (placeholder) {
+                    var qc = fresh.questionCount;
+                    if (!Number.isInteger(qc) || qc < 1) throw new Error('問題文を読み込めませんでした。開始時刻や利用設定を確認してください。');
+                    questions = [];
+                    for (var qi = 0; qi < qc; qi++) questions.push({ qid: 'pending' + qi, choices: [] });
+                }
                 var questionOrder = questions.map(function (q) { return q.qid; });
                 if (fresh.shuffleQuestions) questionOrder = shuffle(questionOrder);
                 var choiceOrder = {};
@@ -1874,6 +2211,23 @@
                         if (ends !== null) deadline = deadline === null ? ends : Math.min(deadline, ends);
                         saved.serverNowMs = Date.now();
                         saved.exam = fresh;
+                        if (placeholder) {
+                            return getExam(examId).then(function (withQ) {
+                                var qs = (withQ && Array.isArray(withQ.questions)) ? withQ.questions : [];
+                                if (!qs.length) throw new Error('問題文を読み込めませんでした。画面を再読み込みして続きから受験してください。');
+                                var order = qs.map(function (q) { return q.qid; });
+                                if (fresh.shuffleQuestions) order = shuffle(order);
+                                var co = {};
+                                qs.forEach(function (q) {
+                                    var idx = (q.choices || []).map(function (_, i) { return i; });
+                                    co[q.qid] = fresh.shuffleChoices ? shuffle(idx) : idx;
+                                });
+                                saved.exam = withQ;
+                                saved.questionOrder = order;
+                                saved.choiceOrder = co;
+                                return ref.update({ questionOrder: order, choiceOrder: co, updatedAt: serverTs() }).then(function () { return saved; });
+                            });
+                        }
                         if (deadline !== null && Math.abs(deadline - (provisionalDeadline || 0)) > 1000) {
                             return ref.update({ deadlineAt: toTimestamp(deadline), updatedAt: serverTs() }).then(function () {
                                 saved.deadlineAt = toTimestamp(deadline);
@@ -1998,7 +2352,17 @@
                         .doc(uidOf(profile)).get();
                 }).then(function (doc) {
                         base.score = doc.exists ? snapToObj(doc) : null;
-                        return base;
+                        if (!base.score || typeof CbtScoringVerify === 'undefined'
+                            || !CbtScoringVerify.verifyStoredScores) return base;
+                        var mine = Object.assign({}, base.score, { studentUid: uidOf(profile) });
+                        return CbtScoringVerify.verifyStoredScores(examId, [mine])
+                            .then(function (states) {
+                                base.scoreVerification = states[uidOf(profile)] || 'unavailable';
+                                return base;
+                            }, function () {
+                                base.scoreVerification = 'unavailable';
+                                return base;
+                            });
                     }, function () {
 
                         base.visible = false;
@@ -2010,28 +2374,68 @@
         });
     }
 
-    function listAttempts(exam) {
-        return db.collection('cbtAttempts')
-            .where('examId', '==', examIdOf(exam))
-            .limit(LIMITS.attemptsPerExam).get()
-            .then(function (snap) {
-                var attempts = snap.docs.map(snapToObj);
-                attempts.sort(function (a, b) {
-                    return String(a.studentName || '').localeCompare(String(b.studentName || ''), 'ja')
-                        || (a.attemptNo || 0) - (b.attemptNo || 0);
-                });
-                return attempts;
+    function fetchAllPages(makeQuery) {
+        var docs = [];
+        function page(last) {
+            var q = makeQuery().limit(LIMITS.attemptsPerExam);
+            if (last) q = q.startAfter(last);
+            return q.get().then(function (snap) {
+                snap.docs.forEach(function (d) { docs.push(d); });
+                if (snap.size >= LIMITS.attemptsPerExam && docs.length < LIMITS.attemptsMax) {
+                    return page(snap.docs[snap.docs.length - 1]);
+                }
+                if (snap.size >= LIMITS.attemptsPerExam && docs.length >= LIMITS.attemptsMax) {
+                    return makeQuery().limit(1)
+                        .startAfter(snap.docs[snap.docs.length - 1]).get()
+                        .then(function (probe) {
+                            docs.truncated = !probe.empty;
+                            return docs;
+                        }, function () {
+                            docs.truncated = true;
+                            return docs;
+                        });
+                }
+                docs.truncated = false;
+                return docs;
             });
+        }
+        return page(null);
+    }
+
+    function listAttempts(exam) {
+        return fetchAllPages(function () {
+            return db.collection('cbtAttempts').where('examId', '==', examIdOf(exam));
+        }).then(function (docs) {
+            var attempts = docs.map(snapToObj);
+            attempts.truncated = !!docs.truncated;
+            attempts.sort(function (a, b) {
+                return String(a.studentName || '').localeCompare(String(b.studentName || ''), 'ja')
+                    || (a.attemptNo || 0) - (b.attemptNo || 0);
+            });
+            return attempts;
+        });
     }
 
     function fetchScores(examId) {
-        return db.collection('cbtExams').doc(examId).collection('scores')
-            .limit(LIMITS.attemptsPerExam).get()
-            .then(function (snap) {
-                var byUid = {};
-                snap.forEach(function (d) { byUid[d.id] = snapToObj(d); });
-                return byUid;
+        return fetchAllPages(function () {
+            return db.collection('cbtExams').doc(examId).collection('scores');
+        }).then(function (docs) {
+            var byUid = {};
+            docs.forEach(function (d) { byUid[d.id] = snapToObj(d); });
+            byUid.truncated = !!docs.truncated;
+            if (typeof CbtScoringVerify === 'undefined'
+                || !CbtScoringVerify.verifyStoredScores) return byUid;
+            var list = Object.keys(byUid).map(function (uid) {
+                return Object.assign({}, byUid[uid], { studentUid: uid });
             });
+            return CbtScoringVerify.verifyStoredScores(examId, list)
+                .then(function (states) {
+                    Object.keys(byUid).forEach(function (uid) {
+                        byUid[uid].verification = states[uid] || 'unavailable';
+                    });
+                    return byUid;
+                }, function () { return byUid; });
+        });
     }
 
     function getGradingData(exam) {
@@ -2039,7 +2443,7 @@
         return Promise.all([getExam(examId), fetchKey(examId), listAttempts(examId), fetchScores(examId)])
             .then(function (res) {
                 if (!res[0]) throw new Error('試験が見つかりませんでした。');
-                return { exam: res[0], key: res[1], attempts: res[2], scores: res[3] };
+                return { exam: res[0], key: res[1], attempts: res[2], scores: res[3], truncated: !!(res[2].truncated || res[3].truncated) };
             });
     }
 
@@ -2062,8 +2466,8 @@
                 submitted[a.studentUid + '_' + a.attemptNo] = true;
             }
         });
-        if (list.length > LIMITS.attemptsPerExam) {
-            errors.push('点数の件数が上限（' + LIMITS.attemptsPerExam + '件）を超えています');
+        if (list.length > LIMITS.attemptsMax) {
+            errors.push('点数の件数が上限（' + LIMITS.attemptsMax + '件）を超えています');
         }
         if (list.length > Object.keys(submitted).length) {
             errors.push('点数の件数が提出済み受験の件数を超えています');
@@ -2079,7 +2483,7 @@
             if (seen[uid]) errors.push(label + ': 同じ生徒の点数が重複しています');
             seen[uid] = true;
             var attemptNo = s.attemptNo || 1;
-            if (!Number.isInteger(attemptNo) || attemptNo < 1 || attemptNo > 20) {
+            if (!Number.isInteger(attemptNo) || attemptNo < 1 || attemptNo > LIMITS.attemptNoMax) {
                 errors.push(label + ': 受験回数が不正です');
             } else if (!submitted[uid + '_' + attemptNo]) {
                 errors.push(label + ': 提出済みの受験記録がありません');
@@ -2141,19 +2545,69 @@
         var opts = options || {};
 
         return migrateLegacyExam(profile, examId).then(function () {
-            return Promise.all([getExam(examId), listAttempts(examId)]);
+            return Promise.all([getExam(examId), listAttempts(examId), fetchScores(examId)]);
         }).then(function (res) {
             var fresh = res[0];
             if (!fresh) throw new Error('試験が見つかりませんでした。');
+            if (res[1].truncated || res[2].truncated) {
+                throw new Error('受験記録または点数が上限（' + LIMITS.attemptsMax
+                    + '件）を超えているため、一部が欠けたまま採点結果を保存できません。管理者に連絡してください。');
+            }
             var list = Array.isArray(scoresArray) ? scoresArray : [];
             validateScores(fresh, list, res[1]);
 
-            var verifyPromise = (typeof CbtScoringVerify !== 'undefined'
-                && CbtScoringVerify.verifyScores)
-                ? CbtScoringVerify.verifyScores(fresh, list).then(function (v) {
-                    list = CbtScoringVerify.attachTokens(list, v);
-                })
-                : Promise.resolve();
+            if (typeof CbtScoringVerify !== 'undefined' && CbtScoringVerify.saveScoresViaWorker
+                && CbtScoringVerify.resolveMode() !== 'fallback') {
+                // 作成者でない管理者が他者の確定済み・公開済み点数を上書きする場合は
+                // 理由必須（サーバー側でも強制）。ここで入力を受けて渡す。
+                var needReason = profile && profile.role !== 'teacher'
+                    && fresh.createdBy !== uidOf(profile)
+                    && list.some(function (s) {
+                        var prev = res[2][s.studentUid || s.studentId];
+                        return prev && prev.gradedBy && prev.gradedBy !== uidOf(profile)
+                            && (fresh.status === 'published' || prev.status === 'final');
+                    });
+                var reasonPromise = Promise.resolve(
+                    typeof opts.regradeReason === 'string' ? opts.regradeReason : '');
+                if (needReason && !(opts.regradeReason && opts.regradeReason.trim().length >= 4)) {
+                    if (typeof showInputDialog !== 'function') {
+                        throw new Error('他の先生が確定した点数を上書きするには理由が必要です。画面を再読み込みして、もう一度保存してください。');
+                    }
+                    reasonPromise = showInputDialog(
+                        '他の先生が確定した点数・公開済みの点数を上書きします。理由を入力してください（監査ログに記録されます）。',
+                        { title: '再採点の理由', inputLabel: '理由（必須）', okText: '保存する', maxLength: 500 }
+                    ).then(function (r) {
+                        if (!r || r.trim().length < 4) {
+                            throw new Error('理由が入力されていないため保存を中止しました。');
+                        }
+                        return r.trim();
+                    });
+                }
+                return reasonPromise.then(function (regradeReason) {
+                    return CbtScoringVerify.saveScoresViaWorker(fresh, list, uidOf(profile),
+                        { regradeReason: regradeReason });
+                }).then(function () {
+                        var result = { saved: list.length, published: fresh.status === 'published', publishDeferredReason: null };
+                        var afterAudit = function () {
+                            var now = Date.now();
+                            var shouldPublish = fresh.status === 'closed' && (
+                                fresh.publishMode === 'immediate'
+                                || (fresh.publishMode === 'scheduled' && tsMs(fresh.publishAt) !== null && now >= tsMs(fresh.publishAt)));
+                            if (fresh.publishMode === 'immediate' && fresh.status === 'open') {
+                                result.publishDeferredReason = '受付中のため正解はまだ公開していません（点数は採点済みの生徒から見えます）。締切時に自動で結果公開します。';
+                            }
+                            if (!shouldPublish) return result;
+                            return publishResults(profile, fresh).then(function () { result.published = true; return result; });
+                        };
+                        // 監査ログは採点サーバーが点数と同一commitで必ず書くため、
+                        // ここでは重ねて書かない。
+                        return afterAudit();
+                    });
+            }
+            if (typeof CbtScoringVerify === 'undefined') {
+                throw new Error('採点保存モジュールが読み込めていないため保存できません。ページを再読み込みしてください。');
+            }
+            var verifyPromise = Promise.resolve();
             return verifyPromise.then(function () {
             var chain = Promise.resolve();
             for (var i = 0; i < list.length; i += 400) {
@@ -2247,7 +2701,10 @@
                 fetchScores(examId),
                 rosterForClasses(fresh.classIds || [], fresh.schoolId, fresh.tenantId, fresh.scopeType, profile)
             ]).then(function (res) {
-                return { exam: fresh, key: res[0], attempts: res[1], scores: res[2], roster: res[3] };
+                return { exam: fresh, key: res[0], attempts: res[1], scores: res[2], roster: res[3],
+                    rosterTruncated: !!res[3].truncated,
+                    rosterCountCheckFailed: !!res[3].countCheckFailed,
+                    truncated: !!(res[1].truncated || res[2].truncated || res[3].truncated) };
             });
         });
     }
@@ -2333,24 +2790,35 @@
         }
         var chunks = [];
         for (var i = 0; i < ids.length; i += 10) chunks.push(ids.slice(i, i + 10));
+        var rosterTruncated = false;
+        var rosterCheckFailed = false;
+        function fetchWithCount(query, limit, swallow) {
+            return countQuery(query).then(function (count) {
+                if (count > limit) rosterTruncated = true;
+            }, function () { rosterCheckFailed = true; }).then(function () {
+                return query.limit(limit).get().then(function (snap) {
+                    snap.forEach(addDoc);
+                }, swallow ? function () {  } : undefined);
+            });
+        }
         return Promise.all(chunks.map(function (chunk) {
             var limit = chunk.length * LIMITS.rosterPerClass;
             var mainQuery = db.collection('users').where('classId', 'in', chunk);
             if (!tenantWide) mainQuery = mainQuery.where('schoolId', '==', schoolId);
-            var main = mainQuery.where('tenantId', '==', tenantId)
-                .where('role', '==', 'student').limit(limit).get()
-                .then(function (snap) { snap.forEach(addDoc); });
-            return main.then(function () {
+            mainQuery = mainQuery.where('tenantId', '==', tenantId)
+                .where('role', '==', 'student');
+            return fetchWithCount(mainQuery, limit, false).then(function () {
                 var subQuery = db.collection('users')
                     .where('classIds', 'array-contains-any', chunk);
                 if (!tenantWide) subQuery = subQuery.where('schoolId', '==', schoolId);
-                return subQuery.where('tenantId', '==', tenantId)
-                    .where('role', '==', 'student').limit(limit).get()
-                    .then(function (snap) { snap.forEach(addDoc); },
-                        function () {  });
+                subQuery = subQuery.where('tenantId', '==', tenantId)
+                    .where('role', '==', 'student');
+                return fetchWithCount(subQuery, limit, true);
             });
         })).then(function () {
             var out = Object.keys(byId).map(function (id) { return byId[id]; });
+            out.truncated = rosterTruncated;
+            out.countCheckFailed = rosterCheckFailed;
             out.sort(function (a, b) {
                 var na = parseInt(a.attendanceNumber, 10);
                 var nb = parseInt(b.attendanceNumber, 10);
@@ -2383,27 +2851,38 @@
                 }
             };
             var tenantWide = scopeType === 'tenant';
+            var classTruncated = false;
+            var classCheckFailed = false;
+            function fetchClass(query, swallow) {
+                return countQuery(query).then(function (count) {
+                    if (count > LIMITS.rosterPerClass) classTruncated = true;
+                }, function () { classCheckFailed = true; }).then(function () {
+                    return query.limit(LIMITS.rosterPerClass).get()
+                        .then(function (snap) { snap.forEach(addDoc); },
+                            swallow ? function () {  } : undefined);
+                });
+            }
             var mainQuery = db.collection('users').where('classId', '==', classId);
             if (!tenantWide) mainQuery = mainQuery.where('schoolId', '==', schoolId);
-            var main = mainQuery
-                .where('tenantId', '==', tenantId)
-                .where('role', '==', 'student')
-                .limit(LIMITS.rosterPerClass).get()
-                .then(function (snap) { snap.forEach(addDoc); });
-            return main.then(function () {
+            mainQuery = mainQuery.where('tenantId', '==', tenantId)
+                .where('role', '==', 'student');
+            return fetchClass(mainQuery, false).then(function () {
                 var subQuery = db.collection('users').where('classIds', 'array-contains', classId);
                 if (!tenantWide) subQuery = subQuery.where('schoolId', '==', schoolId);
-                return subQuery
-                    .where('tenantId', '==', tenantId)
-                    .where('role', '==', 'student')
-                    .limit(LIMITS.rosterPerClass).get()
-                    .then(function (snap) { snap.forEach(addDoc); }, function () {  });
+                subQuery = subQuery.where('tenantId', '==', tenantId)
+                    .where('role', '==', 'student');
+                return fetchClass(subQuery, true);
             }).then(function () {
-                return Object.keys(byId).map(function (id) { return byId[id]; });
+                var students = Object.keys(byId).map(function (id) { return byId[id]; });
+                students.truncated = classTruncated;
+                students.countCheckFailed = classCheckFailed;
+                return students;
             });
         })).then(function (perClass) {
             var seen = {};
             var out = [];
+            out.truncated = perClass.some(function (x) { return x.truncated; });
+            out.countCheckFailed = perClass.some(function (x) { return x.countCheckFailed; });
             perClass.forEach(function (students) {
                 students.forEach(function (s) {
                     if (!seen[s.id]) { seen[s.id] = true; out.push(s); }

@@ -40,13 +40,13 @@
     color: #374151;
 }
 .cbt-row-menu-list button:hover:not(:disabled) { background: #f3f4f6; }
-.cbt-row-menu-list button:disabled { color: #d1d5db; cursor: not-allowed; }
+.cbt-row-menu-list button:disabled { color: #6b7280; cursor: not-allowed; }
 .cbt-row-menu-list button.cbt-danger { color: #b91c1c; }
 .cbt-row-menu-list button.cbt-danger:hover:not(:disabled) { background: #fef2f2; }
 
 .cbt-field { margin-bottom: 1rem; }
 .cbt-field > label { display: block; font-size: 14px; font-weight: bold; color: #374151; margin-bottom: 0.25rem; }
-.cbt-help { font-size: 12px; color: #6b7280; margin-top: 0.25rem; }
+.cbt-help { font-size: 12px; color: #4b5563; margin-top: 0.25rem; }
 .cbt-input, .cbt-select, .cbt-textarea {
     width: 100%;
     border: 1px solid #d1d5db;
@@ -238,7 +238,7 @@
     align-items: center;
     gap: 0.625rem;
     font-size: 0.95rem;
-    color: #9ca3af;
+    color: #4b5563;
     padding: 0.3rem 0;
 }
 .cbt-splash-steps li.cbt-step-active { color: #1f2937; font-weight: bold; }
@@ -379,7 +379,7 @@ li.cbt-step-active .cbt-step-mark { border-color: #00519e; border-top-color: tra
     .cbt-splash-title { color: #111827; }
     .cbt-splash-status { color: #003e7e; }
     .cbt-splash-bar { background: #dbeafe; }
-    .cbt-splash-steps li { color: #9ca3af; }
+    .cbt-splash-steps li { color: #4b5563; }
     .cbt-splash-steps li.cbt-step-active { color: #003e7e; }
     .cbt-splash-steps li.cbt-step-done { color: #047857; }
     .cbt-step-mark { border-color: #d1d5db; }

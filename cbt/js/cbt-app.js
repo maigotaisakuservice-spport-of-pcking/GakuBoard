@@ -113,7 +113,7 @@ function fromLocalInputValue(v) {
 
 var MODE_LABELS = { quiz: '小テスト', check: '確認テスト', exam: '定期考査相当' };
 var TYPE_LABELS = { single: '単一選択', multi: '複数選択', short: '短答', number: '数値', essay: '記述' };
-var STATUS_LABELS = { draft: '下書き', open: '受付中', closed: '締切', published: '結果公開済み' };
+var STATUS_LABELS = { draft: '下書き', open: '受付中', closed: '締切', published: '結果公開済み', deleting: '削除中' };
 var PUBLISH_LABELS = { immediate: '採点完了次第（自動）', manual: '先生の操作後', scheduled: '日時指定' };
 
 function labelOf(labels, value) {
@@ -282,7 +282,9 @@ function showBootError(title, message, opts) {
     document.getElementById('cbt-splash-error-message').textContent = message;
     var retryBtn = document.getElementById('cbt-splash-retry');
     retryBtn.classList.toggle('hidden', opts.retry === false);
-    retryBtn.onclick = function () { window.location.reload(); };
+    if (retryBtn._gbOnClick) retryBtn.removeEventListener('click', retryBtn._gbOnClick);
+    retryBtn._gbOnClick = function () { window.location.reload(); };
+    retryBtn.addEventListener('click', retryBtn._gbOnClick);
     var back = document.getElementById('cbt-splash-back');
     back.href = opts.backHref || document.getElementById('cbt-back-link').href || '../index.html';
     box.classList.remove('hidden');
@@ -478,11 +480,24 @@ async function teacherMigrateLegacy(button) {
         var total = (result && typeof result.total === 'number') ? result.total : 0;
         var migrated = (result && typeof result.migrated === 'number') ? result.migrated : 0;
         var failed = (result && Array.isArray(result.failed)) ? result.failed : [];
+        var notes = [];
+        if (result && result.truncated) {
+            notes.push('試験一覧の上限に達しているため、表示外に旧形式の試験が残っている可能性があります。');
+        }
+        if (result && Array.isArray(result.pointsConflict) && result.pointsConflict.length) {
+            notes.push('配点内訳の不整合が残っている試験が' + result.pointsConflict.length
+                + '件あります。学校の管理者に連絡してください。');
+        }
+        if (result && Array.isArray(result.auditFailed) && result.auditFailed.length) {
+            notes.push('移行は完了しましたが、監査ログに記録できなかった試験が'
+                + result.auditFailed.length + '件あります。');
+        }
+        var noteText = notes.length ? '\n' + notes.join('\n') : '';
         if (!total) {
-            await showDialog('移行が必要な旧形式の試験はありませんでした。');
+            await showDialog('移行が必要な旧形式の試験はありませんでした。' + noteText);
         } else if (!failed.length) {
             toast('旧形式試験を' + migrated + '件移行しました');
-            await showDialog('旧形式試験 ' + total + '件中 ' + migrated + '件を移行しました。');
+            await showDialog('旧形式試験 ' + total + '件中 ' + migrated + '件を移行しました。' + noteText);
         } else {
             var lines = failed.slice(0, 10).map(function (f) {
                 return '・試験ID ' + ((f && f.id) || '不明');
@@ -490,7 +505,7 @@ async function teacherMigrateLegacy(button) {
             await showDialog('旧形式試験 ' + total + '件中 ' + migrated + '件を移行しましたが、'
                 + failed.length + '件は移行できませんでした。\n' + lines.join('\n')
                 + (failed.length > 10 ? '\n（ほか' + (failed.length - 10) + '件）' : '')
-                + '\n時間をおいてもう一度実行するか、学校の管理者に連絡してください。');
+                + '\n時間をおいてもう一度実行するか、学校の管理者に連絡してください。' + noteText);
         }
     } catch (e) {
         await showError('旧形式試験の移行', e);
@@ -836,7 +851,7 @@ function removeLocalDraftsOf(uid) {
 
 function blankQuestion(type) {
     return {
-        qid: 'q' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+        qid: 'q' + Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join(''),
         type: type || 'single',
         text: '',
         choices: ['', '', '', ''],
@@ -1980,6 +1995,9 @@ async function openGrading(exam) {
         cbtGrading = {
             exam: data.exam, key: data.key, attempts: data.attempts,
             scores: data.scores, roster: roster, rosterFailed: rosterFailed,
+            rosterTruncated: !!roster.truncated,
+            rosterCountCheckFailed: !!roster.countCheckFailed,
+            truncated: !!data.truncated,
             manual: {}, comments: {}
         };
 
@@ -2043,6 +2061,16 @@ function computeStudentScore(attempt) {
     };
 }
 
+
+function scoreVerificationWarning(scores) {
+    var bad = Object.keys(scores || {}).filter(function (uid) {
+        return scores[uid] && scores[uid].verification === 'mismatch';
+    }).length;
+    if (!bad) return null;
+    return el('p', 'cbt-warn-box',
+        '点数の照合に失敗した記録が' + bad + '件あります。表示されている点数が採点記録と一致しない可能性があります。再採点して保存し直してください。');
+}
+
 function renderGrading() {
     var section = document.getElementById('cbt-grading');
     section.innerHTML = '';
@@ -2051,6 +2079,20 @@ function renderGrading() {
         hideSections(['cbt-grading']);
     }));
     section.appendChild(el('p', 'text-sm text-gray-500 mb-3', '配信範囲: ' + examScopeText(exam)));
+    if (cbtGrading.truncated) {
+        section.appendChild(el('p', 'text-red-500 text-sm mb-3',
+            '受験記録または点数が上限を超えたため、一部が表示されていません。管理者に連絡してください。'));
+    }
+    if (cbtGrading.rosterTruncated) {
+        section.appendChild(el('p', 'text-red-500 text-sm mb-3',
+            '名簿が上限（1クラス60人）を超えたため、未受験者の一部が表示されていません。管理者に連絡してください。'));
+    }
+    if (cbtGrading.rosterCountCheckFailed) {
+        section.appendChild(el('p', 'text-red-500 text-sm mb-3',
+            '名簿の件数確認に失敗したため、名簿が欠けていないか確認できません。再読み込みしてください。'));
+    }
+    var gradingVerifyWarn = scoreVerificationWarning(cbtGrading.scores);
+    if (gradingVerifyWarn) section.appendChild(gradingVerifyWarn);
     if (cbtGrading.rosterFailed) {
         section.appendChild(el('p', 'text-red-500 text-sm mb-3',
             '名簿を読み込めなかったため、未受験者が表示されていません。再読み込みしてください。'));
@@ -2098,18 +2140,19 @@ function renderGrading() {
     var saveBtn = btn('採点結果を保存', 'bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700', function () {
         saveGrading(false, saveBtn);
     }, '表示中の点数・手採点・コメントを保存します');
-    saveBtn.disabled = gradableCount === 0;
+    saveBtn.disabled = gradableCount === 0 || cbtGrading.truncated;
     actions.appendChild(saveBtn);
     var regradeBtn = btn('再採点して保存', 'gb-btn', async function () {
         if (!await showConfirm('全員分を再採点して保存しますか？結果公開済みの点数が変わる場合、生徒画面に更新が表示されます。再採点は監査ログに記録されます。')) return;
         saveGrading(true, regradeBtn);
     }, '正解の誤りが見つかった場合などに全員分を計算し直して保存します（監査ログ記録）');
-    regradeBtn.disabled = gradableCount === 0;
+    regradeBtn.disabled = gradableCount === 0 || cbtGrading.truncated;
     actions.appendChild(regradeBtn);
     if (exam.status === 'closed') {
         var pubBtn = btn('結果を公開する', 'bg-indigo-600 text-white px-4 py-2 rounded text-sm hover:bg-indigo-700', function () {
             teacherPublishResults(exam, pubBtn).then(function () { openGrading(exam); });
         }, '生徒が点数（設定により正解・解説）を見られるようにします');
+        pubBtn.disabled = cbtGrading.truncated;
         actions.appendChild(pubBtn);
     }
     section.appendChild(actions);
@@ -2321,6 +2364,10 @@ function gradingAttemptDetail(student, attempt, isGradable) {
 }
 
 async function saveGrading(regrade, button) {
+    if (cbtGrading && cbtGrading.truncated) {
+        await showDialog('受験記録または点数が上限を超え一部が欠けているため、採点結果を保存できません。管理者に連絡してください。');
+        return;
+    }
     if (!beginBusy('grading-save', button)) return;
     try {
         var byUid = latestGradableAttempts();
@@ -2452,15 +2499,29 @@ function renderAnalysis() {
         hideSections(['cbt-analysis']);
     }));
     section.appendChild(el('p', 'text-sm text-gray-500 mb-3', '配信範囲: ' + examScopeText(exam)));
+    if (cbtAnalysis.truncated) {
+        section.appendChild(el('p', 'text-red-500 text-sm mb-3',
+            '受験記録・点数または名簿が上限を超えたため、分析に一部が含まれていません。CSV出力は停止しています。管理者に連絡してください。'));
+    }
+    var analysisVerifyWarn = scoreVerificationWarning(cbtAnalysis.scores);
+    if (analysisVerifyWarn) section.appendChild(analysisVerifyWarn);
+    if (cbtAnalysis.rosterCountCheckFailed) {
+        section.appendChild(el('p', 'text-red-500 text-sm mb-3',
+            '名簿の件数確認に失敗したため、名簿が欠けていないか確認できません。再読み込みしてください。'));
+    }
     var actions = el('div', 'flex flex-wrap gap-2 mb-4');
     actions.appendChild(btn('再読み込み', 'gb-btn gb-btn-sm', function () { openAnalysis(exam); },
         '受験記録と点数を読み込み直します'));
     actions.appendChild(btn('採点画面へ', 'gb-btn gb-btn-sm', function () { openGrading(exam); },
         '受験者一覧と採点の画面を開きます'));
-    actions.appendChild(btn('生徒別CSVをダウンロード', 'gb-btn gb-btn-sm', function () { downloadStudentCsv(stats); },
-        '氏名・クラス・点数・提出時刻・所要時間・離脱回数をCSVで保存します（Excel対応）'));
-    actions.appendChild(btn('設問別CSVをダウンロード', 'gb-btn gb-btn-sm', function () { downloadQuestionCsv(stats); },
-        '設問ごとの正答率と選択肢分布をCSVで保存します（Excel対応）'));
+    var studentCsvBtn = btn('生徒別CSVをダウンロード', 'gb-btn gb-btn-sm', function () { downloadStudentCsv(stats); },
+        '氏名・クラス・点数・提出時刻・所要時間・離脱回数をCSVで保存します（Excel対応）');
+    studentCsvBtn.disabled = !!cbtAnalysis.truncated;
+    actions.appendChild(studentCsvBtn);
+    var questionCsvBtn = btn('設問別CSVをダウンロード', 'gb-btn gb-btn-sm', function () { downloadQuestionCsv(stats); },
+        '設問ごとの正答率と選択肢分布をCSVで保存します（Excel対応）');
+    questionCsvBtn.disabled = !!cbtAnalysis.truncated;
+    actions.appendChild(questionCsvBtn);
     section.appendChild(actions);
 
     if (!stats.count) {
@@ -2597,6 +2658,7 @@ function downloadCsv(filename, rows) {
 }
 
 function downloadStudentCsv(stats) {
+    if (cbtAnalysis.truncated) { showDialog('データが上限を超え一部が欠けているため、CSVを出力できません。管理者に連絡してください。'); return; }
     var exam = cbtAnalysis.exam;
     var rows = [['氏名', 'クラス', '出席番号', '状態', '点数', '満点', '提出時刻', '所要時間（分）', '離脱回数', '受験回数']];
     var rosterById = {};
@@ -2630,6 +2692,7 @@ function downloadStudentCsv(stats) {
 }
 
 function downloadQuestionCsv(stats) {
+    if (cbtAnalysis.truncated) { showDialog('データが上限を超え一部が欠けているため、CSVを出力できません。管理者に連絡してください。'); return; }
     var exam = cbtAnalysis.exam;
     var rows = [['問題番号', '問題文', '形式', '配点', '回答者数', '正答率（満点・%）', '平均得点', '選択肢分布']];
     stats.perQuestion.forEach(function (pq, qi) {
@@ -3287,6 +3350,13 @@ function renderResult(result) {
         var scoreLine = el('p', 'text-lg font-bold text-indigo-700 mb-1',
             'あなたの点数: ' + score.score + ' / ' + score.maxScore + '点');
         section.appendChild(scoreLine);
+        if (result.scoreVerification === 'verified') {
+            section.appendChild(el('p', 'text-xs text-gray-400 mb-1',
+                '点数は採点記録と照合済みです。'));
+        } else if (result.scoreVerification === 'mismatch') {
+            section.appendChild(el('p', 'cbt-warn-box',
+                '点数の照合に失敗しました。表示されている点数が採点記録と一致しない可能性があります。先生に連絡してください。'));
+        }
         if (score.status === 'manual_pending') {
             section.appendChild(el('p', 'text-sm text-amber-700 mb-3',
                 '記述問題の採点がまだ終わっていません。点数は暫定です。'));
