@@ -72,12 +72,11 @@ function historyEntry(action, note) {
     at: new Date().toISOString(),
     by: 'github-actions',
     action,
-    note: note ?? '',
+    note: auditDetail(action, note),
   };
 }
 
-// 監査ログ用detail: 失敗時のエラー自由文（末尾の ": ..."）は平文で残さない。
-// incidents.history には従来どおり note 全文が入る。
+// 監査ログ用detail/history共通: 失敗時のエラー自由文（末尾の ": ..."）は平文で残さない。
 function auditDetail(action, note) {
   let s = String(note || '');
   if (action.includes('failed')) { const i = s.indexOf(': '); if (i >= 0) s = s.slice(0, i); }
