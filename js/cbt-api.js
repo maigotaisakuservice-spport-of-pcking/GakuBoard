@@ -2404,7 +2404,14 @@
 
     function listAttempts(exam) {
         return fetchAllPages(function () {
-            return db.collection('cbtAttempts').where('examId', '==', examIdOf(exam));
+            var q = db.collection('cbtAttempts').where('examId', '==', examIdOf(exam));
+            if (exam && typeof exam === 'object') {
+                if (exam.tenantId) q = q.where('tenantId', '==', exam.tenantId);
+                if (exam.schoolId && exam.scopeType !== 'tenant') {
+                    q = q.where('schoolId', '==', exam.schoolId);
+                }
+            }
+            return q;
         }).then(function (docs) {
             var attempts = docs.map(snapToObj);
             attempts.truncated = !!docs.truncated;
@@ -2438,13 +2445,31 @@
         });
     }
 
+    function settle(promise, fallback, label, errors) {
+        return promise.then(function (v) { return v; }, function (e) {
+            errors.push(label + ': ' + ((e && (e.code || e.message)) || 'unknown'));
+            if (typeof console !== 'undefined') console.warn('CbtApi load failed', label, e);
+            return fallback;
+        });
+    }
+
     function getGradingData(exam) {
         var examId = examIdOf(exam);
-        return Promise.all([getExam(examId), fetchKey(examId), listAttempts(examId), fetchScores(examId)])
-            .then(function (res) {
-                if (!res[0]) throw new Error('試験が見つかりませんでした。');
-                return { exam: res[0], key: res[1], attempts: res[2], scores: res[3], truncated: !!(res[2].truncated || res[3].truncated) };
+        var errors = [];
+        return getExam(examId).then(function (fresh) {
+            if (!fresh) throw new Error('試験が見つかりませんでした。');
+            var emptyAttempts = []; emptyAttempts.truncated = false;
+            var emptyScores = {}; emptyScores.truncated = false;
+            return Promise.all([
+                settle(fetchKey(examId), { answers: {}, explanations: {} }, 'key', errors),
+                settle(listAttempts(fresh), emptyAttempts, 'attempts', errors),
+                settle(fetchScores(examId), emptyScores, 'scores', errors)
+            ]).then(function (res) {
+                return { exam: fresh, key: res[0], attempts: res[1], scores: res[2],
+                    loadErrors: errors,
+                    truncated: !!(res[1].truncated || res[2].truncated) };
             });
+        });
     }
 
     function validateScores(exam, list, attempts) {
@@ -2695,13 +2720,18 @@
         var examId = examIdOf(exam);
         return getExam(examId).then(function (fresh) {
             if (!fresh) throw new Error('試験が見つかりませんでした。');
+            var errors = [];
+            var emptyAttempts = []; emptyAttempts.truncated = false;
+            var emptyScores = {}; emptyScores.truncated = false;
+            var emptyRoster = []; emptyRoster.truncated = false; emptyRoster.countCheckFailed = true;
             return Promise.all([
-                fetchKey(examId),
-                listAttempts(examId),
-                fetchScores(examId),
-                rosterForClasses(fresh.classIds || [], fresh.schoolId, fresh.tenantId, fresh.scopeType, profile)
+                settle(fetchKey(examId), { answers: {}, explanations: {} }, 'key', errors),
+                settle(listAttempts(fresh), emptyAttempts, 'attempts', errors),
+                settle(fetchScores(examId), emptyScores, 'scores', errors),
+                settle(rosterForClasses(fresh.classIds || [], fresh.schoolId, fresh.tenantId, fresh.scopeType, profile), emptyRoster, 'roster', errors)
             ]).then(function (res) {
                 return { exam: fresh, key: res[0], attempts: res[1], scores: res[2], roster: res[3],
+                    loadErrors: errors,
                     rosterTruncated: !!res[3].truncated,
                     rosterCountCheckFailed: !!res[3].countCheckFailed,
                     truncated: !!(res[1].truncated || res[2].truncated || res[3].truncated) };
