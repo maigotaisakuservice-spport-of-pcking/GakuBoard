@@ -537,6 +537,9 @@ function renderTeacherList() {
         if (exam.status === 'draft') {
             card.appendChild(btn('編集', 'gb-btn gb-btn-sm', function () { openEditor(exam); },
                 '下書きの内容・問題・正解を編集します'));
+        } else {
+            card.appendChild(btn('内容・延長', 'gb-btn gb-btn-sm', function () { openEditor(exam); },
+                '公開後の内容確認と終了日時の延長を行います'));
         }
         card.appendChild(btn('採点・受験者', 'gb-btn gb-btn-sm', function () { openGrading(exam); },
             '受験者一覧、自動採点、記述の手採点、無効化を行います'));
@@ -1967,14 +1970,16 @@ async function openGrading(exam) {
     try {
         var data = await CbtApi.getGradingData(exam);
         var roster = [];
+        var rosterFailed = false;
         try {
             roster = await CbtApi.listRoster(data.exam.classIds || [], data.exam, cbtProfile);
         } catch (e) {
+            rosterFailed = true;
             console.warn('名簿の読み込みに失敗しました', e);
         }
         cbtGrading = {
             exam: data.exam, key: data.key, attempts: data.attempts,
-            scores: data.scores, roster: roster,
+            scores: data.scores, roster: roster, rosterFailed: rosterFailed,
             manual: {}, comments: {}
         };
 
@@ -1984,7 +1989,7 @@ async function openGrading(exam) {
             cbtGrading.manual[uid] = {};
             (data.exam.questions || []).forEach(function (q) {
                 if (q.type === 'essay' && s.perQuestion && typeof s.perQuestion[q.qid] === 'number'
-                    && s.status !== 'manual_pending') {
+                    && (s.status !== 'manual_pending' || s.perQuestion[q.qid] > 0)) {
                     cbtGrading.manual[uid][q.qid] = s.perQuestion[q.qid];
                 }
             });
@@ -2046,6 +2051,10 @@ function renderGrading() {
         hideSections(['cbt-grading']);
     }));
     section.appendChild(el('p', 'text-sm text-gray-500 mb-3', '配信範囲: ' + examScopeText(exam)));
+    if (cbtGrading.rosterFailed) {
+        section.appendChild(el('p', 'text-red-500 text-sm mb-3',
+            '名簿を読み込めなかったため、未受験者が表示されていません。再読み込みしてください。'));
+    }
     var byUid = latestGradableAttempts();
     var gradableCount = Object.keys(byUid).length;
     var savedCount = Object.keys(cbtGrading.scores).length;
@@ -2683,10 +2692,10 @@ function studentExamState(exam) {
     var starts = tsMs(exam.startsAt);
     var ends = tsMs(exam.endsAt);
     var visible = CbtApi.isResultsVisible(exam, now);
-    if (inProgress) return { kind: 'in_progress', label: '受験中', attempt: inProgress, finished: finished };
+    if (inProgress) return { kind: 'in_progress', label: '受験中', attempt: inProgress, finished: finished, visible: visible };
     if (exam.status === 'open' && (starts === null || now >= starts) && (ends === null || now <= ends)
         && (exam.maxAttempts === 0 || finished.length < exam.maxAttempts)) {
-        return { kind: finished.length ? 'retake' : 'available', label: finished.length ? '再受験できます' : '受験できます', finished: finished };
+        return { kind: finished.length ? 'retake' : 'available', label: finished.length ? '再受験できます' : '受験できます', finished: finished, visible: visible };
     }
     if (finished.length && visible) return { kind: 'result', label: '結果公開済み', finished: finished };
     if (finished.length) return { kind: 'done', label: '受験済み（結果は公開後）', finished: finished };
@@ -2733,6 +2742,10 @@ function renderStudentList() {
         } else if (state.kind === 'available' || state.kind === 'retake') {
             card.appendChild(btn('受験する', 'bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700',
                 function () { openPrestart(exam); }, '開始前の確認画面を開きます（まだ開始されません）'));
+            if (state.kind === 'retake' && state.visible) {
+                card.appendChild(btn('結果・振り返り', 'gb-btn gb-btn-sm', function () { openResult(exam); },
+                    '前回までの点数と自分の回答を見ます'));
+            }
         } else if (state.kind === 'result') {
             card.appendChild(btn('結果・振り返り', 'gb-btn gb-btn-sm', function () { openResult(exam); },
                 '点数と自分の回答（設定により正解・解説）を見ます'));
@@ -3105,7 +3118,7 @@ function startTakeTimers() {
         if (!cbtTaking || cbtTaking.submitting) return;
         updateTakeTimer();
         var remain = remainingMs();
-        if (remain !== null && remain <= 0) {
+        if (remain !== null && remain <= 0 && !cbtTaking.autoSubmitFailed) {
             submitTaking(true);
         }
     }, 1000);
@@ -3212,10 +3225,12 @@ async function submitTaking(expired, button) {
             openResult(exam);
         }
     } catch (e) {
-        if (cbtTaking) cbtTaking.submitting = false;
+        if (cbtTaking) {
+            cbtTaking.submitting = false;
+            if (expired) cbtTaking.autoSubmitFailed = true;
+        }
         if (button) button.disabled = false;
-        await showError('提出', e);
-        await showDialog('提出できませんでした。回答はこの端末に暗号化して保持されています。通信環境を確認して、もう一度提出してください。締切を過ぎている場合は先生に相談してください。');
+        await showDialog('提出できませんでした。回答はこの端末に暗号化して保持されています。通信環境を確認して、もう一度「提出する」を押してください。締切を過ぎている場合は先生に相談してください。');
     }
 }
 

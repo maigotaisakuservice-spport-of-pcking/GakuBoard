@@ -109,6 +109,9 @@
         });
         var inScope;
         var label;
+        if (scopeType === 'grade' && !Number.isInteger(grade)) {
+            return { classIds: [], label: '', totalInScope: 0, partial: false };
+        }
         if (scopeType === 'grade') {
             inScope = list.filter(function (c) {
                 return gradeOfClassName(c.name) === grade
@@ -224,8 +227,8 @@
                 isCorrect = typeof mine === 'number' && typeof correct === 'number' && mine === correct;
                 got = isCorrect ? points : 0;
             } else if (q.type === 'multi') {
-                var corr = Array.isArray(correct) ? correct : [];
-                var sel = Array.isArray(mine) ? mine.filter(function (v) { return typeof v === 'number'; }) : [];
+                var corr = Array.isArray(correct) ? correct.filter(function (v, i, a) { return typeof v === 'number' && a.indexOf(v) === i; }) : [];
+                var sel = Array.isArray(mine) ? mine.filter(function (v, i, a) { return typeof v === 'number' && a.indexOf(v) === i; }) : [];
                 var hits = sel.filter(function (v) { return corr.indexOf(v) !== -1; }).length;
                 var misses = sel.length - hits;
                 isCorrect = corr.length > 0 && hits === corr.length && misses === 0;
@@ -254,7 +257,7 @@
                 var tolerance = parseNumberAnswer(spec.tolerance);
                 if (tolerance === null || tolerance < 0) tolerance = 0;
                 var value = parseNumberAnswer(mine);
-                isCorrect = value !== null && expected !== null && Math.abs(value - expected) <= tolerance;
+                isCorrect = value !== null && expected !== null && Math.abs(value - expected) <= tolerance + 1e-9;
                 got = isCorrect ? points : 0;
             } else if (q.type === 'essay') {
                 if (isBlankAnswer(mine)) {
@@ -506,6 +509,9 @@
         if (Array.isArray(exam.classIds) && exam.classIds.length > LIMITS.classIds) {
             errors.push('対象クラスが上限（' + LIMITS.classIds + 'クラス）を超えています。配信範囲を狭めてください');
         }
+        if (exam.scopeType === 'grade' && !Number.isInteger(exam.scopeGrade)) {
+            errors.push('配信する学年を選んでください');
+        }
         var questions = Array.isArray(exam.questions) ? exam.questions : [];
         if (!questions.length) errors.push('問題を1つ以上追加してください');
         questions.forEach(function (q, i) {
@@ -518,11 +524,14 @@
             }
             var ans = keyAnswers ? keyAnswers[q.qid] : undefined;
             if (q.type === 'single') {
-                if (typeof ans !== 'number' || ans < 0 || ans >= (q.choices || []).length) {
+                if (!Number.isInteger(ans) || ans < 0 || ans >= (q.choices || []).length) {
                     errors.push(label + 'の正解が未設定です');
                 }
             } else if (q.type === 'multi') {
                 if (!Array.isArray(ans) || !ans.length) errors.push(label + 'の正解が未設定です');
+                else if (ans.some(function (v, i) { return !Number.isInteger(v) || v < 0 || v >= (q.choices || []).length || ans.indexOf(v) !== i; })) {
+                    errors.push(label + 'の正解が不正です。選び直してください');
+                }
             } else if (q.type === 'short') {
                 var list = Array.isArray(ans) ? ans : (ans ? [ans] : []);
                 if (!list.some(function (a) { return normalizeShortAnswer(a) !== ''; })) {
@@ -531,6 +540,10 @@
             } else if (q.type === 'number') {
                 var spec = (ans && typeof ans === 'object') ? ans : { value: ans };
                 if (parseNumberAnswer(spec.value) === null) errors.push(label + 'の正解（数値）が未設定です');
+                if (spec.tolerance !== undefined && spec.tolerance !== null && spec.tolerance !== ''
+                    && (parseNumberAnswer(spec.tolerance) === null || parseNumberAnswer(spec.tolerance) < 0)) {
+                    errors.push(label + 'の許容誤差が不正です');
+                }
             }
 
         });
