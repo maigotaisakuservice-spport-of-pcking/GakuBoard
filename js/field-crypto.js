@@ -43,7 +43,7 @@
         classes: ['name', 'homeroomTeacherName'],
         schools: ['name', 'address', 'phone'],
         tenants: ['name', 'contactName', 'contactEmail'],
-        portal_links: ['title', 'url', 'description', 'body', 'text', 'name', 'topic', 'note', 'iconUrl'],
+        portal_links: ['title', 'titleRuby', 'url', 'description', 'body', 'text', 'name', 'topic', 'note', 'iconUrl'],
         active_boards: ['title', 'name', 'boardName', 'ownerName', 'content'],
         activities: ['title', 'description', 'studentName', 'comment', 'content'],
         confirmations: ['name', 'studentName', 'comment'],

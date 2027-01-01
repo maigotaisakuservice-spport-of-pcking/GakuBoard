@@ -1955,7 +1955,9 @@ function renderPortalLink(d, container) {
     const iconHtml = iconUrl !== '#'
         ? `<img src="${iconUrl}" alt="" class="w-12 h-12 mb-2 rounded-xl object-cover shadow-sm">`
         : '<span class="w-12 h-12 mb-2 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center text-xl"><i class="fa-solid fa-globe"></i></span>';
-    a.innerHTML = iconHtml + `<span class="text-[10px] font-bold text-center leading-tight text-gray-700">${escapeHtml(d.title)}</span>`
+    const ruby = typeof d.titleRuby === 'string' ? d.titleRuby.trim() : '';
+    const titleHtml = (ruby && ruby !== d.title) ? `<ruby class="gb-ruby">${escapeHtml(d.title)}<rt>${escapeHtml(ruby)}</rt></ruby>` : escapeHtml(d.title);
+    a.innerHTML = iconHtml + `<span class="text-[10px] font-bold text-center leading-tight text-gray-700">${titleHtml}</span>`
         + (url ? '' : '<span class="text-[10px] text-gray-400 text-center">リンク未設定</span>');
     container.appendChild(a);
 }

@@ -1,7 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
 match /databases/{database}/documents {
-// 版: v3.55。コンパイル後サイズ上限（256000 bytes）対策で未使用関数削除・共通化・統合を行った（許可条件は不変）。v3.54はcompiled 284158 bytesでデプロイ不可だった。許可条件を緩める変更は、拒否されるべき操作で確認してから反映する。
+// 版: v3.56。portal_linksにtitleRuby（アプリ名ふりがな、暗号文必須）を追加。v3.55。コンパイル後サイズ上限（256000 bytes）対策で未使用関数削除・共通化・統合を行った（許可条件は不変）。v3.54はcompiled 284158 bytesでデプロイ不可だった。許可条件を緩める変更は、拒否されるべき操作で確認してから反映する。
 function docOf(coll, id) {
 return get(/databases/$(database)/documents/$(coll)/$(id)).data;
 }
@@ -2717,8 +2717,8 @@ allow read: if isSuperAdmin() || (alive() && ((docTenantIsMine()
 && (isTA() || dg('classId') == null
 || amMemberOfClass(docData().classId)))
 || docClassReadable()));
-allow create: if contentCreateAllowed();
-allow update: if contentUpdateAllowed(true);
+allow create: if newEncMax('titleRuby', 500) && contentCreateAllowed();
+allow update: if newEncMax('titleRuby', 500) && contentUpdateAllowed(true);
 allow delete: if contentDeleteAllowed() || transferCleanupOwned();
 }
 match /materials/{materialId} {

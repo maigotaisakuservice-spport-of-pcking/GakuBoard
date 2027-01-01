@@ -4,7 +4,7 @@ import re, glob, hashlib, base64, os, sys
 
 ROOT = os.path.expanduser('~/workspace/gakuboard-impl')
 os.chdir(ROOT)
-VER = '20270101n'
+VER = '20270102a'
 
 FIREBASE_CONNECT = ("https://firestore.googleapis.com wss://firestore.googleapis.com "
     "https://identitytoolkit.googleapis.com https://securetoken.googleapis.com "

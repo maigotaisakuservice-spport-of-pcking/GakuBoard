@@ -1362,19 +1362,22 @@ function renderSharedPortalLink(d, container) {
 async function addPortalLink() {
     if (!currentClassId) return showDialog("担当クラスが選択されていないため追加できません。学校管理者にクラス割り当てを確認してください。");
     const title = document.getElementById('link-title').value.trim();
+    const titleRuby = document.getElementById('link-title-ruby').value.trim();
     const urlResult = gbValidateHttpUrl(document.getElementById('link-url').value, 'URL');
     const iconRaw = document.getElementById('link-icon').value.trim();
     const iconResult = iconRaw ? gbValidateHttpUrl(iconRaw, 'アイコンURL') : { ok: true, url: '' };
     if (!title) return showDialog('アプリ名を入力してください');
+    if (!titleRuby) return showDialog('アプリ名のふりがなを入力してください（生徒画面でルビ表示されます）');
+    if (!/^[ぁ-んァ-ヶー・\s]+$/.test(titleRuby)) return showDialog('ふりがなはひらがな・カタカナで入力してください');
     if (!urlResult.ok) return showDialog(urlResult.message);
     if (!iconResult.ok) return showDialog(iconResult.message);
     const url = urlResult.url; const iconUrl = iconResult.url;
-    if (title.length > 100 || url.length > 2048 || iconUrl.length > 2048) return showDialog("アプリ名は100文字以内、URLは2048文字以内で入力してください");
+    if (title.length > 100 || titleRuby.length > 100 || url.length > 2048 || iconUrl.length > 2048) return showDialog("アプリ名は100文字以内、URLは2048文字以内で入力してください");
     const ok = await withBusy(document.getElementById('btn-add-portal'), '追加中...', async () => {
-        await db.collection('portal_links').add({ classId: currentClassId, ...affiliationFields(), title, url, iconUrl, createdBy: currentUser.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        await db.collection('portal_links').add({ classId: currentClassId, ...affiliationFields(), title, titleRuby, url, iconUrl, createdBy: currentUser.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     });
     if (!ok) return;
-    document.getElementById('link-title').value = ''; document.getElementById('link-url').value = ''; document.getElementById('link-icon').value = ''; loadPortalLinks(); showToast('リンクを追加しました');
+    document.getElementById('link-title').value = ''; document.getElementById('link-title-ruby').value = ''; document.getElementById('link-url').value = ''; document.getElementById('link-icon').value = ''; loadPortalLinks(); showToast('リンクを追加しました');
 }
 async function deletePortalLink(id, title) { await gbDeleteWithConfirm('portal_links', id, 'リンク', title, loadPortalLinks); }
 
@@ -1817,7 +1820,7 @@ async function loadDailyMissingSummary(classId, dateStr, profile) {
             if (d.studentName) submittedNames.add(d.studentName);
         });
         const roster = [];
-        rosterSnap.forEach(doc => roster.push({ id: doc.id, name: doc.data().name || doc.data().displayName || '(名前未設定)' }));
+        rosterSnap.forEach(doc => roster.push({ id: doc.id, name: doc.data().name || doc.data().displayName || '(名前未設定)', kana: doc.data().kana || '' }));
         roster.sort((a, b) => a.name.localeCompare(b.name, 'ja'));
         const missing = roster.filter(st => !submittedIds.has(st.id) && !submittedNames.has(st.name));
         const submittedCount = roster.length - missing.length;
@@ -1845,7 +1848,7 @@ async function loadDailyMissingSummary(classId, dateStr, profile) {
         summary.textContent = '未提出者を見る';
         const names = document.createElement('p');
         names.className = 'mt-1 text-sm';
-        names.textContent = missing.map(st => st.name).join('、');
+        names.innerHTML = missing.map(st => gbNameRubyHtml(st.name, st.kana)).join('、');
         details.appendChild(summary); details.appendChild(names);
         el.appendChild(details);
     } catch (e) {
@@ -2112,6 +2115,12 @@ async function loadStudentList() {
     } catch (e) { console.error(e); if (classId === currentClassId) tbody.innerHTML = '<tr><td colspan="5" class="text-center p-4 text-red-500">生徒一覧の読み込みに失敗しました <button data-gb-click="loadStudentList" class="gb-btn gb-btn-sm gb-ml-half">再試行</button></td></tr>'; }
 }
 let studentRowsCache = null;
+function gbNameRubyHtml(name, kana) {
+    const n = escapeHtml(name || '');
+    const k = typeof kana === 'string' ? kana.trim() : '';
+    if (!k || k === name) return n;
+    return `<ruby class="gb-ruby">${n}<rt>${escapeHtml(k)}</rt></ruby>`;
+}
 function renderStudentRows() {
     const tbody = document.getElementById('student-list-body'); if (!tbody || !studentRowsCache) return;
     const { students, absentCounts, clubMap, absenceCountFailed, classId } = studentRowsCache;
@@ -2122,7 +2131,7 @@ function renderStudentRows() {
     const filtered = sorted.filter(s => {
         if (!q) return true;
         const num = gbNum(s);
-        return ((s.name || s.displayName || '') + ' ' + (num === null ? '' : num) + ' ' + clubsOf(s)).toLowerCase().includes(q);
+        return ((s.name || s.displayName || '') + ' ' + (s.kana || '') + ' ' + (num === null ? '' : num) + ' ' + clubsOf(s)).toLowerCase().includes(q);
     });
     tbody.innerHTML = '';
     if (students.length === 0) { tbody.innerHTML = '<tr><td colspan="5" class="text-center p-4">生徒がいません</td></tr>'; return; }
@@ -2130,7 +2139,7 @@ function renderStudentRows() {
     filtered.forEach(s => { const dispNum = gbNum(s);
         const count = absentCounts[s.id] || 0; const clubs = clubsOf(s);
         const tr = document.createElement('tr'); tr.className = "border-b hover:bg-gray-50 transition";
-        tr.innerHTML = `<td class="p-3 text-center">${escapeHtml(dispNum != null ? dispNum : '-')}</td><td class="p-3 font-bold">${escapeHtml(s.name || s.displayName || '')}</td><td class="p-3 text-sm text-gray-600">${escapeHtml(clubs)}</td><td class="p-3 text-center text-xs text-gray-400 font-bold">${count > 0 ? count + '回' : '-'}</td><td class="p-3 text-center"><button data-gb-action="editStudent" data-gb-arg="${escapeHtml(s.id)}" class="bg-gray-100 px-3 py-1 rounded text-xs hover:bg-gray-200 transition">編集</button></td>`;
+        tr.innerHTML = `<td class="p-3 text-center">${escapeHtml(dispNum != null ? dispNum : '-')}</td><td class="p-3 font-bold">${gbNameRubyHtml(s.name || s.displayName || '', s.kana)}</td><td class="p-3 text-sm text-gray-600">${escapeHtml(clubs)}</td><td class="p-3 text-center text-xs text-gray-400 font-bold">${count > 0 ? count + '回' : '-'}</td><td class="p-3 text-center"><button data-gb-action="editStudent" data-gb-arg="${escapeHtml(s.id)}" class="bg-gray-100 px-3 py-1 rounded text-xs hover:bg-gray-200 transition">編集</button></td>`;
         tbody.appendChild(tr);
     });
     if (absenceCountFailed) {
