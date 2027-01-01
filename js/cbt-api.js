@@ -2445,6 +2445,51 @@
         });
     }
 
+
+    // scores一覧クエリが本番で拒否されても、提出済み受験者の文書を
+    // 個別getして得点を復旧する。一覧が空でも提出済みがあれば個別確認する。
+    function fetchScoresWithFallback(examId, attempts, errors) {
+        var submittedUids = [];
+        (attempts || []).forEach(function (a) {
+            if ((a.status === 'submitted' || a.status === 'expired')
+                    && a.studentUid && submittedUids.indexOf(a.studentUid) === -1) {
+                submittedUids.push(a.studentUid);
+            }
+        });
+        function perDoc() {
+            var byUid = {};
+            byUid.truncated = false;
+            var chain = Promise.resolve();
+            var failed = 0;
+            for (var i = 0; i < submittedUids.length; i += 50) {
+                (function (chunk) {
+                    chain = chain.then(function () {
+                        return Promise.all(chunk.map(function (uid) {
+                            return db.collection('cbtExams').doc(examId)
+                                .collection('scores').doc(uid).get()
+                                .then(function (doc) {
+                                    if (doc.exists) byUid[uid] = snapToObj(doc);
+                                }, function () { failed++; });
+                        }));
+                    });
+                })(submittedUids.slice(i, i + 50));
+            }
+            return chain.then(function () {
+                if (failed) errors.push('scores: per-doc failed ' + failed);
+                return byUid;
+            });
+        }
+        return fetchScores(examId).then(function (byUid) {
+            var found = Object.keys(byUid).length;
+            if (found || !submittedUids.length) return byUid;
+            return perDoc();
+        }, function (e) {
+            errors.push('scores: ' + ((e && (e.code || e.message)) || 'unknown'));
+            if (typeof console !== 'undefined') console.warn('CbtApi load failed', 'scores', e);
+            return perDoc();
+        });
+    }
+
     function settle(promise, fallback, label, errors) {
         return promise.then(function (v) { return v; }, function (e) {
             errors.push(label + ': ' + ((e && (e.code || e.message)) || 'unknown'));
@@ -2462,12 +2507,14 @@
             var emptyScores = {}; emptyScores.truncated = false;
             return Promise.all([
                 settle(fetchKey(examId), { answers: {}, explanations: {} }, 'key', errors),
-                settle(listAttempts(fresh), emptyAttempts, 'attempts', errors),
-                settle(fetchScores(examId), emptyScores, 'scores', errors)
+                settle(listAttempts(fresh), emptyAttempts, 'attempts', errors)
             ]).then(function (res) {
-                return { exam: fresh, key: res[0], attempts: res[1], scores: res[2],
-                    loadErrors: errors,
-                    truncated: !!(res[1].truncated || res[2].truncated) };
+                return fetchScoresWithFallback(examId, res[1], errors)
+                    .then(function (scores) {
+                        return { exam: fresh, key: res[0], attempts: res[1], scores: scores,
+                            loadErrors: errors,
+                            truncated: !!(res[1].truncated || scores.truncated) };
+                    });
             });
         });
     }
@@ -2727,14 +2774,16 @@
             return Promise.all([
                 settle(fetchKey(examId), { answers: {}, explanations: {} }, 'key', errors),
                 settle(listAttempts(fresh), emptyAttempts, 'attempts', errors),
-                settle(fetchScores(examId), emptyScores, 'scores', errors),
                 settle(rosterForClasses(fresh.classIds || [], fresh.schoolId, fresh.tenantId, fresh.scopeType, profile), emptyRoster, 'roster', errors)
             ]).then(function (res) {
-                return { exam: fresh, key: res[0], attempts: res[1], scores: res[2], roster: res[3],
-                    loadErrors: errors,
-                    rosterTruncated: !!res[3].truncated,
-                    rosterCountCheckFailed: !!res[3].countCheckFailed,
-                    truncated: !!(res[1].truncated || res[2].truncated || res[3].truncated) };
+                return fetchScoresWithFallback(examId, res[1], errors)
+                    .then(function (scores) {
+                        return { exam: fresh, key: res[0], attempts: res[1], scores: scores, roster: res[2],
+                            loadErrors: errors,
+                            rosterTruncated: !!res[2].truncated,
+                            rosterCountCheckFailed: !!res[2].countCheckFailed,
+                            truncated: !!(res[1].truncated || scores.truncated || res[2].truncated) };
+                    });
             });
         });
     }
@@ -2823,10 +2872,16 @@
         var rosterTruncated = false;
         var rosterCheckFailed = false;
         function fetchWithCount(query, limit, swallow) {
-            return countQuery(query).then(function (count) {
-                if (count > limit) rosterTruncated = true;
-            }, function () { rosterCheckFailed = true; }).then(function () {
+            // classIds副クエリはRulesで証明できずcountが常に失敗するため、
+            // 副クエリはcountせず取得件数が上限に達したら切り捨て扱いにする。
+            var counted = swallow
+                ? Promise.resolve()
+                : countQuery(query).then(function (count) {
+                    if (count > limit) rosterTruncated = true;
+                }, function () { rosterCheckFailed = true; });
+            return counted.then(function () {
                 return query.limit(limit).get().then(function (snap) {
+                    if (swallow && snap.size >= limit) rosterTruncated = true;
                     snap.forEach(addDoc);
                 }, swallow ? function () {  } : undefined);
             });
@@ -2884,12 +2939,19 @@
             var classTruncated = false;
             var classCheckFailed = false;
             function fetchClass(query, swallow) {
-                return countQuery(query).then(function (count) {
-                    if (count > LIMITS.rosterPerClass) classTruncated = true;
-                }, function () { classCheckFailed = true; }).then(function () {
+                var counted = swallow
+                    ? Promise.resolve()
+                    : countQuery(query).then(function (count) {
+                        if (count > LIMITS.rosterPerClass) classTruncated = true;
+                    }, function () { classCheckFailed = true; });
+                return counted.then(function () {
                     return query.limit(LIMITS.rosterPerClass).get()
-                        .then(function (snap) { snap.forEach(addDoc); },
-                            swallow ? function () {  } : undefined);
+                        .then(function (snap) {
+                            if (swallow && snap.size >= LIMITS.rosterPerClass) {
+                                classTruncated = true;
+                            }
+                            snap.forEach(addDoc);
+                        }, swallow ? function () {  } : undefined);
                 });
             }
             var mainQuery = db.collection('users').where('classId', '==', classId);

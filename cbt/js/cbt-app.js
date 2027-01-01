@@ -1998,6 +1998,7 @@ async function openGrading(exam) {
             rosterTruncated: !!roster.truncated,
             rosterCountCheckFailed: !!roster.countCheckFailed,
             truncated: !!data.truncated,
+            loadErrors: data.loadErrors || [],
             manual: {}, comments: {}
         };
 
@@ -2090,6 +2091,11 @@ function renderGrading() {
     if (cbtGrading.rosterCountCheckFailed) {
         section.appendChild(el('p', 'text-red-500 text-sm mb-3',
             '名簿の件数確認に失敗したため、名簿が欠けていないか確認できません。再読み込みしてください。'));
+    }
+    if (cbtGrading.loadErrors && cbtGrading.loadErrors.length) {
+        section.appendChild(el('p', 'text-red-500 text-sm mb-3',
+            '一部のデータを読み込めませんでした（' + cbtGrading.loadErrors.join('、') +
+            '）。表示が欠けている可能性があります。再読み込みしてください。'));
     }
     var gradingVerifyWarn = scoreVerificationWarning(cbtGrading.scores);
     if (gradingVerifyWarn) section.appendChild(gradingVerifyWarn);
@@ -2502,6 +2508,11 @@ function renderAnalysis() {
     if (cbtAnalysis.truncated) {
         section.appendChild(el('p', 'text-red-500 text-sm mb-3',
             '受験記録・点数または名簿が上限を超えたため、分析に一部が含まれていません。CSV出力は停止しています。管理者に連絡してください。'));
+    }
+    if (cbtAnalysis.loadErrors && cbtAnalysis.loadErrors.length) {
+        section.appendChild(el('p', 'text-red-500 text-sm mb-3',
+            '一部のデータを読み込めませんでした（' + cbtAnalysis.loadErrors.join('、') +
+            '）。表示が欠けている可能性があります。再読み込みしてください。'));
     }
     var analysisVerifyWarn = scoreVerificationWarning(cbtAnalysis.scores);
     if (analysisVerifyWarn) section.appendChild(analysisVerifyWarn);

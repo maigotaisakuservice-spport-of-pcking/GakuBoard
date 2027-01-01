@@ -6,7 +6,7 @@
     <title>先生ダッシュボード | GakuBoard</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/common.css?v=20270101n">
+    <link rel="stylesheet" href="css/common.css?v=20270102a">
     <style>
         #dashboard-sidebar nav .nav-item,
         #dashboard-sidebar nav a { padding-top: 0.55rem; padding-bottom: 0.55rem; }
@@ -27,7 +27,7 @@
     <script src="js/firebase-ready.js?v=20270101n"></script>
     <script src="js/firebase-config.js?v=20261227q"></script>
     <script src="js/worker-fallback.js?v=20270101a"></script>
-    <script src="js/field-crypto.js?v=20270101k"></script>
+    <script src="js/field-crypto.js?v=20270102a"></script>
     <script type="module" src="js/firebase-init.js?v=20270101j"></script>
     <script src="js/auth.js?v=20270101n"></script>
     <script src="js/profile-setup.js?v=20270101l"></script>
@@ -182,6 +182,7 @@
                             <summary>＋ リンクを追加</summary>
                             <div class="space-y-4 bg-gray-50 p-4 rounded-lg">
                                 <input type="text" maxlength="100" id="link-title" placeholder="アプリ名" class="w-full border p-2 rounded" aria-label="アプリ名">
+                                <input type="text" maxlength="100" id="link-title-ruby" placeholder="アプリ名のふりがな（ひらがな）" class="w-full border p-2 rounded" aria-label="アプリ名のふりがな">
                                 <input type="url" maxlength="2048" id="link-url" placeholder="URL" class="w-full border p-2 rounded" aria-label="アプリのURL">
                                 <input type="url" maxlength="2048" id="link-icon" placeholder="アイコンURL (任意)" class="w-full border p-2 rounded" aria-label="アイコンURL（任意）">
                                 <button data-gb-click="addPortalLink" id="btn-add-portal" class="w-full bg-blue-600 text-white py-2 rounded font-bold hover:bg-blue-700 transition">リンクを追加</button>
@@ -433,8 +434,8 @@
     <script src="js/dialog.js?v=20270101n"></script>
     <script src="js/notice-center.js?v=20270101n"></script>
     <script src="js/common-ui.js?v=20270101b"></script>
-    <script src="js/cbt-api.js?v=20270101f"></script>
-    <script src="js/teacher-dashboard.js?v=20270101n"></script>
+    <script src="js/cbt-api.js?v=20270102a"></script>
+    <script src="js/teacher-dashboard.js?v=20270102a"></script>
     <script src="js/gakucode-entry.js?v=20270101b"></script>
     <script>
         async function openClassStudentPreview() {
