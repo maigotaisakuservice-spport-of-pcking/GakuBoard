@@ -363,15 +363,15 @@ window.gbMigratePlainNames = gbMigratePlainNames;
 window.gbAudit = gbAudit;
 window.gbAuditStrict = gbAuditStrict;
 
-const __gbCsvCellShared = (typeof window !== 'undefined' && typeof window.gbCsvCell === 'function')
-    ? window.gbCsvCell : null;
-function gbCsvCell(v) {
-    if (__gbCsvCellShared) return __gbCsvCellShared(v);
+function gbCsvCellLocal(v) {
     let s = (v === null || v === undefined) ? '' : String(v);
-    const dangerous = /^\s*[=+\-@|%]/.test(s);
+    const dangerous = /^\s*[=+\-@|%\t\r]/.test(s);
     const pureNumber = /^[+-]?(\d+\.?\d*|\.\d+)$/.test(s.trim());
     if (dangerous && !pureNumber) s = "'" + s;
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+if (typeof window !== 'undefined' && typeof window.gbCsvCell !== 'function') {
+    window.gbCsvCell = gbCsvCellLocal;
 }
 
 function gbDownloadCsv(filename, rows) {
@@ -383,7 +383,7 @@ function gbDownloadCsv(filename, rows) {
         else alert(msg);
         return false;
     }
-    const csv = '\uFEFF' + rows.map(r => r.map(gbCsvCell).join(',')).join('\r\n');
+    const csv = '\uFEFF' + rows.map(r => r.map(gbCsvCellLocal).join(',')).join('\r\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
