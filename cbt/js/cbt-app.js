@@ -2527,11 +2527,16 @@ function renderAnalysis() {
         '受験者一覧と採点の画面を開きます'));
     var studentCsvBtn = btn('生徒別CSVをダウンロード', 'gb-btn gb-btn-sm', function () { downloadStudentCsv(stats); },
         '氏名・クラス・点数・提出時刻・所要時間・離脱回数をCSVで保存します（Excel対応）');
-    studentCsvBtn.disabled = !!cbtAnalysis.truncated;
-    actions.appendChild(studentCsvBtn);
     var questionCsvBtn = btn('設問別CSVをダウンロード', 'gb-btn gb-btn-sm', function () { downloadQuestionCsv(stats); },
         '設問ごとの正答率と選択肢分布をCSVで保存します（Excel対応）');
-    questionCsvBtn.disabled = !!cbtAnalysis.truncated;
+    if (cbtAnalysis.truncated) {
+        [studentCsvBtn, questionCsvBtn].forEach(function (b) {
+            b.setAttribute('aria-disabled', 'true');
+            b.style.opacity = '0.5';
+            b.title = 'データが上限を超え一部が欠けているため、CSVを出力できません';
+        });
+    }
+    actions.appendChild(studentCsvBtn);
     actions.appendChild(questionCsvBtn);
     section.appendChild(actions);
 
@@ -2654,34 +2659,59 @@ function sanitizeDownloadFilename(filename) {
 }
 
 function downloadCsv(filename, rows) {
-    var text = '\uFEFF' + rows.map(function (row) {
-        return row.map(csvCell).join(',');
-    }).join('\r\n');
-    var blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement('a');
-    a.href = url;
-    a.download = sanitizeDownloadFilename(filename);
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    var url = null;
+    var a = null;
+    try {
+        var text = '\uFEFF' + rows.map(function (row) {
+            return row.map(csvCell).join(',');
+        }).join('\r\n');
+        var blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+        url = URL.createObjectURL(blob);
+        a = document.createElement('a');
+        a.href = url;
+        a.download = sanitizeDownloadFilename(filename);
+        a.rel = 'noopener';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+    } catch (e) {
+        if (a) a.remove();
+        if (url) URL.revokeObjectURL(url);
+        console.error('CSV download failed', e);
+        showDialog('CSVのダウンロードを開始できませんでした。ページを再読み込みして、もう一度お試しください。');
+        return false;
+    }
+    setTimeout(function () {
+        if (a) a.remove();
+        if (url) URL.revokeObjectURL(url);
+    }, 60000);
+    return true;
 }
 
 function downloadStudentCsv(stats) {
-    if (cbtAnalysis.truncated) { showDialog('データが上限を超え一部が欠けているため、CSVを出力できません。管理者に連絡してください。'); return; }
-    var exam = cbtAnalysis.exam;
+    try { downloadStudentCsvInner(stats || {}); } catch (e) {
+        console.error('CSV download failed', e);
+        showDialog('CSVのダウンロードを開始できませんでした。ページを再読み込みして、もう一度お試しください。');
+    }
+}
+
+function downloadStudentCsvInner(stats) {
+    if (!cbtAnalysis || cbtAnalysis.truncated) { showDialog('データが上限を超え一部が欠けているため、CSVを出力できません。管理者に連絡してください。'); return; }
+    var exam = cbtAnalysis.exam || {};
     var rows = [['氏名', 'クラス', '出席番号', '状態', '点数', '満点', '提出時刻', '所要時間（分）', '離脱回数', '受験回数']];
+    var roster = cbtAnalysis.roster || [];
+    var attempts = cbtAnalysis.attempts || [];
+    var scores = cbtAnalysis.scores || {};
     var rosterById = {};
-    cbtAnalysis.roster.forEach(function (s) { rosterById[s.id] = s; });
+    roster.forEach(function (s) { rosterById[s.id] = s; });
     var uids = {};
-    cbtAnalysis.roster.forEach(function (s) { uids[s.id] = true; });
-    cbtAnalysis.attempts.forEach(function (a) { uids[a.studentUid] = true; });
+    roster.forEach(function (s) { uids[s.id] = true; });
+    attempts.forEach(function (a) { uids[a.studentUid] = true; });
     Object.keys(uids).forEach(function (uid) {
         var student = rosterById[uid] || {};
-        var attempt = stats.byUid[uid] || null;
-        var myAttempts = cbtAnalysis.attempts.filter(function (a) { return a.studentUid === uid; });
-        var score = cbtAnalysis.scores[uid];
+        var attempt = (stats.byUid || {})[uid] || null;
+        var myAttempts = attempts.filter(function (a) { return a.studentUid === uid; });
+        var score = scores[uid];
         var duration = '';
         if (attempt && tsMs(attempt.startedAt) && tsMs(attempt.submittedAt)) {
             duration = Math.round((tsMs(attempt.submittedAt) - tsMs(attempt.startedAt)) / 60000);
@@ -2703,13 +2733,20 @@ function downloadStudentCsv(stats) {
 }
 
 function downloadQuestionCsv(stats) {
-    if (cbtAnalysis.truncated) { showDialog('データが上限を超え一部が欠けているため、CSVを出力できません。管理者に連絡してください。'); return; }
-    var exam = cbtAnalysis.exam;
+    try { downloadQuestionCsvInner(stats || {}); } catch (e) {
+        console.error('CSV download failed', e);
+        showDialog('CSVのダウンロードを開始できませんでした。ページを再読み込みして、もう一度お試しください。');
+    }
+}
+
+function downloadQuestionCsvInner(stats) {
+    if (!cbtAnalysis || cbtAnalysis.truncated) { showDialog('データが上限を超え一部が欠けているため、CSVを出力できません。管理者に連絡してください。'); return; }
+    var exam = cbtAnalysis.exam || {};
     var rows = [['問題番号', '問題文', '形式', '配点', '回答者数', '正答率（満点・%）', '平均得点', '選択肢分布']];
-    stats.perQuestion.forEach(function (pq, qi) {
+    (stats.perQuestion || []).forEach(function (pq, qi) {
         var distText = '';
         if (pq.question.type === 'single' || pq.question.type === 'multi') {
-            var correct = cbtAnalysis.key.answers[pq.question.qid];
+            var correct = ((cbtAnalysis.key || {}).answers || {})[pq.question.qid];
             distText = pq.choiceCounts.map(function (count, ci) {
                 var isCorrect = pq.question.type === 'single'
                     ? correct === ci
