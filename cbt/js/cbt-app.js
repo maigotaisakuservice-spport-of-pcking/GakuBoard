@@ -93,17 +93,27 @@ function validDate(ms) {
 function fmtDateTime(ms) {
     var d = validDate(ms);
     if (!ms || !d) return '未設定';
-    return d.toLocaleString('ja-JP', {
-        month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'
-    });
+    try {
+        return d.toLocaleString('ja-JP', {
+            month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'
+        });
+    } catch (e) {
+        return (d.getMonth() + 1) + '/' + d.getDate() + ' '
+            + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    }
 }
 
 function fmtDateTimeFull(ms) {
     var d = validDate(ms);
     if (!ms || !d) return '';
-    return d.toLocaleString('ja-JP', {
-        year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'
-    });
+    try {
+        return d.toLocaleString('ja-JP', {
+            year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'
+        });
+    } catch (e) {
+        return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate() + ' '
+            + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    }
 }
 
 function toLocalInputValue(ms) {
@@ -2644,11 +2654,39 @@ function renderAnalysis() {
     }
 }
 
+function wellFormedText(str) {
+    var t = String(str);
+    if (typeof t.toWellFormed === 'function') return t.toWellFormed();
+    var out = '';
+    for (var i = 0; i < t.length; i++) {
+        var c = t.charCodeAt(i);
+        if (c >= 0xD800 && c <= 0xDBFF) {
+            var n = (i + 1 < t.length) ? t.charCodeAt(i + 1) : 0;
+            if (n >= 0xDC00 && n <= 0xDFFF) { out += t[i] + t[i + 1]; i++; }
+            else out += '\uFFFD';
+        } else if (c >= 0xDC00 && c <= 0xDFFF) {
+            out += '\uFFFD';
+        } else {
+            out += t[i];
+        }
+    }
+    return out;
+}
+function csvErrorDialog(label, e) {
+    var name = (e && e.name) ? String(e.name) : 'Error';
+    var message = (e && e.message) ? String(e.message) : String(e);
+    var stack = (e && e.stack) ? String(e.stack).split('\n').slice(0, 4).join(' / ') : '';
+    console.error('CSV download failed [' + label + ']', e);
+    showDialog('CSVのダウンロードを開始できませんでした。\n発生箇所: ' + label
+        + '\n例外: ' + name + ': ' + message
+        + (stack ? '\n詳細: ' + stack : '')
+        + '\nこの画面の内容を管理者に伝えてください。');
+}
 function csvText(v, depth) {
     if (v === null || v === undefined) return '';
     if (typeof v === 'number') return isFinite(v) ? v : '';
     if (typeof v === 'boolean') return v;
-    if (typeof v === 'string') return v.indexOf('enc:') === 0 ? '' : v.slice(0, 32767);
+    if (typeof v === 'string') return v.indexOf('enc:') === 0 ? '' : wellFormedText(v.slice(0, 32767));
     if (v instanceof Date) {
         var t = v.getTime();
         return (isFinite(t) && Math.abs(t) <= 8640000000000000) ? v.toISOString() : '';
@@ -2662,8 +2700,8 @@ function csvText(v, depth) {
     }
     if (Array.isArray(v)) {
         if ((depth || 0) >= 5) return '';
-        return v.slice(0, 1000).map(function (item) { return csvText(item, (depth || 0) + 1); })
-            .join(' ').slice(0, 32767);
+        return wellFormedText(v.slice(0, 1000).map(function (item) { return csvText(item, (depth || 0) + 1); })
+            .join(' ').slice(0, 32767));
     }
     return '';
 }
@@ -2678,7 +2716,7 @@ function csvCell(v) {
 }
 
 function sanitizeDownloadFilename(filename) {
-    var name = String(filename || 'download.csv');
+    var name = wellFormedText(String(filename || 'download.csv'));
     if (name.length > 500) {
         var tail = name.slice(-11);
         var extMatch = tail.match(/\.[A-Za-z0-9]{1,10}$/);
@@ -2703,7 +2741,7 @@ function sanitizeDownloadFilename(filename) {
         name = name.slice(0, -1).replace(/[. ]+$/, '');
         if (!name) { name = 'download'; break; }
     }
-    return name + ext;
+    return wellFormedText(name) + ext;
 }
 
 function csvRowsText(rows) {
@@ -2716,36 +2754,44 @@ function csvRowsText(rows) {
 function downloadCsv(filename, rows) {
     var url = null;
     var a = null;
+    var stage = 'csvRowsText';
     try {
         var text = csvRowsText(rows);
+        stage = 'Blob';
         var blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+        stage = 'createObjectURL';
         url = URL.createObjectURL(blob);
+        stage = 'anchor';
         a = document.createElement('a');
         a.href = url;
         a.download = sanitizeDownloadFilename(filename);
         a.rel = 'noopener';
         a.style.display = 'none';
         document.body.appendChild(a);
+        stage = 'click';
         a.click();
     } catch (e) {
+        var firstStage = stage;
         if (a) a.remove();
         if (url) URL.revokeObjectURL(url);
-        console.error('CSV download failed', e);
+        console.error('CSV download failed [' + firstStage + ']', e);
         try {
-            var text2 = csvRowsText(rows);
-            var encoded;
-            try { encoded = encodeURIComponent(text2); }
-            catch (e3) { encoded = encodeURIComponent(text2.replace(/[\uD800-\uDFFF]/g, '\uFFFD')); }
+            stage = 'fallback:csvRowsText';
+            var text2 = wellFormedText(csvRowsText(rows));
+            stage = 'fallback:encodeURIComponent';
+            var encoded = encodeURIComponent(text2);
+            stage = 'fallback:anchor';
             var a2 = document.createElement('a');
             a2.href = 'data:text/csv;charset=utf-8,' + encoded;
             a2.download = sanitizeDownloadFilename(filename);
             document.body.appendChild(a2);
+            stage = 'fallback:click';
             a2.click();
             a2.remove();
             return true;
         } catch (e2) {
-            console.error('CSV download fallback failed', e2);
-            showDialog('CSVのダウンロードを開始できませんでした（' + ((e && e.name) || 'Error') + '）。ページを再読み込みして、もう一度お試しください。');
+            csvErrorDialog(stage + '（初回失敗: ' + firstStage + ' / '
+                + ((e && e.name) || 'Error') + ': ' + ((e && e.message) || e) + '）', e2);
             return false;
         }
     }
@@ -2758,8 +2804,7 @@ function downloadCsv(filename, rows) {
 
 function downloadStudentCsv(stats) {
     try { downloadStudentCsvInner(stats || {}); } catch (e) {
-        console.error('CSV download failed', e);
-        showDialog('CSVのダウンロードを開始できませんでした（' + ((e && e.name) || 'Error') + '）。ページを再読み込みして、もう一度お試しください。');
+        csvErrorDialog('downloadStudentCsvInner（生徒別CSV行生成）', e);
     }
 }
 
@@ -2808,8 +2853,7 @@ function downloadStudentCsvInner(stats) {
 
 function downloadQuestionCsv(stats) {
     try { downloadQuestionCsvInner(stats || {}); } catch (e) {
-        console.error('CSV download failed', e);
-        showDialog('CSVのダウンロードを開始できませんでした（' + ((e && e.name) || 'Error') + '）。ページを再読み込みして、もう一度お試しください。');
+        csvErrorDialog('downloadQuestionCsvInner（設問別CSV行生成）', e);
     }
 }
 
