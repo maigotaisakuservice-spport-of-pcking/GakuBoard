@@ -42,16 +42,17 @@
 
     function tsMs(v) {
         if (v === null || v === undefined) return null;
-        if (typeof v === 'number') return isFinite(v) ? v : null;
-        if (v instanceof Date) return v.getTime();
-        if (typeof v.toMillis === 'function') return v.toMillis();
-        if (typeof v.toDate === 'function') return v.toDate().getTime();
-        if (typeof v.seconds === 'number') return v.seconds * 1000 + Math.floor((v.nanoseconds || 0) / 1e6);
-        if (typeof v === 'string') {
-            var t = Date.parse(v);
-            return isNaN(t) ? null : t;
-        }
-        return null;
+        var ms = null;
+        try {
+            if (typeof v === 'number') ms = v;
+            else if (v instanceof Date) ms = v.getTime();
+            else if (typeof v.toMillis === 'function') ms = v.toMillis();
+            else if (typeof v.toDate === 'function') ms = v.toDate().getTime();
+            else if (typeof v.seconds === 'number') ms = v.seconds * 1000 + Math.floor((v.nanoseconds || 0) / 1e6);
+            else if (typeof v === 'string') ms = Date.parse(v);
+        } catch (e) { return null; }
+        if (typeof ms !== 'number' || !isFinite(ms) || Math.abs(ms) > 8640000000000000) return null;
+        return ms;
     }
 
     function toTimestamp(ms) {

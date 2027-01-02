@@ -84,22 +84,30 @@ function toast(msg) {
 
 function tsMs(v) { return window.CbtApi.tsMs(v); }
 
+function validDate(ms) {
+    if (typeof ms !== 'number' || !isFinite(ms) || Math.abs(ms) > 8640000000000000) return null;
+    var d = new Date(ms);
+    return isNaN(d.getTime()) ? null : d;
+}
+
 function fmtDateTime(ms) {
-    if (!ms) return '未設定';
-    return new Date(ms).toLocaleString('ja-JP', {
+    var d = validDate(ms);
+    if (!ms || !d) return '未設定';
+    return d.toLocaleString('ja-JP', {
         month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'
     });
 }
 
 function fmtDateTimeFull(ms) {
-    if (!ms) return '';
-    return new Date(ms).toLocaleString('ja-JP', {
+    var d = validDate(ms);
+    if (!ms || !d) return '';
+    return d.toLocaleString('ja-JP', {
         year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'
     });
 }
 
 function toLocalInputValue(ms) {
-    if (!ms) return '';
+    if (!ms || !validDate(ms)) return '';
     var d = new Date(ms);
     var pad = function (n) { return String(n).padStart(2, '0'); };
     return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
@@ -2435,21 +2443,32 @@ function analysisStats() {
     var scoreList = Object.keys(data.scores)
         .filter(function (uid) { return byUid[uid]; })
         .map(function (uid) { return data.scores[uid]; });
-    var values = scoreList.map(function (s) { return s.score || 0; });
+    var values = scoreList.map(function (s) {
+        return (s && typeof s.score === 'number' && isFinite(s.score)) ? s.score : 0;
+    });
     var avg = values.length ? values.reduce(function (a, b) { return a + b; }, 0) / values.length : null;
-    var maxScore = exam.totalPoints || 0;
+    var maxScore = (typeof exam.totalPoints === 'number' && isFinite(exam.totalPoints)) ? exam.totalPoints : 0;
+    var maxValue = null;
+    var minValue = null;
+    values.forEach(function (v) {
+        if (maxValue === null || v > maxValue) maxValue = v;
+        if (minValue === null || v < minValue) minValue = v;
+    });
 
     var buckets = [];
     for (var i = 0; i < 10; i++) buckets.push(0);
     values.forEach(function (v) {
-        var idx = maxScore > 0 ? Math.min(9, Math.floor(v / maxScore * 10)) : 0;
+        var idx = maxScore > 0 ? Math.floor(v / maxScore * 10) : 0;
+        if (!isFinite(idx)) idx = 0;
+        idx = Math.max(0, Math.min(9, idx));
         buckets[idx]++;
     });
-    var perQuestion = (exam.questions || []).map(function (q) {
+    var perQuestion = (Array.isArray(exam.questions) ? exam.questions.slice(0, 1000) : []).map(function (q) {
+        q = q || {};
         var answered = 0;
         var fullMarks = 0;
         var scoreSum = 0;
-        var choiceCounts = (q.choices || []).map(function () { return 0; });
+        var choiceCounts = (Array.isArray(q.choices) ? q.choices.slice(0, 100) : []).map(function () { return 0; });
         Object.keys(byUid).forEach(function (uid) {
             var attempt = byUid[uid];
             var answer = attempt.answers ? attempt.answers[q.qid] : null;
@@ -2457,7 +2476,7 @@ function analysisStats() {
                 || (Array.isArray(answer) && !answer.length));
             if (hasAnswer) answered++;
             var s = data.scores[uid];
-            if (s && s.perQuestion && typeof s.perQuestion[q.qid] === 'number') {
+            if (s && s.perQuestion && typeof s.perQuestion[q.qid] === 'number' && isFinite(s.perQuestion[q.qid])) {
                 scoreSum += s.perQuestion[q.qid];
                 if (s.perQuestion[q.qid] >= q.points) fullMarks++;
             }
@@ -2488,8 +2507,8 @@ function analysisStats() {
         scoreList: scoreList,
         count: values.length,
         avg: avg,
-        max: values.length ? Math.max.apply(null, values) : null,
-        min: values.length ? Math.min.apply(null, values) : null,
+        max: maxValue,
+        min: minValue,
         buckets: buckets,
         perQuestion: perQuestion,
         unattempted: unattempted
@@ -2559,7 +2578,7 @@ function renderAnalysis() {
 
     section.appendChild(el('h4', 'font-bold text-gray-700 mb-2', '得点分布（満点の10%刻み）'));
     var distWrap = el('div', 'space-y-1 mb-6');
-    var maxBucket = Math.max.apply(null, stats.buckets.concat([1]));
+    var maxBucket = stats.buckets.reduce(function (m, c) { return c > m ? c : m; }, 1);
     stats.buckets.forEach(function (count, i) {
         var row = el('div', 'flex items-center gap-2 text-sm');
         row.appendChild(el('span', 'text-gray-500', (i * 10) + '〜' + ((i + 1) * 10) + '%'));
@@ -2625,13 +2644,27 @@ function renderAnalysis() {
     }
 }
 
-function csvText(v) {
+function csvText(v, depth) {
     if (v === null || v === undefined) return '';
-    if (typeof v === 'number' || typeof v === 'boolean') return v;
-    if (typeof v === 'string') return v.indexOf('enc:') === 0 ? '' : v;
-    if (v instanceof Date) return v.toISOString();
-    if (typeof v.toMillis === 'function') { try { return new Date(v.toMillis()).toISOString(); } catch (e) { return ''; } }
-    if (Array.isArray(v)) return v.map(csvText).join(' ');
+    if (typeof v === 'number') return isFinite(v) ? v : '';
+    if (typeof v === 'boolean') return v;
+    if (typeof v === 'string') return v.indexOf('enc:') === 0 ? '' : v.slice(0, 32767);
+    if (v instanceof Date) {
+        var t = v.getTime();
+        return (isFinite(t) && Math.abs(t) <= 8640000000000000) ? v.toISOString() : '';
+    }
+    if (typeof v.toMillis === 'function') {
+        try {
+            var ms = v.toMillis();
+            return (typeof ms === 'number' && isFinite(ms) && Math.abs(ms) <= 8640000000000000)
+                ? new Date(ms).toISOString() : '';
+        } catch (e) { return ''; }
+    }
+    if (Array.isArray(v)) {
+        if ((depth || 0) >= 5) return '';
+        return v.slice(0, 1000).map(function (item) { return csvText(item, (depth || 0) + 1); })
+            .join(' ').slice(0, 32767);
+    }
     return '';
 }
 function csvCell(v) {
@@ -2646,6 +2679,11 @@ function csvCell(v) {
 
 function sanitizeDownloadFilename(filename) {
     var name = String(filename || 'download.csv');
+    if (name.length > 500) {
+        var tail = name.slice(-11);
+        var extMatch = tail.match(/\.[A-Za-z0-9]{1,10}$/);
+        name = name.slice(0, 500) + (extMatch ? extMatch[0] : '');
+    }
     var ext = '';
     var dot = name.lastIndexOf('.');
     if (dot > 0 && /^[A-Za-z0-9]{1,10}$/.test(name.slice(dot + 1))) {
@@ -2668,13 +2706,18 @@ function sanitizeDownloadFilename(filename) {
     return name + ext;
 }
 
+function csvRowsText(rows) {
+    var safeRows = Array.isArray(rows) ? rows.slice(0, 20000) : [];
+    return '\uFEFF' + safeRows.map(function (row) {
+        return (Array.isArray(row) ? row.slice(0, 100) : [row]).map(csvCell).join(',');
+    }).join('\r\n');
+}
+
 function downloadCsv(filename, rows) {
     var url = null;
     var a = null;
     try {
-        var text = '\uFEFF' + rows.map(function (row) {
-            return row.map(csvCell).join(',');
-        }).join('\r\n');
+        var text = csvRowsText(rows);
         var blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
         url = URL.createObjectURL(blob);
         a = document.createElement('a');
@@ -2689,9 +2732,12 @@ function downloadCsv(filename, rows) {
         if (url) URL.revokeObjectURL(url);
         console.error('CSV download failed', e);
         try {
-            var text2 = '\uFEFF' + rows.map(function (row) { return row.map(csvCell).join(','); }).join('\r\n');
+            var text2 = csvRowsText(rows);
+            var encoded;
+            try { encoded = encodeURIComponent(text2); }
+            catch (e3) { encoded = encodeURIComponent(text2.replace(/[\uD800-\uDFFF]/g, '\uFFFD')); }
             var a2 = document.createElement('a');
-            a2.href = 'data:text/csv;charset=utf-8,' + encodeURIComponent(text2);
+            a2.href = 'data:text/csv;charset=utf-8,' + encoded;
             a2.download = sanitizeDownloadFilename(filename);
             document.body.appendChild(a2);
             a2.click();
@@ -2728,11 +2774,17 @@ function downloadStudentCsvInner(stats) {
     roster.forEach(function (s) { if (s && s.id) rosterById[s.id] = s; });
     var uids = {};
     roster.forEach(function (s) { if (s && s.id) uids[s.id] = true; });
-    attempts.forEach(function (a) { if (a && a.studentUid) uids[a.studentUid] = true; });
+    var attemptsByUid = {};
+    attempts.forEach(function (a) {
+        if (a && a.studentUid) {
+            uids[a.studentUid] = true;
+            (attemptsByUid[a.studentUid] = attemptsByUid[a.studentUid] || []).push(a);
+        }
+    });
     Object.keys(uids).forEach(function (uid) {
         var student = rosterById[uid] || {};
         var attempt = (stats.byUid || {})[uid] || null;
-        var myAttempts = attempts.filter(function (a) { return a && a.studentUid === uid; });
+        var myAttempts = attemptsByUid[uid] || [];
         var score = scores[uid];
         var duration = '';
         if (attempt && tsMs(attempt.startedAt) && tsMs(attempt.submittedAt)) {
