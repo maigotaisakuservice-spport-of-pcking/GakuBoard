@@ -35,7 +35,7 @@ jobs:
       - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
         with:
           workload_identity_provider: 'projects/503011631132/locations/global/workloadIdentityPools/github-pool/providers/github-provider'
-          service_account: 'gakuboard-patrol@gakuboard.iam.gserviceaccount.com'
+          service_account: 'demo-reset@gakuboard.iam.gserviceaccount.com'
       - env:
           DEMO_RESET_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'delete' }}
           DEMO_RESET_FORCE: ${{ inputs.force && '1' || '0' }}
