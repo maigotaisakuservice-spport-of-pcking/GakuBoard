@@ -2509,10 +2509,25 @@
         });
     }
 
+    function backfillPointsByQid(fresh) {
+        if (!fresh || fresh.pointsByQid != null) return Promise.resolve(fresh);
+        var derived = legacyPointsOf(fresh.questions);
+        if (derived.errors.length) return Promise.resolve(fresh);
+        if (Object.keys(derived.pointsByQid).length !== fresh.questionCount) return Promise.resolve(fresh);
+        if (typeof fresh.totalPoints === 'number'
+            && Math.abs(derived.totalPoints - round2(fresh.totalPoints)) > 0.005) return Promise.resolve(fresh);
+        return db.collection('cbtExams').doc(fresh.id).update({
+            pointsByQid: derived.pointsByQid, updatedAt: serverTs()
+        }).then(function () {
+            fresh.pointsByQid = derived.pointsByQid;
+            return fresh;
+        }, function () { return fresh; });
+    }
+
     function getGradingData(exam) {
         var examId = examIdOf(exam);
         var errors = [];
-        return getExam(examId).then(function (fresh) {
+        return getExam(examId).then(backfillPointsByQid).then(function (fresh) {
             if (!fresh) throw new Error('試験が見つかりませんでした。');
             var emptyAttempts = []; emptyAttempts.truncated = false;
             var emptyScores = setTruncated({}, false);
@@ -2776,7 +2791,7 @@
 
     function getAnalysisData(exam, profile) {
         var examId = examIdOf(exam);
-        return getExam(examId).then(function (fresh) {
+        return getExam(examId).then(backfillPointsByQid).then(function (fresh) {
             if (!fresh) throw new Error('試験が見つかりませんでした。');
             var errors = [];
             var emptyAttempts = []; emptyAttempts.truncated = false;
