@@ -1,0 +1,1 @@
+{"dependencies": {"firebase-admin": "^13.10.0"}, "description": "GakuBoard demo tenant reset every 3 days via WIF/IAM.", "engines": {"node": ">=20"}, "name": "gakuboard-demo-reset", "private": true, "scripts": {"start": "node demo-reset.mjs"}, "type": "module", "version": "1.0.0"}
