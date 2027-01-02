@@ -1,0 +1,42 @@
+name: demo-reset
+on:
+  schedule:
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'report = 報告のみ / delete = 実際に削除する'
+        required: true
+        default: 'report'
+        type: choice
+        options: [report, delete]
+      force:
+        description: '72時間ゲートを無視する'
+        required: false
+        default: false
+        type: boolean
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: demo-reset
+  cancel-in-progress: false
+jobs:
+  demo-reset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: {node-version: 20}
+      - working-directory: tools/demo-reset
+        run: npm ci --ignore-scripts
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          workload_identity_provider: 'projects/503011631132/locations/global/workloadIdentityPools/github-pool/providers/github-provider'
+          service_account: 'gakuboard-patrol@gakuboard.iam.gserviceaccount.com'
+      - env:
+          DEMO_RESET_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'delete' }}
+          DEMO_RESET_FORCE: ${{ inputs.force && '1' || '0' }}
+        run: node tools/demo-reset/demo-reset.mjs
