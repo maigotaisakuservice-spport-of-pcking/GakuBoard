@@ -219,7 +219,8 @@
                         }
                         if (data && data.ok && data.secret) {
                             mode = 'enroll';
-                            desc.textContent = '初回登録です。認証アプリ（Google Authenticator等）に' +
+                            title.textContent = '認証アプリの初回登録';
+                            desc.textContent = 'まだ登録されていません。認証アプリ（Google Authenticator等）に' +
                                 '次のキーを登録し、アプリに表示された6桁コードを入力してください。' +
                                 '登録は10分以内に完了してください。';
                             enrollBox.style.display = 'block';
@@ -243,6 +244,7 @@
                         } else if (data && data.reason === 'already_enrolled') {
                             mode = 'verify';
                             enrollBox.style.display = 'none';
+                            title.textContent = '管理者ログイン確認';
                             desc.textContent = '認証アプリに表示された6桁コードを入力してください。' +
                                 'アプリを使えない場合はリカバリーコードも入力できます。';
                             msg.textContent = '';
